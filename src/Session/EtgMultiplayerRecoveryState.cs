@@ -2,8 +2,10 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
+using System.Reflection.Emit;
 using System.Security.Cryptography;
 using System.Text;
+using HarmonyLib;
 using UnityEngine;
 
 namespace EtgMultiplayer
@@ -55,6 +57,12 @@ namespace EtgMultiplayer
         private const ushort ClientJournalFormat = 20;
         private static readonly FieldInfo RecoverySelectedItem = typeof(PlayerController).GetField(
             "m_selectedItemIndex", BindingFlags.Instance | BindingFlags.NonPublic);
+        private static readonly FieldInfo PlatinumProgress = RecoveryItemField(typeof(PlatinumBulletsItem),
+            "m_totalBulletsFiredNormalizedByFireRate", typeof(float));
+        private static readonly FieldInfo PlatinumDamage = RecoveryItemField(typeof(PlatinumBulletsItem), "DamageStat", typeof(StatModifier));
+        private static readonly FieldInfo PlatinumRate = RecoveryItemField(typeof(PlatinumBulletsItem), "RateOfFireStat", typeof(StatModifier));
+        private static readonly MethodInfo PlatinumRebuild = typeof(PlatinumBulletsItem).GetMethod(
+            "UpdateContributions", BindingFlags.Instance | BindingFlags.NonPublic);
         private readonly RecoveryApplyScopeCore recoveryApplyScope = new RecoveryApplyScopeCore();
         private bool applyingRecovery { get { return recoveryApplyScope.IsApplying; } }
 
@@ -70,6 +78,8 @@ namespace EtgMultiplayer
         private static bool recoveryChallengeNoneKnown;
         private static int recoveryChallengeChangeDepth;
         private readonly List<PlayerController> recoveryInventoryQuarantine = new List<PlayerController>();
+        private readonly List<KeyValuePair<WeakReference, StatModifier>> recoveryTemporaryModifiers =
+            new List<KeyValuePair<WeakReference, StatModifier>>();
         private PickupObject[] recoveryActiveItems;
 
         private static int CaptureRecoveryChallengeMode()
@@ -115,6 +125,73 @@ namespace EtgMultiplayer
             harmony.Patch(HarmonyLib.AccessTools.Method(typeof(ChallengeManager), "OnDestroy"),
                 postfix: new HarmonyLib.HarmonyMethod(typeof(EtgMultiplayerPlugin), "InvalidateRecoveryChallengeMode"));
             UnityEngine.SceneManagement.SceneManager.sceneLoaded += RecoveryChallengeSceneLoaded;
+            harmony.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(MachoBraceItem), "HandleDamageBoost")),
+                transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "RecoveryTemporaryModifierTranspiler"));
+            harmony.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(MachoBraceSynergyProcessor), "HandleDamageBoost")),
+                transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "RecoveryTemporaryModifierTranspiler"));
+            harmony.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(ThrownGunPassiveItem), "HandleDamageBoost")),
+                transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "RecoveryTemporaryModifierTranspiler"));
+            harmony.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(EyeOfTheTigerItem), "HandleTimedKillStatBoost")),
+                transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "RecoveryTemporaryModifierTranspiler"));
+            harmony.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(RagePassiveItem), "HandleRage")),
+                transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "RecoveryTemporaryModifierTranspiler"));
+            harmony.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(NanomachinesItem), "HandleRageCooldown")),
+                transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "RecoveryTemporaryModifierTranspiler"));
+            harmony.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(TableFlipItem), "HandleRageCooldown")),
+                transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "RecoveryTemporaryModifierTranspiler"));
+            harmony.Patch(AccessTools.Method(typeof(MotionTriggeredStatSynergyProcessor), "Update"),
+                transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "RecoveryTemporaryModifierTranspiler"));
+        }
+
+        private static IEnumerable<CodeInstruction> RecoveryTemporaryModifierTranspiler(IEnumerable<CodeInstruction> instructions)
+        {
+            var code = new List<CodeInstruction>(instructions);
+            var additions = new Dictionary<FieldInfo, CodeInstruction>();
+            FieldInfo ownerless = typeof(PlayerController).GetField("ownerlessStatModifiers");
+            MethodInfo add = typeof(List<StatModifier>).GetMethod("Add");
+            MethodInfo remove = typeof(List<StatModifier>).GetMethod("Remove");
+            for (int index = 3; index < code.Count; index++)
+            {
+                CodeInstruction call = code[index];
+                if (!call.Calls(add) && !call.Calls(remove)) continue;
+                FieldInfo modifier = code[index - 1].operand as FieldInfo;
+                if (code[index - 1].opcode != OpCodes.Ldfld || modifier == null || modifier.FieldType != typeof(StatModifier)) continue;
+                int list = code[index - 2].opcode == OpCodes.Ldarg_0 ? index - 3 : index - 4;
+                if (list < 0 || code[list].opcode != OpCodes.Ldfld || !ownerless.Equals(code[list].operand)) continue;
+                if (call.Calls(add)) additions[modifier] = call;
+                else
+                {
+                    CodeInstruction added;
+                    if (!additions.TryGetValue(modifier, out added)) continue;
+                    added.opcode = call.opcode = OpCodes.Call;
+                    added.operand = AccessTools.Method(typeof(EtgMultiplayerPlugin), "AddRecoveryTemporaryModifier");
+                    call.operand = AccessTools.Method(typeof(EtgMultiplayerPlugin), "RemoveRecoveryTemporaryModifier");
+                }
+            }
+            return code;
+        }
+
+        private static void AddRecoveryTemporaryModifier(List<StatModifier> modifiers, StatModifier modifier)
+        {
+            modifiers.Add(modifier);
+            if (Instance != null && Instance.sessionStarted)
+                Instance.recoveryTemporaryModifiers.Add(new KeyValuePair<WeakReference, StatModifier>(new WeakReference(modifiers), modifier));
+        }
+
+        private static bool RemoveRecoveryTemporaryModifier(List<StatModifier> modifiers, StatModifier modifier)
+        {
+            bool removed = modifiers.Remove(modifier);
+            if (Instance != null)
+            {
+                var active = Instance.recoveryTemporaryModifiers;
+                for (int index = active.Count - 1; index >= 0; index--)
+                    if (ReferenceEquals(active[index].Value, modifier) && ReferenceEquals(active[index].Key.Target, modifiers))
+                    {
+                        active.RemoveAt(index);
+                        break;
+                    }
+            }
+            return removed;
         }
 
         private sealed class RecoveryEquipment
@@ -279,6 +356,16 @@ namespace EtgMultiplayer
 
         private static void ExcludeRecoveryPlayerModifiers(PlayerController player, HashSet<StatModifier> excluded)
         {
+            if (Instance != null)
+            {
+                var timed = Instance.recoveryTemporaryModifiers;
+                for (int index = timed.Count - 1; index >= 0; index--)
+                {
+                    var modifiers = timed[index].Key.Target as List<StatModifier>;
+                    if (modifiers == null || !modifiers.Contains(timed[index].Value)) timed.RemoveAt(index);
+                    else if (ReferenceEquals(modifiers, player.ownerlessStatModifiers)) excluded.Add(timed[index].Value);
+                }
+            }
             Component effect = RecoveryPluginComponent(player, "milz.etg.loopthegungeon", new Version(1, 1, 5),
                 "HellRage+HellRageOnCombat");
             if (effect == null) return;
@@ -402,6 +489,17 @@ namespace EtgMultiplayer
                 {
                     if (item == null || item.PreventSaveSerialization) continue;
                     RecoveryEquipment equipment = CaptureRecoveryEquipment(item);
+                    if (item is PlatinumBulletsItem && item.Owner == player && equipment.state.pickupId == 627)
+                    {
+                        StatModifier damage = (StatModifier)PlatinumDamage.GetValue(item);
+                        equipment.state.extra.Add(PlatinumProgress.GetValue(item));
+                        equipment.state.extra.Add(damage != null);
+                        if (damage != null && excluded != null)
+                        {
+                            excluded.Add(damage);
+                            excluded.Add((StatModifier)PlatinumRate.GetValue(item));
+                        }
+                    }
                     if (equipmentEffects != null && item is CompanionItem)
                         ExcludeRecoveryCompanionModifiers((CompanionItem)item, player, equipmentEffects, excluded);
                     FieldInfo field = ResolveRecoveryPassive(item, player, excluded);
@@ -529,6 +627,9 @@ namespace EtgMultiplayer
                 RecoveryEquipment item = new RecoveryEquipment();
                 item.state = DecodeRecoveryPickupState(encoded, refs);
                 RequireRecovery(item.state != null && item.state.kind == kind, "Malformed recovery item.");
+                if (kind == 2 && item.state.pickupId == 627 && item.state.extra.Count != 0)
+                    RequireRecovery(item.state.extra.Count == 2 && item.state.extra[0] is float
+                        && (float)item.state.extra[0] >= 0f && item.state.extra[1] is bool, "Invalid Platinum Bullets progress.");
                 int merged = reader.ReadByte();
                 RequireRecovery(merged <= 32 && (kind == 1 || merged == 0), "Malformed merged gun list.");
                 for (int n = 0; n < merged; n++)
@@ -700,6 +801,11 @@ namespace EtgMultiplayer
                 prepared.Pickup(player);
                 RequireRecovery(RecoveryItemMounted(prepared, player), "The native inventory rejected a saved item.");
                 ApplyPickupState(prepared, item.state, true);
+                if (prepared is PlatinumBulletsItem && item.state.pickupId == 627 && item.state.extra.Count != 0)
+                {
+                    PlatinumProgress.SetValue(prepared, item.state.extra[0]);
+                    if ((bool)item.state.extra[1]) PlatinumRebuild.Invoke(prepared, null);
+                }
                 return true;
             }
             catch (Exception error)
@@ -837,6 +943,18 @@ namespace EtgMultiplayer
                 {
                     foreach (Action<Projectile, float> callback in shotListeners.GetInvocationList())
                         if (IsReplacedItemListener(player, callback)) player.PostProcessProjectile -= callback;
+                }
+                foreach (PassiveItem item in player.passiveItems)
+                {
+                    if (item == null || item.GetType() != typeof(PlatinumBulletsItem) || item.Owner != player) continue;
+                    player.PostProcessBeam -= (Action<BeamController>)Delegate.CreateDelegate(
+                        typeof(Action<BeamController>), item, "HandlePostProcessBeam");
+                    player.PostProcessBeamTick -= (Action<BeamController, SpeculativeRigidbody, float>)Delegate.CreateDelegate(
+                        typeof(Action<BeamController, SpeculativeRigidbody, float>), item, "HandlePostProcessBeamTick");
+                    player.GunChanged -= (Action<Gun, Gun, bool>)Delegate.CreateDelegate(
+                        typeof(Action<Gun, Gun, bool>), item, "HandleGunChanged");
+                    player.OnKilledEnemyContext -= (Action<PlayerController, HealthHaver>)Delegate.CreateDelegate(
+                        typeof(Action<PlayerController, HealthHaver>), item, "HandleEnemyKilled");
                 }
                 player.RemoveAllPassiveItems();
                 player.RemoveAllActiveItems();

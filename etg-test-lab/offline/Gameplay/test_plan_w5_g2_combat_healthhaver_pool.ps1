@@ -81,6 +81,7 @@ $((Get-TestMember -Index $packetIndex -Id 'T:EtgMultiplayer.EnemyHitBatchAckWire
  uint LocalOriginBinding(){return 9;}
  bool IsWorldSessionEnvelopeReady(){return true;}
  readonly Dictionary<uint,PendingEnemyHit> pendingEnemyHits=new Dictionary<uint,PendingEnemyHit>(HitCapacity);
+ internal sealed class KillSynergyCollision {}
  void ObserveLifeOrbAck(byte[] a){throw new Exception();}
  void ObservePunchoutAck(byte[] a){throw new Exception();}
 $hitScope
@@ -102,16 +103,16 @@ $hitScope
  void HandleEnemyHitAck(byte[] a){throw new Exception();}
  void SendTo(byte[] d,PeerHandle h){throw new Exception();}
 $codec
- byte[] retry=new byte[68], reply=new byte[24], snapshot=new byte[272];
+ byte[] retry=new byte[68], reply=new byte[26], snapshot=new byte[272];
  Peer peer=new Peer();
  int sends;
  void SendWorldPacket(byte[] d,PeerHandle h){
     bool hit=(sends++%2)==0;
-    Check(d.Length==(hit?272:120) && d[4]==(hit?57:58) && d[6]==8);
+    Check(d.Length==(hit?272:152) && d[4]==(hit?57:58) && d[6]==8);
     Check(d!=retry && d!=reply && hitBatchBuffers[d.Length]==null);
     Buffer.BlockCopy(d,0,snapshot,0,d.Length);
     for(int i=0;i<8;i++){
-        Check(snapshot[hit?9+i*33+12:8+i*14]==(hit?retry[48]:reply[8]));
+        Check(snapshot[hit?9+i*33+12:8+i*18]==(hit?retry[48]:reply[8]));
         if(hit)Check(BitConverter.ToUInt32(snapshot,9+i*33+12)==(uint)((i+1)*256+retry[48]));
     }
  }
@@ -169,13 +170,13 @@ $codec
     Burst(1);
     // Cold slots reproduce the former two new byte[length] allocations per burst.
     long start=GC.GetAllocatedBytesForCurrentThread();
-    for(int i=0;i<1000;i++){hitBatchBuffers[272]=hitBatchBuffers[120]=null; Burst((byte)(1+i%255));}
+    for(int i=0;i<1000;i++){hitBatchBuffers[272]=hitBatchBuffers[152]=null; Burst((byte)(1+i%255));}
     long cold=GC.GetAllocatedBytesForCurrentThread()-start;
-    byte[] hits=hitBatchBuffers[272], acks=hitBatchBuffers[120];
+    byte[] hits=hitBatchBuffers[272], acks=hitBatchBuffers[152];
     start=GC.GetAllocatedBytesForCurrentThread();
     for(int i=0;i<1000;i++)Burst((byte)(1+i%255));
     long warm=GC.GetAllocatedBytesForCurrentThread()-start;
-    Check(cold>=392000 && warm==0 && sends==4002 && hits==hitBatchBuffers[272] && acks==hitBatchBuffers[120]);
+    Check(cold>=424000 && warm==0 && sends==4002 && hits==hitBatchBuffers[272] && acks==hitBatchBuffers[152]);
     Console.WriteLine("PASS 1000 hit + 1000 ACK batches (8 each), simulated synchronous copy: "+cold+" -> "+warm+" B; retry ownership OK");
  }
 }

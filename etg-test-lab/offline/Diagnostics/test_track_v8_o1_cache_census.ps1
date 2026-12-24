@@ -179,14 +179,13 @@ $additional = @{
     'roomPresentationState.roomEventsLogged' = 'HashSet'
 }
 $coverage = $before.Leaves + $additional
-# B2 replaced the two paired historical dictionaries with one bounded ticket ring.
 foreach ($removedName in 'clientOnKillSynergyGunByEnemy','clientOnKillSynergyAtByEnemy') {
     $removedKillPath = 'statusMorphKillSynergiesTailState.' + $removedName
     Check ($before.Leaves[$removedKillPath] -ceq 'Dictionary' -and !$after.Leaves.ContainsKey($removedKillPath)) "B2 removed historical dictionary $removedName"
     $coverage.Remove($removedKillPath)
 }
-$killRing = (Get-TestMember -Index $live -Id "F:$plugin.StatusMorphKillSynergiesTailState.kills").Node
-Check ($killRing.Modifiers.Text -ccontains 'readonly' -and $killRing.Declaration.Type.ToString() -ceq 'KillSynergyCollision[]' -and $killRing.Declaration.Variables[0].Initializer.Value.ToString() -ceq 'new KillSynergyCollision[HitCapacity]') 'B2 bounded HitCapacity kill ring'
+$killBinding = (Get-TestMember -Index $live -Id "F:$plugin.PendingEnemyHit.killSynergy").Node
+Check ($killBinding.Modifiers.Text -cnotcontains 'static' -and $killBinding.Declaration.Type.ToString() -ceq 'KillSynergyCollision') 'Kill binding belongs to the pending hit lease'
 foreach ($group in 'meduziVisualsState','mineFlayerTrailHostState','environmentState','statusMorphKillSynergiesTailState','sharedKeysLocalState') {
     foreach ($leaf in $before.Leaves.Keys -clike "$group.*") { $coverage.Remove($leaf) }
     foreach ($leaf in $after.Leaves.Keys -clike "$group.*") { $coverage.Add($leaf, $after.Leaves[$leaf]) }

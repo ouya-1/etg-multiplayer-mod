@@ -2234,6 +2234,9 @@ namespace EtgMultiplayer
             harmony.Patch(AccessTools.Method(typeof(Projectile), ""OnRigidbodyCollision""),
                 prefix: new HarmonyMethod(typeof(KillSynergyCollision), ""Prefix""),
                 finalizer: new HarmonyMethod(typeof(KillSynergyCollision), ""Finalizer""));
+            harmony.Patch(AccessTools.Method(typeof(BasicBeamController), ""FrameUpdate""),
+                prefix: new HarmonyMethod(typeof(KillSynergyCollision), ""BeamPrefix""),
+                finalizer: new HarmonyMethod(typeof(KillSynergyCollision), ""Finalizer""));
             harmony.Patch(AccessTools.Method(typeof(OnKilledEnemySynergyProcessor), ""HandleHitEnemy""),
                 postfix: new HarmonyMethod(hooks, ""ClientOnKilledSynergyHitPostfix""));",masteryStatus+".kill");
         msText=ReplaceOnce(msText,"private void InstallMasteryStatusAndCollisionHooks(",
@@ -2256,6 +2259,7 @@ namespace EtgMultiplayer
     {
         private sealed class KillSynergyCollision
         {
+            public static void BeamPrefix(BasicBeamController __instance, out KillSynergyCollision __state) { __state = null; }
             public static void Prefix(Projectile __instance, CollisionData __0, out KillSynergyCollision __state) { __state = null; }
             public static void Finalizer(KillSynergyCollision __state) {}
         }",killSynergy+".collision"));
@@ -2419,7 +2423,9 @@ namespace EtgMultiplayer {
         const string plugin="public partial class EtgMultiplayerPlugin\n    {";
         const string heart="prefix: new HarmonyMethod(hooks.GetMethod(\"WorldHeartStoragePrefix\")));";
         var drops=ReplaceOnce(reference[loot].ToFullString(),heart,heart+@"
-            harmony.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(DogItemFindBehavior), ""DelayedSpawnItem"")),
+            MethodInfo dogDrop = AccessTools.Method(typeof(DogItemFindBehavior), ""DelayedSpawnItem"");
+            harmony.Patch(dogDrop, postfix: new HarmonyMethod(hooks, ""CaptureDogRoomClear""));
+            harmony.Patch(AccessTools.EnumeratorMoveNext(dogDrop),
                 transpiler: new HarmonyMethod(hooks, ""OwnerRoomClearDropTranspiler""));
             harmony.Patch(AccessTools.Method(typeof(SpawnItemOnRoomClearItem), ""RoomCleared""),
                 transpiler: new HarmonyMethod(hooks, ""OwnerRoomClearDropTranspiler""));",loot+".drops");
@@ -2478,7 +2484,45 @@ namespace EtgMultiplayer {
         private static void OwnerDigPostfix(Gun __0, ref IEnumerator __result) {}
         private static void BottleThrowPrefix(EmptyBottleItem __instance, PlayerController __0) {}
         private static void BottleThrowFinalizer(EmptyBottleItem __instance) {}
+        private static void CaptureDogRoomClear(ref IEnumerator __result) {}
         private static IEnumerable<CodeInstruction> OwnerRoomClearDropTranspiler(",loot+".generated-handlers"));
+        const string combat="Gameplay/Combat/EtgMultiplayerCombat.cs", rooms="World/EtgMultiplayerRooms.cs",
+            environment="World/EtgMultiplayerEnvironment.cs", scene="World/EtgMultiplayerEnvironmentSceneObjects.cs",
+            recovery="Session/EtgMultiplayerRecoveryState.cs", plugin="public partial class EtgMultiplayerPlugin\n    {";
+        const string damage="LogBoth(\"HealthHaver damage authority hooks applied.\");";
+        string hits=ReplaceOnce(reference[combat].ToFullString(),damage,@"harmony.Patch(AccessTools.Method(typeof(HealthHaver), ""ApplyDamageDirectional""),
+                postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), ""RemoteHitDamagePostfix""));
+            "+damage,combat+".damage");
+        reference[combat]=Parse(combat,ReplaceOnce(hits,plugin,plugin+@"
+        private static void RemoteHitDamagePostfix(HealthHaver __instance, float __0) {}",combat+".remote"));
+        const string seal="PatchRoomHook(harmony, \"WillSealOnEntry\", \"ClientWillSealOnEntry\");";
+        string clear=ReplaceOnce(reference[rooms].ToFullString(),seal,seal+@"
+            PatchRoomHook(harmony, ""RegisterEnemy"", ""BeginRoomClearCombat"");
+            PatchRoomHook(harmony, ""NotifyPlayerRoomCleared"", ""SettleRoomClearSeats"");",rooms+".seats");
+        reference[rooms]=Parse(rooms,ReplaceOnce(clear,plugin,plugin+@"
+        private static void BeginRoomClearCombat(RoomHandler __instance, AIActor __0) {}
+        private static bool SettleRoomClearSeats(RoomHandler __instance) { return true; }",rooms+".seat-handlers"));
+        const string broken="harmony.Patch(AccessTools.Method(typeof(Chest), \"OnBroken\"),";
+        reference[environment]=Parse(environment,ReplaceOnce(reference[environment].ToFullString(),broken,@"MethodInfo synergyChest = AccessTools.Method(typeof(Chest), ""HandleSynergyGambleChest"");
+            harmony.Patch(synergyChest, postfix: new HarmonyMethod(hooks, ""ChestSynergyStarted""));
+            harmony.Patch(AccessTools.EnumeratorMoveNext(synergyChest), transpiler: new HarmonyMethod(hooks, ""CoopChestModeTranspiler""));
+            "+broken,environment+".synergy"));
+        reference[scene]=Parse(scene,ReplaceOnce(reference[scene].ToFullString(),plugin,plugin+@"
+        private static void ChestSynergyStarted(Chest __instance) {}",scene+".opener"));
+        const string loaded="UnityEngine.SceneManagement.SceneManager.sceneLoaded += RecoveryChallengeSceneLoaded;";
+        string temporary=loaded;
+        foreach(string pair in new[]{"MachoBraceItem.HandleDamageBoost","MachoBraceSynergyProcessor.HandleDamageBoost",
+            "ThrownGunPassiveItem.HandleDamageBoost","EyeOfTheTigerItem.HandleTimedKillStatBoost","RagePassiveItem.HandleRage",
+            "NanomachinesItem.HandleRageCooldown","TableFlipItem.HandleRageCooldown","MotionTriggeredStatSynergyProcessor.Update"})
+        {
+            string[] parts=pair.Split('.');
+            string target="AccessTools.Method(typeof("+parts[0]+"), \""+parts[1]+"\")";
+            if(parts[1]!="Update") target="AccessTools.EnumeratorMoveNext("+target+")";
+            temporary+="\n            harmony.Patch("+target+", transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), \"RecoveryTemporaryModifierTranspiler\"));";
+        }
+        string restore=ReplaceOnce(reference[recovery].ToFullString(),loaded,temporary,recovery+".temporary");
+        reference[recovery]=Parse(recovery,ReplaceOnce("using System.Reflection.Emit;\nusing HarmonyLib;\n"+restore,plugin,plugin+@"
+        private static IEnumerable<CodeInstruction> RecoveryTemporaryModifierTranspiler(IEnumerable<CodeInstruction> instructions) { return instructions; }",recovery+".temporary-handler"));
     }
 
     static void IncludeReviewedCompatibilityHooks(Dictionary<string,CompilationUnitSyntax> reference)

@@ -77,6 +77,7 @@ namespace EtgMultiplayer
             public Vector2 HitPoint;
             public byte AttackKind;
             public uint HitStep;
+            public byte[] Packet;
         }
 
         private struct DuelTargetCandidate
@@ -175,6 +176,7 @@ namespace EtgMultiplayer
             new Dictionary<ulong, DuelRemoteShotState>();
         private readonly HashSet<ulong> duelBlankTerminatedShots = new HashSet<ulong>();
         private readonly List<DuelPendingHit> duelBatchHits = new List<DuelPendingHit>();
+        private readonly HashSet<ulong> duelBatchKeys = new HashSet<ulong>();
         private readonly Dictionary<SilencerInstance, int> duelBlankerSlots =
             new Dictionary<SilencerInstance, int>();
 
@@ -951,43 +953,45 @@ namespace EtgMultiplayer
 
         private void TickHostCoopPastFight(float now)
         {
-            // 1. Freeze batch-start alive set.
+            byte connected = duelState.coopPastDuelConnectedMask;
+            byte participants = duelState.coopPastDuelParticipantMask;
+            byte beforeVitals = (byte)(coopPastDuelAliveMask & participants & connected);
+            coopPastDuelAliveMask = beforeVitals;
+            RefreshHostAliveMaskFromVitals();
             byte batchStartAliveMask = coopPastDuelAliveMask;
 
-            // 2. Remove disconnected slots immediately.
-            byte departedMask = (byte)(coopPastDuelAliveMask & ~duelState.coopPastDuelConnectedMask);
-            bool anyDeparted = departedMask != 0;
-            if (anyDeparted)
-            {
-                coopPastDuelAliveMask = (byte)(coopPastDuelAliveMask & duelState.coopPastDuelConnectedMask);
-                duelState.coopPastDuelSpectatorMask = CoopPastDuelWire.ComputeSpectatorMask(coopPastDuelAliveMask, duelState.coopPastDuelConnectedMask);
-            }
-
-            // 3. Collect all hits in this batch (victim-authoritative incoming shots for host + queued client victim/beam/sword hits).
             duelBatchHits.Clear();
+            duelBatchKeys.Clear();
             if (!coopPastDuelLocalSpectator)
                 ScanIncomingDuelTeammateShots(false);
-            for (int i = 0; i < duelState.duelQueuedClientHits.Count; i++)
-                duelBatchHits.Add(duelState.duelQueuedClientHits[i]);
+            duelBatchHits.AddRange(duelState.duelQueuedClientHits);
             duelState.duelQueuedClientHits.Clear();
 
-            // 4. Apply all hits against batch-start alive combatants.
-            for (int i = 0; i < duelBatchHits.Count; i++)
+            uint sequence = duelState.coopPastDuelSequence;
+            for (int index = 0; index < duelBatchHits.Count; index++)
             {
-                DuelPendingHit hit = duelBatchHits[i];
-                if (!CoopPastDuelRules.IsSlotInMask(batchStartAliveMask, hit.Attacker)
-                    || !CoopPastDuelRules.IsSlotInMask(batchStartAliveMask, hit.Target)
-                    || hit.Attacker == hit.Target)
-                    continue;
-                if (duelBlankTerminatedShots.Contains(PlayerShotKey(hit.Attacker, hit.ShotId)))
-                    continue;
+                DuelPendingHit hit = duelBatchHits[index];
                 ulong hitKey = DuelHitDedupeKey(hit.Attacker, hit.Target, hit.ShotId, hit.HitStep);
-                if (!duelState.duelConsumedHits.Add(hitKey)) continue;
-                ApplyAuthoritativeDuelHit(hit);
+                if (duelBlankTerminatedShots.Contains(PlayerShotKey(hit.Attacker, hit.ShotId))
+                    || duelState.duelConsumedHits.Contains(hitKey) || duelBatchKeys.Contains(hitKey)) continue;
+                hit.Packet = CoopPastDuelWire.BuildHit(sequence + 1, duelState.coopPastDuelRound,
+                    batchStartAliveMask, participants, connected, hit.Attacker, hit.Target, hit.ShotId,
+                    hit.Damage, hit.DamageTypes, hit.Direction.x, hit.Direction.y, hit.HitPoint.x, hit.HitPoint.y,
+                    hit.AttackKind, hit.HitStep, ProtocolRevision);
+                if (hit.Packet == null) continue;
+                sequence++;
+                duelBatchHits[duelBatchKeys.Count] = hit;
+                duelBatchKeys.Add(hitKey);
             }
 
-            // 5. Refresh alive mask from vitals/local health.
-            RefreshHostAliveMaskFromVitals();
+            if (duelBatchKeys.Count != 0)
+            {
+                duelState.coopPastDuelSequence = sequence;
+                duelState.duelConsumedHits.UnionWith(duelBatchKeys);
+                for (int index = 0; index < duelBatchKeys.Count; index++)
+                    ApplyAuthoritativeDuelHit(duelBatchHits[index]);
+                RefreshHostAliveMaskFromVitals();
+            }
 
             // 6. Terminal-candidate window (300-500ms hard deadline, never extended by new packets).
             int aliveCount = CoopPastDuelRules.BitCount(coopPastDuelAliveMask);
@@ -997,7 +1001,7 @@ namespace EtgMultiplayer
                 {
                     duelState.coopPastDuelTerminalCandidateActive = true;
                     duelState.coopPastDuelTerminalDeadline = now + CoopPastDuelTerminalWindowSeconds;
-                    duelState.coopPastDuelTerminalBatchStartAliveMask = batchStartAliveMask;
+                    duelState.coopPastDuelTerminalBatchStartAliveMask = batchStartAliveMask == 0 ? beforeVitals : batchStartAliveMask;
                     BroadcastHostCoopPastDuelState(true);
                 }
                 bool allRemainingDeparted = aliveCount == 0 && (duelState.coopPastDuelConnectedMask & duelState.coopPastDuelTerminalBatchStartAliveMask) == 0;
@@ -1044,11 +1048,6 @@ namespace EtgMultiplayer
             for (int slot = 1; slot <= MaxPeers; slot++)
             {
                 if (!CoopPastDuelRules.IsSlotInMask(coopPastDuelAliveMask, slot)) continue;
-                if (!CoopSlotConnected(slot))
-                {
-                    coopPastDuelAliveMask = CoopPastDuelRules.RemoveSlot(coopPastDuelAliveMask, slot);
-                    continue;
-                }
                 if (duelState.coopPastDuelOvertimeGraceUntil > 0f && Time.realtimeSinceStartup < duelState.coopPastDuelOvertimeGraceUntil
                     && CoopPastDuelRules.IsSlotInMask(duelState.coopPastDuelOvertimeMask, slot))
                     continue;
@@ -1064,13 +1063,7 @@ namespace EtgMultiplayer
 
         private void ApplyAuthoritativeDuelHit(DuelPendingHit hit)
         {
-            byte[] pkt = CoopPastDuelWire.BuildHit(
-                ++duelState.coopPastDuelSequence, duelState.coopPastDuelRound, coopPastDuelAliveMask,
-                duelState.coopPastDuelParticipantMask, duelState.coopPastDuelConnectedMask,
-                hit.Attacker, hit.Target, hit.ShotId, hit.Damage, hit.DamageTypes,
-                hit.Direction.x, hit.Direction.y, hit.HitPoint.x, hit.HitPoint.y,
-                hit.AttackKind, hit.HitStep, ProtocolRevision);
-            if (pkt != null) BroadcastWorldPacket(pkt);
+            BroadcastWorldPacket(hit.Packet);
             if (hit.AttackKind == CoopPastDuelWire.AttackProjectile && hit.Attacker == 0)
                 RetireLocalDuelProjectileOnHit(hit.ShotId);
             if (hit.Target == 0)
@@ -1281,13 +1274,13 @@ namespace EtgMultiplayer
                 state.PreviousPos = currentPos;
                 state.HasPrevious = true;
 
-                if (!localVulnerable || state.HitSlots.Contains(localSlot)) continue;
+                if (!localVulnerable || (sendToHost ? state.HitSlots.Contains(localSlot)
+                    : duelState.duelConsumedHits.Contains(DuelHitDedupeKey(ownerSlot, localSlot, shotId, 0)))) continue;
                 float hitT;
                 if (!CoopPastDuelRules.SegmentHitsBoxT(prevPos.x, prevPos.y, currentPos.x, currentPos.y,
                         localCenter.x, localCenter.y, CoopPastDuelHitboxHalfWidth, CoopPastDuelHitboxHalfHeight, out hitT))
                     continue;
 
-                state.HitSlots.Add(localSlot);
                 Vector2 dir = (currentPos - prevPos).sqrMagnitude > 0.0001f ? (currentPos - prevPos).normalized : Vector2.right;
                 DuelPendingHit hit = new DuelPendingHit
                 {
@@ -1301,7 +1294,11 @@ namespace EtgMultiplayer
                     AttackKind = CoopPastDuelWire.AttackProjectile,
                     HitStep = 0u
                 };
-                if (sendToHost) SendClientDuelAttackUplink(hit);
+                if (sendToHost)
+                {
+                    state.HitSlots.Add(localSlot);
+                    SendClientDuelAttackUplink(hit);
+                }
                 else duelBatchHits.Add(hit);
             }
 

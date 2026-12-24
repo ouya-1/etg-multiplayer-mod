@@ -39,13 +39,13 @@ $defer=Slice '                    history.seen[sequence % 2048] = sequence;' '  
 $hostHit=CombatMember 'HandleEnemyHit'
 $drain=CombatMember 'DrainHitRecords'
 if (!(CombatMember 'DrainDeferredHostHits').Contains('DrainHitRecords(budget);')) { throw 'Deferred drain route changed' }
-$inline='ReplyFinalHit(history, sequence, id, applied, remaining, source, connection);'
+$inline='ReplyFinalHit(history, sequence, id, applied, remaining, source, connection, personal);'
 $wait='ReplyToEnemyHit(null, source, connection, sequence);'
 if (!$hostHit.Contains($inline) -or !$hostHit.Contains($wait)) { throw 'Host final/waiting routes changed' }
 $finish=@'
 if (hit.connection != null && hitHistories.TryGetValue(hit.connection, out history))
     history.queued.Remove(hit.sequence);
-ReplyFinalHit(history, hit.sequence, hit.id, applied, remaining, hit.source, hit.connection);
+ReplyFinalHit(history, hit.sequence, hit.id, applied, remaining, hit.source, hit.connection, personal);
 '@
 if (!(($drain -replace '\s','').Contains(($finish -replace '\s','')))) { throw 'Deferred final route changed' }
 $build=CombatMember 'BuildHitAck'
@@ -64,6 +64,7 @@ $((Get-TestMember -Index $index -Id 'T:EtgMultiplayer.EnemyHitBatchAckWire').Sou
  class Peer { public int assignedSlot=1; public uint originBinding=7; }
  internal struct PeerHandle { public int id; public bool Equals(PeerHandle p){return id==p.id;} }
  internal class PunchoutGunController {}
+ internal class KillSynergyCollision { public HitTicket hit = default(HitTicket); }
  static class Time { public const float unscaledTime=0; }
  const bool IsClient=true;
  bool settlementPending=false;
@@ -122,7 +123,7 @@ $ackBody
   $wait
  return;
  }
- float applied=BitConverter.ToSingle(d,16), remaining=2;
+ float applied=BitConverter.ToSingle(d,16), remaining=2, personal=applied+10;
  Check(++calls==sequence && applied==sequence);
  $inline
  }
@@ -130,14 +131,14 @@ $ackBody
  Deferred hit=delayed;
  delayed=null;
   HitHistory history=null;
- float applied=++calls, remaining=1;
+ float applied=++calls, remaining=1, personal=applied+10;
  $finish
  }
  byte[] reenter;
  bool throwNested;
  byte[] CurrentScratch(){return hitAckScratchDepth==1 ? hitAckScratch : nestedHitAckScratch[hitAckScratchDepth-2];}
  void ObserveLifeOrbAck(byte[] a){
- Check(a==CurrentScratch() && a[4]==33 && a.Length==24);
+ Check(a==CurrentScratch() && a[4]==33 && a.Length==26);
  if(throwNested && hitAckScratchDepth==2){
   Check(combatHitScope.Ack.owner!=null && currentHitAckBatch!=envelopeBorrowBuffers[currentHitAckBatch.Length]);
   throw new InvalidOperationException("nested observer");
@@ -156,7 +157,7 @@ $ackBody
  }
  void HandleEnemyHitAck(byte[] a){
  uint seq=BitConverter.ToUInt32(a,8);
- Check(a==CurrentScratch() && a[4]==33 && a.Length==24 && BitConverter.ToSingle(a,12)==seq);
+ Check(a==CurrentScratch() && a[4]==33 && a.Length==26 && BitConverter.ToSingle(a,12)==seq && BitConverter.ToSingle(a,22)==seq+10);
  HandleEnemyHitAckBody(a); hooks++;
  }
  static void Check(bool ok,[System.Runtime.CompilerServices.CallerLineNumber] int line=0){if(!ok)throw new Exception("assertion failed "+line);}
@@ -183,7 +184,7 @@ $($s.Substring($start,$end-$start))
   HandleEnemyHitBatch(batch,manualPeer,peer);Check(sent.Count==1 && calls==8);
  byte[] ack=sent[0];Check(ValidateEnemyHitBatchAckPacket(ack));
  bad=(byte[])ack.Clone();WriteCombatUInt32(bad,12,0x7fc00000);Check(!ValidateEnemyHitBatchAckPacket(bad));
- byte[] part=(byte[])ack.Clone();Array.Resize(ref part,64);part[6]=4;
+ byte[] part=(byte[])ack.Clone();Array.Resize(ref part,80);part[6]=4;
  envelopeBorrowBuffers[ack.Length]=ack;
  envelopeBorrowBuffers[part.Length]=part;
  reenter=part; throwNested=true;
@@ -223,7 +224,7 @@ $($s.Substring($start,$end-$start))
   }
   FinishDeferred();HandleEnemyHit(one,manualPeer,peer);
   Check(calls==9 && sent.Count==6 && BitConverter.ToSingle(sent[4],12)==9f
-     && BitConverter.ToSingle(sent[5],12)==9f && !hitHistories[peer].queued.Contains(9)
+     && BitConverter.ToSingle(sent[5],12)==9f && BitConverter.ToSingle(sent[5],22)==19f && !hitHistories[peer].queued.Contains(9)
      && hitHistories[peer].acknowledgements[9]!=sent[5]);
   DispatchClientWorldPacket(sent[4],manualPeer);DispatchClientWorldPacket(sent[5],manualPeer);
   DispatchClientWorldPacket(sent[2],manualPeer);

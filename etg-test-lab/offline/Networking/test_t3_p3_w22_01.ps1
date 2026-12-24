@@ -267,6 +267,7 @@ public partial class EtgMultiplayerPlugin:IEtgEnemyLifecycleRoute {
     internal void Mark(string name,byte[] d,int tag){events.Add(name+":"+tag+":"+(d==null?"-":(d[4]+":"+d.Length+":"+d[d.Length-1])));if(d!=null)buffers.Add(d);}
     void HandleClientWorldPacket(byte[] d,PeerHandle from){Mark("up",d,from.id);}
     sealed class HitTicket {}
+    static class EnemyHitBatchAckWire { internal const int RecordSize=18, SingleSize=26; }
     sealed class AckScope {
         internal int begins,restores; internal HitTicket Ack;
         internal void BeginBatchAck(){++begins;Ack=null;} internal void BeginAck(HitTicket t){++begins;Ack=t;}
@@ -276,7 +277,7 @@ public partial class EtgMultiplayerPlugin:IEtgEnemyLifecycleRoute {
     readonly List<byte[]> nestedHitReceive=new List<byte[]>(),nestedHitAckScratch=new List<byte[]>();
     readonly List<HitTicket[]> hitAckOwners=new List<HitTicket[]>();byte[] currentHitAckBatch;
     readonly byte[][] envelopeBorrowBuffers=new byte[WireProtocol.MaxInnerPayload+1][];
-    static bool ValidateEnemyHitBatchAckPacket(byte[] d){return d.Length==12+14*d[6];}
+    static bool ValidateEnemyHitBatchAckPacket(byte[] d){return d.Length==8+EnemyHitBatchAckWire.RecordSize*d[6];}
     HitTicket CaptureHitAck(uint id){return new HitTicket();}
 
     static EtgMultiplayerPlugin Make(int role){var p=new EtgMultiplayerPlugin();p.IsClient=(role&1)!=0;p.hosting=(role&2)!=0;
@@ -338,7 +339,7 @@ public partial class EtgMultiplayerPlugin:IEtgEnemyLifecycleRoute {
         Check(p.events.Count==1&&p.events[0].StartsWith("HandleBossState:"),"truncated typed child skipped",ref n);
         var invalid=Packet(0xC9,12,0);invalid[5]=0xee;p=Make(1);p.HandleWorldPacket(Batch(invalid,b),p.manualPeer);
         Check(p.events.Count==1&&p.events[0].StartsWith("HandleRoomState:"),"failed whole fallback skipped; good sibling kept",ref n);
-        p=Make(1);p.DispatchClientWorldPacket(Packet(MsgEnemyHitAck,24,1),p.manualPeer);
+        p=Make(1);p.DispatchClientWorldPacket(Packet(MsgEnemyHitAck,EnemyHitBatchAckWire.SingleSize,1),p.manualPeer);
         Check(p.events.Count==1&&p.events[0].StartsWith("HandleEnemyHitAck:")&&p.combatHitScope.begins==1&&p.combatHitScope.restores==1&&p.hitReceiveDepth==0,"real ACK caller, captured and restored",ref n);
         p=Make(1);p.HandleWorldPacket(Packet(MsgBlankBossCap,8+BlankBossCapWire.WireByteLength,1),p.manualPeer);
         p.HandleWorldPacket(Packet(MsgBlankBossCap,8+BlankBossCapWire.WireByteLength,1),new PeerHandle{id=55});

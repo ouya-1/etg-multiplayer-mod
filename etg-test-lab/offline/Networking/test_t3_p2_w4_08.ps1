@@ -107,8 +107,8 @@ function Ordered($s,[string[]]$fragments) {
     $offset=0
     foreach ($v in $fragments) { $at=$s.IndexOf($v,$offset,[StringComparison]::Ordinal); if ($at -lt 0) {throw "Missing/misordered: $v"}; $offset=$at+$v.Length }
 }
-Ordered (Member 'Combat' 'HandleEnemyHit') @('previousSlot = applyingHitSlot','BeginHit(connection.assignedSlot)','inlineApplyStart','try','ApplyRemoteEnemyDamage(','finally { combatHitScope.RestoreHit(previousSlot); }')
-Ordered (Member 'Combat' 'DrainHitRecords') @('previousSlot = applyingHitSlot','BeginHit(hit.connection != null ? hit.connection.assignedSlot : -1)','deferredApplyStart','try','ApplyRemoteEnemyDamage(','finally { combatHitScope.RestoreHit(previousSlot); }')
+Ordered (Member 'Combat' 'HandleEnemyHit') @('previousSlot = applyingHitSlot','BeginHit(connection.assignedSlot)','inlineApplyStart','try','ApplyRemoteEnemyDamage(','finally','personal = remoteHitDamage.personal;','remoteHitDamage = previousDamage;','combatHitScope.RestoreHit(previousSlot);')
+Ordered (Member 'Combat' 'DrainHitRecords') @('previousSlot = applyingHitSlot','BeginHit(hit.connection != null ? hit.connection.assignedSlot : -1)','deferredApplyStart','try','ApplyRemoteEnemyDamage(','finally','personal = remoteHitDamage.personal;','remoteHitDamage = previousDamage;','combatHitScope.RestoreHit(previousSlot);')
 Ordered (Member 'PlayerOrbitalDamage' 'BlueGuonOrbitalRoomAction') @('previous = plugin.applyingHitSlot','BeginHit(0)','try','room.ApplyActionToNearbyEnemies(','finally { plugin.combatHitScope.RestoreHit(previous); }')
 Ordered (Member 'ActiveEffectWorld' 'ExecuteAuthoritativeActiveProfile') @('CaptureEffect()','BeginEffect(slot)','DescribeEffect("profile=" + profile + " item=" + itemId + " ordinal=" + ordinal)','try','finally','RestoreEffect(previousEffect)')
 Ordered (Member 'TeleporterPrototype' 'TeleporterRemoteTelefrag') @('CaptureEffect()','previousOrdinal = teleporterTelefragOrdinal','BeginEffect(slot)','DescribeEffect("profile=7 item=" + item.PickupObjectId + " ordinal=" + ordinal)','teleporterTelefragOrdinal = ordinal','try','.Invoke(','finally','RestoreEffect(previousEffect)','teleporterTelefragOrdinal = previousOrdinal')
@@ -118,6 +118,7 @@ Ordered (Member 'Combat' 'ResetCombatSession') @('ResetEffectAttributionScope();
 Ordered (Member 'HealthEffects' 'CaptureStatusParticipant') @('applyingHitSlot >= 0 ? applyingHitSlot','applyingEffectAttributionSlot >= 0 ? applyingEffectAttributionSlot','applyingEffectSlot >= 0 ? applyingEffectSlot','devolverScope != null')
 $fixture = @(
 'using System; class PunchoutGunController {} namespace EtgMultiplayer { public struct PeerHandle {} public class EtgMultiplayerPlugin {'
+'internal sealed class KillSynergyCollision {}'
 '#pragma warning disable 0649 // Other hit lifecycle writers are outside this scope fixture.'
 (Member 'Combat' 'PendingEnemyHit')
 '#pragma warning restore 0649'

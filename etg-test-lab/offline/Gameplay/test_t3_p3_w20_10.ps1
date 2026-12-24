@@ -100,6 +100,8 @@ $actual = @(
     Pick 'src/Gameplay/ItemsAndOther/Weapons/EtgMultiplayerBigShotgun.cs' BigShotgunEnvironmentKind
     Pick 'src/Gameplay/ItemsAndOther/Weapons/EtgMultiplayerBlanks.cs' environmentAttribution
     Pick $combat 'StatsBytes combatHitScope IsFinite PendingEnemyHit HitTicket'
+    Pick ($W+'EtgMultiplayerWorldLoot.cs') EnvironmentRoomClearDrop
+    Double ($W+'EtgMultiplayerWorldLoot.cs') HandleRoomClearDrop
     Pick $proj 'projectilesState'
     Pick ($T+'EtgMultiplayerDrillParticipants.cs') 'drillRequest'
     Pick 'src/Runtime/EtgMultiplayerMod.cs' 'Magic MaxPeers'
@@ -164,6 +166,7 @@ $($authorityPeerAlias[0].ToString())
 namespace EtgMultiplayer {
  public partial class EtgMultiplayerPlugin {
  $($actual -join [Environment]::NewLine)
+ internal sealed class KillSynergyCollision {}
  private void ClearEnemies() { $($floorCleanup -join [Environment]::NewLine) }
  private void DiscardConnectionWork(Peer connection) { $($connectionCleanup -join [Environment]::NewLine) }
  $protocolNames

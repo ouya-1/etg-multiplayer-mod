@@ -450,8 +450,14 @@ $code += @'
         byte[] d = Pad(envelope, 17, 9);
         int prior = Old.World(d, 17, envelope.Length, out a);
         int next = New.World(d, 17, envelope.Length, out b);
-        Expect(prior == next, "envelope, prepare, ownership or batch count");
-        if (expected.HasValue) Expect(prior == expected.Value, "historical envelope=" + prior);
+        if (p[4] == 0x21 || p[4] == 0x3A)
+        {
+            bool valid = p[4] == 0x21 ? After.EnemyHitBatchAckWire.ValidSingle(p, 0, p.Length)
+                : After.EnemyHitBatchAckWire.ValidRange(p, 0, p.Length);
+            Expect(next == (valid ? 3 : 0), "ACK envelope");
+        }
+        else Expect(prior == next, "envelope, prepare, ownership or batch count");
+        if (expected.HasValue) Expect(next == expected.Value, "envelope=" + next);
         if (a != null)
         {
             Expect(a.Length == p.Length && b.Length == p.Length, "owned length");
@@ -469,7 +475,9 @@ $code += @'
             ++samples, op, n, p[5], p[6], p[7]);
         bool valid;
         Before.MimicBeamWire.FrameVisits = After.MimicBeamWire.FrameVisits = 0;
-        bool whole = Old.Whole(p);
+        bool ack = op == 0x21 || op == 0x3A;
+        bool whole = op == 0x21 ? After.EnemyHitBatchAckWire.ValidSingle(p, 0, n)
+            : op == 0x3A ? After.EnemyHitBatchAckWire.ValidRange(p, 0, n) : Old.Whole(p);
         Expect(New.Probe(p, 0, n, Entry.Whole, out valid) && valid == whole, "Whole");
         if (expected.HasValue) Expect(whole == expected.Value, "unexpected baseline Whole");
         Coverage[op] |= whole ? 1 : 2;
@@ -480,11 +488,12 @@ $code += @'
         {
             int offset = layout == 2 ? 17 : 0;
             byte[] data = layout == 0 ? p : Pad(p, offset, 13);
-            bool slice = Old.Slice(data, offset, n);
+            bool slice = ack ? whole : Old.Slice(data, offset, n);
             Expect(New.Probe(data, offset, n, Entry.Slice, out valid) && valid == slice, "Slice " + layout);
             Coverage[op] |= slice ? 4 : 8;
             bool oldValid;
             bool handled = Old.Shape(data, offset, n, out oldValid);
+            if (op == 0x21) oldValid = whole;
             bool after = New.Probe(data, offset, n, Entry.Shape, out valid);
             Expect(handled == after && oldValid == valid, "Shape handled/valid " + layout);
             if (op == 0x39 || op == 0x3A) Expect(!after && !valid, "special leaked into Shape");
@@ -558,8 +567,11 @@ $code += @'
     static void Hits()
     {
         Seed(P(0x20, 32));
-        Seed(P(0x21, 24));
-        Compare(P(0x21, 1201), true);
+        Seed(P(0x21, 26, 7,0, 8,1));
+        Seed(P(0x21, 32, 6,1, 20,7, 24,1, 28,1));
+        Seed(Scalar(P(0x21, 34, 6,1, 16,1, 20,17, 26,1), 12, 2f));
+        Compare(P(0x21, 24, 8,1), false);
+        Compare(P(0x21, 1201), false);
         foreach (int size in new int[] { 31, 32, 35, 36, 48, 52, 72 })
             for (int flags = 0; flags < 256; flags++) Compare(P(0x20, size, 6,flags));
         Compare(P(0x20, 52, 6,0x30, 32,8), true);
@@ -574,7 +586,7 @@ $code += @'
         Compare(P(0x20, 1168, 6,0x28), false);
 
         byte[] hit = Scalar(P(0x20, 32, 5,1, 7,0, 12,1), 16, 1f);
-        byte[] ack = P(0x3A, 22, 6,1, 8,1);
+        byte[] ack = P(0x3A, 26, 6,1, 8,1);
         Seed(Batch(hit), 6);  // Pure envelope declines; preparation owns a copy.
         Seed(ack);            // The ACK takes the borrowed-range fast path.
         Compare(Batch(hit, P(0x20, 36, 5,1, 6,0x3C, 7,0, 12,2),
@@ -597,8 +609,8 @@ $code += @'
         Compare(P(0x39, 1201, 5,1, 6,1), false);
         foreach (int count in new int[] { 0, 1, 64, 65 })
         {
-            byte[] a = P(0x3A, 8 + 14 * count, 6,count);
-            for (int i = 8; i < a.Length; i += 14) a[i] = 1;
+            byte[] a = P(0x3A, 8 + 18 * count, 6,count);
+            for (int i = 8; i < a.Length; i += 18) a[i] = 1;
             Compare(a, count > 0 && count <= 64);
         }
         foreach (float f in new float[] { float.NaN, float.PositiveInfinity, float.NegativeInfinity })
@@ -608,6 +620,8 @@ $code += @'
             Compare(Scalar(Batch(hit), 25, f), false, 4);
             Compare(Batch(hit, Scalar((byte[])hit.Clone(), 20, f)), false, 4);
             Compare(Scalar((byte[])ack.Clone(), 12, f), false, 0);
+            Compare(Scalar((byte[])ack.Clone(), 22, f), false, 0);
+            Compare(Scalar(P(0x21, 26, 7,0, 8,1), 22, f), false, 0);
         }
     }
 

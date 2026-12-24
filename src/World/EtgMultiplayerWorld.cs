@@ -1026,11 +1026,11 @@ namespace EtgMultiplayer
                 {
                     combatHitScope.BeginBatchAck();
                     if (hitAckOwners.Count == depth) hitAckOwners.Add(new HitTicket[MaxHitAckRecords]);
-                    if (nestedHitAckScratch.Count < depth) nestedHitAckScratch.Add(new byte[24]);
+                    if (nestedHitAckScratch.Count < depth) nestedHitAckScratch.Add(new byte[EnemyHitBatchAckWire.SingleSize]);
                     owners = hitAckOwners[depth];
                     // Capture missing keys too, before the very first world prefix.
                     for (int i = 0; i < count; i++)
-                        owners[i] = CaptureHitAck(BitConverter.ToUInt32(data, 8 + 14 * i));
+                        owners[i] = CaptureHitAck(BitConverter.ToUInt32(data, 8 + EnemyHitBatchAckWire.RecordSize * i));
                     ++hitAckScratchDepth;
                 }
                 else combatHitScope.BeginAck(CaptureHitAck(BitConverter.ToUInt32(data, 8)));

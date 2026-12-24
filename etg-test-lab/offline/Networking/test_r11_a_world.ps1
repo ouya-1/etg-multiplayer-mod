@@ -188,6 +188,8 @@ $cs += @'
 
     // Unrelated environment kinds cannot succeed in this fixture.
     const byte EnvironmentTruthChestUnsealed=8,EnvironmentCursePot=13,EnvironmentAppliedReceipt=254;
+    const byte EnvironmentRoomClearDrop=25;
+    void HandleRoomClearDrop(byte[] packet,Peer peer){throw Other();}
     const float EnvironmentRequestTotalTimeout=5,FireplacePositionWaitSeconds=1;
     internal class CrestOfferingFrame {public int operation;}
     class CrestOfferingTransaction {}

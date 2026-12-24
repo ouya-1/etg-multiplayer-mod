@@ -81,7 +81,8 @@ $cs = @(
         public void NotifyCurrentRoomEnemiesCleared() { clears++; }
     }
     class Minimap { public static Minimap Instance = new Minimap(); }
-    class PlayerController { public RoomHandler CurrentRoom; }
+    const byte mySlot = 1;
+    class PlayerController { public RoomHandler CurrentRoom; public float RealtimeEnteredCurrentRoom = 1f; }
     class Data { public List<RoomHandler> rooms = new List<RoomHandler>(); }
     class Dungeon { public Data data = new Data(); }
     class GameManager {
@@ -124,7 +125,7 @@ $cs = @(
     static IntVector2 Origin(int id) { return new IntVector2(300 + id, 700 + id); }
     static int Key(int id) { return NetworkRoomKey(Origin(id)); }
     static void Record(byte[] p, int index, int id, byte flags, byte revision, ushort enemies) {
-        int at = 12 + index * 8;
+        int at = 12 + index * RoomRecordSize;
         IntVector2 o = Origin(id);
         BitConverter.GetBytes((short)o.x).CopyTo(p, at);
         BitConverter.GetBytes((short)o.y).CopyTo(p, at + 2);
@@ -132,11 +133,12 @@ $cs = @(
         p[at + 5] = revision;
         BitConverter.GetBytes(enemies).CopyTo(p, at + 6);
     }
-    static byte[] Page(uint seq, int start, int count, byte flags = 0, byte revision = 0, ushort enemies = 0) {
-        byte[] p = new byte[12 + count * 8];
+    static byte[] Page(uint seq, int start, int count, byte flags = 0, byte revision = 0, ushort enemies = 0, byte stamp = 0) {
+        byte[] p = new byte[12 + count * RoomRecordSize];
         p[6] = (byte)count;
         BitConverter.GetBytes(seq).CopyTo(p, 8);
         for (int i = 0; i < count; i++) Record(p, i, start + i, flags, revision, enemies);
+        if (count != 0) p[20] = stamp;
         return p;
     }
     readonly GameManager gm = new GameManager();
@@ -193,9 +195,9 @@ $cs = @(
         byte[] extra = Page(8, 0, 3, 1, 1, 1);
         Array.Resize(ref extra, extra.Length + 1);
         byte[] badX = Page(8, 0, 3, 1, 1, 1), badY = (byte[])badX.Clone(), badFlags = (byte[])badX.Clone();
-        badX[12 + 16 + 1] = 128;
-        badY[12 + 16 + 3] = 128;
-        badFlags[12 + 16 + 4] = 128;
+        badX[12 + RoomRecordSize * 2 + 1] = 128;
+        badY[12 + RoomRecordSize * 2 + 3] = 128;
+        badFlags[12 + RoomRecordSize * 2 + 4] = 128;
         byte[] masked = Page(8, 0, 3);
         Record(masked, 1, 0, 128, 1, 1); // Invalid even if a later duplicate is valid.
         Record(masked, 2, 0, 0, 0, 0);
@@ -250,10 +252,10 @@ $cs = @(
         HandleRoomState(Page(2, 0, 1, 1, 1, 2));
         Check(!Observe() && room.seals == 2 && !ReferenceEquals(first, LastDoorState())
             && first.sequence == 1 && music.entries == 1, "fresh repair, not repeated battle");
-        HandleRoomState(Page(3, 0, 1, 1));
+        HandleRoomState(Page(3, 0, 1, 1, stamp:18));
         Check(!Observe() && room.opens == 0 && music.clears == 0, "sealed zero is not clear");
         NetworkRoom sealedEmpty = LastDoorState();
-        HandleRoomState(Page(4, 0, 1));
+        HandleRoomState(Page(4, 0, 1, stamp:18));
         Check(sealedEmpty.flags == 1 && sealedEmpty.sequence == 3, "previous door baseline untouched");
         Check(Observe() && !Observe() && room.opens == 1 && !CurrentRoomSealed()
             && music.clears == 1, "unseal and clear exactly once");
@@ -263,20 +265,20 @@ $cs = @(
         Check(!Observe() && room.seals == 3 && music.entries == 2, "late wave rearms");
         HandleRoomState(Page(6, 0, 1, 0, 2, 3));
         Check(!Observe() && room.opens == 2 && music.clears == 1, "mirrored release still live");
-        HandleRoomState(Page(7, 0, 1, 0, 2));
+        HandleRoomState(Page(7, 0, 1, 0, 2, stamp:34));
         Check(Observe() && !Observe() && music.clears == 2 && networkRoomLedger.ClientClearCycle == 2, "second clear");
         HandleRoomState(Page(8, 0, 1, 0, 3, 2));
         Check(!Observe(), "remote-only encounter");
-        HandleRoomState(Page(9, 0, 1, 0, 3));
+        HandleRoomState(Page(9, 0, 1, 0, 3, stamp:50));
         Check(!Observe() && room.IsSealed, "empty gap behind a logical door");
-        HandleRoomState(Page(10, 0, 1, 64, 4));
+        HandleRoomState(Page(10, 0, 1, 64, 4, stamp:50));
         NetworkRoom pending = networkRooms[Key(0)];
         Check(pending.sequence == 10 && pending.flags == 64 && pending.remoteDoorRevision == 4,
             "accepted timed wave snapshot, not the stale sealed room");
         Check(!Observe(), "timed wave still pending after door release");
         HandleRoomState(Page(11, 0, 1, 0, 4, 1));
         Check(!Observe(), "reinforcement arrived");
-        HandleRoomState(Page(12, 0, 1, 0, 4));
+        HandleRoomState(Page(12, 0, 1, 0, 4, stamp:50));
         Check(Observe() && !Observe() && networkRoomLedger.ClientClearCycle == 3, "one callback after last wave");
         ResetReceiver();
         Check(LastDoorState() == null && clientMusicRoom == null && networkRooms.Count == 0, "reset baseline");

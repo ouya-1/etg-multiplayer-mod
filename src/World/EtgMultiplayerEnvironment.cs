@@ -796,6 +796,10 @@ namespace EtgMultiplayer
                 harmony.Patch(chestOpen, prefix: new HarmonyMethod(hooks.GetMethod("ChestOpenPrefix")),
                     postfix: new HarmonyMethod(hooks.GetMethod("ChestOpenPostfix")),
                     transpiler: new HarmonyMethod(hooks, "CoopChestTranspiler"));
+            MethodInfo synergyChest = AccessTools.Method(typeof(Chest), "HandleSynergyGambleChest");
+            harmony.Patch(synergyChest, postfix: new HarmonyMethod(hooks, "ChestSynergyStarted"));
+            harmony.Patch(AccessTools.EnumeratorMoveNext(synergyChest),
+                transpiler: new HarmonyMethod(hooks, "CoopChestModeTranspiler"));
             harmony.Patch(AccessTools.Method(typeof(Chest), "OnBroken"),
                 prefix: new HarmonyMethod(hooks, "CoopChestBrokenPrefix"),
                 transpiler: new HarmonyMethod(hooks, "CoopChestTranspiler"));
@@ -1272,6 +1276,8 @@ namespace EtgMultiplayer
             environmentState.chestIdAliases.Clear();
             environmentState.pendingUnlockedChestOpens.Clear();
             environmentState.hostOpeningChestInstances.Clear();
+            remoteChestAcquisitions.Clear();
+            appliedChestAcquisitions.Clear();
             environmentState.settledChestKeyTxnTombstones.Clear();
             environmentState.completedMimicChestSources.Clear();
             environmentState.completedMimicPedestalSources.Clear();

@@ -87,7 +87,7 @@ public static void Run()
     var world = new List<Sample>();
     foreach (byte count in new byte[] { 0, 1, 128, 129 })
     {
-        int size = 12 + 8 * count;
+        int size = 12 + 9 * count;
         string tag = "n=" + count;
         raw.Add(new Sample(tag, Room(count, size), count != 129));
         raw.Add(new Sample(tag + " short", Room(count, size - 1), false));
@@ -96,7 +96,7 @@ public static void Run()
         wrong[7] ^= 1;
         raw.Add(new Sample(tag + " revision", wrong, false));
     }
-    byte[] bad = Room(1, 20);
+    byte[] bad = Room(1, 21);
     bad[0] ^= 1;
     raw.Add(new Sample("magic", bad, false));
     byte[] shortHeader = Room(0, 12);
@@ -104,6 +104,13 @@ public static void Run()
     raw.Add(new Sample("short header", shortHeader, false));
     foreach (Sample item in raw)
     {
+        if (item.Whole.Length > WireProtocol.MaxInnerPayload)
+        {
+            if (item.Expected) throw new Exception("valid room page exceeds datagram budget");
+            try { EnvelopeCodec.Write(item.Whole, WireProtocol.ScopeFloor, 1, 1, WireProtocol.OriginKey(1), 1); }
+            catch (ArgumentException) { continue; }
+            throw new Exception("oversize envelope accepted");
+        }
         byte[] wrapped = EnvelopeCodec.Write(item.Whole, WireProtocol.ScopeFloor, 1, 1, WireProtocol.OriginKey(1), 1);
         world.Add(new Sample("floor " + item.Name, wrapped, item.Expected));
     }

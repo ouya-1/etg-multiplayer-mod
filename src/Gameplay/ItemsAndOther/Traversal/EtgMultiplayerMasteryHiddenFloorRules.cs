@@ -2876,7 +2876,7 @@ namespace EtgMultiplayer
                 && !killed
                 && !triggersOnDamagedOnly
                 && hasSynergy
-                && enemyId > 0
+                && (uint)enemyId <= ushort.MaxValue
                 && gunPickupId > 0;
         }
 

@@ -453,7 +453,9 @@ namespace EtgMultiplayer
                 harmony.Patch(keyBulletUpdate, prefix: new HarmonyMethod(hooks.GetMethod("KeyBulletUpdatePrefix")));
             harmony.Patch(typeof(HealthPickup).GetMethod("Interact"),
                 prefix: new HarmonyMethod(hooks.GetMethod("WorldHeartStoragePrefix")));
-            harmony.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(DogItemFindBehavior), "DelayedSpawnItem")),
+            MethodInfo dogDrop = AccessTools.Method(typeof(DogItemFindBehavior), "DelayedSpawnItem");
+            harmony.Patch(dogDrop, postfix: new HarmonyMethod(hooks, "CaptureDogRoomClear"));
+            harmony.Patch(AccessTools.EnumeratorMoveNext(dogDrop),
                 transpiler: new HarmonyMethod(hooks, "OwnerRoomClearDropTranspiler"));
             harmony.Patch(AccessTools.Method(typeof(SpawnItemOnRoomClearItem), "RoomCleared"),
                 transpiler: new HarmonyMethod(hooks, "OwnerRoomClearDropTranspiler"));
@@ -475,6 +477,8 @@ namespace EtgMultiplayer
         {
             public RoomHandler room;
             public Guid participant;
+            public byte stamp;
+            public uint firstSequence;
             public float until;
             public readonly HashSet<int> held = new HashSet<int>();
             public readonly HashSet<int> awarded = new HashSet<int>();
@@ -485,24 +489,25 @@ namespace EtgMultiplayer
         public static bool ClientWorldRewardGuard(RoomHandler __instance)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || !plugin.sessionStarted) return true;
-            if (plugin.IsClient) return false;
+            return plugin == null || !plugin.sessionStarted || !plugin.IsClient;
+        }
+
+        private void RecordRoomClearOwners(RoomHandler room, byte stamp, uint firstSequence)
+        {
             float now = Time.unscaledTime;
-            for (int index = plugin.recentOwnerClears.Count - 1; index >= 0; index--)
+            for (int index = recentOwnerClears.Count - 1; index >= 0; index--)
             {
-                OwnerRoomClear previous = plugin.recentOwnerClears[index];
-                if (previous.until <= now) plugin.recentOwnerClears.RemoveAt(index);
-                else if (previous.room == __instance) return true;
+                OwnerRoomClear previous = recentOwnerClears[index];
+                if (previous.until <= now || previous.room == room) recentOwnerClears.RemoveAt(index);
             }
-            foreach (KeyValuePair<int, RoomHandler> occupant in plugin.observedPlayerRooms)
+            for (int slot = 1; slot <= MaxPeers; slot++)
             {
-                if (occupant.Value != __instance) continue;
-                OwnerRoomClear clear = new OwnerRoomClear { room = __instance, until = now + PickupWaitTtl,
-                    participant = plugin.ParticipantForSlot(occupant.Key) };
-                plugin.CollectPersonalSlotOwnedIds(occupant.Key, clear.held);
-                plugin.recentOwnerClears.Add(clear);
+                if ((stamp & (1 << slot)) == 0) continue;
+                OwnerRoomClear clear = new OwnerRoomClear { room = room, until = now + PickupWaitTtl,
+                    participant = ParticipantForSlot(slot), stamp = stamp, firstSequence = firstSequence };
+                CollectPersonalSlotOwnedIds(slot, clear.held);
+                recentOwnerClears.Add(clear);
             }
-            return true;
         }
 
         private const int CompanionClearDrop = -1678002;
@@ -692,6 +697,25 @@ namespace EtgMultiplayer
 
         private readonly List<OwnerRoomClearDrop> pendingRoomClearDrops = new List<OwnerRoomClearDrop>();
 
+        private static void CaptureDogRoomClear(ref IEnumerator __result)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin != null && plugin.notifyingRoomClear != null)
+                __result = plugin.RunDogRoomClear(__result, plugin.notifyingRoomClear);
+        }
+
+        private IEnumerator RunDogRoomClear(IEnumerator routine, NetworkRoom source)
+        {
+            while (true)
+            {
+                NetworkRoom previous = notifyingRoomClear;
+                notifyingRoomClear = source;
+                try { if (!routine.MoveNext()) yield break; }
+                finally { notifyingRoomClear = previous; }
+                yield return routine.Current;
+            }
+        }
+
         private static IEnumerable<CodeInstruction> OwnerRoomClearDropTranspiler(
             IEnumerable<CodeInstruction> instructions, MethodBase __originalMethod)
         {
@@ -725,28 +749,78 @@ namespace EtgMultiplayer
             if (plugin.clientGameplayReadiness != ClientGameplayReadiness.Ready || plugin.mySlot == 0
                 || !plugin.CanAdmitLocalPickupDrop()) return null;
             RoomHandler room = position.GetAbsoluteRoom();
-            NetworkRoom snapshot;
-            if (room == null || (plugin.networkRooms.TryGetValue(NetworkRoomKey(room.area.basePosition), out snapshot)
-                && ((snapshot.remoteDoorRevision & 1) != 0 || (snapshot.flags & 1) != 0 || snapshot.enemies != 0))) return null;
+            NetworkRoom snapshot = plugin.notifyingRoomClear;
+            if (room == null || snapshot == null || NetworkRoomKey(room.area.basePosition) != NetworkRoomKey(snapshot.origin)
+                || RoomCombatPending(snapshot)) return null;
             PickupState request = new PickupState { pickupId = pickup.PickupObjectId, kind = kind };
             request.extra.Add(source);
-            plugin.QueueOwnerLootDrop(request, position);
+            plugin.QueueOwnerLootDrop(request, position, snapshot);
             return null;
         }
 
-        private void QueueOwnerLootDrop(PickupState request, Vector2 position)
+        private const byte EnvironmentRoomClearDrop = 25;
+        private NetworkRoom incomingRoomClear;
+
+        private void HandleRoomClearDrop(byte[] packet, Peer peer)
+        {
+            if (packet[5] != peer.assignedSlot || packet[6] < 1 || packet[6] > 4
+                || currentEnvelopeBinding == 0 || currentEnvelopeBinding != peer.originBinding) return;
+            int source = BitConverter.ToInt32(packet, 28);
+            if (source != CompanionClearDrop && source != PassiveClearDrop) return;
+            int id = pickupWireMap.FromWirePickupId(BitConverter.ToUInt16(packet, 26));
+            if (id < 0) return;
+            int operation = BitConverter.ToInt32(packet, 8);
+            Vector2 position = new Vector2(BitConverter.ToSingle(packet, 16), BitConverter.ToSingle(packet, 20));
+            PickupState request = new PickupState { pickupId = id, kind = packet[6] };
+            request.extra.Add(source);
+            byte[] drop = BuildPickupMessage(MsgPickupDrop, operation, request, position, peer.participantId, packet[5]);
+            if (drop == null) return;
+            PickupWireBytes.Write(drop, 5, (ushort)hostFloorCounter);
+            incomingRoomClear = new NetworkRoom { sequence = BitConverter.ToUInt32(packet, 12), clearStamp = packet[24],
+                origin = new IntVector2(BitConverter.ToInt16(packet, 32), BitConverter.ToInt16(packet, 34)) };
+            try { HandlePickupDrop(drop, peer.handle); }
+            finally { incomingRoomClear = null; }
+        }
+
+        private void QueueOwnerLootDrop(PickupState request, Vector2 position, NetworkRoom clear = null)
         {
             int operation = nextDropId;
-            byte[] packet = BuildPickupMessage(MsgPickupDrop, operation, request, position, participantId, mySlot);
-            if (packet == null) return;
-            PickupWireBytes.Write(packet, 5, (ushort)myFloor);
+            byte[] packet;
+            if (clear == null)
+            {
+                packet = BuildPickupMessage(MsgPickupDrop, operation, request, position, participantId, mySlot);
+                if (packet == null) return;
+                PickupWireBytes.Write(packet, 5, (ushort)myFloor);
+            }
+            else
+            {
+                int wireId = pickupWireMap.ToWirePickupId(request.pickupId);
+                if (wireId < 0) return;
+                packet = new byte[EnvironmentPacketSize];
+                PickupWireBytes.Write(packet, 0, unchecked((int)Magic));
+                packet[4] = MsgEnvironmentState;
+                packet[5] = mySlot;
+                packet[6] = request.kind;
+                packet[7] = ProtocolRevision;
+                PickupWireBytes.Write(packet, 8, operation);
+                PickupWireBytes.Write(packet, 12, unchecked((int)clear.sequence));
+                PickupWireBytes.Write(packet, 16, position.x);
+                PickupWireBytes.Write(packet, 20, position.y);
+                packet[24] = clear.clearStamp;
+                packet[25] = EnvironmentRoomClearDrop;
+                PickupWireBytes.Write(packet, 26, (ushort)wireId);
+                PickupWireBytes.Write(packet, 28, (int)request.extra[0]);
+                PickupWireBytes.Write(packet, 32, (ushort)clear.origin.x);
+                PickupWireBytes.Write(packet, 34, (ushort)clear.origin.y);
+            }
             pickupGrantAndIdentity.CommitPreparedDrop();
             OwnerRoomClearDrop drop = new OwnerRoomClearDrop { operation = operation, packet = packet };
             float now = Time.unscaledTime;
             drop.retry.until = now + PickupWaitTtl;
             drop.retry.Retry(now, PickupSpawnRetryLimit);
             pendingRoomClearDrops.Add(drop);
-            SendRunPacket(packet, manualPeer);
+            if (clear != null) SendWorldPacket(packet, manualPeer);
+            else SendRunPacket(packet, manualPeer);
         }
 
         private void RetryOwnerRoomClearDrops()
@@ -763,7 +837,8 @@ namespace EtgMultiplayer
                 }
                 if (now < drop.retry.due) continue;
                 drop.retry.Retry(now, PickupSpawnRetryLimit);
-                SendRunPacket(drop.packet, manualPeer);
+                if (drop.packet[4] == MsgEnvironmentState) SendWorldPacket(drop.packet, manualPeer);
+                else SendRunPacket(drop.packet, manualPeer);
             }
         }
 
@@ -773,13 +848,16 @@ namespace EtgMultiplayer
             state = null;
             owner = peer.participantId;
             RoomHandler room = position.GetAbsoluteRoom();
-            if (reward is CurrencyPickup || reward is NPCCellKeyItem || room == null) return true;
+            NetworkRoom sourceRoom = incomingRoomClear;
+            if (reward is CurrencyPickup || reward is NPCCellKeyItem || room == null || sourceRoom == null
+                || NetworkRoomKey(sourceRoom.origin) != NetworkRoomKey(room.area.basePosition)) return true;
             byte doors;
             if (!IsNetworkRoomAuthoritativelyCleared(room)
                 || (remoteEntryDoorRevisions.TryGetValue(room, out doors) && (doors & 1) != 0)) return false;
             foreach (OwnerRoomClear clear in recentOwnerClears)
             {
                 if (clear.room != room || clear.participant != peer.participantId || clear.until <= Time.unscaledTime) continue;
+                if (sourceRoom.clearStamp != clear.stamp || unchecked((int)(sourceRoom.sequence - clear.firstSequence)) < 0) return true;
                 CollectPersonalSlotOwnedIds(peer.assignedSlot, clear.held);
                 foreach (int itemId in clear.held)
                 {

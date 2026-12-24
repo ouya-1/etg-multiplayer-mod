@@ -72,7 +72,7 @@ $wholeRoute = Project 'M:EtgMultiplayer.PacketValidationDispatcher.IsCompletePac
 $shapeBridge = Project 'M:EtgMultiplayer.EtgMultiplayerPlugin.TryValidatePacketShape(System.Byte[],System.Int32,System.Int32,System.Byte,System.Boolean@)'
 $shapeRoute = Project 'M:EtgMultiplayer.PacketValidationDispatcher.TryValidatePacketShape(System.Byte[],System.Int32,System.Int32,System.Byte,System.Boolean@)'
 $dispatch = Project 'M:EtgMultiplayer.PacketValidationDispatcher.TryValidatePacketCore(System.Byte[],System.Int32,System.Int32,System.Byte,EtgMultiplayer.PacketEntry,System.Boolean@)'
-if ($ack.Count -ne 1 -or !$ack[0].Section.ToString().Contains('valid = length >= Port.PacketSize;') -or
+if ($ack.Count -ne 1 -or !$ack[0].Section.ToString().Contains('EnemyHitBatchAckWire.ValidSingle(data, offset, length)') -or
     !$whole.Contains('PacketEntry.Whole') -or !$wholeBridge.Contains('PacketValidationDispatcher.IsCompletePacketCore(') -or
     !$wholeRoute.Contains('TryValidatePacketCore(') -or !$shapeBridge.Contains('PacketValidationDispatcher.TryValidatePacketShape(') -or
     !$shapeRoute.Contains('TryValidatePacketCore(data, offset, length, opcode, PacketEntry.Shape, out valid)') -or
@@ -127,7 +127,7 @@ public sealed class EtgMultiplayerPlugin {
     Part $h 'private const int EnemyHitGlitter =' 'private void InstallCombatHooks('
     Part $h 'public static void NetworkDamagePostfix(' 'private void ConfigureEnemyHitCollider('
     if ($c.Contains('NoteKillSynergyHitPublished(')) {
-        'private sealed class KillSynergyCollision { [ThreadStatic] internal static KillSynergyCollision current; internal int enemy; internal HitTicket hit; }'
+        'internal sealed class KillSynergyCollision { [ThreadStatic] internal static KillSynergyCollision current; internal bool beam; internal int enemy; internal HitTicket hit; }'
         Member (Src StatusMorphKillSynergies) NoteKillSynergyHitPublished
     }
     Part $c 'private void QueueEnemyHit(' 'private struct CollectedHitAck'
@@ -169,6 +169,8 @@ public sealed class EtgMultiplayerPlugin {
     Part $punch 'private const int PunchoutGunId' 'private void InstallPunchoutStarHooks('
     foreach ($name in 'PunchoutHitAckPrefix','ObservePunchoutAck','BindPunchoutHandler','ConfirmPunchoutHit','PunchoutAckSeen','PunchoutLog') {Member $punch $name}
     Field $callbacks clientHitCallbackAckHistory
+    Field $callbacks clientEnemyDamageEvents
+    (Get-TestMember -Index $index -Id 'T:EtgMultiplayer.EtgMultiplayerPlugin.EnemyDamageEvents').Source
     Member $callbacks ClientConfirmedHitCallbacksPrefix
     'static class MasteryHiddenFloorRules {'
     foreach ($name in 'ShouldDispatchClientConfirmedHitCallbacks','ShouldInvokeClientDealtDamageContextCallback',
@@ -270,6 +272,7 @@ public sealed class EtgMultiplayerPlugin {
         public enum StatType {DamageToBosses}
         public float GetStatValue(StatType type){return 1;}
     }
+    class ChallengeModifier {}
     class PlayerController {
         public object inventory=new object();
         public Gun CurrentGun=new Gun();
@@ -369,7 +372,8 @@ public sealed class EtgMultiplayerPlugin {
     void SendWrappedPoseForOrigin(byte[] d,ushort f,uint b,PeerHandle h){throw new Exception();}
     EtgMultiplayerPlugin server;
     readonly EtgMultiplayerPlugin[] clients=new EtgMultiplayerPlugin[4];
-    bool dropWaiting,dropFinal,record;
+    bool dropWaiting,dropFinal,record,relayDamage;
+    int observerPackets;
     int receipts,finals,orbs,fatalOrbs,confirmed,any,fatalCallbacks;
     double amount;
     byte[] lastWaiting,lastFinal,reenter;
@@ -416,6 +420,7 @@ public sealed class EtgMultiplayerPlugin {
         if(!BeforeEnemyDamage(h,dmg,Vector2.zero,"fixture",CoreDamageTypes.None,DamageCategory.Normal,
             false,null,false,0,ref observation,0,native))throw new Exception("damage rejected");
         h.hp=Math.Max(0,h.hp-dmg);h.calls++;
+        RemoteHitDamagePostfix(h,dmg);
         NetworkDamagePostfix(h,observation);
     }
     void ApplyRemoteEnemyDamage(HealthHaver h,float dmg,Vector2 v,string name,CoreDamageTypes types,
@@ -449,12 +454,27 @@ public sealed class EtgMultiplayerPlugin {
             if(record)lastWaiting=(byte[])d.Clone();
             if(dropWaiting)return;
         } else {
-            if(d[4]==MsgEnemyHitAck?d.Length!=24:!ValidateEnemyHitBatchAckPacket(d))throw new Exception("terminal shape");
+            if(d[4]==MsgEnemyHitAck?!EnemyHitBatchAckWire.ValidSingle(d,0,d.Length):!ValidateEnemyHitBatchAckPacket(d))throw new Exception("terminal shape");
             finals++;
             if(record)lastFinal=(byte[])d.Clone();
             if(dropFinal)return;
         }
         dst.Receive(d);
+    }
+    bool BroadcastWorldPacket(byte[] data){
+        Check(data.Length==34 && EnemyHitBatchAckWire.ValidSingle(data,0,data.Length),"observer shape");
+        if(relayDamage){
+            observerPackets++;
+            foreach(var recipient in clients) if(recipient!=null){
+                double amountBefore=recipient.amount;
+                int orbsBefore=recipient.orbs, confirmedBefore=recipient.confirmed, starsBefore=recipient.punchoutDamageController.stars;
+                recipient.Receive(data);
+                recipient.Receive(data);
+                Check(recipient.amount==amountBefore && recipient.orbs==orbsBefore && recipient.confirmed==confirmedBefore
+                    && recipient.punchoutDamageController.stars==starsBefore,"observer must not award personal effects");
+            }
+        }
+        return true;
     }
     void Receive(byte[] data){
         var old=Instance;Instance=this;
@@ -477,6 +497,7 @@ public sealed class EtgMultiplayerPlugin {
     }
     static void Backlog(){
         var h=Game(3,768);
+        h.relayDamage=true;
         for(int k=1;k<=3;k++)h.clients[k].Queue(256);
         Check(h.deferredHostHitCount==768&&h.hostHitsQueueMax==768&&h.Target.calls==0,"3x256 admitted");
         Check(h.receipts==24 && h.finals==0,"eight compact queue receipts per peer");
@@ -496,11 +517,14 @@ public sealed class EtgMultiplayerPlugin {
         int calls=0;
         for(int k=1;k<=3;k++){
             var c=h.clients[k];calls+=c.confirmed;
-            Check(c.confirmed==256&&c.any==256&&c.amount==256&&c.orbs==256,"256 client confirmations");
+            Check(c.confirmed==256&&c.any==768&&c.amount==256&&c.orbs==256,"256 personal confirmations, 768 all-player events");
             Check(c.pendingEnemyHits.Count==0&&c.hitPool.count==512,"ticket returned");
             Check(h.GetRunStats(k).damageDealt==256,"authoritative share");
         }
         var tail=h.clients[3];
+        Check(h.observerPackets==768,"deferred requests and their retries notify once");
+        Console.WriteLine("4P observer packets={0} per-client events={1}/{2}/{3}, personal={4}/{5}/{6}",h.observerPackets,
+            h.clients[1].any,h.clients[2].any,tail.any,h.clients[1].confirmed,h.clients[2].confirmed,tail.confirmed);
         Check(retained==292 && h.receipts>24,"tail at t=4 and queue retries");
         Check(h.Target.calls==768 && h.Target.IsDead && h.hostHitsAppliedDeferred==768 && h.appliedHitOrdinal==768,
             "host once and only once");
@@ -736,7 +760,7 @@ public sealed class EtgMultiplayerPlugin {
         h.record=true;h.hostHitBudget=1;
         c.FixtureHitSequence(next-1);c.Queue(1);
         Check(history.order.Count==2048&&history.acknowledgements.Count==2048&&h.lastFinal[4]==WireProtocol.MsgEnemyHitBatchAck
-            &&BitConverter.ToUInt32(h.lastFinal,8)==first&&BitConverter.ToUInt32(h.lastFinal,22)==next,
+            &&BitConverter.ToUInt32(h.lastFinal,8)==first&&BitConverter.ToUInt32(h.lastFinal,26)==next,
             "evicted ACK still in batch is immutable");
         h=Game(1,1000000);
         var acid=h.Apply(1,0);var ice=h.Apply(1,2);h.Tick(ice,2,1);

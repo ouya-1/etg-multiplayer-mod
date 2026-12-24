@@ -252,6 +252,7 @@ namespace EtgMultiplayer {
     }
     internal sealed class CorpseReplication { $($quantise -join [Environment]::NewLine) }
     public partial class EtgMultiplayerPlugin {
+        internal sealed class KillSynergyCollision {}
         internal static class PacketValidationValues { $($finite[0].ToString()) }
     }
 }

@@ -135,6 +135,7 @@ namespace Dungeonator {
 }
 public enum PlayerInputState { AllInput, NoInput }
 public class PlayerController {
+    public float RealtimeEnteredCurrentRoom;
     public RoomHandler CurrentRoom;
     public bool IsInMinecart, IsInCombat, CanReturnTeleport, silent;
     public PlayerInputState CurrentInputState;
@@ -156,6 +157,7 @@ public class GameManager {
     public static bool HasInstance { get { return Instance != null; } }
     public Dungeon Dungeon = new Dungeon();
     public PlayerController[] AllPlayers;
+    public PlayerController PrimaryPlayer { get { return AllPlayers[0]; } }
     public bool IsLoadingLevel, InTutorial;
 }
 public class GameUIRoot { public static GameUIRoot Instance; public bool DisplayingConversationBar; }
@@ -206,7 +208,7 @@ namespace EtgMultiplayer {
     @'
         static EtgMultiplayerPlugin Instance;
         const byte ProtocolRevision = WireProtocol.Revision;
-        const int RoomRecordSize = 8;
+        const int RoomRecordSize = 9;
         enum LinkState { Connected, Offline }
         LinkState link = LinkState.Connected;
         class Peer { public int handle = 1; }
@@ -230,6 +232,7 @@ namespace EtgMultiplayer {
         uint nextSequence;
         class Witness { public bool seenEnemyCount; }
         Witness GetClientRoomClearWitness(int key) { return new Witness(); }
+        bool IsLivingLocalRoomOccupant(PlayerController player) { return player != null; }
 
         // Execute ClearNetworkRooms in full. Only unrelated subsystem state is stubbed.
         class NpcGunslingTask { public object king = null; }
@@ -242,7 +245,7 @@ namespace EtgMultiplayer {
         readonly ChallengeSnapshotClockCore challengeClock = new ChallengeSnapshotClockCore();
         public float roomStateTimer, roomObservationTimer;
         readonly List<int> roomStateSendBuffers = new List<int>(), remoteEntryDoorRevisions = new List<int>(),
-            publishedRoomSignatures = new List<int>(), observedPlayerRooms = new List<int>(),
+            publishedRoomSignatures = new List<int>(), hostRoomClears = new List<int>(), observedPlayerRooms = new List<int>(),
             activatedPlayerRooms = new List<int>(), occupiedNetworkRooms = new List<int>(),
             awakeNetworkRooms = new List<int>(), admittedCombatRooms = new List<int>(),
             deferredRoomEngagement = new List<int>(), finishedRoomEngagement = new List<int>(),

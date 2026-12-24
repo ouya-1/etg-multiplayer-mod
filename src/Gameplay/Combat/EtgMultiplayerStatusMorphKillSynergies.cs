@@ -59,7 +59,6 @@ namespace EtgMultiplayer
         {
             internal readonly Dictionary<int, float> clientCharmStatusLastSentAt = new Dictionary<int, float>();
             internal readonly Dictionary<int, float> clientCheeseStatusLastSentAt = new Dictionary<int, float>();
-            internal readonly KillSynergyCollision[] kills = new KillSynergyCollision[HitCapacity];
         }
 
         private readonly StatusMorphKillSynergiesTailState statusMorphKillSynergiesTailState = new StatusMorphKillSynergiesTailState();
@@ -745,7 +744,7 @@ namespace EtgMultiplayer
         }
 
         // One native collision spans the damage publication and the projectile's OnHitEnemy delegates.
-        private sealed class KillSynergyCollision
+        internal sealed class KillSynergyCollision
         {
             [ThreadStatic] internal static KillSynergyCollision current;
             internal Projectile projectile;
@@ -754,6 +753,17 @@ namespace EtgMultiplayer
             internal Gun gun;
             internal OnKilledEnemySynergyProcessor processor;
             internal float at;
+            internal bool beam;
+
+            public static void BeamPrefix(BasicBeamController __instance, out KillSynergyCollision __state)
+            {
+                __state = current;
+                current = null;
+                Projectile shot = __instance.projectile;
+                if (Instance != null && Instance.IsClient && Instance.sessionStarted && shot != null
+                    && shot.GetComponent<OnKilledEnemySynergyProcessor>() != null)
+                    current = new KillSynergyCollision { projectile = shot, beam = true };
+            }
 
             public static void Prefix(Projectile __instance, CollisionData __0, out KillSynergyCollision __state)
             {
@@ -774,8 +784,13 @@ namespace EtgMultiplayer
         private static void NoteKillSynergyHitPublished(int enemyId, HitTicket ticket)
         {
             KillSynergyCollision binding = KillSynergyCollision.current;
-            if (binding != null && binding.enemy == enemyId && binding.hit.owner == null
-                && ticket.owner.poolIndex >= 0) binding.hit = ticket;
+            if (binding == null) return;
+            if (binding.beam)
+            {
+                binding.enemy = enemyId;
+                binding.hit = ticket;
+            }
+            else if (binding.enemy == enemyId && binding.hit.owner == null) binding.hit = ticket;
         }
 
         private static void ClientOnKilledSynergyHitPostfix(OnKilledEnemySynergyProcessor __instance,
@@ -785,6 +800,14 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin p = Instance;
             PendingEnemyHit hit;
             if (binding == null || binding.projectile != __0 || !p.IsCurrentHit(binding.hit, out hit)) return;
+            if (binding.beam)
+            {
+                HitTicket ticket = binding.hit;
+                binding.hit = default(HitTicket);
+                EnemyState enemy;
+                if (!p.enemyStates.TryGetValue(binding.enemy, out enemy) || enemy.actor.healthHaver != __1.healthHaver) return;
+                binding = new KillSynergyCollision { enemy = binding.enemy, hit = ticket };
+            }
             Gun gun = __0.PossibleSourceGun;
             PlayerController local = GameManager.Instance.PrimaryPlayer;
             if (gun == null || !MasteryHiddenFloorRules.ShouldRecordClientOnKilledSynergyHit(
@@ -794,17 +817,16 @@ namespace EtgMultiplayer
             binding.gun = gun;
             binding.processor = __instance; // Managed configuration survives the projectile's native destruction.
             binding.at = Time.unscaledTime;
-            p.statusMorphKillSynergiesTailState.kills[hit.poolIndex] = binding;
+            hit.killSynergy = binding;
         }
 
         private void TryTriggerClientOnKilledSynergy(PlayerController local, HealthHaver target, int enemyId, HitTicket sourceHit)
         {
-            PendingEnemyHit pending = sourceHit.owner;
-            if (pending.poolIndex < 0) return;
-            KillSynergyCollision binding = statusMorphKillSynergiesTailState.kills[pending.poolIndex];
-            if (binding == null || binding.enemy != enemyId || binding.hit.sequence != sourceHit.sequence
-                || binding.hit.generation != sourceHit.generation || binding.hit.lease != sourceHit.lease) return;
-            statusMorphKillSynergiesTailState.kills[pending.poolIndex] = null;
+            PendingEnemyHit pending;
+            if (!IsCurrentHit(sourceHit, out pending)) return;
+            KillSynergyCollision binding = pending.killSynergy;
+            if (binding == null || binding.enemy != enemyId) return;
+            pending.killSynergy = null;
             OnKilledEnemySynergyProcessor proc = binding.processor;
             if (binding.gun == null || binding.gun.CurrentOwner != local || !binding.gun.OwnerHasSynergy(proc.SynergyToCheck)) return;
             float hitAt = binding.at;
@@ -859,7 +881,7 @@ namespace EtgMultiplayer
 
         private void ClearMasteryStatusEnemyState()
         {
-            Array.Clear(statusMorphKillSynergiesTailState.kills, 0, HitCapacity);
+            foreach (PendingEnemyHit hit in pendingEnemyHits.Values) hit.killSynergy = null;
         }
     }
 }

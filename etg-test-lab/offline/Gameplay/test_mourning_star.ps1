@@ -12,9 +12,9 @@ $paths = @(Get-EtgmSourceFile (Join-Path $repo 'src') | Where-Object Name -in $i
 $index = New-TestInputIndex -SourceFiles ($paths + $fixture)
 $plugin = 'EtgMultiplayer.EtgMultiplayerPlugin'
 $members = @{
-    NestedType = 'ClientDawnCharge','OrbitalsCompanionsDotState','NativeCombatOwner','DamageObservation'
+    NestedType = 'ClientDawnCharge','OrbitalsCompanionsDotState','NativeCombatOwner','DamageObservation','RemoteHitDamage'
     Property = 'applyingHitSlot'
-    Field = 'clientStatusEffectFloor','cachedStandardCharmEffect','cachedStandardSlowEffect','cachedStandardCheeseEffect',
+    Field = 'remoteHitDamage','clientStatusEffectFloor','cachedStandardCharmEffect','cachedStandardSlowEffect','cachedStandardCheeseEffect',
         'clientSpeedStatusLastSentAt','clientCheesePartialAccum','ClientCharmStatusTrapAction','ClientSpeedStatusTrapAction',
         'ClientCheeseStatusTrapAction','shadowProjectiles','shadowBeams','HammerOwnerField','HammerProjectileField',
         'HammerHasDisposedField','HammerInputScaleField','cachedHammerFireGoop','HammerOfDawnFireGoopTrapAction',

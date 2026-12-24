@@ -97,6 +97,11 @@ function PatchSites($method) {
 $hooks = Method $rootMembers 'InstallEnvironmentHooks' 1
 $pinnedSites = @(PatchSites (Method $before 'InstallEnvironmentHooks' 1))
 $currentSites = @(PatchSites $hooks)
+$synergy = 'harmony.Patch(AccessTools.EnumeratorMoveNext(synergyChest), transpiler: new HarmonyMethod(hooks, "CoopChestModeTranspiler"))'
+Check (@($currentSites -ceq $synergy).Count -eq 1 -and $hooks.ToString().Contains('AccessTools.Method(typeof(Chest), "HandleSynergyGambleChest")')) 'delayed chest action hook'
+$synergyStart = 'harmony.Patch(synergyChest, postfix: new HarmonyMethod(hooks, "ChestSynergyStarted"))'
+Check (@($currentSites -ceq $synergyStart).Count -eq 1) 'delayed chest creation hook'
+$currentSites = @($currentSites | Where-Object { $_ -cne $synergy -and $_ -cne $synergyStart })
 $extra = @($currentSites | Where-Object { $_ -match 'AccessTools\.Method\(typeof\(Chest\), "SpawnBehavior_CR"\),\s*postfix: new HarmonyMethod\(hooks, "ChestTerminalSpawnPostfix"\)' })
 Check ($extra.Count -eq 1) 'verified new chest terminal callback'
 $minor = @($currentSites | Where-Object { $_ -match 'AccessTools\.Method\(typeof\(MinorBreakable\), "HandleSynergies"\),\s*transpiler: new HarmonyMethod\(hooks.GetMethod\("MinorBlankTranspiler"\)\)' })

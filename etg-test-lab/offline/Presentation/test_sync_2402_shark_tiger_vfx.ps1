@@ -202,6 +202,7 @@ class ProjectileImpactVFXPool {
 class Peer { public uint originBinding=9; public byte assignedSlot=1; }
 struct PeerHandle {}
 class PunchoutGunController {}
+internal sealed class KillSynergyCollision {}
 static class Time { public const float unscaledTime=10f; }
 public partial class EtgMultiplayerPlugin {
 $state
@@ -469,9 +470,9 @@ $vfx
         client.AwaitShark(12,22,12,true,5);
         client.AwaitShark(13,23,16,true,0);
         // Reverse the order: each record must use its own ticket and saved geometry.
-        var batch=client.NewHitBatch(WireProtocol.MsgEnemyHitBatchAck,0,2,8+14*2);
-        Buffer.BlockCopy(BuildHitAck(13,23,1,4),8,batch,8,14);
-        Buffer.BlockCopy(BuildHitAck(12,22,2,0),8,batch,22,14);
+        var batch=client.NewHitBatch(WireProtocol.MsgEnemyHitBatchAck,0,2,8+18*2);
+        Buffer.BlockCopy(BuildHitAck(13,23,1,4),8,batch,8,18);
+        Buffer.BlockCopy(BuildHitAck(12,22,2,0),8,batch,26,18);
         client.DispatchClientWorldPacket(batch,client.manualPeer);
         client.DispatchClientWorldPacket(batch,client.manualPeer);
         Check(client.sent.Count==3 && client.pendingEnemyHits.Count==0,"batch ACK emits once per live ticket");

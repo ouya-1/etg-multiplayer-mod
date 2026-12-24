@@ -24,21 +24,28 @@ namespace EtgMultiplayer
         const int Floor = 4;
 
         internal struct PeerHandle { public int slot; }
-        class Peer { public bool hasPos = true; public int floor = Floor, assignedSlot = Shooter; public Vector2 netPos; }
+        class Peer { public bool hasPos = true; public int floor = Floor, assignedSlot = Shooter; public Vector2 netPos; public uint originBinding = 7; }
+        const byte ProtocolRevision = WireProtocol.Revision;
+        readonly List<byte[]> broadcasts = new List<byte[]>();
+        bool BroadcastWorldPacket(byte[] packet) { broadcasts.Add((byte[])packet.Clone()); return true; }
         internal class PunchoutGunController { public int hits; }
-        static class Time { public static float unscaledTime = 1f; }
-        internal struct Vector2
+        static class Time { public static float unscaledTime = 1f, time; }
+        internal partial struct Vector2
         {
             public float x, y;
             public Vector2(float horizontal, float vertical) { x = horizontal; y = vertical; }
             public static Vector2 zero { get { return new Vector2(); } }
+            public RoomHandler GetAbsoluteRoom() { return new RoomHandler(); }
             public float sqrMagnitude { get { return x * x + y * y; } }
             public static Vector2 operator -(Vector2 left, Vector2 right) { return new Vector2(left.x - right.x, left.y - right.y); }
         }
-        struct Vector3 { public float x, y, z; public static Vector3 zero { get { return new Vector3(); } } }
+        internal partial struct Vector3 { public float x, y, z; public static Vector3 zero { get { return new Vector3(); } } }
         internal class PixelCollider { public int index; }
-        internal class SpeculativeRigidbody
+        internal partial class SpeculativeRigidbody
         {
+            public HealthHaver healthHaver;
+            public Vector2 UnitCenter;
+            public static implicit operator bool(SpeculativeRigidbody body) { return body != null; }
             public bool enabled = true, CollideWithOthers = true;
             public List<PixelCollider> PixelColliders = new List<PixelCollider>();
         }
@@ -50,11 +57,11 @@ namespace EtgMultiplayer
         static class StringTableManager { public static string GetEnemiesString(string key) { return key; } }
         internal enum CoreDamageTypes { None }
         internal enum DamageCategory { Normal, BlackBullet, Unstoppable }
-        static class Mathf { public static float Max(float left, float right) { return Math.Max(left, right); } }
-        internal class GameObject { public string name; }
+        static partial class Mathf { public static float Max(float left, float right) { return Math.Max(left, right); } }
+        internal partial class GameObject { public string name; }
         internal class RoomHandler { public string GetRoomName() { return "Gallery"; } }
         internal class PickupObject { public int PickupObjectId; }
-        internal class PassiveItem : PickupObject { public bool equipped; }
+        internal partial class PassiveItem : PickupObject { public bool equipped; }
         class BulletStatusEffectItem : PassiveItem
         {
             public bool AppliesTransmog, AppliesFreeze, AppliesFire, AppliesDamageOverTime;
@@ -76,14 +83,16 @@ namespace EtgMultiplayer
         class GameActorFireEffect : GameActorHealthEffect { public float duration; }
         class AIActorDebuffEffect : GameActorEffect { public float scale; }
         class DevolverModifier { public float weight; }
-        internal class Projectile
+        internal partial class Projectile
         {
             public PlayerController Owner = GameManager.Instance.PrimaryPlayer;
-            public PickupObject PossibleSourceGun;
+            public Gun PossibleSourceGun;
             public bool CanTransmogrify, AppliesCharm, AppliesCheese, AppliesFreeze, AppliesStun, AppliesPoison, AppliesFire;
             public List<GameActorEffect> statusEffectsToApply = new List<GameActorEffect>();
-            public object GetComponent<TComponent>() { return null; }
+            public object component;
+            public TComponent GetComponent<TComponent>() where TComponent : class { return component as TComponent; }
         }
+        internal partial class Gun : PickupObject { }
         static class FreezeResources
         {
             public struct FreezeEffectSource { public int pickup; public byte kind, projectileKind, module, variant, component; }
@@ -110,7 +119,7 @@ namespace EtgMultiplayer
             }
         }
         internal class GameActor { public HealthHaver healthHaver; }
-        internal class AIActor : GameActor
+        internal partial class AIActor : GameActor
         {
             public string ActorName = "Bullet Man", EnemyGuid, OverrideDodgeRollDeath;
             public bool IsNormalEnemy = true, IsTransmogrified, IsMimicEnemy, HasOverrideDodgeRollDeath;
@@ -134,7 +143,7 @@ namespace EtgMultiplayer
                 healthHaver.ApplyDamage(10000000f, Vector2.zero, "Erasure", CoreDamageTypes.None, DamageCategory.Unstoppable, true, null, false);
             }
         }
-        internal class HealthHaver
+        internal partial class HealthHaver
         {
             public AIActor aiActor;
             public float hp = 15f;
@@ -145,6 +154,7 @@ namespace EtgMultiplayer
             public bool IsDead { get { return hp <= 0f; } }
             public float GetCurrentHealth() { return hp; }
             public int GetInstanceID() { return GetHashCode(); }
+            partial void ResolveDamage(float damage, bool ignoreInvulnerabilityFrames, bool ignoreDamageCaps, ref bool resolved);
             public void ApplyDamage(float damage, Vector2 direction, string source, CoreDamageTypes types,
                 DamageCategory category, bool ignoreFrames, PixelCollider collider, bool ignoreCaps)
             {
@@ -152,7 +162,9 @@ namespace EtgMultiplayer
                 if (!Instance.BeforeEnemyDamage(this, damage, direction, source, types, category, ignoreFrames,
                     collider, ignoreCaps, 0, ref observation)) return;
                 if (source != "Erasure") directCalls++;
-                if (IsVulnerable) hp = Math.Max(0f, hp - damage);
+                bool resolved = false;
+                ResolveDamage(damage, ignoreFrames, ignoreCaps, ref resolved);
+                if (!resolved && IsVulnerable) hp = Math.Max(0f, hp - damage);
                 if (IsDead || shieldAfterHit) IsVulnerable = false;
                 if (observation != null) Instance.AfterEnemyDamage(this, (DamageObservation)observation);
             }
@@ -164,8 +176,14 @@ namespace EtgMultiplayer
             public bool deathObserved, roomDeathRecorded;
             public Guid deathParticipant;
         }
-        internal class PlayerController { public PlayerStats stats = new PlayerStats(); public List<PassiveItem> passiveItems = new List<PassiveItem>(); }
-        class GameManager { public static GameManager Instance = new GameManager(); public PlayerController PrimaryPlayer = new PlayerController(); }
+        internal partial class PlayerController { public PlayerStats stats = new PlayerStats(); public List<PassiveItem> passiveItems = new List<PassiveItem>(); }
+        class GameManager
+        {
+            public static bool HasInstance = true;
+            public static GameManager Instance = new GameManager();
+            public PlayerController PrimaryPlayer = new PlayerController();
+            public PlayerController[] AllPlayers { get { return new[] { PrimaryPlayer }; } }
+        }
         internal class PlayerStats { public enum StatType { DamageToBosses } public float GetStatValue(StatType type) { return 1f; } }
         static class GlitterProjectileHit { public static bool Matches(HealthHaver health) { return false; } }
         static class CorpseHit { public static bool Matches(HealthHaver health) { return false; } }
@@ -191,7 +209,7 @@ namespace EtgMultiplayer
         readonly Guid wireSessionId = Guid.NewGuid();
         readonly PeerHandle manualPeer = new PeerHandle { slot = Shooter };
         readonly uint sessionEpoch = 1;
-        int pendingReplies, published, profileSamples;
+        int pendingReplies, profileSamples;
         PunchoutGunController punchoutDamageController;
         static bool IsFinite(float number) { return !float.IsNaN(number) && !float.IsInfinity(number); }
         static bool IsGhostDamage(HealthHaver health, string source) { return false; }
@@ -213,10 +231,10 @@ namespace EtgMultiplayer
         bool ShouldHoldWolfHit(int kind) { return false; }
         bool HoldPlayerExplosionHit(int id, byte[] packet, HitTicket ticket) { return false; }
         bool HoldWolfHit(int id, byte[] packet, HitTicket ticket) { return false; }
-        void NoteKillSynergyHitPublished(int id, HitTicket ticket) { published++; }
         void ConvertRemoteCorpse(HealthHaver health, float before, Vector2 direction) { throw new InvalidOperationException("not corpse"); }
         bool IsWorldSessionEnvelopeReady() { return sessionStarted; }
-        uint LocalOriginBinding() { return 7; }
+        uint localBinding = 7;
+        uint LocalOriginBinding() { return localBinding; }
         bool HitBatchEnabled() { return false; }
         byte[] WrapWorldPacket(byte[] packet)
         {
@@ -271,6 +289,8 @@ namespace EtgMultiplayer
         {
             AIActor actor = new AIActor();
             actor.healthHaver = new HealthHaver { aiActor = actor };
+            actor.specRigidbody.healthHaver = actor.healthHaver;
+            actor.specRigidbody.UnitCenter = new Vector2(id, 0);
             enemyStates[id] = new EnemyState { wireId = id, actor = actor };
             return actor;
         }
@@ -281,6 +301,7 @@ namespace EtgMultiplayer
             hosting = !client;
             GameManager.Instance = new GameManager();
             remotePlayers[Shooter] = new Peer();
+            runStats[0] = new PlayerRunStats { slot = 0, participantId = Guid.NewGuid() };
             runStats[Shooter] = new PlayerRunStats { slot = Shooter, participantId = Guid.NewGuid() };
             items[533] = new BulletStatusEffectItem { PickupObjectId = 533, AppliesTransmog = true, TransmogTargetGuid = Chicken };
             items[569] = new ChaosBulletsItem { PickupObjectId = 569, TransmogrifyModifierWeight = 0.05f, FreezeModifierWeight = 1f, TransmogTargetGuid = Chicken };
@@ -388,7 +409,7 @@ namespace EtgMultiplayer
             client.BeamContact(client.Register(1), 569, 2f, false);
             client.BeamContact(client.Register(2), 569, 0f, true);
             DevolverScopeFinalizer(scope);
-            Check(client.traps.Count == 0 && client.hits.Count == 3 && client.published == 2, "one ticket per target");
+            Check(client.traps.Count == 0 && client.hits.Count == 3 && client.pendingEnemyHits.Count == 3, "one ticket per target");
             EtgMultiplayerPlugin host = new EtgMultiplayerPlugin();
             host.hostHitBudget = 0;
             AIActor zero = host.Register(0), one = host.Register(1), two = host.Register(2);
@@ -620,8 +641,10 @@ namespace EtgMultiplayer
             }
             Check(differences.Count == 0, "host eligibility: " + string.Join(", ", differences.ToArray()));
         }
+        static partial void TestHitCallbacks();
         public static void Main()
         {
+            TestHitCallbacks();
             new EtgMultiplayerPlugin().Ledger(484, false);
             new EtgMultiplayerPlugin().Ledger(999, false);
             new EtgMultiplayerPlugin().Ledger(533, false);

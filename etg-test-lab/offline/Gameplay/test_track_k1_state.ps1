@@ -237,12 +237,15 @@ $bleedCalls = @($effect.DescendantNodes() | Where-Object {
 } | ForEach-Object { $_.Expression.Name.Identifier.Text })
 Assert-K1 (($bleedCalls -join ' ') -ceq 'Clear Observe') 'clear previous floor before observing bleed'
 $combat = Get-Plugin ([IO.File]::ReadAllText((Resolve-CurrentSource 'EtgMultiplayerCombat.cs')))
-$capacity = @($combat.Members | Where-Object {
-    $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and
-        $_.Declaration.Variables[0].Identifier.Text -ceq 'HitCapacity'
-})
-Assert-K1 ($capacity.Count -eq 1) 'real hit pool capacity'
-$slices.Add($capacity[0].ToString())
+$hitMembers = 'HitCapacity','PendingEnemyHit','HitTicket','HitSlotPool','hitPool','hitLease','initialHitOrder',
+    'hitDiscard','firstRetry','pendingEnemyHits','ReserveHit','PublishHit','IsCurrentHit','RetireIfCurrent',
+    'ReturnHit','ClearPendingEnemyHits'
+foreach ($member in $combat.Members) {
+    $name = if ($member -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax]) {
+        $member.Declaration.Variables[0].Identifier.Text
+    } else { $member.Identifier.Text }
+    if ($name -cin $hitMembers) { $slices.Add($member.ToString()) }
+}
 foreach ($field in Get-Fields $status) { $slices.Add($field.ToString()) }
 foreach ($member in $status.Members) {
     if ($member.Identifier.Text -cin $methods -or $member.Identifier.Text -ceq 'StatusMorphKillSynergiesTailState') {
@@ -264,7 +267,8 @@ namespace UnityEngine {
     static class Object { internal static int destroyed; internal static void Destroy(object x){ destroyed++; } }
 }
 public class K1 {
-    class KillSynergyCollision {} // Opaque identity; cleanup only clears published bindings.
+    internal class KillSynergyCollision { internal HitTicket hit; }
+    internal class PunchoutGunController {}
     class NetPickup {} class GameObject {} class RoomHandler {} class FloorDescriptor {}
     class HostRatTheftEntry { public GameObject ratInstance; }
     static class PickupObject { public static bool ItemIsBeingTakenByRat; }
@@ -285,7 +289,7 @@ public class K1 {
     int CountEnemyBeamHoldLive(EnemyBeamHold h) { return 0; }
     void EndEnemyBeamHold(EnemyBeamHold h, string why, bool force) { ended++; }
     void LogEnemyBeamHold(string s) {}
-    struct PeerHandle {} class EnemyKillProgressRecipient {}
+    internal struct PeerHandle {} class EnemyKillProgressRecipient {}
     const uint Magic = 0x04030201; const byte ProtocolRevision = 255;
     class Peer { public uint originBinding; }
     struct WireSessionKey { int id, epoch; public WireSessionKey(int i,int e){id=i;epoch=e;} }
@@ -334,12 +338,18 @@ public class K1 {
         Check(count == 10, "owners");
         b.ratTheftTailState.ratRingUsedOnFloor = 17;
         b.adrenalineTailState.finishedAdrenalineRooms.Add(42);
-        var independent = new KillSynergyCollision();
-        b.statusMorphKillSynergiesTailState.kills[0] = independent;
+        var independent = b.Bind(1, false);
         a.Exercise();
-        Check(ReferenceEquals(b.statusMorphKillSynergiesTailState.kills[0], independent), "kill pool isolation");
+        Check(ReferenceEquals(b.pendingEnemyHits[1].killSynergy, independent), "kill pool isolation");
         Check(b.ratTheftTailState.ratRingUsedOnFloor == 17 && b.adrenalineTailState.finishedAdrenalineRooms.Count == 1, "isolation");
         return checks;
+    }
+    KillSynergyCollision Bind(uint sequence, bool held) {
+        var owner = ReserveHit(sequence, held);
+        Check(owner.killSynergy == null && !owner.anyDamageObserved, "clean on reserve");
+        PublishHit(owner);
+        owner.anyDamageObserved = true;
+        return owner.killSynergy = new KillSynergyCollision { hit = new HitTicket(owner) };
     }
     void Exercise() {
         var r = ratTheftTailState;
@@ -351,11 +361,21 @@ public class K1 {
         r.clientVisualRats[1]=new GameObject(); r.scratchRatTheftKeys.Add(2);
         activeHostRatThefts[2]=new HostRatTheftEntry { ratInstance=new GameObject() };
         var s = statusMorphKillSynergiesTailState;
-        Check(s.kills.Length == HitCapacity && Array.TrueForAll(s.kills, x => x == null), "mastery initial");
-        s.kills[0]=new KillSynergyCollision(); s.kills[HitCapacity-1]=new KillSynergyCollision(); bloodthirstAccumulator.Reset(3); clientStatusEffectFloor=4;
+        var first = Bind(1, false);
+        RetireIfCurrent(first.hit);
+        var rebound = Bind(1, false);
+        RetireIfCurrent(first.hit);
+        PendingEnemyHit current;
+        Check(ReferenceEquals(first.hit.owner, rebound.hit.owner) && first.hit.lease != rebound.hit.lease &&
+            !IsCurrentHit(first.hit, out current) && IsCurrentHit(rebound.hit, out current) && current.killSynergy == rebound, "old lease");
+        ClearPendingEnemyHits();
+        var fresh = Bind(1, false);
+        var held = Bind(2, true);
+        Check(fresh.hit.generation != rebound.hit.generation && !IsCurrentHit(rebound.hit, out current), "old generation");
+        bloodthirstAccumulator.Reset(3); clientStatusEffectFloor=4;
         float damage;
         Check(!bloodthirstAccumulator.TryAccumulate(1,.04f,1f,out damage), "bloodthirst pending");
-        clientBloodthirstHitAt[1]=3; s.kills[HitCapacity / 2]=new KillSynergyCollision();
+        clientBloodthirstHitAt[1]=3;
         s.clientCharmStatusLastSentAt[1]=2; clientSpeedStatusLastSentAt[1]=3;
         s.clientCheeseStatusLastSentAt[1]=4; clientCheesePartialAccum[1]=5;
         enemyBeamHolds[1]=new EnemyBeamHold(); enemyBeamHoldTailState.enemyBeamHoldEnrollTimer=6;
@@ -393,7 +413,8 @@ public class K1 {
             Check(r.ratRingTrackedFloor==-1 && r.clientVisualRats.Count==0 && r.scratchRatTheftKeys.Count==0 && activeHostRatThefts.Count==0,"rat");
             Check(bloodthirstAccumulator.AuraFloor==int.MinValue && clientBloodthirstHitAt.Count==0 && bleed==pass+1 &&
                 !bloodthirstAccumulator.TryAccumulate(1,.04f,2f,out damage) &&
-                Array.TrueForAll(s.kills, x => x == null) &&
+                IsCurrentHit(fresh.hit, out current) && current.killSynergy == null &&
+                IsCurrentHit(held.hit, out current) && current.killSynergy == null &&
                 clientCheesePartialAccum.Count==0 && s.clientCheeseStatusLastSentAt.Count==0, "mastery");
             Check(ended==1 && enemyBeamHoldTailState.enemyBeamHoldEnrollTimer==0 && enemyBeamHoldTailState.enemyBeamHoldLogLines==9,"beam");
             Check(!maze.ratMazeNativeOcclusion && maze.ratMazePublishTimer==0 && maze.ratNoteContexts.Count==0 &&

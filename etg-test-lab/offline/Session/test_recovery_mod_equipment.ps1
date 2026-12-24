@@ -13,7 +13,8 @@ $plugin = $index.Compilation.SyntaxTrees[0].GetRoot().DescendantNodes() | Where-
     $_.Parent.Identifier.ValueText -eq 'EtgMultiplayerPlugin'
 }
 $members = $plugin | Where-Object {
-    $_.Identifier.ValueText -in $names -or $_.Declaration.Variables.Identifier.ValueText -ccontains 'recoveryActiveItems'
+    $_.Identifier.ValueText -in $names -or $_.Declaration.Variables.Identifier.ValueText -in
+        'recoveryActiveItems','recoveryTemporaryModifiers','PlatinumProgress','PlatinumDamage','PlatinumRate','PlatinumRebuild'
 } | ForEach-Object ToString
 $drops = New-TestInputIndex -SourceFiles (Join-Path $SourceRoot 'src/Gameplay/ItemsAndOther/Loot/EtgMultiplayerPickups.cs')
 $prefix = $drops.Compilation.SyntaxTrees[0].GetRoot().DescendantNodes() | Where-Object {
@@ -71,6 +72,9 @@ class PassiveItem : PickupObject {
     public void Drop(PlayerController player) { throw new Exception("unexpected passive drop"); }
 }
 class CompanionItem : PassiveItem { public GameObject ExtantCompanion; }
+class PlatinumBulletsItem : PassiveItem {
+    private void UpdateContributions() { throw new Exception("Non-platinum passive entered native growth path"); }
+}
 namespace GunRev {
     class EnergyCell : PassiveItem {
         public class EnergyModuleCompanionBehaviour : Component {
@@ -328,11 +332,16 @@ namespace LichItems {
     }
 }
 class Bloodthirst {}
+class BeamController {} class SpeculativeRigidbody {}
 class StatModifier { public int statToBoost, modifyType; public bool ignoredForSaveData, isMeatBunBuff; public float amount; }
 class PlayerController : Component {
     public Action<PlayerItem> equip;
     public Action<float, bool, HealthHaver> OnAnyEnemyReceivedDamage, beforeClear;
     public event Action<Projectile, float> PostProcessProjectile;
+    public Action<BeamController> PostProcessBeam;
+    public Action<BeamController,SpeculativeRigidbody,float> PostProcessBeamTick;
+    public Action<Gun,Gun,bool> GunChanged;
+    public Action<PlayerController,HealthHaver> OnKilledEnemyContext;
     public string Fire() {
         var shot = new Projectile();
         PostProcessProjectile?.Invoke(shot, 1f);

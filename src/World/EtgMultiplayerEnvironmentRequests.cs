@@ -600,6 +600,11 @@ namespace EtgMultiplayer
             }
             if (packet == null || packet.Length < EnvironmentPacketSize || packet[7] != ProtocolRevision
                 || packet.Length != EnvironmentPacketSize && packet[25] != RatTrapdoorWire.EnvironmentKind) return;
+            if (packet[25] == EnvironmentRoomClearDrop)
+            {
+                HandleRoomClearDrop(packet, connection);
+                return;
+            }
             if (packet.Length == EnvironmentPacketSize && packet[25] == 0 && packet[24] == EnvironmentAppliedReceipt)
             {
                 HandleTerminalReceipt(packet, connection);
@@ -1094,7 +1099,7 @@ namespace EtgMultiplayer
                 ChestRejectReason reason;
                 if (IsChestCarrySourceTerminal(id))
                     return ReplyEnvironmentTerminalState(id, txn, source);
-                byte answer = OpenChestForClient(id, position, hasPaidKey, slot, out resolvedId, out reason);
+                byte answer = OpenChestForClient(id, position, hasPaidKey, slot, txn, source, out resolvedId, out reason);
                 EnvironmentState state;
                 if ((answer == EnvironmentAckBusy || answer == EnvironmentAckTerminal)
                     && (reason == ChestRejectReason.None
@@ -1678,12 +1683,39 @@ namespace EtgMultiplayer
                 position = new Vector2(BitConverter.ToSingle(pending.packet, 16), BitConverter.ToSingle(pending.packet, 20)) };
         }
 
+        private void SendChestAcquisition(RemoteChestAcquisition action)
+        {
+            byte[] packet = new byte[EnvironmentPacketSize];
+            ProjectileWire.WriteUInt32(packet, 0, Magic);
+            packet[4] = MsgEnvironmentAck;
+            packet[5] = (byte)action.slot;
+            packet[6] = EnvironmentAckApplied;
+            packet[7] = ProtocolRevision;
+            ProjectileWire.WriteUInt32(packet, 8, action.txn);
+            ProjectileWire.WriteUInt32(packet, 12, (uint)action.id);
+            packet[25] = EnvironmentChest;
+            ProjectileWire.WriteUInt32(packet, 28, action.binding);
+            SendWorldPacket(packet, action.source);
+        }
+
+        private void ApplyChestAcquisition(byte[] packet, uint txn)
+        {
+            if (packet[6] != EnvironmentAckApplied || packet[5] != mySlot
+                || BitConverter.ToUInt32(packet, 28) != LocalOriginBinding() || !appliedChestAcquisitions.Add(txn)) return;
+            GameManager.Instance.PrimaryPlayer.TriggerItemAcquisition();
+        }
+
         private void HandleEnvironmentAck(byte[] packet)
         {
             if (!IsClient || packet.Length < EnvironmentPacketSize || packet[7] != ProtocolRevision) return;
             uint txn = BitConverter.ToUInt32(packet, 8);
             byte status = packet[6];
             if (status < EnvironmentAckApplied || status > EnvironmentAckBusy) return;
+            if (packet[25] == EnvironmentChest)
+            {
+                ApplyChestAcquisition(packet, txn);
+                return;
+            }
             ChestRejectReason chestReason = (ChestRejectReason)packet[20];
             int resolvedId = BitConverter.ToInt32(packet, 21);
             ClientEnvironmentRequest pending;

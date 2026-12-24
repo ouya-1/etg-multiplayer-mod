@@ -145,6 +145,9 @@ namespace EtgMultiplayer
             harmony.Patch(AccessTools.Method(typeof(Projectile), "OnRigidbodyCollision"),
                 prefix: new HarmonyMethod(typeof(KillSynergyCollision), "Prefix"),
                 finalizer: new HarmonyMethod(typeof(KillSynergyCollision), "Finalizer"));
+            harmony.Patch(AccessTools.Method(typeof(BasicBeamController), "FrameUpdate"),
+                prefix: new HarmonyMethod(typeof(KillSynergyCollision), "BeamPrefix"),
+                finalizer: new HarmonyMethod(typeof(KillSynergyCollision), "Finalizer"));
             harmony.Patch(AccessTools.Method(typeof(OnKilledEnemySynergyProcessor), "HandleHitEnemy"),
                 postfix: new HarmonyMethod(hooks, "ClientOnKilledSynergyHitPostfix"));
             MethodInfo projDieInAir = AccessTools.Method(

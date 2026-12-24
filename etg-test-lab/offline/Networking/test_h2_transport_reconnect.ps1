@@ -187,6 +187,7 @@ internal sealed class CompatPickupWireMap {
 }
 }
 namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {
+internal sealed class KillSynergyCollision {}
     private sealed class ClientInventoryPreparation { $prepPhase }
     internal struct ParticipantIdentityPort { $identityPortMembers }
     private sealed class ParticipantIdentityFlow {

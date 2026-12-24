@@ -29,6 +29,8 @@ namespace EtgMultiplayer
                     valid = IsCompleteEnemyHit(data, offset, length);
                     return true;
                 case Port.MsgEnemyHitAck:
+                    valid = EnemyHitBatchAckWire.ValidSingle(data, offset, length);
+                    return true;
                 case Port.MsgProjectileContact:
                 case Port.MsgProjectileContactAck:
                     valid = length >= Port.PacketSize;
