@@ -20,6 +20,9 @@ function Section([string]$from, [string]$to) {
     $product.Substring($a, $b - $a)
 }
 $local = Section 'private sealed class LocalCompanion' 'private readonly List<LocalCompanion> companionLocalLive'
+$refresh = Section 'private void RefreshLocalCompanions(' 'private const int KnifeShieldPickup'
+$mark = Section 'private LocalCompanion MarkLocalCompanion(' 'private void ReadLocalCompanionState('
+$definition = Section 'private void SendCompanionChannel(' 'private const float CompanionStationaryIntervalSeconds'
 $sender = Section 'private const float CompanionStationaryIntervalSeconds' 'private void RelayCompanionPacket('
 $wire = foreach ($name in 'CompanionsWire','PacketSlice','ProjectileWire') {
     $raw = Get-Content -Raw -LiteralPath (Resolve-GameplaySourceLeaf $src "EtgMultiplayer$name.cs")
@@ -59,7 +62,60 @@ public class Capacity13 {
     List<byte[]> pages=new List<byte[]>();
     void SendWorldPacket(byte[] packet,int peer) { pages.Add((byte[])packet.Clone()); }
     void BroadcastWorldPacket(byte[] packet) { pages.Add((byte[])packet.Clone()); }
+    const byte CompanionKindActor=CompanionsWire.KindActor;
+    const byte CompanionKindOrbital=CompanionsWire.KindOrbital, CompanionKindOrbitalUpgrade=CompanionsWire.KindOrbitalUpgrade;
+    const string CompanionVariantItem="i";
+    const float CompanionStateInterval=0.12f;
+    long companionTick;
+    float companionStateTimer;
+    int companionSkippedKind, companionVariantUnpublishable, companionSourceLessOwned;
+    class AIActor : UnityEngine.Object { public string EnemyGuid; }
+    class PlayerController {
+        public List<AIActor> companions=new List<AIActor>();
+        public List<IPlayerOrbital> orbitals=new List<IPlayerOrbital>();
+        public List<PlayerOrbitalFollower> trailOrbitals;
+        public List<object> passiveItems;
+        public bool IsGhost;
+        public Sprite sprite=new Sprite();
+    }
+    class GameManager { public static GameManager Instance=new GameManager(); public PlayerController PrimaryPlayer; }
+    class Sprite {
+        public object Collection=new object(); public int spriteId; public bool FlipX;
+        public Sprite transform, renderer, gameObject; public Vector2 position; public bool enabled, activeInHierarchy;
+        public Sprite(){transform=renderer=gameObject=this;enabled=activeInHierarchy=true;}
+    }
+    class Clone : UnityEngine.Object { public PlayerController Owner; public Sprite sprite; }
+    class CompanionsState { public List<Clone> clones820=new List<Clone>(); }
+    CompanionsState companionsState=new CompanionsState();
+    bool IsShadowPlayer(PlayerController player){return false;}
+    interface IPlayerOrbital {}
+    class PlayerOrbital : UnityEngine.Object, IPlayerOrbital { public PlayerOrbitalItem SourceItem; }
+    class PlayerOrbitalItem { public int PickupObjectId; public bool HasUpgradeSynergy; }
+    class PlayerOrbitalFollower : UnityEngine.Object { public object gameObject; }
+    System.Reflection.FieldInfo companionOrbitalInstanceField, companionOrbitalUpgradeField;
+    byte CompanionOrbitalKind(PlayerOrbital orbital){return CompanionKindOrbital;}
+    bool TryResolveSourceLessOrbitalOwner(PlayerController player,PlayerOrbital orbital,out int id,out string variant){throw new NotSupportedException();}
+    object CompanionItemPrefab(PlayerOrbitalItem source,byte kind){throw new NotSupportedException();}
+    object CompanionLegacyTemplatePrefab(int id,byte kind){throw new NotSupportedException();}
+    bool CompanionDecideVariant(object prefab,object legacy,string item,out string variant){throw new NotSupportedException();}
+    void RefreshCompanionHoverRegistrations(PlayerController player,long stamp){}
+    void RefreshKnifeShields(PlayerController player,long stamp){}
+    uint nextCompanionKey;
+    int companionSkippedUnidentified;
+    string companionLastEvent;
+    List<LocalCompanion> companionLocalPool=new List<LocalCompanion>();
+    int CompanionOwnerSlot(){return 0;}
+    string CompanionKindName(byte kind){return kind.ToString();}
+    string CompanionIdentity(LocalCompanion entry){return entry.guid;}
+    void LogCompanionEntry(LocalCompanion entry,bool added){}
+    void ReadLocalCompanionState(LocalCompanion entry,byte kind){}
+    bool IsCompanionOrbital(byte kind){return kind==CompanionsWire.KindOrbital || kind==CompanionsWire.KindOrbitalUpgrade;}
+    class PickupMap { public int ToWirePickupId(int id,bool gun=false){return id;} }
+    PickupMap pickupWireMap=new PickupMap();
     $local
+    $refresh
+    $mark
+    $definition
     $sender
 
     static void Check(bool ok, string message) { if(!ok) throw new Exception(message); }
@@ -115,7 +171,96 @@ public class Capacity13 {
         Check(states==accepted && ends==accepted && companionEntriesSent==accepted,"truncation or duplicate");
         Check(pages.Count==4 && pages[0][6]==(actors?19:20) && pages[2][6]==20,"page boundaries");
     }
+    void ActorKeys() {
+        string prefix=new string('t',40);
+        var valid=new UnityEngine.Object();
+        var first=MarkLocalCompanion(valid,CompanionKindActor,prefix,0,1);
+        foreach(string invalid in new[]{prefix+"7",prefix+"8","\u0141","\u001f","\u007f","",null}) {
+            var rejected=MarkLocalCompanion(new UnityEngine.Object(),CompanionKindActor,invalid,0,1);
+            Check(rejected==null && companionLocalLive.Count==1,"invalid actor consumed a slot or aliased a valid prefix");
+        }
+        Check(companionSkippedUnidentified==7 && companionEntryOverflow==0,"unidentified accounting");
+        Check(ReferenceEquals(first,MarkLocalCompanion(valid,CompanionKindActor,prefix,0,2)),"stable actor reuse");
+        string[] keys={prefix," ","~",new string('x',39)};
+        for(int index=1;index<keys.Length;index++)MarkLocalCompanion(new UnityEngine.Object(),CompanionKindActor,keys[index],0,2);
+        SendCompanionState();
+        Check(pages.Count==1 && Shape(pages[0],false) && pages[0][6]==keys.Length,"mixed actor page");
+        for(int index=0;index<keys.Length;index++) {
+            uint key;byte kind;int clip,frame,angle,id;string guid;
+            Check(CompanionsForTest.StateEntry(pages[0],index,out key,out kind,out clip,out frame,out angle,out guid,out id)
+                && kind==CompanionKindActor && guid==keys[index],"exact actor identity");
+        }
+        for(int index=keys.Length;index<CompanionsWire.MaxRecords;index++)
+            MarkLocalCompanion(new UnityEngine.Object(),CompanionKindActor,"short",0,2);
+        Check(companionLocalLive.Count==32 && companionEntryOverflow==0,"all slots available");
+        var malformed=CompanionsForTest.BuildStateForTest(2,Revision,1,new uint[]{1},new byte[]{CompanionKindActor},
+            new byte[1],new byte[1],new byte[1],new bool[]{true},new string[]{prefix+"7"},new int[1]);
+        Check(!Shape(malformed,false),"overlong incoming actor definition");
+        var other=new Capacity13();
+        foreach(string variant in new[]{"","p0","12345678","123456789","\u0141"}) {
+            var orbital=other.MarkLocalCompanion(new UnityEngine.Object(),CompanionsWire.KindOrbital,variant,65,1);
+            Check(orbital.definitionUnresolved==(variant.Length>8 || variant=="\u0141"),"independent orbital limit");
+        }
+        var clone=other.MarkLocalCompanion(new UnityEngine.Object(),CompanionsWire.KindClone,"",0,1);
+        Check(!clone.definitionUnresolved && clone.definitionLength==0,"clone needs no actor identity");
+    }
+    void ActorTurnover(bool withClone,bool insertFirst) {
+        var player=GameManager.Instance.PrimaryPlayer=new PlayerController();
+        for(int index=0;index<(withClone?30:31);index++)player.companions.Add(new AIActor{EnemyGuid="stable"+index});
+        var original=new AIActor{EnemyGuid="A"};
+        var replacement=new AIActor{EnemyGuid="B"};
+        player.companions.Add(original);
+        var clone=new Clone{Owner=player,sprite=new Sprite{Collection=player.sprite.Collection,spriteId=513}};
+        if(withClone)companionsState.clones820.Add(clone);
+        RefreshLocalCompanions();
+        Check(companionLocalLive.Count==32 && companionEntryOverflow==0,"initial full roster");
+        var stable=new Dictionary<uint,string>();
+        uint oldKey=0,cloneKey=0;
+        foreach(var entry in companionLocalLive){
+            if(entry.target==original)oldKey=entry.key;
+            else if(entry.target==clone)cloneKey=entry.key;
+            else stable.Add(entry.key,entry.guid);
+        }
+        Check(oldKey!=0 && (cloneKey!=0)==withClone,"initial identities");
+        SendCompanionChannel(0,true);pages.Clear();
+        original.EnemyGuid=new string('x',41);
+        player.companions.Insert(insertFirst?0:player.companions.Count,replacement);
+        RefreshLocalCompanions();
+        Check(companionLocalLive.Count==32 && companionEntryOverflow==0 && companionSkippedUnidentified==1,
+            "same-tick turnover clone="+withClone+" insertFirst="+insertFirst+" live="+companionLocalLive.Count+" overflow="+companionEntryOverflow);
+        Check(companionStateTimer==0 && companionRemovedKeys.Count==1 && companionRemovedKeys[0]==oldKey,"only A retires");
+        SendCompanionChannel(0,true);
+        Check(pages.Count==3 && Shape(pages[0],true) && pages[0][6]==1 && CompanionsForTest.EndsKey(pages[0],0)==oldKey,
+            "real channel sends only A end before state");
+        uint replacementKey=0;int clones=0;
+        for(int page=1;page<pages.Count;page++){
+            byte[] packet=pages[page];
+            Check(Shape(packet,false) && packet.Length+EnvelopeSize<=DatagramBudget && packet[6]==(page==1?20:12),"turnover page");
+            for(int index=0;index<packet[6];index++){
+                uint key;byte kind;int clip,frame,angle,id;string guid;
+                Check(CompanionsForTest.StateEntry(packet,index,out key,out kind,out clip,out frame,out angle,out guid,out id)
+                    && key!=oldKey,"retired key must not reappear");
+                if(kind==CompanionsWire.KindClone){
+                    Check(key==cloneKey && clip==1 && frame==2,"clone keeps key and sprite");clones++;
+                }else if(guid=="B"){
+                    Check(kind==CompanionKindActor && replacementKey==0,"unique new actor");replacementKey=key;
+                }else Check(kind==CompanionKindActor && stable[key]==guid && stable.Remove(key),"stable neighbor");
+            }
+        }
+        Check(stable.Count==0 && clones==(withClone?1:0) && replacementKey!=0,"full replacement snapshot");
+        player.companions.Remove(replacement);original.EnemyGuid="A";
+        RefreshLocalCompanions();
+        Check(companionLocalLive.Count==32 && companionEntryOverflow==0 && companionRemovedKeys.Count==1
+            && companionRemovedKeys[0]==replacementKey && companionLocalLive.Exists(entry=>entry.target==original && entry.key!=oldKey)
+            && (!withClone || companionLocalLive.Exists(entry=>entry.target==clone && entry.key==cloneKey)),"A returns after B leaves");
+        player.companions.Clear();companionsState.clones820.Clear();
+        RefreshLocalCompanions();
+        Check(companionLocalLive.Count==0 && companionRemovedKeys.Count==32,"sweep missing actors and clone");
+    }
     public static string Run() {
+        new Capacity13().ActorKeys();
+        foreach(bool withClone in new[]{true,false})
+            foreach(bool insertFirst in new[]{false,true})new Capacity13().ActorTurnover(withClone,insertFirst);
         Check(CompanionsWire.MaxRecords==32 && CompanionsWire.MaxStateBytes+EnvelopeSize==DatagramBudget &&
             DatagramBudget<=1200 && CompanionsWire.StateHeader==26 && CompanionsWire.RecordHeaderSize==18,"contract");
         for(int n=21;n<=32;n++) {
@@ -133,7 +278,7 @@ public class Capacity13 {
         new Capacity13().Sender(32,true);
         new Capacity13().Sender(33,false);
         new Capacity13().Sender(64,false);
-        return "PASS #13: single wire 21..32 (32=730+36 B), compat pages 20+12, GUID 19+13, ends, cap 33/64 -> 32";
+        return "PASS #13: full roster turnover with/without clone, both orders, sweep, single wire 21..32 (32=730+36 B), compat pages 20+12, GUID 19+13, ends, cap 33/64 -> 32";
     }
 }
 }

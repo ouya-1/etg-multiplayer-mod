@@ -1046,6 +1046,16 @@
       "review": "Checks Rat Punchout pit-sweep decisions."
     },
     {
+      "path": "offline/Gameplay/test_personal_equipment_state.ps1",
+      "capabilities": ["offline", "source", "compiler"],
+      "review": "In-memory production drop, equipment codec and pedestal decisions with native object doubles."
+    },
+    {
+      "path": "offline/Gameplay/test_remote_enemy_engagement.ps1",
+      "capabilities": ["offline", "source", "compiler"],
+      "review": "In-memory production intro, AI gate, arrival and candidate selection with local actor doubles."
+    },
+    {
       "path": "offline/Gameplay/test_plan_2361_coin_claim_orbit.ps1",
       "capabilities": [
         "offline",
@@ -4669,6 +4679,11 @@
       "review": "Exercises clearing chest carry ownership at leave, start and floor transitions."
     },
     {
+      "path": "offline/Session/test_client_drop_recovery.ps1",
+      "capabilities": ["offline", "source", "compiler"],
+      "review": "Exercises drop escrow, reclaim, shop snapshots and floor handoff with in-memory journal and transport doubles."
+    },
+    {
       "path": "offline/Session/test_cross_session_coin_reset.ps1",
       "capabilities": [
         "offline",
@@ -5658,6 +5673,11 @@
         "compiler"
       ],
       "review": "The default executes a source-backed fixture or contract with no detected game-launch or live-network dependency."
+    },
+    {
+      "path": "offline/World/test_crest_door_completion.ps1",
+      "capabilities": ["offline", "source", "compiler"],
+      "review": "In-memory slide interruption and wire replay with simulated dungeon and animation objects."
     },
     {
       "path": "offline/World/test_kickable_deregister_idempotent.ps1",
@@ -6654,6 +6674,11 @@
       "path": "offline/World/test_owner_room_clear_drops.ps1",
       "capabilities": ["offline", "source", "compiler", "scratch"],
       "review": "Owner-triggered room loot, host validation, key collision, shared credit and duplicate transaction controls."
+    },
+    {
+      "path": "offline/World/test_minor_break_ack.ps1",
+      "capabilities": ["offline", "source", "compiler", "scratch"],
+      "review": "Host minor break result, ACK, publication and counters after veto, disablement, exception and prior break. The neutral runner uses only self-authored stand-ins."
     }
   ]
 }

@@ -112,7 +112,8 @@ public static class SealAudit05 {
         Require(ownBlock.Statements.Last() is ContinueStatementSyntax && ownBlock.Statements[ownBlock.Statements.Count-2] == own &&
             ((IfStatementSyntax)ownBlock.Parent).Condition.ToString() == "room == gm.PrimaryPlayer.CurrentRoom","own-room readback control flow");
         var snapshot = Source(src,"World/EtgMultiplayerRooms.cs").DescendantNodes().OfType<ClassDeclarationSyntax>().Single(c => c.Identifier.ValueText == "NetworkRoom");
-        return snapshot + "\n" + owner + "\n" + member + "\n" + Method(b,"HandleRoomSeal") + "\n" + entry +
+        var timedWave = snapshot.Parent.ChildNodes().OfType<FieldDeclarationSyntax>().Single(declaration => declaration.Declaration.Variables.Any(variable => variable.Identifier.ValueText == "TimedWavePending"));
+        return snapshot + "\n" + timedWave + "\n" + owner + "\n" + member + "\n" + Method(b,"HandleRoomSeal") + "\n" + entry +
             "\nvoid Batch() { GameManager gm = GameManager.Instance; networkRoomLedger.BeginApply(); " + batch + " }\n" +
             "void EnemyResetProjection() { " + clean[i] + " " + clean[i+1] + " " + clean[i+2] + " }";
     }

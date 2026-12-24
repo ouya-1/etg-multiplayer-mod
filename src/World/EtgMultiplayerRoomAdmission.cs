@@ -101,7 +101,7 @@ namespace EtgMultiplayer
             // A release known before this entry is its baseline, not a new action.
             bool mirrorOpened = (state.remoteDoorRevision >> 1) != previous.Releases;
             bool hostOpened = !hostSealed && (mirrorOpened || previous.WasSealed);
-            bool live = state.enemies > 0;
+            bool live = state.enemies > 0 || (state.flags & TimedWavePending) != 0;
             bool lateEnemies = live && previous.Enemies == 0;
             // The host deliberately doesn't seal its own doors on a synthetic remote entry.
             // Repair a late first wave, but don't replay ON_ENTER on periodic broadcasts.

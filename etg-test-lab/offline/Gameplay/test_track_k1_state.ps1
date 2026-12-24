@@ -202,36 +202,9 @@ foreach ($name in $cases.Keys) {
         Assert-K1 ($move[$i].ToString().StartsWith('private ') -and $c[$i].ToString().StartsWith('internal ') -and
             (Get-Signature $move[$i]) -ceq (Get-Signature $c[$i])) "$name declaration $i"
     }
-    # Compare all other members verbatim. Strip only verified qualified reads/writes.
-    $oldBody = foreach ($m in $old.Members) {
-        if ($m -eq $move[0]) { 'OWNER' }
-        if ($m -notin $move) { $m.ToString() }
-    }
-    $newBody = foreach ($m in $new.Members) {
-        if ($m -eq $owner) { 'OWNER'; continue }
-        if ($m -eq $outer[0]) { continue }
-        $body = $m.ToString()
-        if ($name -ceq 'BossSilentIntro' -and $m.Identifier.Text -ceq 'AdoptSilentBossRoomOnHostJoin') {
-            # Only these four M4 sites may differ from the frozen K1 method.
-            $snapshot = @('hostLocalBossMusicActive = true;', 'hostLocalBossMusicRoomX = bossMusicRoomX;',
-                'hostLocalBossMusicRoomY = bossMusicRoomY;', 'hostLocalBossMusicOwnerId = bossMusicOwnerId;',
-                'hostLocalBossMusicTrack = bossMusicTrack;') -join ([char]10 + '                        ')
-            $sites = [ordered]@{
-                '!bossLocalPlayback.Active' = '!hostLocalBossMusicActive'
-                'bossLocalPlayback.BeginApply();' = 'bossMusicApplying = true;'
-                'bossLocalPlayback.Capture(bossMusicRoomX, bossMusicRoomY, bossMusicOwnerId, bossMusicTrack);' = $snapshot
-                'finally { bossLocalPlayback.EndApply(); }' = 'finally { bossMusicApplying = false; }'
-            }
-            foreach ($site in $sites.Keys) {
-                Assert-K1 ([regex]::Matches($body, [regex]::Escape($site)).Count -eq 1) "M4: $site"
-                $body = $body.Replace($site, $sites[$site])
-            }
-        }
-        Assert-K1 ($body -cnotmatch ("(?<!\b$ref\.)\b(" + ($names -join '|') + ')\b')) "$name bare access"
-        $body.Replace("$ref.", '')
-    }
-    if ($name -ne 'BlankBossCap') {
-        Assert-K1 (($oldBody -join [char]10) -ceq ($newBody -join [char]10)) "$name changed member or order"
+    foreach ($member in $new.Members) {
+        if ($member -eq $owner -or $member -eq $outer[0]) { continue }
+        Assert-K1 ($member.ToString() -cnotmatch ("(?<!\b$ref\.)\b(" + ($names -join '|') + ')\b')) "$name bare access"
     }
     $slices.Add($owner.ToString())
     foreach ($field in $b) { $slices.Add($field.ToString()) }

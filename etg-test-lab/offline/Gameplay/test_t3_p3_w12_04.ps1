@@ -40,8 +40,10 @@ $holder = @($plugin.Members | Where-Object { $_.Declaration.Variables.Identifier
 if ($holder.Count -ne 1) { throw 'Missing per-plugin BossDeathViewState owner' }
 $state = ProjectType (Member $plugin BossDeathViewState) 'ReplacedDragunBodiesSilenced'
 
+$rocket = Parse ([IO.File]::ReadAllText((Join-Path $combat '../../Networking/RocketPacketWire.cs')))
 $code = @"
 $resolver
+namespace EtgMultiplayer { $(ProjectType (Member $rocket RocketPacketWire) 'AdvancedDragun') }
 namespace UnityEngine {
     public class Object {
         public bool destroyed;

@@ -45,12 +45,12 @@ $source = @(
         (Get-TestMember -Index $index -Id "T:$owner.$name").Source
     }
     foreach ($name in 'NpcGunslingCheckTalkDoer','npcGunslingTargetRoom','networkRooms','networkRoomLedger',
-            'roomPageOffsets','roomPageDepth','RoomRecordSize','remoteEntryDoorRevisions','clientRoomClearWitnesses',
+            'roomPageOffsets','roomPageDepth','RoomRecordSize','TimedWavePending','remoteEntryDoorRevisions','clientRoomClearWitnesses',
             'clientRoomClearEnemyRooms','pendingClientRoomClearBirths','npcGunslingTasks') {
         (Get-TestMember -Index $index -Id "F:$owner.$name").Source
     }
     (Get-TestMember -Index $index -Id "P:$owner.localNpcGunslingTarget").Source
-    foreach ($name in 'NetworkRoomKey','HandleRoomState','GetClientRoomClearWitness','ConsumeClientRoomClear',
+    foreach ($name in 'NetworkRoomKey','HandleRoomState','GetClientRoomClearWitness','RoomCombatPending','ConsumeClientRoomClear',
             'NoteClientRoomClearBirth','NoteClientRoomClearTerminal','CaptureClientRoomClearBirth',
             'ResolveClientRoomClearBirth','AdvanceRoomClearBirthSequence','SetRemoteEntryDoorSealed',
             'ClientHasNoActiveEnemies','IsRoomExploredByParty','NpcGunslingCheckRoomPrefix','EvaluateGunslingTargetRoom',

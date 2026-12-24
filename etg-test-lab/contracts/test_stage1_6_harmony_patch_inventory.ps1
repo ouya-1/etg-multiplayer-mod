@@ -2189,7 +2189,17 @@ namespace EtgMultiplayer
             @"public partial class EtgMultiplayerPlugin
     {
         public static IEnumerable<CodeInstruction> RoomAmmoEligibilityTranspiler(IEnumerable<CodeInstruction> original) { return original; }",worldLoot+".handler");
+        lootText=ReplaceOnce(lootText,
+            @"harmony.Patch(AccessTools.Method(typeof(RewardPedestal), ""DetermineContents""),
+                postfix: new HarmonyMethod(hooks.GetMethod(""BossPedestalContentsPostfix"")));","",worldLoot+".before-mimic");
+        lootText=ReplaceOnce(lootText,
+            @"prefix: new HarmonyMethod(hooks.GetMethod(""ConvertedPedestalMimicGuard"")));",
+            @"prefix: new HarmonyMethod(hooks.GetMethod(""ConvertedPedestalMimicGuard"")),
+                postfix: new HarmonyMethod(hooks.GetMethod(""BossPedestalContentsPostfix"")));",worldLoot+".after-mimic");
         reference[worldLoot]=Parse(worldLoot,lootText);
+        const string mimic="World/EtgMultiplayerChestMimicPassives.cs";
+        reference[mimic]=Parse(mimic,ReplaceOnce(reference[mimic].ToFullString(),"void HostPedestalMimicFlagPostfix()",
+            "void HostPedestalMimicFlagPostfix(RewardPedestal __instance)",mimic+".trap-owner"));
 
         string rack=ReplaceOnce(reference[hitCallbacks].ToFullString(),"using System.Reflection.Emit;",
             "using OpCodes = Mono.Cecil.Cil.OpCodes;",hitCallbacks+".cecil");

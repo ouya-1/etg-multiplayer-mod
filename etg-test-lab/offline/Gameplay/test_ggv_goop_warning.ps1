@@ -1,85 +1,113 @@
 #requires -Version 7.0
+param([string]$SourceRoot = (Join-Path $PSScriptRoot '../../..'))
 $ErrorActionPreference = 'Stop'
-$root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
-$compatPath = Join-Path $root 'src/Runtime/EtgMultiplayerThirdPartyCompatibility.cs'
-$modPath = Join-Path $root 'src/Runtime/EtgMultiplayerMod.cs'
-$compat = [IO.File]::ReadAllText($compatPath)
-$mod = [IO.File]::ReadAllText($modPath)
-
-if ($mod -notmatch '(?s)BindStartupConfig\(\);\s*StartThirdPartyCompatibilityDiagnostics\(\);\s*InitRoomVisibilityDiagnostics\(\);') {
-    throw 'GGV diagnostics are not scheduled during startup.'
-}
-if ($compat -notmatch 'yield return null;' -or $compat -notmatch 'StartCoroutine\(ReportGungeonGoVroomConfiguration') {
-    throw 'GGV diagnostics are not deferred out of plugin Awake.'
-}
-if ($compat -match '(?m)^\s*(private|internal|public)\s+void\s+Update\s*\(') {
-    throw 'GGV diagnostics added a per-frame Update entry point.'
-}
-if ($compat -notmatch 'does not change GGV configuration') {
-    throw 'GGV warning does not state the no-mutation boundary.'
-}
-
-$start = $compat.IndexOf('    internal static class GungeonGoVroomCompatibility', [StringComparison]::Ordinal)
-$stop = $compat.IndexOf('    public partial class EtgMultiplayerPlugin', $start, [StringComparison]::Ordinal)
-if ($start -lt 0 -or $stop -le $start) { throw 'GGV compatibility helper projection missing.' }
-$helper = $compat.Substring($start, $stop - $start)
+. (Join-Path $SourceRoot 'tools/test_input_index.ps1')
+$compatPath = Join-Path $SourceRoot 'src/Runtime/EtgMultiplayerThirdPartyCompatibility.cs'
+$modPath = Join-Path $SourceRoot 'src/Runtime/EtgMultiplayerMod.cs'
+$index = New-TestInputIndex -SourceFiles $compatPath,$modPath
+$methods = $index.Compilation.SyntaxTrees[0].GetRoot().DescendantNodes() | Where-Object {
+    $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and $_.Parent.Identifier.ValueText -ceq 'EtgMultiplayerPlugin'
+} | ForEach-Object { $_.Identifier.ValueText }
+if ($methods -ccontains 'Update') { throw 'Diagnostics added a per-frame Update entry point.' }
+$awake = (Get-TestMember -Index $index -Id 'M:EtgMultiplayer.EtgMultiplayerPlugin.Awake').Node
+$startup = $awake.Body.Statements | Where-Object { [string]$_.Expression.Expression -cin $methods }
 
 $fixture = @"
-using System;
-using System.Reflection;
+using System.Collections.Generic;
+using System.Linq;
 using System.Reflection.Emit;
+$($index.Compilation.SyntaxTrees[0].ToString())
+namespace BepInEx
+{
+    class PluginInfo { public object Instance; }
+    namespace Bootstrap
+    {
+        static class Chainloader
+        {
+            public static readonly Dictionary<string, PluginInfo> Loaded = new Dictionary<string, PluginInfo>();
+            public static int Reads;
+            public static Dictionary<string, PluginInfo> PluginInfos { get { Reads++; return Loaded; } }
+        }
+    }
+}
 namespace EtgMultiplayer
 {
-$helper
-    internal static class TestMain
+    public partial class EtgMultiplayerPlugin
     {
-        private static void Check(bool condition, string message)
+        const string Ggv = "pretzel.etg.ggv", Online = "gungeononline.multiplayer";
+        const string GoopWarning = "GGV Optimize Goop Updates is enabled; disable it on the host and every client for multiplayer. EtG Multiplayer does not change GGV configuration.";
+        readonly List<string> warnings = new List<string>();
+        EtgMultiplayerPlugin Log { get { return this; } }
+        void LogWarning(string text) { warnings.Add(text); }
+        IEnumerator pending;
+        void Awake() { $($startup -join "`n") }
+        void StartCoroutine(IEnumerator routine)
         {
-            if (!condition) throw new InvalidOperationException(message);
+            if (pending != null || !routine.MoveNext() || routine.Current != null)
+                throw new Exception("Expected a single coroutine yielding one frame");
+            pending = routine;
         }
 
-        private static Assembly MakeConfig(string fieldType, object value)
+        static BepInEx.PluginInfo Config(object value, bool isStatic = true, string field = "OPT_GOOP")
         {
-            AssemblyName name = new AssemblyName("GgvConfigFixture" + Guid.NewGuid().ToString("N"));
-            AssemblyBuilder assembly = AppDomain.CurrentDomain.DefineDynamicAssembly(name, AssemblyBuilderAccess.Run);
-            ModuleBuilder module = assembly.DefineDynamicModule(name.Name);
-            TypeBuilder type = module.DefineType("GGV.GGVConfig", TypeAttributes.Public | TypeAttributes.Abstract | TypeAttributes.Sealed);
-            Type field = fieldType == "bool" ? typeof(bool) : typeof(int);
-            FieldBuilder option = type.DefineField("OPT_GOOP", field, FieldAttributes.Public | FieldAttributes.Static);
-            Type created = type.CreateType();
-            created.GetField("OPT_GOOP").SetValue(null, value);
-            return assembly;
+            var name = new AssemblyName("GgvConfigFixture" + Guid.NewGuid().ToString("N"));
+            var assembly = AssemblyBuilder.DefineDynamicAssembly(name, AssemblyBuilderAccess.Run);
+            var config = assembly.DefineDynamicModule(name.Name).DefineType("GGV.GGVConfig", TypeAttributes.Public);
+            config.DefineField(field, value.GetType(), FieldAttributes.Public | (isStatic ? FieldAttributes.Static : 0));
+            var instance = Activator.CreateInstance(config.CreateType());
+            instance.GetType().GetField(field).SetValue(instance, value);
+            return new BepInEx.PluginInfo { Instance = instance };
         }
 
-        public static int Main()
+        public static void Run()
         {
-            Check(GungeonGoVroomCompatibility.ReadOptimizeGoopUpdates(MakeConfig("bool", true)) == true,
-                "enabled GGV option not detected");
-            Check(GungeonGoVroomCompatibility.ReadOptimizeGoopUpdates(MakeConfig("bool", false)) == false,
-                "disabled GGV option not detected");
-            Check(GungeonGoVroomCompatibility.ReadOptimizeGoopUpdates(MakeConfig("int", 1)) == null,
-                "wrong option ABI was accepted");
-            Check(GungeonGoVroomCompatibility.ReadOptimizeGoopUpdates(typeof(TestMain).Assembly) == null,
-                "unrelated assembly was treated as GGV");
-            Console.WriteLine("PASS GGV one-shot config read: enabled/disabled/ABI negative controls");
-            return 0;
+            var loaded = Chainloader.Loaded;
+            var enabled = Config(true);
+            var disabled = Config(false);
+            var online = new BepInEx.PluginInfo { Instance = new object() };
+            var failed = new List<string>();
+            void Check(string label, Action nextFrame, int goop, int engine, Action beforeAwake = null)
+            {
+                loaded.Clear();
+                Chainloader.Reads = 0;
+                var plugin = new EtgMultiplayerPlugin();
+                beforeAwake?.Invoke();
+                plugin.Awake();
+                int awakeReads = Chainloader.Reads;
+                if (plugin.warnings.Count != 0) throw new Exception(label + ": premature warning");
+                nextFrame();
+                if (plugin.pending != null && plugin.pending.MoveNext()) throw new Exception(label + ": polling");
+                int actualGoop = plugin.warnings.Count(text => text == GoopWarning);
+                int actualEngine = plugin.warnings.Count(text => text.Contains("Gungeon Online") && text.Contains("loaded"));
+                bool ok = actualGoop == goop && actualEngine == engine && plugin.warnings.Count == goop + engine
+                    && awakeReads == 0 && Chainloader.Reads == 1;
+                Console.WriteLine((ok ? "PASS " : "FAIL ") + label + ": GGV=" + actualGoop + "/" + goop
+                    + " online=" + actualEngine + "/" + engine + " reads(awake,total)=" + awakeReads + "," + Chainloader.Reads);
+                if (!ok) failed.Add(label);
+            }
+            Check("late GGV", () => loaded[Ggv] = enabled, 1, 0);
+            Check("late Gungeon Online", () => loaded[Online] = online, 0, 1);
+            void Both() { loaded[Ggv] = enabled; loaded[Online] = online; }
+            Check("both early", () => {}, 1, 1, Both);
+            Check("both late", Both, 1, 1);
+            Check("removed during startup", loaded.Clear, 0, 0, Both);
+            Check("disabled GGV", () => { loaded[Ggv] = disabled; loaded[Online] = online; }, 0, 1);
+            Check("wrong field type", () => { loaded[Ggv] = Config(1); loaded[Online] = online; }, 0, 1);
+            Check("missing field", () => { loaded[Ggv] = Config(true, field: "OPT_GOOP_EXTRA"); loaded[Online] = online; }, 0, 1);
+            Check("instance field", () => loaded[Ggv] = Config(true, false), 0, 0);
+            Check("unrelated assembly", () => loaded[Ggv] = online, 0, 0);
+            Check("no plugins", () => {}, 0, 0);
+            Check("null entries", () => { loaded[Ggv] = null; loaded[Online] = null; }, 0, 0);
+            Check("missing instances", () => { loaded[Ggv] = new BepInEx.PluginInfo(); loaded[Online] = new BepInEx.PluginInfo(); }, 0, 0);
+            Check("near GUIDs", () => { loaded[Ggv + ".extra"] = enabled; loaded[Online + ".extra"] = online;
+                loaded[Online.ToUpperInvariant()] = online; }, 0, 0);
+            if (!true.Equals(enabled.Instance.GetType().GetField("OPT_GOOP").GetValue(null))
+                || !false.Equals(disabled.Instance.GetType().GetField("OPT_GOOP").GetValue(null)))
+                throw new Exception("GGV configuration changed");
+            if (failed.Count != 0) throw new Exception("Failed diagnostics: " + string.Join(", ", failed));
         }
     }
 }
 "@
-
-$temp = Join-Path ([IO.Path]::GetTempPath()) ('etgm-ggv-warning-' + [Guid]::NewGuid().ToString('N'))
-[IO.Directory]::CreateDirectory($temp) | Out-Null
-try {
-    $source = Join-Path $temp 'GgvWarningFixture.cs'
-    $exe = Join-Path $temp 'GgvWarningFixture.exe'
-    [IO.File]::WriteAllText($source, $fixture, [Text.UTF8Encoding]::new($true))
-    & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /langversion:5 /target:exe `
-        /r:System.dll "/out:$exe" $source
-    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-    & $exe
-    exit $LASTEXITCODE
-}
-finally {
-    if (Test-Path -LiteralPath $temp) { [IO.Directory]::Delete($temp, $true) }
-}
+Add-Type -TypeDefinition $fixture
+[EtgMultiplayer.EtgMultiplayerPlugin]::Run()

@@ -85,6 +85,13 @@ namespace UnityEngine
     {
         public static Vector3 zero;
         public static explicit operator Vector2(Vector3 v) { return Vector2.zero; }
+        public Vector2 XY() { return (Vector2)this; }
+    }
+    public class Transform
+    {
+        public string name;
+        public Vector3 position;
+        public Transform[] GetComponentsInChildren<T>(bool includeInactive) { return new Transform[0]; }
     }
     static class Mathf
     {
@@ -95,11 +102,17 @@ namespace UnityEngine
 }
 namespace Dungeonator
 {
-    public class IntVector2
+    public enum CellTypes { FLOOR }
+    public struct IntVector2
     {
-        public static IntVector2 One = new IntVector2(), Zero = new IntVector2();
+        public static IntVector2 One = 1, Zero = 0;
         public int key;
+        public static bool operator ==(IntVector2 left, IntVector2 right) { return left.key == right.key; }
+        public static bool operator !=(IntVector2 left, IntVector2 right) { return !(left == right); }
+        public override bool Equals(object other) { return other is IntVector2 && this == (IntVector2)other; }
+        public override int GetHashCode() { return key; }
         public static implicit operator IntVector2(int key) { return new IntVector2 { key = key }; }
+        public static IntVector2 operator *(IntVector2 size, int scale) { return size.key * scale; }
         public Vector2 ToCenterVector2() { return key == 2 ? new Vector2(2, 2) : new Vector2(100, 100); }
     }
     public class RoomHandler
@@ -108,7 +121,9 @@ namespace Dungeonator
         public RoomHandler TargetPitfallRoom;
         public IntVector2 basePosition;
         public Vector2 UnitCenter;
+        public Transform hierarchyParent = new Transform();
         public IntVector2 GetBestRewardLocation(IntVector2 size) { return basePosition; }
+        public IntVector2? GetRandomAvailableCell(IntVector2 size, CellTypes type) { return basePosition; }
     }
 }
 namespace EtgMultiplayer

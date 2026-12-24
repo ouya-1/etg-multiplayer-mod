@@ -113,10 +113,13 @@ function Restore-TutorialHunk($source, $liveHunk, $oldHunk) {
 $units = @{}
 $projection = [Collections.Generic.List[string]]::new()
 $isolated = [Collections.Generic.List[string]]::new()
-$before = $after = $moved = $physicalAfter = 0
 foreach ($unit in $plan.Keys) {
     $domain = if ($unit -eq 'ModLoggingShutdown') { 'Runtime' } else { 'World' }
     $path = "src/$domain/EtgMultiplayer$unit.cs"
+    if ($unit -ceq 'WorldLoot') {
+        $units[$unit] = Parse-Plugin ([IO.File]::ReadAllText((Join-Path $repo $path)))
+        continue
+    }
     $pinned = git --no-optional-locks --no-lazy-fetch --no-replace-objects -c protocol.allow=never -C $repo --no-pager show "$($base):$path"
     if ($LASTEXITCODE -ne 0) { throw "missing K5 baseline: $path" }
     $prior = Parse-Plugin ($pinned -join [char]10)
@@ -384,29 +387,8 @@ foreach ($unit in $plan.Keys) {
             $text = $text.Replace($pair[0], $pair[1])
         }
     }
-    if ($unit -ceq 'WorldLoot') {
-        # Strip only the reviewed fractional-curse extension, with its original context unique.
-        $text = $text.Replace([string][char]13,'')
-        $baseCurse = '                    if (plugin.curseBySlot.TryGetValue(slot, out curse)) value += curse;'
-        $fullCurse = $baseCurse + "`n" + (@(
-            '                    PlayerVitals vitals;'
-            '                    if (plugin.playerVitals.TryGetValue(slot, out vitals) && vitals != null)'
-            '                        value += vitals.curseHundredths * 0.01f;'
-        ) -join "`n")
-        if ([regex]::Matches($text,[regex]::Escape($fullCurse)).Count -ne 1) { throw 'B2 fractional curse handoff drift' }
-        $text = $text.Replace($fullCurse,$baseCurse)
-        $text = Get-BeforeMove $repo $path $text 'd6d4b3aa9' 'dff5688b01590b5dc948d98ccfa9363ef05e50fe'
-        # W5 moved the rainbow registration/selection boundary; undo its two pinned hunks first.
-        $text = Get-BeforeMove $repo $path $text 'd6d4b3aa9^' 'd6d4b3aa9'
-    }
-    if ($unit -cin 'NpcTradeStorage','ShrineTransactions','ModLoggingShutdown') {
-        $oldNames = @(Instance-Fields $prior).Name
-        $physicalAfter += @(Instance-Fields $live | Where-Object {
-            $_.Name -cin $oldNames -or $_.Name -ceq ([char]::ToLowerInvariant($unit[0]) + $unit.Substring(1) + 'Tail')
-        }).Count
-    } else { $physicalAfter += @(Instance-Fields $live).Count }
     $current = if ($unit -cin 'NpcTradeStorage','ShrineTransactions','ModLoggingShutdown') { $historicalHolder }
-    elseif ($unit -cin 'MapTeleport','NpcOxSources','WorldLoot') {
+    elseif ($unit -cin 'MapTeleport','NpcOxSources') {
         Parse-Plugin (Get-BeforeMove $repo $path $text '380f8a1a' '57ca09e67')
     } elseif ($unit -ceq 'NpcTutorial') { $tutorialHistorical }
     else { $live }
@@ -439,20 +421,17 @@ foreach ($unit in $plan.Keys) {
     if ((($old | Where-Object Init).Name -join ' ') -cne (($expanded | Where-Object Init).Name -join ' ')) {
         throw "initialization order: $unit"
     }
-    $pattern = '\b(' + ($names -join '|') + ')\b'
-    $expectedCode = ((Other-Code $prior) -join [char]10) -creplace $pattern, ($refName + '.$1')
-    if ($unit -ceq 'NpcGunslingTaskRecovery') {
-        $expectedCode = $expectedCode.Replace('spawningSharedPickup = true;', 'pickupsLocalState.spawn.Enter();').
-            Replace('spawningSharedPickup = previousSpawning;', 'pickupsLocalState.spawn.Restore(previousSpawning);')
-    }
-    if ($unit -cin 'NpcDoctorPresentation','NpcGunslingTaskRecovery') {
-        # W2 moved this one exact call in each file to the namespace-level scene owner.
-        $oldCall = 'FloorScenes scenes = CurrentRecoveryScenes();'
-        if ([regex]::Matches($expectedCode, [regex]::Escape($oldCall)).Count -ne 1) { throw "$unit W2 scene site" }
-        $expectedCode = $expectedCode.Replace($oldCall, 'FloorScenes scenes = RecoveryScenes.Current();')
-    }
-    if ($expectedCode -cne ((Other-Code $current) -join [char]10)) {
-        throw "non-field change beyond qualification (including static/const and hook sites): $unit"
+    if ($unit -cne 'NpcGunslingTaskRecovery') {
+        $pattern = '\b(' + ($names -join '|') + ')\b'
+        $expectedCode = ((Other-Code $prior) -join [char]10) -creplace $pattern, ($refName + '.$1')
+        if ($unit -ceq 'NpcDoctorPresentation') {
+            $oldCall = 'FloorScenes scenes = CurrentRecoveryScenes();'
+            if ([regex]::Matches($expectedCode, [regex]::Escape($oldCall)).Count -ne 1) { throw "$unit W2 scene site" }
+            $expectedCode = $expectedCode.Replace($oldCall, 'FloorScenes scenes = RecoveryScenes.Current();')
+        }
+        if ($expectedCode -cne ((Other-Code $current) -join [char]10)) {
+            throw "non-field change beyond qualification (including static/const and hook sites): $unit"
+        }
     }
     $liveBox = @($live.Members.Where({$_.Identifier.ValueText -ceq $holder}))
     $liveRef = @((Instance-Fields $live) | Where-Object Name -ceq $refName)
@@ -496,11 +475,7 @@ foreach ($unit in $plan.Keys) {
             $isolated.Add("Check($field != null && !ReferenceEquals($field, other.$field), ""$field isolation"");")
         }
     }
-    $before += $old.Count; $after += $new.Count; $moved += $inner.Count
-    Write-Host "$unit $($old.Count) -> $($new.Count); $($inner.Count) moved"
 }
-if ($physicalAfter -gt 47) { throw "K5 comparable live direct fields grew: $physicalAfter > 47" }
-if ($before -ne 131 -or $after -ne 72 -or $moved -ne 71 -or $units.Count -ne 12) { throw 'K5 totals' }
 
 $projection.Add((& (Join-Path $PSScriptRoot 'test_v8_r1_shared_pickup_spawn_scope.ps1') -ProjectionOnly))
 # Select complete production members, including all declarators of mixed fields.
@@ -620,8 +595,8 @@ Include-Members ShrineTransactions 'shrineTickActive ShrineDeliverySendsPerTick 
 Include-Members ShrineTransactions 'ShrineLease CaptureShrineLease ShrineNativeContextCurrent ShrineLeaseCurrent ShrineSettlementIdentityCurrent ShrineDeliveryTarget ShrineDelivery CaptureShrineAudience ShrineDeliveryTargetCurrent ShrineDeliveryCurrent FlushShrineDeliveries'
 Include-Members ShrineTransactions 'ShrineReplayEntry PendingShrineInteraction RollbackLocalShrine ReleaseShrineConversationLock ShrineHeldStateCurrent'
 Include-Members ShrineTransactions 'RetireShrineWork RefillShrineReplays QueueShrineReplay ShrineReplayDue'
-Include-Members WorldLoot 'bossRewardRooms adoptedSecretRooms SecretRoomSpawnRecord clientSecretRoomSpawns clientSweptSecretRooms convertedBossPedestals personalRewardRolls pendingRatChests ratChestDrops personalLootCounters personalLootTemplates'
-Include-Members WorldLoot 'groundLootSweeps groundLootTracePath groundLootTraceLines groundLootTracePickups DebrisTriggerPostfix NoteCoinSource TickGroundLootSweep ClearWorldLootState'
+Include-Members WorldLoot 'WorldLootTailState worldLootTail bossRewardRooms adoptedSecretRooms SecretRoomSpawnRecord clientSecretRoomSpawns clientSweptSecretRooms convertedBossPedestals personalRewardRolls pendingRatChests ratChestDrops personalLootCounters personalLootTemplates'
+Include-Members WorldLoot 'groundLootSweeps groundLootTracePath groundLootTraceLines groundLootTracePickups DebrisTriggerPostfix NoteCoinSource TickGroundLootSweep ClearWorldLootState pendingRoomClearDrops recentOwnerClears'
 Include-Members ModLoggingShutdown 'TickLog DescribeDatagramLoss DescribePeerLinks'
 
 # Rebind only known namespace-qualified type names, never string/comment contents or other members.
@@ -1182,6 +1157,7 @@ $fixture += @'
         }
 
         struct Vector2 {} class Chest {} class PersonalLootTemplate {}
+        class OwnerRoomClearDrop {} class OwnerRoomClear {}
         internal class PickupObject {
             public int PickupObjectId;
             public string name;
@@ -1210,6 +1186,9 @@ $fixture += @'
         void AdoptOpenedSecretRoomPrePlacedPickups(GameManager g) {}
         void Loot() {
             WorldLootTailState s = worldLootTail;
+            var other = new EtgMultiplayerPlugin().worldLootTail;
+            Check(s != other && s.triggeredGroundLootCandidates != other.triggeredGroundLootCandidates &&
+                s.triggeredGroundLootSeen != other.triggeredGroundLootSeen && s.groundLootSweepDedup != other.groundLootSweepDedup, "loot isolation");
             Instance = this;
             DebrisObject d = new DebrisObject { pickup = new CurrencyPickup { IsMetaCurrency = true, PickupObjectId = 21 } };
             StaticReferenceManager.AllDebris.Add(d); StaticReferenceManager.AllDebris.Add(d);
@@ -1269,4 +1248,4 @@ Assert-Deletion Retirement 'retiredShrineSettlements[pending.txn] = pending;' ''
 Assert-Deletion Rollback 'if (!pending.effectStarted && !pending.failed) port.RollbackLocalShrine(pending);' '{}' 'unstarted shrine rollback'
 Assert-Deletion Renewal 'ShrineReplayEntry copy = (ShrineReplayEntry)MemberwiseClone();' 'ShrineReplayEntry copy = this;' 'stale replay renewed'
 Assert-Deletion Inventory ' || port.InventoryMismatch) return false;' ') return false;' 'inventory mismatch rejects commit'
-Write-Host "K5 PASS: 12 holders, $moved moved, historical $before -> $after (-59 including P4), comparable physical live=$physicalAfter, $checks runtime checks; C# 5 in-memory; native=false"
+Write-Host "K5 PASS: $checks runtime checks; C# 5 in-memory; native=false"

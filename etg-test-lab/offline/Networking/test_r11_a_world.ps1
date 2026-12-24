@@ -503,9 +503,9 @@ $cs += @'
     }
     public static int Main(){
         try {
-            Check(ProtocolRevision==255 && WireProtocol.CompatibilityRevision==412,"wire");
+            Check(ProtocolRevision==255 && WireProtocol.CompatibilityRevision==413,"wire");
             EnvironmentCase();AssignmentCase();GoopCase();long bytes=Warm();
-            Console.WriteLine("R11A checks={0} failures=0 warm=8192 allocatedBytes={1} wire=255 compat=412 slotBytes=68 nativeUnityExecution=false network=false",checks,bytes);
+            Console.WriteLine("R11A checks={0} failures=0 warm=8192 allocatedBytes={1} wire=255 compat=413 slotBytes=68 nativeUnityExecution=false network=false",checks,bytes);
             return 0;
         } catch(Exception e){Console.Error.WriteLine("R11A checks={0} failures=1: {1}",checks,e);return 1;}
     }

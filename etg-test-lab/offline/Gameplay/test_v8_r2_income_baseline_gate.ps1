@@ -33,7 +33,8 @@ $claim=(Members CurrencyClaims CurrencyClaimCoordinator 'ApplyIncomeCommit HoldC
 $claimAdapter=(Members CoinAttract CurrencyClaimPort 'owner CurrencyClaimPort State Recovery IncomeBranch LocalWallet IncomeApplicationReady LogBoth RequestIncomeBaseline StartCoinFlight RequestIncomePersist IsClient AckDurable') -join [char]10
 $coinNs=(Members CoinNamespace CoinNamespaceInstallCore 'coinNamespace installingCoinNamespace replacingCoinNamespace NeedsReplacement ApplyPreparedClientNamespace EndCoinStateInstall') -join [char]10
 $methods=@(
-    Members ShopStealable $hostType 'InstallIncomeBaseline InstallBaselineCoinState OnIncomeRecoveryCancelled InstallLocalIncomeBaseline'
+    Members ShopStealable $hostType 'InstallIncomeBaseline InstallBaselineCoinState OnIncomeRecoveryCancelled InstallLocalIncomeBaseline baselineIdFrom'
+    Members HostContinuation $hostType 'PrepareHostContinuationForFloorLoad'
     Members CoinAttract $hostType 'ApplyIncomeCommit'
     Members RecoveryCompletion $hostType 'IncomeApplicationReady SyntheticCommit CommitContentHash PutIncomeWord32 PutIncomeWord64'
     Members Combat $hostType 'StatsBytes'
@@ -57,6 +58,7 @@ class PlayerController {
     public PlayerController carriedConsumables { get { return this; } }
 }
 class GameManager {
+    public static bool IsCoopPast, IsGunslingerPast;
     public static GameManager Instance = new GameManager();
     public PlayerController PrimaryPlayer = new PlayerController();
     public bool IsFoyer, IsLoadingLevel;
@@ -100,6 +102,51 @@ public class EtgMultiplayerPlugin {
     void StartCoinFlight(uint id,byte slot){throw new Exception();}
     void RetireCoinView(object coin){throw new Exception();}
     void LogBoth(string msg){}
+    class CheckpointNativeRestore { public bool completed,failed; }
+    class Checkpoint {
+        public Guid incomeBranch=Guid.NewGuid();
+        public ulong incomeCommit=247;
+        public long incomeCumulative=408;
+        public object shop,native;
+        public int pastMode;
+        public Checkpoint floor { get { return this; } }
+        public Checkpoint[] players { get { return new Checkpoint[]{null,this}; } }
+        public void HoldClientRestore(CheckpointNativeRestore restore){}
+        public void LeaveRestore(){}
+    }
+    Checkpoint clientHostCheckpoint=new Checkpoint(), checkpointHandoff=new Checkpoint();
+    CheckpointNativeRestore activeCheckpointNativeRestore,clientCheckpointNativeRestore;
+    Dictionary<PlayerController,CheckpointNativeRestore> checkpointNativeRestores=new Dictionary<PlayerController,CheckpointNativeRestore>();
+    bool clientHostResumeRequired=true,clientHostResumePrepared;
+    int clientHostResumeRestores;
+    bool NativePlayerInputReady(PlayerController player){return true;}
+    bool CheckpointNativeRestoreMatches(CheckpointNativeRestore restore,bool host){return true;}
+    CheckpointNativeRestore BeginCheckpointNativeRestore(Checkpoint checkpoint,int slot){return clientCheckpointNativeRestore=new CheckpointNativeRestore();}
+    void RequireCheckpointNativeRestore(CheckpointNativeRestore restore,bool valid){}
+    void ApplyCheckpointNativeContext(object native){}
+    void RestoreNpcShopPersonal(PlayerController player,object shop){}
+    void ApplyResumeFloorEntryEffects(PlayerController player){}
+    void RestoreNpcShopCheckpointFloor(){}
+    void PrepareCoopFloorLoad(int floor){}
+    string FailCheckpointNativeRestore(CheckpointNativeRestore restore,Exception error){return error.ToString();}
+    void SetRecoveryError(string error){throw new Exception(error);}
+    void RestoreCheckpointPlayer(Checkpoint player){GameManager.Instance.PrimaryPlayer.Currency=73;}
+    void ContinueFloor(bool load){
+        var next=Guid.NewGuid();
+        wallet.Reset(participantId,Guid.NewGuid());
+        InstallLocalIncomeBaseline(263,440);
+        viewReady=true;
+        Check(PrepareHostContinuationForFloorLoad(load) && wallet.InMemoryAppliedEarned==408 &&
+            wallet.BranchId==clientHostCheckpoint.incomeBranch && currencyState.incomeWalletRestored,"restored checkpoint progress");
+        for(int attempt=0;attempt<2;attempt++){
+            InstallIncomeBaseline(247,408,0,null,0,0,0,0,next);
+            Check(GameManager.Instance.PrimaryPlayer.Currency==73 && wallet.BranchId==next,"no historical credit");
+        }
+        var grant=SyntheticCommit(next,248,409,0,1);
+        ApplyIncomeCommit(grant,false); ApplyIncomeCommit(grant,false);
+        Check(PrepareHostContinuationForFloorLoad(load) && clientHostResumeRestores==1 &&
+            GameManager.Instance.PrimaryPlayer.Currency==74,"only new income once");
+    }
     int completedRows;
     void TryCompleteAllAdoptedCoins(){
         Check(currencyState.incomeBaselineInstalled && currencyState.liveCoinsInstalled &&
@@ -181,6 +228,8 @@ public class EtgMultiplayerPlugin {
     }
     public static void Run(){
         Differential(); new EtgMultiplayerPlugin().Exercise();
+        new EtgMultiplayerPlugin().ContinueFloor(false);
+        new EtgMultiplayerPlugin().ContinueFloor(true);
         Console.WriteLine("R2 C#5 PASS checks={0} transitions=56",checks);
     }
 }

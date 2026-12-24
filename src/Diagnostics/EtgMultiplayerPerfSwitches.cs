@@ -981,6 +981,8 @@ namespace EtgMultiplayer
             {
                 sb.Append(' ');
                 AppendPeerLink(sb, expiring.handle, expiring, now);
+                if (expiring.handle.endpoint != null && udpTransport != null)
+                    sb.Append(' ').Append(udpTransport.DescribeLink(expiring.handle));
             }
             LogBoth(sb.ToString());
             sb.Length = 0;

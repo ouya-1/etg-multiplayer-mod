@@ -49,7 +49,7 @@ $types = foreach ($name in 'CrestOfferingCommand','CrestOfferingFrame','CrestOff
 }
 $fixture = @'
         private sealed class CrestDoorBinding {}
-        private sealed class PickupState { public int pickupId; }
+        private sealed class PickupState { public int pickupId; public readonly List<object> extra = new List<object>(); }
         private bool IsClient;
         private uint sessionEpoch;
         private Guid participantId;

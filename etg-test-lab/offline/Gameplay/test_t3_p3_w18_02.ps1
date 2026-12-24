@@ -399,8 +399,8 @@ namespace EtgMultiplayer {
             return bytes;
         }
         public static string RunSnapshotChecks() {
-            Check(WireProtocol.Revision==255 && ProtocolRevision==255 && WireProtocol.CompatibilityRevision==412 &&
-                PluginVersion=="0.412.0" && Magic==WireProtocol.Magic && MsgProjectileSnapshot==BirthGroupPolicy.MessageTypeProjectile &&
+            Check(WireProtocol.Revision==255 && ProtocolRevision==255 && WireProtocol.CompatibilityRevision==413 &&
+                PluginVersion=="0.413.0" && Magic==WireProtocol.Magic && MsgProjectileSnapshot==BirthGroupPolicy.MessageTypeProjectile &&
                 ProjectileSourceOffset==12 && ProjectileHeaderSize==16 && ProjectileRecordSize==52,"wire contract");
             Check(!SourceClock.Legacy && !birthGroupOff && birthGroupTrace,"test controls");
             VerifyWire(); VerifyAdmissionAndGroups(); VerifyMapsAndOrdering(); VerifyRecordAdmission(); VerifyClocks();
@@ -434,7 +434,7 @@ try {
     $env:ETGM_SOURCE_CLOCK_LEGACY = '0'; $env:ETGM_BIRTH_GROUP_OFF = '0'; $env:ETGM_BIRTH_GROUP_TRACE = '1'
     $dll = [Reflection.Assembly]::Load($stream.ToArray())
     $report = $dll.GetType('EtgMultiplayer.EtgMultiplayerPlugin').GetMethod('RunSnapshotChecks').Invoke($null,$null)
-    "PASS W18-02 / #3037: C#5 in-memory; $report; wire 255 / compat 412; 0x30, 16+52n bytes before packing."
+    "PASS W18-02 / #3037: C#5 in-memory; $report; wire 255 / compat 413; 0x30, 16+52n bytes before packing."
 } finally {
     $stream.Dispose()
     foreach ($key in $envKeys) { [Environment]::SetEnvironmentVariable($key,$saved[$key],'Process') }

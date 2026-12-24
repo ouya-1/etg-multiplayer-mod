@@ -218,9 +218,13 @@ public partial class EtgMultiplayerPlugin {
             "consumed passive boolean survives the recovery codec");
         Check(DecodeRecoveryPickupState(unspent,read).extra.Count == 0, "unspent passive keeps empty state");
         foreach (var sample in new[] { new RecoveryEquipment { state=Item(5,2), Scalar=7 }, new RecoveryEquipment { state=Item(1900,1), Scalar=1.25f } }) {
-            sender.Use(); byte[] tagged=EncodeRecoveryPickupState(sample.state,write);
-            receiver.Use(); var restored=new RecoveryEquipment { state=DecodeRecoveryPickupState(tagged,read) };
-            Check(object.Equals(restored.Scalar,sample.Scalar) && restored.state.pickupId==(sample.state.kind==1?2000:5),"typed recovery scalar and pickup id");
+            foreach (float bonus in new[] { 0f, 1f }) {
+                sample.state.bonusCurse = bonus;
+                sender.Use(); byte[] tagged=EncodeRecoveryPickupState(sample.state,write);
+                receiver.Use(); var restored=new RecoveryEquipment { state=DecodeRecoveryPickupState(tagged,read) };
+                Check(object.Equals(restored.Scalar,sample.Scalar) && restored.state.pickupId==(sample.state.kind==1?2000:5),"typed recovery scalar and pickup id");
+                Check(restored.state.bonusCurse == bonus && !restored.state.pedestalMimic, "curse survives independently of scalar and id mapping");
+            }
         }
         sender.Use(); byte[] legacy = EncodeRecoveryPickupState(Item(3,2,1900,37),null);
         Check(legacy.SequenceEqual(Bytes(3,2,7,none,1900,37)), "legacy bytes");

@@ -29,6 +29,15 @@ internal static class RocketPacketWireTests
             if (actual!=expected) throw new Exception(string.Format("op={0:X2} off={1} n={2} g={3} len={4} rev={5}",op,off,n,g,len,rev));
             ++cases;
         }
+        foreach (int opcode in new int[] { 0x71, 0x72 })
+        {
+            byte[] data = Bytes(opcode, 4, 20, 104, 17, 255);
+            System.Text.Encoding.ASCII.GetBytes("etgm-dragun-advanced").CopyTo(data, 17 + 84);
+            PacketSlice landing = new PacketSlice(data, 17, 104);
+            if (!RocketPacketWire.IsComplete(landing, 255)) throw new Exception("advanced dragun rejected");
+            data[17 + 103]++;
+            if (RocketPacketWire.IsComplete(landing, 255)) throw new Exception("unknown short identity accepted");
+        }
         PacketSlice view = new PacketSlice(Bytes(0x72,96,32,208,17,255),17,208);
         int accepted=0;
         for (int i=0;i<8192;++i) if (RocketPacketWire.IsComplete(view,WireProtocol.Revision)) ++accepted;

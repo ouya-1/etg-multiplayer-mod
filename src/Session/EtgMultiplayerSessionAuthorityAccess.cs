@@ -174,6 +174,8 @@ namespace EtgMultiplayer
             internal float PeerTimeout { get { return EtgMultiplayerPlugin.PeerTimeout; } }
             internal int boundPort { get { return owner.boundPort; } }
             internal int connectionRetryCount { get { return owner.connectionRetryCount; } set { owner.connectionRetryCount = value; } }
+            internal string RetryTarget { get { return owner.manualPeer.endpoint != null && owner.udpTransport != null
+                ? owner.udpTransport.DescribeLink(owner.manualPeer) : owner.manualPeer.ToString(); } }
             internal int MaxPeers { get { return EtgMultiplayerPlugin.MaxPeers; } }
             internal int IdentityAnnouncementSize { get { return EtgMultiplayerPlugin.IdentityAnnouncementSize; } }
             internal int PacketSize { get { return EtgMultiplayerPlugin.PacketSize; } }

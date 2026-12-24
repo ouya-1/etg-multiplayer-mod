@@ -152,6 +152,18 @@ public sealed partial class EtgMultiplayerPlugin
     static void CheckRoomCharmQueue()
     {
         var run = new CharmRun();
+        var hidden = run.AddEnemy();
+        hidden.IsGone = hidden.IsInReinforcementLayer = true;
+        run.AddEnemy().IsGone = true;
+        Check(run.host.LiveRoomClearEnemies(run.room) == 1, "only hidden reinforcement blocks clear");
+        var firstWave = run.host.HostYellowChamberWave(run.room);
+        Check(firstWave.Registering && firstWave.Members.Count == 0, "hidden wave does not take a charm slot");
+        var visible = run.AddEnemy();
+        Check(run.host.LiveRoomClearEnemies(run.room) == 2 && firstWave.Members.Contains(visible.id), "first visible enemy still eligible");
+        visible.healthHaver.IsDead = hidden.healthHaver.IsDead = true;
+        Check(run.host.LiveRoomClearEnemies(run.room) == 0, "dead reinforcement releases");
+
+        run = new CharmRun();
         var original = run.AddEnemy();
         run.AddEnemy().healthHaver.IsBoss = true;
         var preloaded = run.AddEnemy();

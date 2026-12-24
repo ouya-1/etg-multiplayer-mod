@@ -359,8 +359,15 @@ namespace EtgMultiplayer
             RoomHandler mechRoom = ratRoom != null ? ratRoom.TargetPitfallRoom : null;
             if (mechRoom != null)
             {
-                IntVector2 cell = mechRoom.GetBestRewardLocation(IntVector2.One);
-                plugin.RelocateDownedAnchorsTo(cell.ToCenterVector2());
+                Vector2? arrival = null;
+                foreach (Transform child in mechRoom.hierarchyParent.GetComponentsInChildren<Transform>(true))
+                    if (child.name == "Arrival") arrival = child.position.XY();
+                if (!arrival.HasValue)
+                {
+                    IntVector2? cell = mechRoom.GetRandomAvailableCell(IntVector2.One * 2, CellTypes.FLOOR);
+                    if (cell.HasValue) arrival = cell.Value.ToCenterVector2();
+                }
+                if (arrival.HasValue) plugin.RelocateDownedAnchorsTo(arrival.Value);
                 plugin.RelocateRatPhaseCollapseLoot(ratRoom, mechRoom, "rat-phase1-to-2");
             }
         }

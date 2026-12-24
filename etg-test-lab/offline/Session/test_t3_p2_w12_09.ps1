@@ -191,7 +191,7 @@ public static class RecoveryAudit09 {
             Need(ReaderFiles.Contains("EtgMultiplayer" + name), "missing read-only caller: " + name);
         var members = new SyntaxNode[]{inv.Members.OfType<ClassDeclarationSyntax>().Single(c => c.Identifier.ValueText == Core), Field(inv, Anchor),
             inv.Members.OfType<PropertyDeclarationSyntax>().Single(p => p.Identifier.ValueText == Raw), Method(inv,"RequireRecovery"),
-            Field(inv,"recoveryInventoryQuarantine"), Method(inv,"CheckRecoveryInventoryQuarantine")};
+            Field(inv,"recoveryInventoryQuarantine"), Field(inv,"recoveryActiveItems"), Method(inv,"CheckRecoveryInventoryQuarantine")};
         var transaction = policy.Members.OfType<ClassDeclarationSyntax>().Single(c => c.Identifier.ValueText == "Transaction");
         var adapter = crest.Members.OfType<ClassDeclarationSyntax>().Single(c => c.Identifier.ValueText == "CrestOfferingTransaction");
         Need(policy.Parent is NamespaceDeclarationSyntax && policy.Modifiers.ToString() == "internal static" &&

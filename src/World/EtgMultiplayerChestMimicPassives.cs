@@ -108,9 +108,12 @@ namespace EtgMultiplayer
             return true;
         }
 
-        private static void HostPedestalMimicFlagPostfix()
+        private static void HostPedestalMimicFlagPostfix(RewardPedestal __instance)
         {
             EtgMultiplayerPlugin plugin = Instance;
+            NetPickup trap;
+            if (plugin != null && !plugin.IsClient && plugin.pedestalPickups.TryGetValue(__instance, out trap)
+                && trap.state.pedestalMimic) plugin.CommitHostPickup(trap, 255);
             if (plugin != null && MasteryHiddenFloorRules.ShouldPublishPedestalMimicUnlockFlag(
                 !plugin.IsClient && plugin.hosting, plugin.sessionStarted,
                 GameStatsManager.HasInstance && GameStatsManager.Instance.GetFlag(

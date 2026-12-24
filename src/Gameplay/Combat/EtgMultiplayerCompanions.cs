@@ -737,6 +737,16 @@ namespace EtgMultiplayer
             int previous = companionLocalLive.Count;
             companionRemovedKeys.Clear();
 
+            List<AIActor> companions = player.companions;
+            for (int slot = previous - 1; slot >= 0; --slot)
+            {
+                LocalCompanion entry = companionLocalLive[slot];
+                if (entry.kind != CompanionKindActor) continue;
+                AIActor actor = (AIActor)entry.target;
+                if (actor != null && actor.EnemyGuid == entry.guid && companions.Contains(actor)) continue;
+                RetireLocalCompanionAt(slot);
+            }
+
             // 环绕体先枚举：顺序 = `player.orbitals` 的创建顺序。接收端的相位直接来自持有端上报的
             // 实际方位角（含分层与同层均分），所以这里只要求"稳定"，不要求复算原生 tier。
             List<IPlayerOrbital> orbitals = player.orbitals;
@@ -827,18 +837,11 @@ namespace EtgMultiplayer
                 }
             }
 
-            List<AIActor> companions = player.companions;
             for (int i = 0; i < companions.Count; i++)
             {
                 AIActor actor = companions[i];
                 if (actor == null) continue;
-                string guid = actor.EnemyGuid;
-                if (string.IsNullOrEmpty(guid))
-                {
-                    companionSkippedUnidentified++;
-                    continue;
-                }
-                MarkLocalCompanion(actor, CompanionKindActor, guid, 0, stamp);
+                MarkLocalCompanion(actor, CompanionKindActor, actor.EnemyGuid, 0, stamp);
             }
 
             // kind=4：悬浮召唤枪。实例不在 orbitals 里（OVERHEAD）也没有可读创建者，
@@ -866,12 +869,7 @@ namespace EtgMultiplayer
             // 这一拍没被标到的条目 = 在持有端已经不存在（死亡/丢弃/换同伴/换层重建）。
             for (int i = companionLocalLive.Count - 1; i >= 0; i--)
             {
-                LocalCompanion entry = companionLocalLive[i];
-                if (entry.stamp == stamp) continue;
-                companionRemovedKeys.Add(entry.key);
-                entry.target = null;
-                companionLocalLive.RemoveAt(i);
-                companionLocalPool.Add(entry);
+                if (companionLocalLive[i].stamp != stamp) RetireLocalCompanionAt(i);
             }
             if (companionLocalLive.Count != previous || companionRemovedKeys.Count > 0)
                 companionStateTimer = 0f;   // 变化当拍就发，不等节拍
@@ -940,15 +938,17 @@ namespace EtgMultiplayer
                 if (knifeSlot < 0) ReadLocalCompanionState(existing, kind);
                 return existing;
             }
+            if (kind == CompanionKindActor && (string.IsNullOrEmpty(guid)
+                || !CompanionsWire.CanEncodeIdentity(guid, CompanionsWire.ActorGuidMax)))
+            {
+                companionSkippedUnidentified++;
+                return null;
+            }
             if (kind != CompanionsWire.KindClone && companionLocalLive.Count >= CompanionsWire.MaxRecords)
                 for (int n = companionLocalLive.Count - 1; n >= 0; --n)
                 {
-                    var old = companionLocalLive[n];
-                    if (old.kind != CompanionsWire.KindClone) continue;
-                    companionRemovedKeys.Add(old.key);
-                    old.target = null;
-                    companionLocalLive.RemoveAt(n);
-                    companionLocalPool.Add(old);
+                    if (companionLocalLive[n].kind != CompanionsWire.KindClone) continue;
+                    RetireLocalCompanionAt(n);
                     break;
                 }
             if (companionLocalLive.Count >= CompanionsWire.MaxRecords)
@@ -986,6 +986,15 @@ namespace EtgMultiplayer
                 + " kind=" + CompanionKindName(kind) + " id=" + CompanionIdentity(entry);
             LogCompanionEntry(entry, true);
             return entry;
+        }
+
+        private void RetireLocalCompanionAt(int index)
+        {
+            LocalCompanion entry = companionLocalLive[index];
+            companionRemovedKeys.Add(entry.key);
+            entry.target = null;
+            companionLocalLive.RemoveAt(index);
+            companionLocalPool.Add(entry);
         }
 
         private uint AllocateCompanionKey()
@@ -1617,7 +1626,6 @@ namespace EtgMultiplayer
             companionRemovedKeys.Clear();
         }
 
-        // 身份定义的字节：kind=2 是 LE int32 物品 id；kind=1 是 ASCII guid（截到 `ActorGuidMax`）。
         // 只在条目出现/身份变化时算一次，发送路径两遍都读缓存。
         private void PrepareCompanionDefinition(LocalCompanion entry)
         {
@@ -1648,8 +1656,7 @@ namespace EtgMultiplayer
                 // 那等于告诉接收端"按老规则挑一个"，与接收端"不认识就拒绝"的合同正好相反，
                 // 会把一具真实可见的环绕体静默画成另一个预制体。宁可不上线，也要保持同一个判据。
                 int wireItem = pickupWireMap != null ? pickupWireMap.ToWirePickupId(entry.itemId) : -1;
-                int extra;
-                if (wireItem <= 0 || !TryCompanionOrbitalVariantBytes(entry.guid, out extra))
+                if (wireItem <= 0 || !CompanionsWire.CanEncodeIdentity(entry.guid, CompanionsWire.OrbitalVariantMax))
                 {
                     entry.definition = null;
                     entry.definitionLength = 0;
@@ -1657,6 +1664,7 @@ namespace EtgMultiplayer
                     return;
                 }
                 entry.definitionUnresolved = false;
+                int extra = entry.guid.Length;
                 byte[] orbitalBytes = new byte[4 + extra];
                 ProjectileWire.WriteUInt32(orbitalBytes, 0, (uint)wireItem);
                 for (int i = 0; i < extra; i++) orbitalBytes[4 + i] = (byte)entry.guid[i];
@@ -1671,29 +1679,11 @@ namespace EtgMultiplayer
                 entry.definitionLength = 0;
                 return;
             }
-            int count = Math.Min(entry.guid.Length, CompanionsWire.ActorGuidMax);
+            int count = entry.guid.Length;
             byte[] bytes = new byte[count];
             for (int i = 0; i < count; i++) bytes[i] = (byte)entry.guid[i];
             entry.definition = bytes;
             entry.definitionLength = count;
-        }
-
-        // 变体标记能上线的字节数。空串 = 合法（旧 4 字节形式），返回 true 且 length = 0。
-        // 非空但超长、或含落在 `TryReadRecord` ASCII 闸门（0x20..0x7E）之外的字节 ⇒ **返回 false**：
-        // 这是"不可上线"，不是"退回旧形式"的理由。放行它还会让发送端发出一个自己的校验器
-        // 都会拒的记录，整包状态被对端丢掉。
-        private static bool TryCompanionOrbitalVariantBytes(string variant, out int length)
-        {
-            length = 0;
-            if (string.IsNullOrEmpty(variant)) return true;
-            if (variant.Length > CompanionsWire.OrbitalVariantMax) return false;
-            for (int i = 0; i < variant.Length; i++)
-            {
-                char c = variant[i];
-                if (c < (char)0x20 || c > (char)0x7E) return false;
-            }
-            length = variant.Length;
-            return true;
         }
 
         // Three normal ticks (0.36s); leave headroom for float timestamp rounding.

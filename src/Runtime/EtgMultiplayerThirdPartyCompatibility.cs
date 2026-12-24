@@ -1,7 +1,6 @@
 using System;
 using System.Collections;
 using System.Reflection;
-using BepInEx;
 using BepInEx.Bootstrap;
 
 namespace EtgMultiplayer
@@ -28,17 +27,18 @@ namespace EtgMultiplayer
     {
         private void StartThirdPartyCompatibilityDiagnostics()
         {
-            BepInEx.PluginInfo info;
-            if (!Chainloader.PluginInfos.TryGetValue(GungeonGoVroomCompatibility.PluginGuid, out info)
-                || info == null || info.Instance == null) return;
-            StartCoroutine(ReportGungeonGoVroomConfiguration(info.Instance.GetType().Assembly));
+            StartCoroutine(ReportThirdPartyCompatibility());
         }
 
-        private IEnumerator ReportGungeonGoVroomConfiguration(Assembly assembly)
+        private IEnumerator ReportThirdPartyCompatibility()
         {
             yield return null;
-            bool? optimizeGoop = GungeonGoVroomCompatibility.ReadOptimizeGoopUpdates(assembly);
-            if (optimizeGoop == true)
+            var plugins = Chainloader.PluginInfos;
+            BepInEx.PluginInfo info;
+            if (plugins.TryGetValue("gungeononline.multiplayer", out info) && info != null && info.Instance != null)
+                Log.LogWarning("Gungeon Online (gungeononline.multiplayer) is also loaded. To avoid conflicting multiplayer hooks, use only one multiplayer mod at a time.");
+            if (plugins.TryGetValue(GungeonGoVroomCompatibility.PluginGuid, out info) && info != null && info.Instance != null
+                && GungeonGoVroomCompatibility.ReadOptimizeGoopUpdates(info.Instance.GetType().Assembly) == true)
                 Log.LogWarning("GGV Optimize Goop Updates is enabled; disable it on the host and every client for multiplayer. EtG Multiplayer does not change GGV configuration.");
         }
     }

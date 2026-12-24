@@ -124,7 +124,7 @@ foreach ($name in 'owner','ParticipantIdentityPort','participantId','localIncarn
     if ($node.Count -ne 1) { throw "Expected one ParticipantIdentityPort.$name" }
     $cs += $node[0].ToString() + [Environment]::NewLine
 }
-$cs += 'internal void ObservePreSeat(){owner.passedGate++;} }' + [Environment]::NewLine
+$cs += 'internal string RetryTarget {get{return manualPeer.ToString();}} internal void ObservePreSeat(){owner.passedGate++;} }' + [Environment]::NewLine
 $cs+=Part World 'private readonly byte[][] envelopeBorrowBuffers' '// Lifecycle bounds for the enemy caches'
 $cs += Part BossFlagProgress 'private const byte MsgBossFlagProgress =' 'private const byte NormalLichParadoxProgress'
 $cs += Part World 'private readonly PoseBufferSlot bossProgressReceive' '// The scope is decided'
@@ -213,7 +213,7 @@ $cs+=@'
             byte[] now=c.sent[0], old=oc.sent[0];
             // Share the fixture compatibility: prove the Blank offer/layout, not a version mismatch.
             Check(now.Length==80 && old.Length==80 && now[4]==MsgHello && now[6]==255
-                && BitConverter.ToInt32(now,60)==412 && BitConverter.ToInt32(old,60)==412,"Hello shape");
+                && BitConverter.ToInt32(now,60)==413 && BitConverter.ToInt32(old,60)==413,"Hello shape");
             Check(c.contentFingerprint==oc.contentFingerprint && c.pickupWireMap.CatalogStamp==oc.pickupWireMap.CatalogStamp,
                 "content/catalog changed");
             h.Gate(now,false,0); oh.Gate(old,true,0);
@@ -246,7 +246,7 @@ $cs+=@'
             Check(!c.TryAdmitSlotAssignment(slot) && c.assignedAdmissionAttempt==Guid.Empty,"unstamped assignment admitted");
             h.StampSessionOffer(slot);
             Check(slot.Length==68 && TeamEntryWire.Valid(slot,255) && TeamEntryWire.Valid(oldSlot,255)
-                && BitConverter.ToInt32(slot,48)==412 && BitConverter.ToInt32(oldSlot,48)==412,"assignment shape");
+                && BitConverter.ToInt32(slot,48)==413 && BitConverter.ToInt32(oldSlot,48)==413,"assignment shape");
             Check(!c.TryAdmitSlotAssignment(oldSlot) && c.assignedAdmissionAttempt==Guid.Empty,
                 "legacy assignment pinned a new client");
             oc.OldSlot(slot); Check(!oc.oldAdmitted,"new assignment entered old client");
@@ -303,7 +303,7 @@ $cs+=@'
                 Check(h.passedGate-before==n && c.retries-retries==n && c.blankAcksReceived-acks==n,"warm path skipped");
             }
             Check(delta==0,"warm bytes: "+delta);
-            Console.WriteLine("R12_B_BLANKS checks={0} failures=0 old=6c75d684 mixedRejected=2/2 warm=10000 allocatedBytes={1} wire=255 sharedFixtureCompat=412 native=false network=false",checks,delta);
+            Console.WriteLine("R12_B_BLANKS checks={0} failures=0 old=6c75d684 mixedRejected=2/2 warm=10000 allocatedBytes={1} wire=255 sharedFixtureCompat=413 native=false network=false",checks,delta);
         }
         static int Main() {
             try { Matrix(); return 0; }

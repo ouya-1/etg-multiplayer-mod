@@ -19,9 +19,9 @@ function Slice($source,$start,$stop) {
 $mod = Read-Unit Mod
 $wire = Read-Unit Protocol
 if ($wire -cnotmatch '(?m)^\s*public const byte Revision = 255;\s*$' -or
-    $wire -cnotmatch '(?m)^\s*public const int CompatibilityRevision = 412;\s*$' -or
-    $mod -cnotmatch '(?m)^\s*public const string PluginVersion = "0\.412\.0";\s*$') {
-    throw 'Expected wire 255, compatibility 412 and plugin 0.412.0'
+    $wire -cnotmatch '(?m)^\s*public const int CompatibilityRevision = 413;\s*$' -or
+    $mod -cnotmatch '(?m)^\s*public const string PluginVersion = "0\.413\.0";\s*$') {
+    throw 'Expected wire 255, compatibility 413 and plugin 0.413.0'
 }
 
 # Project the current production receive owner. As before, this scheduling fixture
@@ -54,7 +54,8 @@ $cs = @(
     }
     class AuthoredAudioDeliveryWire { public const byte Message=191; }
     class Clock { public long ElapsedTicks; }
-    struct PeerHandle { public bool IsValid {get{return true;}} public object endpoint {get{return this;}} }
+    struct PeerHandle { public bool IsValid {get{return true;}} public string endpoint {get{return "host:7777";}} public int id; }
+    enum DisconnectReason { Expired }
     class Pool { public bool IsClosed; }
     class ReceivedPacket {
         public Pool Owner; public PeerHandle peer; public ulong connectionToken; public double receivedAt;
@@ -66,6 +67,15 @@ $cs = @(
     interface ILanDrainReceive { ReceiveResult Receive(out ReceivedPacket p,ref bool drained); }
     interface ITransport { TransportState State {get;} int MaxDatagramBytes {get;} ReceiveResult Receive(out ReceivedPacket p); }
     class UdpTransport : ITransport, IReceiveBacklogProbe {
+        public class Binding { public Binding Client {get{return this;}} public string LocalEndPoint="local:7778"; }
+        public Binding client=new Binding();
+        public Dictionary<string,int> handleIds=new Dictionary<string,int>();
+        TransportState state=TransportState.Listening;
+        public int PhysicalReceives,SendsSent,SendsAttempted,SendsFailed,ReceivesConnectionReset,ReceivesRefusedClosed;
+'@
+    (Slice (Read-Unit UdpTransport) 'internal string DescribeLink(' 'public int MaxDatagramBytes')
+    (Slice (Read-Unit UdpTransport) 'public void Close(PeerHandle' 'public PeerHandle HandleFor(')
+@'
         public Queue<ReceivedPacket> q = new Queue<ReceivedPacket>();
         public int PendingBytes { get { return q.Count*8; } }
         public bool HasPendingReceive { get { return q.Count!=0; } }
@@ -158,6 +168,16 @@ $cs = @(
         Check(flow.pumpDeferred>0 && flow.deferredDrainedPackets==flow.pumpDeferred,"deferred lane not exercised");
     }
     public static string Verify(){
+        var udp=new UdpTransport{SendsAttempted=46,SendsSent=46};
+        var peer=new PeerHandle{id=1};
+        udp.handleIds[peer.endpoint]=1;
+        udp.Close(peer,DisconnectReason.Expired);
+        string link=udp.DescribeLink(peer);
+        Check(udp.handleIds.Count==0 && link.Contains("local=local:7778") && link.Contains("target=host:7777")
+            && link.Contains("rx=0 tx=46/46"),"expired handle preserves binding and traffic evidence");
+        udp.handleIds[peer.endpoint]=2;
+        udp.Close(peer,DisconnectReason.Expired);
+        Check(udp.handleIds[peer.endpoint]==2,"late close preserves new peer");
         var old=new UdpScheduleTrial();old.Run(false);
         var now=new UdpScheduleTrial();now.Run(true);
         Check(DatagramReceiveFlow.UdpCatchUpSeconds(0.016f)==0 && DatagramReceiveFlow.UdpCatchUpSeconds(2f)+DatagramReceiveFlow.ReceiveHardSeconds<=0.009001,"cap");

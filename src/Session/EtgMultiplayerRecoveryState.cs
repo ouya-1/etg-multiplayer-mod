@@ -70,6 +70,7 @@ namespace EtgMultiplayer
         private static bool recoveryChallengeNoneKnown;
         private static int recoveryChallengeChangeDepth;
         private readonly List<PlayerController> recoveryInventoryQuarantine = new List<PlayerController>();
+        private PickupObject[] recoveryActiveItems;
 
         private static int CaptureRecoveryChallengeMode()
         {
@@ -773,6 +774,14 @@ namespace EtgMultiplayer
                 "An uncertain native inventory restore requires a fresh player instance.");
         }
 
+        private static bool IsReplacedItemListener(PlayerController player, Delegate callback)
+        {
+            object target = callback.Target;
+            return target is PickupObject && !callback.Method.IsStatic
+                && (player.passiveItems.Exists(item => ReferenceEquals(item, target))
+                    || player.activeItems.Exists(item => ReferenceEquals(item, target)));
+        }
+
         private void ApplyRecoveryInventory(PlayerController player, RecoveryInventory inventory,
             GunSoulRecovery gunSoul = null)
         {
@@ -817,6 +826,25 @@ namespace EtgMultiplayer
                     createdActives[i] = CreateRecoveryItem(inventory.actives[i], player);
                 if (player.CurrentGun != null) player.CurrentGun.CeaseAttack(false);
                 player.inventory.DestroyAllGuns();
+                if (player.OnAnyEnemyReceivedDamage != null)
+                {
+                    foreach (Action<float, bool, HealthHaver> callback in player.OnAnyEnemyReceivedDamage.GetInvocationList())
+                        if (IsReplacedItemListener(player, callback)) player.OnAnyEnemyReceivedDamage -= callback;
+                }
+                FieldInfo shotEvent = RecoveryItemField(typeof(PlayerController), "PostProcessProjectile", typeof(Action<Projectile, float>));
+                Delegate shotListeners = shotEvent == null ? null : (Delegate)shotEvent.GetValue(player);
+                if (shotListeners != null)
+                {
+                    foreach (Action<Projectile, float> callback in shotListeners.GetInvocationList())
+                        if (IsReplacedItemListener(player, callback)) player.PostProcessProjectile -= callback;
+                }
+                FieldInfo volleyEvent = RecoveryItemField(typeof(PlayerStats), "AdditionalVolleyModifiers", typeof(Action<ProjectileVolleyData>));
+                Delegate volleyListeners = volleyEvent == null ? null : (Delegate)volleyEvent.GetValue(player.stats);
+                if (volleyListeners != null)
+                {
+                    foreach (Action<ProjectileVolleyData> callback in volleyListeners.GetInvocationList())
+                        if (IsReplacedItemListener(player, callback)) player.stats.AdditionalVolleyModifiers -= callback;
+                }
                 player.RemoveAllPassiveItems();
                 player.RemoveAllActiveItems();
                 player.ownerlessStatModifiers = new List<StatModifier>();
@@ -835,6 +863,7 @@ namespace EtgMultiplayer
                 // Challenge mode belongs to the run, never to an individual recovery journal.
                 for (int i = 0; i < inventory.passives.Count; i++)
                     if (!MountRecoveryItem(createdPassives[i], inventory.passives[i], player)) createdPassives[i] = null;
+                recoveryActiveItems = createdActives;
                 for (int i = 0; i < inventory.actives.Count; i++)
                     if (!MountRecoveryItem(createdActives[i], inventory.actives[i], player)) createdActives[i] = null;
                 Gun[] restoredGuns = new Gun[inventory.guns.Count];
@@ -913,6 +942,7 @@ namespace EtgMultiplayer
                 }
                 finally
                 {
+                    recoveryActiveItems = null;
                     if (suppressRecoveryCustomNotifyDepth > 0) suppressRecoveryCustomNotifyDepth--;
                     if (suppressEncounterNotifyDepth > 0) suppressEncounterNotifyDepth--;
                     if (suppressEncounterRecordDepth > 0) suppressEncounterRecordDepth--;

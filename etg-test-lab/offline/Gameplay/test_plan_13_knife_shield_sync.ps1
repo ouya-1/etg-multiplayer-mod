@@ -70,14 +70,14 @@ public class EtgMultiplayerPlugin {
     class Map {public int ToWirePickupId(int id,bool gun=false){return id+100;}}
     Map pickupWireMap = new Map();
     static EtgMultiplayerPlugin Instance;
-    const byte CompanionKindOrbital=2, CompanionKindHover=4, ProtocolRevision=255;
+    const byte CompanionKindActor=CompanionsWire.KindActor, CompanionKindOrbital=2, CompanionKindHover=4, ProtocolRevision=255;
     const byte MsgCompanionState=0x9e, MsgCompanionEnds=0x9f;
     const float CompanionDefinitionResendSeconds=2f, CompanionStateInterval=0.12f;
     const uint Magic=123;
     bool sessionStarted=true, IsClient;
     byte mySlot=1;
     int myFloor=2, hostFloorCounter=2, manualPeer, companionEntriesSent, companionStatesSent,
-        companionEndsSent, companionEntryOverflow;
+        companionEndsSent, companionEntryOverflow, companionSkippedUnidentified;
     uint LocalOriginBinding(){return 77;}
     List<LocalCompanion> companionPublishable=new List<LocalCompanion>();
     List<byte[]> packets=new List<byte[]>();

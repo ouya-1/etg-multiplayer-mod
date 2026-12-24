@@ -609,7 +609,7 @@ namespace EtgMultiplayer
         {
             if (IsClient || transaction.frame.floor != hostFloorCounter) return;
             CrestDoorBinding binding = FindCrestDoor(new CrestDoorEvent {
-                Id = transaction.frame.door, X = transaction.frame.x, Y = transaction.frame.y });
+                Id = transaction.frame.door, X = transaction.frame.x, Y = transaction.frame.y }, true);
             if (binding == null || binding.started || binding.failed) return;
             binding.queued = true;
             binding.offering = new System.Collections.Generic.List<CrestDoorOffering>();

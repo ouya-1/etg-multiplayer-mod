@@ -106,6 +106,7 @@ namespace EtgMultiplayer
             try
             {
                 PickupState fresh = CapturePickupState(template);
+                if (fresh != null) fresh.bonusCurse = original.bonusCurse;
                 return fresh != null ? fresh : original;
             }
             catch (Exception e)
@@ -417,13 +418,12 @@ namespace EtgMultiplayer
             if (challengeFinalCleared != null)
                 harmony.Patch(challengeFinalCleared,
                     transpiler: new HarmonyMethod(hooks, "ChallengeShrineRewardChestTranspiler"));
-            harmony.Patch(AccessTools.Method(typeof(RewardPedestal), "DetermineContents"),
-                postfix: new HarmonyMethod(hooks.GetMethod("BossPedestalContentsPostfix")));
             InstallPedestalHooks(harmony);
             harmony.Patch(AccessTools.Method(typeof(Chest), "HandleRainbowRunLootProcessing"),
                 prefix: new HarmonyMethod(hooks, "RainbowLootProcessingPrefix"));
             harmony.Patch(typeof(RewardPedestal).GetMethod("MaybeBecomeMimic"),
-                prefix: new HarmonyMethod(hooks.GetMethod("ConvertedPedestalMimicGuard")));
+                prefix: new HarmonyMethod(hooks.GetMethod("ConvertedPedestalMimicGuard")),
+                postfix: new HarmonyMethod(hooks.GetMethod("BossPedestalContentsPostfix")));
             // P4-4（D34）：Mimic 判定改用四人 Curse 的**均值**（主机权威，客户端照旧只做视觉重放）。
             // 原版 `SharedDungeonSettings.RandomShouldBecomeMimic`/`RandomShouldBecomePedestalMimic`
             // 读的是 `PlayerStats.GetTotalCurse()`，在本 mod 拓扑下就是**主机自己**的 Curse；前缀用
@@ -1877,6 +1877,14 @@ namespace EtgMultiplayer
             if (__instance.majorBreakable != null)
                 plugin.environmentState.environmentFrozenIdByInstance.Remove(__instance.majorBreakable.GetInstanceID());
             Vector2 position = __instance.transform.position;
+            if (__instance.IsMimic)
+            {
+                state.pedestalMimic = true;
+                NetPickup trap = plugin.CreatePedestalPickup(plugin.pickupGrantAndIdentity.TakePickupNetId(),
+                    state, position, Guid.Empty, variant, __instance);
+                plugin.PublishPickupDefinition(trap);
+                return;
+            }
             // The pedestal's native item selection already ran for the host.
             // Every remote identity receives its own independently rolled
             // reward with a deterministic per-(session, reward, slot) draw.
@@ -1891,8 +1899,8 @@ namespace EtgMultiplayer
 
         public static bool ConvertedPedestalMimicGuard(RewardPedestal __instance)
         {
-            return Instance == null || __instance == null
-                || !Instance.convertedBossPedestals.Contains(__instance.GetInstanceID());
+            return Instance == null || __instance == null || !Instance.sessionStarted
+                || !Instance.IsReplicaOrConvertedPedestal(__instance);
         }
 
         // ---- P4-4（D19 + D34）Mimic 判定：四人 Curse 均值，判定四人一致 ----

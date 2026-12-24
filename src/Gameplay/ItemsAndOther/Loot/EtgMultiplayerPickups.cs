@@ -477,6 +477,10 @@ namespace EtgMultiplayer
             if (plugin == null || !plugin.sessionStarted || __0 == null) return true;
             if (ArkController.IsResettingPlayers) return true;
             if (plugin.droppingGunSoulIntoPile) return true;
+            if (plugin.recoveryActiveItems != null)
+                foreach (PickupObject active in plugin.recoveryActiveItems)
+                    if (ReferenceEquals(active, __0))
+                        throw new System.IO.InvalidDataException("Restoring inventory would drop a saved active item.");
             if (__0 is Gun && ReadShareKey(false) && (plugin.shareKeyConsumed || plugin.PrivatePickupToShare() != null))
             {
                 plugin.pickupShareInputLatch.ConsumePress();
@@ -609,6 +613,11 @@ namespace EtgMultiplayer
                 drop.floor = heartOrigin.floor;
             }
             pendingLocalDrops[instanceId] = drop;
+            if (!IsClient && drop.heartStorageTransaction == 0 && !IsOrdinarySharedKey(pickup) && !WasPlayerEquipment(pickup))
+            {
+                pickup.IgnoredByRat = true;
+                pickup.ClearIgnoredByRatFlagOnPickup = true;
+            }
             TraceNpcRewardOrigin(pickup, "drop-observed", debris);
             localDropsObserved++;
             if (pickupsLocalState.localDropLogCount < 6)
@@ -1125,7 +1134,9 @@ namespace EtgMultiplayer
                 SendWorldPacket(BuildPickupControl(MsgPickupReject, id), source);
                 return;
             }
-            CommitHostPickup(entry, (byte)connection.assignedSlot);
+            if (entry.pedestalVariant != 0 && entry.state.pedestalMimic)
+                entry.pedestal.DoMimicTransformation(entry.pedestal.contents);
+            else CommitHostPickup(entry, (byte)connection.assignedSlot);
         }
 
         private void CommitHostPickup(NetPickup entry, byte slot)

@@ -485,7 +485,7 @@ $fixture += @'
         Console.WriteLine("2f293803 dropped Applied: lastLive={0} cursor={1} coveredClient={2}",h.live,h.goopDeferredLiveFrom,h.good.GoopCut());
         return failures==2 && h.live==1024 && h.goopDeferredLiveFrom==1025 && h.good.GoopCut()==1600 ? 0:1;
 #else
-        Check(ProtocolRevision==255 && WireProtocol.CompatibilityRevision==412,"current wire");
+        Check(ProtocolRevision==255 && WireProtocol.CompatibilityRevision==413,"current wire");
         foreach (int size in new int[] { 548, 561, 593, JournalLimit }) {
             Time.unscaledTime=10f;
             var burst=New(true); burst.AddPeer(1); burst.good=New(false);

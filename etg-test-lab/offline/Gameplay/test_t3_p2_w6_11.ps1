@@ -168,7 +168,8 @@ public sealed class W611Probe {
     readonly Templates personalLootTemplates = new Templates();
     readonly List<int> bossRewardRooms=new List<int>(), adoptedSecretRooms=new List<int>(), clientSecretRoomSpawns=new List<int>(),
         clientSweptSecretRooms=new List<int>(), convertedBossPedestals=new List<int>(), personalRewardRolls=new List<int>(),
-        pendingRatChests=new List<int>(), ratChestDrops=new List<int>();
+        pendingRatChests=new List<int>(), ratChestDrops=new List<int>(),
+        pendingRoomClearDrops=new List<int>(), recentOwnerClears=new List<int>();
     sealed class Tail { public float clientSecretRoomSweepTimer; }
     readonly Tail worldLootTail = new Tail();
     int currencySpawnDepth;
@@ -217,7 +218,10 @@ public sealed class W611Probe {
         Expect(b.personalLootTemplateDrops==0 && b.personalLootTemplates[0]==emptyReward,"mastery under capacity; independent totals");
         bool observed=false;
         list.BeforeClear=delegate { Expect(a.Sequence()==0 && list.Count==256 && a.personalLootTemplateDrops==5,"reset sequence before clearing templates"); observed=true; };
+        a.pendingRoomClearDrops.Add(1);
+        a.recentOwnerClears.Add(1);
         a.ClearWorldLootState();
+        Expect(a.pendingRoomClearDrops.Count==0 && a.recentOwnerClears.Count==0,"clear rewards cannot carry into the next floor");
         Expect(observed && list.Count==0 && a.personalLootTemplateDrops==5 && a.World(false)=="world:7:1","reset restarts numbering only");
         Expect(b.Pedestal()=="pedestal:7:2" && b.personalLootTemplates.Count==1 && b.personalLootTemplateDrops==0,"other world unaffected by reset");
         return assertions;

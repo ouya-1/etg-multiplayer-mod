@@ -789,6 +789,13 @@ namespace EtgMultiplayer
                 PrepareCoopFloorLoad(myFloor);
                 RequireCheckpointNativeRestore(restore, true);
                 restore.completed = true;
+                WalletApplication wallet = LocalWallet();
+                wallet.Reset(participantId, clientHostCheckpoint.incomeBranch);
+                wallet.AdoptBaseline(clientHostCheckpoint.incomeCommit, clientHostCheckpoint.incomeCumulative,
+                    baselineIdFrom(wallet.BranchId, clientHostCheckpoint.incomeCommit, clientHostCheckpoint.incomeCumulative));
+                currencyState.incomeBaselinePersistence.AdoptLocalIdentity(wallet);
+                currencyState.InstallIncome();
+                currencyState.SetWalletRestored(true);
                 clientHostResumePrepared = true;
                 clientHostResumeRestores++;
                 LogBoth(nativeLoadFollows

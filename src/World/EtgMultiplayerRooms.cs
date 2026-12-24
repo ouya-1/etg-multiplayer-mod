@@ -14,7 +14,7 @@ namespace EtgMultiplayer
         private const int RoomRecordSize = 8;
         private static readonly MethodInfo NativeRoomEntered = AccessTools.Method(typeof(RoomHandler), "OnEntered");
         private static readonly MethodInfo NativeRoomExited = AccessTools.Method(typeof(RoomHandler), "OnExited");
-        private static readonly FieldInfo NativeTimedWaves = AccessTools.Field(typeof(RoomHandler), "numberOfTimedWavesOnDeck");
+        private const byte TimedWavePending = 64;
         private static readonly FieldInfo NativeRoomTriggerAreas = AccessTools.Field(typeof(RoomHandler), "eventTriggerAreas");
         private readonly Dictionary<int, NetworkRoom> networkRooms = new Dictionary<int, NetworkRoom>();
         private readonly Dictionary<int, int> publishedRoomSignatures = new Dictionary<int, int>();
@@ -699,7 +699,7 @@ namespace EtgMultiplayer
             if ((room.IsSealed || (remoteDoorRevision & 1) != 0)
                 && room.npcSealState != RoomHandler.NPCSealState.SealAll
                 && !room.HasActiveEnemies(RoomHandler.ActiveEnemyType.RoomClear)
-                && (int)NativeTimedWaves.GetValue(room) <= 0
+                && room.numberOfTimedWavesOnDeck <= 0
                 && (room.area.IsProceduralRoom || room.area.runtimePrototypeData.DoesUnsealOnClear()))
             {
                 // V-1 遗留③：清场打点。帧序列只有 ms、没有事件时间戳，"清场后是否回落"无法对齐；
@@ -809,14 +809,19 @@ namespace EtgMultiplayer
         private int LiveRoomClearEnemies(RoomHandler room)
         {
             List<AIActor> enemies = room.GetActiveEnemies(RoomHandler.ActiveEnemyType.All);
-            int live = 0;
+            int live = 0, pendingReinforcements = 0;
             RoomItemFloorSentinelsCore.YellowChamberWave firstWave = null;
             int present = 0, eligible = 0;
             for (int index = 0; enemies != null && index < enemies.Count; index++)
             {
                 AIActor actor = enemies[index];
-                if (actor == null || actor.IgnoreForRoomClear || actor.IsGone
+                if (actor == null || actor.IgnoreForRoomClear
                     || actor.healthHaver == null || actor.healthHaver.IsDead) continue;
+                if (actor.IsGone)
+                {
+                    if (actor.IsInReinforcementLayer) pendingReinforcements++;
+                    continue;
+                }
                 if (live == 0 && !IsClient) firstWave = HostYellowChamberWave(room);
                 if (firstWave != null && firstWave.Registering
                     && firstWave.Observe(actor.GetInstanceID(), actor.IsInReinforcementLayer))
@@ -832,7 +837,7 @@ namespace EtgMultiplayer
                 else if (eligible >= 2) firstWave.Ready = true;
             }
             if (!IsClient && live == 0) roomItemFloors.NoteYellowChamberRoomEmpty(NetworkRoomKey(room.area.basePosition));
-            return live;
+            return live + pendingReinforcements;
         }
 
         private byte[] BuildRoomStatePacket(List<RoomHandler> rooms, int start, int count, uint sequence,
@@ -869,6 +874,7 @@ namespace EtgMultiplayer
                 packet[offset + 4] = (byte)((room.IsSealed ? 1 : 0)
                     | (room.visibility != RoomHandler.VisibilityStatus.OBSCURED ? 2 : 0)
                     | (hasAnyActive ? 4 : 0)
+                    | (room.numberOfTimedWavesOnDeck > 0 ? TimedWavePending : 0)
                     | (room.RevealedOnMap ? 32 : 0)
                     | BossWallRoomFlag(room)
                     | (ghostExploredRooms.Contains(room) ? 16 : 0));
@@ -932,7 +938,7 @@ namespace EtgMultiplayer
                     int offset = 12 + i * RoomRecordSize;
                     IntVector2 origin = new IntVector2(BitConverter.ToInt16(packet, offset),
                         BitConverter.ToInt16(packet, offset + 2));
-                    if (origin.x < 0 || origin.y < 0 || (packet[offset + 4] & ~63) != 0) return;
+                    if (origin.x < 0 || origin.y < 0 || (packet[offset + 4] & ~127) != 0) return;
                     incoming[NetworkRoomKey(origin)] = offset;
                 }
                 if (!IsClient)
@@ -1117,10 +1123,15 @@ namespace EtgMultiplayer
                 witness.birthAfterSequence = roomBirthSeq;
         }
 
+        private static bool RoomCombatPending(NetworkRoom state)
+        {
+            return state.enemies != 0 || (state.flags & (1 | TimedWavePending)) != 0 || (state.remoteDoorRevision & 1) != 0;
+        }
+
         private bool ConsumeClientRoomClear(int key, NetworkRoom state)
         {
             ClientRoomClearWitness witness;
-            if ((state.flags & 1) != 0 || state.enemies != 0 || !clientRoomClearWitnesses.TryGetValue(key, out witness)) return false;
+            if (RoomCombatPending(state) || !clientRoomClearWitnesses.TryGetValue(key, out witness)) return false;
             if (!witness.seenEnemyCount && (!witness.sawTerminal || witness.live != 0
                 || (witness.birthAfterSequence != 0 && unchecked((int)(state.sequence - witness.birthAfterSequence)) <= 0))) return false;
             witness.seenEnemyCount = witness.sawTerminal = false;

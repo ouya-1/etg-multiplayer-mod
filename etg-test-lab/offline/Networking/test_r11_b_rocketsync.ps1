@@ -19,8 +19,8 @@ $inputs = @('EtgMultiplayerRocketSync.cs', 'EtgMultiplayerSceneAssetCache.cs',
     'EtgMultiplayerPacketSlice.cs', 'EtgMultiplayerProjectileWire.cs', 'RocketPacketWire.cs') | ForEach-Object { Get-RocketInput $_ }
 $protocol = Get-RocketInput 'EtgMultiplayerProtocol.cs'
 $wire = [IO.File]::ReadAllText($protocol)
-if ($wire -notmatch 'const byte Revision = 255;' -or $wire -notmatch 'const int CompatibilityRevision = 412;') {
-    throw 'Expected actual wire revision 255 and current compatibility revision 412'
+if ($wire -notmatch 'const byte Revision = 255;' -or $wire -notmatch 'const int CompatibilityRevision = 413;') {
+    throw 'Expected actual wire revision 255 and current compatibility revision 413'
 }
 $fixture = @'
 using System;
@@ -336,7 +336,7 @@ namespace EtgMultiplayer
             for(int i=0;i<96;i++)
             {
                 RocketFrame f=Frame(i+1,i%11);
-                f.ownerGuid=i%2==0 ? Owner : "";
+                f.ownerGuid=i%3==0 ? "etgm-dragun-advanced" : i%2==0 ? Owner : "";
                 f.template=i%3==0 ? new string('界',32) : "小鸟"+i;
                 f.phase=(byte)(i%3); f.flags=(byte)(i%32); f.sequence=uint.MaxValue-(uint)i;
                 byte[] buf=BuildRocketPacket(MsgRocketState,f);
@@ -347,6 +347,7 @@ namespace EtgMultiplayer
                 byte[] again=BuildRocketPacket(MsgRocketState,f,buf);
                 Check(object.ReferenceEquals(again,buf) && Same(again,LegacyPacket(MsgRocketState,f)),"rewrite bytes");
                 byte[] end=BuildRocketPacket(MsgRocketEnd,f);
+                Check(ReadRocketPacket(end,null,out result) && result.ownerGuid==f.ownerGuid,"landing identity");
                 Check(!object.ReferenceEquals(end,buf) && Same(end,LegacyPacket(MsgRocketEnd,f)),"terminal owned");
             }
             var client=new EtgMultiplayerPlugin { IsClient=true };
@@ -494,6 +495,7 @@ namespace EtgMultiplayer
             Time.unscaledTime=50;
             var c=new EtgMultiplayerPlugin { IsClient=true,ready=false,queueAge=.125f };
             var f=Frame(10,1);
+            f.ownerGuid="etgm-dragun-advanced";
             var asset=new SkyRocket { name=f.template,SpawnObject=new GameObject() };
             asset.ExplosionData.effect=new object();
             Resources.assets=new[]{asset};
@@ -666,7 +668,7 @@ namespace EtgMultiplayer
             Codec(); Host(); Client(); Missing();
             long bytes=Warm();
             return "R11B PASS checks="+checks+" failures=0 warmIterations=8192 allocatedBytes="+bytes+
-                " missingSettled=1024 wire=255 compat=412 nativeUnityExecution=false";
+                " missingSettled=1024 wire=255 compat=413 nativeUnityExecution=false";
         }
     }
 }

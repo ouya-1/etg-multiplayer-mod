@@ -329,7 +329,7 @@ class EtgMultiplayerPlugin {
         return bytes;
     }
     public static int Main() {
-        Check(ProtocolRevision==255 && WireProtocol.CompatibilityRevision==412,"protocol");
+        Check(ProtocolRevision==255 && WireProtocol.CompatibilityRevision==413,"protocol");
         Admission(); InFlight(); Scheduling(); Settlement(); Saturation();
         long bytes=Warm();
         Console.WriteLine("R28B checks={0} failures={1} warm=8192 allocatedBytes={2} wire={3} compat={4} nativeUnityExecution=false network=false",
@@ -480,7 +480,7 @@ try {
     $status = $child.ExitCode
     $lines = $out.GetAwaiter().GetResult() -split '\r?\n'
 } finally { $child.Dispose() }
-$summary = @($lines -cmatch '^R28B checks=[1-9]\d* failures=[1-9]\d* warm=8192 allocatedBytes=\d+ wire=255 compat=412 nativeUnityExecution=false network=false$')
+$summary = @($lines -cmatch '^R28B checks=[1-9]\d* failures=[1-9]\d* warm=8192 allocatedBytes=\d+ wire=255 compat=413 nativeUnityExecution=false network=false$')
 if ($status -ne 1 -or $summary.Count -ne 1 -or $lines -ccontains 'FAIL protocol' -or
     $lines -cnotcontains 'FAIL wrong floor polluted work' -or $lines -cnotcontains 'FAIL active replay consumed lower cut') {
     $lines
