@@ -137,6 +137,7 @@ namespace EtgMultiplayer
         internal readonly SteamDirectoryLocations directoryLocations = new SteamDirectoryLocations();
         private float steamDifficultyRetryAt;
         private byte steamPublishedDifficulty = byte.MaxValue;
+        private int steamPublishedSeats;
         private float directoryRefreshAt;
         private string directoryError = "", directoryJoinTarget = "";
         private float directoryCompletedAt = -1f;
@@ -328,7 +329,6 @@ namespace EtgMultiplayer
             if (!port.HasLobby || !port.IsHostSide()) return;
             steamRoomPublicationPending = true;
             steamRoomPublicationAt = 0f;
-            TickSteamRoomPublication();
         }
 
         internal void TickSteamRoomPublication()
@@ -339,14 +339,18 @@ namespace EtgMultiplayer
                 if (port.IsHostSide()) directoryLocations.Publish(port.LobbyId,
                     RoomVisibility == SteamRoomVisibility.Public, port.BridgeRoot());
             }
+            if (!port.HasLobby || !port.IsHostSide()) return;
             // 仅改难度时不重开准入，也不必等下一次房间阶段变化。
-            if (port.HasLobby && Time.unscaledTime >= steamDifficultyRetryAt && port.IsHostSide())
+            if (Time.unscaledTime >= steamDifficultyRetryAt)
             {
                 byte preset = port.Difficulty();
                 if (preset != steamPublishedDifficulty) PublishSteamDifficulty(preset);
             }
-            if (!steamRoomPublicationPending || Time.unscaledTime < steamRoomPublicationAt
-                || !port.HasLobby || !port.IsHostSide()) return;
+            if (steamRoomPublicationPending)
+            {
+                if (Time.unscaledTime < steamRoomPublicationAt) return;
+            }
+            else if (port.Started || port.Returning || port.Stage != 0 || port.OccupiedSeats() == steamPublishedSeats) return;
             // Retry the current gameplay phase, not a failed transition that may
             // have been cancelled while the SDK was unavailable.
             string phase = port.Started ? "in_run" : port.Returning ? "returning"
@@ -365,6 +369,7 @@ namespace EtgMultiplayer
         internal bool PublishSteamDiscovery(string phase)
         {
             if (port.LobbyId.m_SteamID == 0) return false;
+            int seats = port.OccupiedSeats();
             string[,] fields = {
                 { "etgm_mod", DiscoveryMod }, { "etgm_discovery", "1" },
                 { "etgm_proto", WireProtocol.CompatibilityRevision.ToString(CultureInfo.InvariantCulture) },
@@ -372,11 +377,12 @@ namespace EtgMultiplayer
                 { "etgm_phase", phase }, { "etgm_mode", "standard" },
                 { SteamRejoinRules.MetadataKey, steamParticipantBindings.RecoveryMembers },
                 { SteamRejoinRules.MidRunJoinMetadataKey, (port.AllowMidRunJoin && (!port.Started || port.AllowJoinHere())) ? "1" : "0" },
-                { "etgm_members", port.OccupiedSeats().ToString(CultureInfo.InvariantCulture) },
+                { "etgm_members", seats.ToString(CultureInfo.InvariantCulture) },
                 { "etgm_visibility", RoomVisibility == SteamRoomVisibility.Public ? "public" : "friends" }
             };
             for (int i = 0; i < fields.GetLength(0); i++)
                 if (!SteamMatchmaking.SetLobbyData(port.LobbyId, fields[i, 0], fields[i, 1])) return false;
+            steamPublishedSeats = seats;
             PublishSteamDifficulty(port.Difficulty());
             return true;
         }
@@ -420,11 +426,13 @@ namespace EtgMultiplayer
                 meta.Joinable = joinable;
                 int totalMembers = port.OccupiedSeats();
                 bool midRunOpen = port.AllowMidRunJoin && (phase != "in_run" || port.AllowJoinHere());
+                bool open = SteamRejoinRules.SdkJoinable(joinable, phase, steamParticipantBindings.Count,
+                    midRunOpen, totalMembers, SteamLobbySession.Capacity);
+                if (!open && joinable && phase == "lobby" && steamParticipantBindings.Count > 0)
+                    open = RefreshSteamMembership() && steamParticipantBindings.HasAbsentMember(steamMembershipNames);
                 return SteamMatchmaking.SetLobbyData(port.LobbyId, SteamLobbyMetadata.Key, meta.Serialize())
                     && PublishSteamDiscovery(phase)
-                    && (!SteamRejoinRules.SdkJoinable(joinable, phase, steamParticipantBindings.Count,
-                        midRunOpen, totalMembers, SteamLobbySession.Capacity)
-                        || SteamMatchmaking.SetLobbyJoinable(port.LobbyId, true));
+                    && (!open || SteamMatchmaking.SetLobbyJoinable(port.LobbyId, true));
             }
             catch (Exception e) { port.Disposition.RecordError(e.Message); return false; }
         }
@@ -568,10 +576,12 @@ namespace EtgMultiplayer
                 DifficultyCode = difficulty,
                 Compatible = compatible,
                 Joinable = compatible && SteamTransportCapabilities.SupportsVisibility(meta.TransportCapability, visibility)
+                    && (phase != "lobby" || visibility == "public"
+                        || SteamFriends.GetFriendRelationship(owner) == EFriendRelationship.k_EFriendRelationshipFriend)
                     && SteamRejoinRules.CanJoin(meta.Joinable, phase,
                     SteamMatchmaking.GetLobbyData(lobby, SteamRejoinRules.MetadataKey), port.OwnId(),
                     SteamMatchmaking.GetLobbyData(lobby, SteamRejoinRules.MidRunJoinMetadataKey) == "1", combinedCount, cap)
-                    && (combinedCount < cap || IsActualSteamMember(lobby, port.OwnId()))
+                    && (count < cap || IsActualSteamMember(lobby, port.OwnId()))
             };
         }
 
@@ -733,6 +743,7 @@ namespace EtgMultiplayer
             steamRoomPublicationPending = false;
             steamRoomPublicationAt = steamDirectoryTailState.directoryMarkerAt = steamDifficultyRetryAt = 0f;
             steamPublishedDifficulty = byte.MaxValue;
+            steamPublishedSeats = 0;
             try { port.ClearPresence(); }
             catch (Exception e) { port.Disposition.RecordError(e.Message); }
         }

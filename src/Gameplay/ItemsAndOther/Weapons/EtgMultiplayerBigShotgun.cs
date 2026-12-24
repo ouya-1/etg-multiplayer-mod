@@ -511,6 +511,11 @@ namespace EtgMultiplayer
             return FindPeerBySlot(slot);
         }
 
+        private bool PlayerShotPeerOnFloor(Peer owner)
+        {
+            return IsClient ? owner.floor == myFloor : owner.loadedFloor == hostFloorCounter;
+        }
+
         private bool PlayerShotOwnerContextCurrent(PlayerShotOwnerLease lease)
         {
             return PlayerShotLeasePolicy.PlayerShotOwnerContextCurrent(ShotLeasePort, lease);

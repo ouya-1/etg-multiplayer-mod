@@ -95,7 +95,8 @@ $members = @(
         'PublishSteamMetadata','WriteSteamMetadata','VerifySteamMetadataReadback','steamContentHash','steamHostId','steamOperation','steamOperationDeadline','steamPendingCreates',
         'steamMetadataPublished','steamCreateResults')
     Get-PluginMembers $transportHost @('steamSocketsTransport','steamTransport')
-    Get-PluginMembers SteamDirectory @('ValidateSteamRoomAuthority','ChangeSteamVisibility','SteamVisibilityChangeAvailable','SetSteamRoomJoinable','TrySetSteamRoomJoinable','PublishSteamDiscovery',
+    Get-PluginMembers SteamDirectory @('ReadDirectoryRoom','DirectoryFriends','ValidateSteamRoomAuthority','ChangeSteamVisibility','SteamVisibilityChangeAvailable','SetSteamRoomJoinable','TrySetSteamRoomJoinable','PublishSteamDiscovery',
+        'PublishSteamRecoveryMembers','TickSteamRoomPublication','DirectoryRefreshSeconds','steamPublishedSeats',
         'IsActualSteamMember','IsExpectedSteamMember','IsSteamControlPeer','steamRoomName','DiscoveryMod','steamRoomPublicationPending','steamRoomPublicationAt',
         'steamParticipantBindings','steamMembershipSnapshot','steamMembershipLobby','steamMembershipSession','steamMembershipOperation')
     if ($currentDirectory) { 'private SteamRoomVisibility steamRoomVisibility { get { return steamDirectoryVisibility.RoomVisibility; } }' }
@@ -118,6 +119,7 @@ $members = @(
 $plugin = "using System; using System.Collections.Generic; using System.Globalization; using System.Text; using Steamworks; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {`n" + ($members -join "`n") + "`n}}"
 $policy = Get-ProductText 'SteamSocketsRoomPolicy.cs'
 $trees = [Collections.Generic.List[Microsoft.CodeAnalysis.SyntaxTree]]::new()
+$trees.Add([Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText((Get-ProductText 'SteamRoomListing.cs')))
 if ($hasDifficulty) {
     $trees.Add([Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText((Get-ProductText 'EtgMultiplayerDifficultyRules.cs')))
 }

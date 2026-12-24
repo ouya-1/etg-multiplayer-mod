@@ -381,17 +381,7 @@ namespace EtgMultiplayer
             if (plugin.IsClient)
             {
                 PlayerController owner = proj.Owner as PlayerController;
-                if (owner != null && !IsNetworkGhost(owner))
-                {
-                    int key = __instance.GetInstanceID();
-                    float lastAt;
-                    float now = Time.unscaledTime;
-                    if (!plugin.environmentState.mineCartSwitchRequestAt.TryGetValue(key, out lastAt) || now - lastAt >= 0.15f)
-                    {
-                        plugin.environmentState.mineCartSwitchRequestAt[key] = now;
-                        plugin.SendEnvironmentTrapRequest(__instance);
-                    }
-                }
+                if (owner != null && !IsNetworkGhost(owner)) plugin.SendEnvironmentTrapRequest(__instance);
                 return false;
             }
             return true;

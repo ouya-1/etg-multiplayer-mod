@@ -52,6 +52,7 @@ namespace Steamworks
     }
     internal static class SteamFriends
     {
+        internal static string GetFriendPersonaName(CSteamID id) { return "Host"; }
         internal static readonly Dictionary<ulong, EFriendRelationship> Relations = new Dictionary<ulong, EFriendRelationship>();
         internal static EFriendRelationship GetFriendRelationship(CSteamID id)
         { EFriendRelationship r; return Relations.TryGetValue(id.m_SteamID, out r) ? r : EFriendRelationship.k_EFriendRelationshipNone; }
@@ -68,6 +69,7 @@ namespace Steamworks
         internal static readonly List<ulong> Members = new List<ulong>();
         internal static readonly Dictionary<string, string> Data = new Dictionary<string, string>();
         internal static int JoinableWrites, TypeWrites, PublicLabelWrites;
+        internal static bool Joinable;
         internal static ELobbyType Type;
         internal static string GetLobbyData(CSteamID lobby, string key)
         { string value; return lobby.m_SteamID == ActiveRoom && Data.TryGetValue(key, out value) ? value : ""; }
@@ -77,13 +79,13 @@ namespace Steamworks
         internal static CSteamID GetLobbyMemberByIndex(CSteamID lobby, int i) { return new CSteamID(Members[i]); }
         internal static bool SetLobbyData(CSteamID lobby, string key, string value)
         { if (key == "etgm_visibility" && value == "public") PublicLabelWrites++; Data[key] = value; return true; }
-        internal static bool SetLobbyJoinable(CSteamID lobby, bool value) { JoinableWrites++; return true; }
+        internal static bool SetLobbyJoinable(CSteamID lobby, bool value) { JoinableWrites++; Joinable = value; return true; }
         internal static bool SetLobbyType(CSteamID lobby, ELobbyType type) { TypeWrites++; Type = type; return true; }
     }
 }
 namespace EtgMultiplayer
 {
-    internal static class Time { internal const double realtimeSinceStartup = 5; internal const float unscaledTime = 5; internal static int frameCount; }
+    internal static class Time { internal const double realtimeSinceStartup = 5; internal static float unscaledTime = 5; internal static int frameCount; }
     internal static class Foyer { internal const bool DoMainMenu = true; }
     internal static class DrawSmoothing { internal static void Tick() { } }
     // Stand-ins unrelated to network policy: UI labels, text sanitization, local content, Unity ticks.
@@ -112,13 +114,21 @@ namespace EtgMultiplayer
         private readonly System.Diagnostics.Stopwatch profileClock = new System.Diagnostics.Stopwatch();
         private bool sessionStarted, lobbyReturning, teamEntryCommitted, hosting, HasManualPeer;
         private bool allowMidRunJoin;
+        private bool useGUILayout, panelOpen;
         private static bool MidRunJoinAllowedInCurrentScene() { return false; }
-        private int OccupiedRunSeats() { return SteamMatchmaking.GetNumLobbyMembers(steamLobbyId); }
+        private int occupiedSeats;
+        private int OccupiedRunSeats() { return occupiedSeats != 0 ? occupiedSeats : SteamMatchmaking.GetNumLobbyMembers(steamLobbyId); }
         private readonly Guid participantId = Guid.NewGuid();
         private static string SteamAvailabilityDetail() { return "offline"; }
         private static void InstallSteamBridge() { }
         private readonly UnusedDirectoryLocations directoryLocations = new UnusedDirectoryLocations();
-        private sealed class UnusedDirectoryLocations { internal void Publish(CSteamID room, bool isPublic, string root) { } }
+        private readonly DirectoryTiming steamDirectoryTailState = new DirectoryTiming();
+        private sealed class DirectoryTiming { internal float directoryMarkerAt; }
+        private sealed class UnusedDirectoryLocations
+        {
+            internal void Publish(CSteamID room, bool isPublic, string root) { }
+            internal int Estimate(CSteamID room, string visibility) { return -1; }
+        }
         private static string SteamSocketsBridgeRoot() { return "test"; }
         private static void NoteSteamCallback(string name, bool stale) { }
         private static void ReleaseStaleSteamLobby(ulong id) { throw new Exception("unexpected stale lobby"); }
@@ -241,6 +251,127 @@ namespace EtgMultiplayer
                     SteamMatchmaking.Data["etgm_visibility"] = visibility; p.Attempt(false, "not a friends room: '" + visibility + "'");
                 }
                 SteamMatchmaking.Data["etgm_visibility"] = "friends"; p.Attempt(true, "fresh friend room lookup");
+            }
+        }
+        private static void RetainedDirectorySeat()
+        {
+            using (var client = new EtgMultiplayerPlugin()) {
+                client.DirectoryFriends = true;
+                SteamMatchmaking.Owner = 0;
+                SteamMatchmaking.Members.Remove(Guest);
+                SteamMatchmaking.Members.AddRange(new[] { Inviter, Host + 3 });
+                SteamMatchmaking.Data[SteamLobbyMetadata.Key] = Metadata("sns2", false);
+                SteamMatchmaking.Data[SteamRejoinRules.MetadataKey] = GuestId;
+                SteamMatchmaking.Data["etgm_members"] = "4";
+                foreach (string phase in new[] { "in_run", "returning" }) {
+                    SteamMatchmaking.Data["etgm_phase"] = phase;
+                    SteamRoomListing listing = client.ReadDirectoryRoom(SteamMatchmaking.Room);
+                    Require(listing.Joinable && listing.Members == 4 && listing.Capacity == 4,
+                        "reserved seat hidden from its owner: " + phase);
+                }
+                SteamMatchmaking.Data["etgm_phase"] = "in_run";
+                SteamMatchmaking.Members.Add(Host + 4);
+                Require(!client.ReadDirectoryRoom(SteamMatchmaking.Room).Joinable, "actual SDK lobby is full");
+                SteamMatchmaking.Members.Remove(Host + 4);
+                SteamMatchmaking.Members.Add(Guest);
+                SteamMatchmaking.Owner = Host;
+                bool recovering;
+                Require(client.ReadDirectoryRoom(SteamMatchmaking.Room).Joinable
+                    && client.ValidateSteamRoomAuthority(client.steamLobbyId, Metadata("sns2", false), out recovering)
+                    && recovering, "existing full-room member cannot recover");
+                SteamMatchmaking.Members.Remove(Guest);
+                SteamMatchmaking.Data[SteamLobbyMetadata.Key] = Metadata("sns1", false);
+                Require(!client.ReadDirectoryRoom(SteamMatchmaking.Room).Joinable, "retention bypassed compatibility");
+                SteamMatchmaking.Data[SteamLobbyMetadata.Key] = Metadata("sns2", false);
+                SteamMatchmaking.Data[SteamRejoinRules.MetadataKey] = SteamIdText(Inviter);
+                SteamMatchmaking.Data[SteamRejoinRules.MidRunJoinMetadataKey] = "1";
+                Require(!client.ReadDirectoryRoom(SteamMatchmaking.Room).Joinable, "newcomer took a reserved seat");
+                SteamMatchmaking.Data["etgm_members"] = "3";
+                Require(client.ReadDirectoryRoom(SteamMatchmaking.Room).Joinable, "open mid-run seat blocked");
+                SteamMatchmaking.Data["etgm_phase"] = "lobby";
+                SteamMatchmaking.Data[SteamLobbyMetadata.Key] = Metadata("sns2");
+                SteamMatchmaking.Data["etgm_members"] = "4";
+                Require(!client.ReadDirectoryRoom(SteamMatchmaking.Room).Joinable, "LAN seat ignored in lobby");
+                SteamFriends.Relations[Host] = Friend;
+                SteamMatchmaking.Members.Add(Guest);
+                Require(!client.ValidateSteamRoomAuthority(client.steamLobbyId, Metadata("sns2"), out recovering),
+                    "direct invite cannot take the last LAN seat");
+                SteamMatchmaking.Members.Remove(Guest);
+                SteamMatchmaking.Data[SteamRejoinRules.MetadataKey] = GuestId;
+                Require(client.ReadDirectoryRoom(SteamMatchmaking.Room).Joinable, "held lobby seat blocked");
+                SteamMatchmaking.Members.Add(Guest);
+                Require(client.ValidateSteamRoomAuthority(client.steamLobbyId, Metadata("sns2"), out recovering)
+                    && !recovering, "lobby seat return is not a mid-run handoff");
+                SteamFriends.Relations.Remove(Host);
+                Require(!client.ValidateSteamRoomAuthority(client.steamLobbyId, Metadata("sns2"), out recovering),
+                    "lobby reservation cannot bypass a change to friends only");
+                SteamMatchmaking.Members.Remove(Guest);
+                Require(!client.ReadDirectoryRoom(SteamMatchmaking.Room).Joinable, "nonfriend cannot use a friends-only lobby seat");
+                SteamMatchmaking.Data["etgm_visibility"] = "public";
+                Require(client.ReadDirectoryRoom(SteamMatchmaking.Room).Joinable, "public lobby seat for a nonfriend");
+            }
+            using (var host = new EtgMultiplayerPlugin(true)) {
+                host.occupiedSeats = 3;
+                host.PublishSteamRecoveryMembers();
+                host.occupiedSeats = 4;
+                host.TickSteamRoomPublication();
+                Require(SteamMatchmaking.Data["etgm_members"] == "4" && !SteamMatchmaking.Joinable,
+                    "publication used the mixed room seat count before assignment");
+                Require(host.SetSteamRoomJoinable(true, "lobby") && !SteamMatchmaking.Joinable,
+                    "full LAN seats cannot open the lobby");
+                host.steamLobby.SetLobbyMembers(new[]{ SteamIdText(Host), GuestId });
+                Require(host.steamParticipantBindings.TryBind(host.steamLobby, GuestId, Guid.NewGuid(), 1), "bind original Steam guest");
+                Require(host.SetSteamRoomJoinable(true, "lobby") && !SteamMatchmaking.Joinable,
+                    "present Steam member cannot open a LAN seat");
+                int writes = SteamMatchmaking.JoinableWrites;
+                host.TickSteamRoomPublication();
+                Require(SteamMatchmaking.JoinableWrites == writes, "unchanged held seat republished the lobby");
+                host.occupiedSeats = 3;
+                host.TickSteamRoomPublication();
+                Require(SteamMatchmaking.Joinable && SteamMatchmaking.Data["etgm_members"] == "3"
+                    && SteamMatchmaking.Data[SteamRejoinRules.MetadataKey] == GuestId,
+                    "released LAN seat did not reopen the mixed lobby");
+                host.occupiedSeats = 4;
+                host.TickSteamRoomPublication();
+                Require(!SteamMatchmaking.Joinable && SteamMatchmaking.Data["etgm_members"] == "4",
+                    "replacement LAN seat left the mixed lobby open");
+                SteamMatchmaking.Members.Remove(Guest);
+                host.steamDirectoryVisibility.InvalidateMembership();
+                Require(host.SetSteamRoomJoinable(true, "lobby") && SteamMatchmaking.Joinable
+                    && SteamMatchmaking.Data["etgm_members"] == "4", "absent Steam guest must be able to reach held seat");
+                SteamMatchmaking.Members.Add(Guest);
+                host.steamDirectoryVisibility.InvalidateMembership();
+                Require(host.SetSteamRoomJoinable(true, "lobby") && !SteamMatchmaking.Joinable
+                    && SteamMatchmaking.Data["etgm_members"] == "4", "returning Steam guest must close the full mixed lobby");
+                SteamMatchmaking.Members.Remove(Guest);
+                host.steamDirectoryVisibility.InvalidateMembership();
+                Require(host.SetSteamRoomJoinable(false, "starting") && !SteamMatchmaking.Joinable,
+                    "held seat cannot reopen departure countdown");
+                writes = SteamMatchmaking.JoinableWrites;
+                host.lobbyStage = 1;
+                host.occupiedSeats = 3;
+                host.TickSteamRoomPublication();
+                Require(SteamMatchmaking.JoinableWrites == writes, "LAN seat change interrupted departure");
+                host.lobbyStage = 0;
+                host.lobbyReturning = true;
+                host.TickSteamRoomPublication();
+                host.lobbyReturning = false;
+                host.sessionStarted = true;
+                host.TickSteamRoomPublication();
+                Require(SteamMatchmaking.JoinableWrites == writes, "lobby seat refresh ran outside the lobby");
+                host.sessionStarted = false;
+                SteamMatchmaking.Data.Remove(SteamLobbyMetadata.Key);
+                host.TickSteamRoomPublication();
+                Require(SteamMatchmaking.JoinableWrites == writes + 1 && !SteamMatchmaking.Joinable,
+                    "missing metadata must leave the lobby closed");
+                SteamMatchmaking.Data[SteamLobbyMetadata.Key] = Metadata("sns2");
+                Time.unscaledTime += 0.5f;
+                host.TickSteamRoomPublication();
+                Require(SteamMatchmaking.JoinableWrites == writes + 1, "seat mismatch bypassed publication backoff");
+                Time.unscaledTime += 0.5f;
+                host.TickSteamRoomPublication();
+                Require(SteamMatchmaking.Joinable && SteamMatchmaking.Data["etgm_members"] == "3",
+                    "seat update failed to retry at one second");
             }
         }
         private static void AuthorityAndInvite()
@@ -370,7 +501,7 @@ namespace EtgMultiplayer
             if (suite == "TrustAnyOwner") { Outbound(); return; }
             if (suite == "TrustRemoved") { Inbound(); return; }
             if (suite == "FlushTooEarly") { FrameEnd(); return; }
-            foreach (Action group in new Action[]{ Rates, Outbound, AuthorityAndInvite, Inbound, Visibility, FrameEnd }) {
+            foreach (Action group in new Action[]{ Rates, Outbound, AuthorityAndInvite, RetainedDirectorySeat, Inbound, Visibility, FrameEnd }) {
                 group(); Console.WriteLine("PASS " + group.Method.Name);
             }
         }

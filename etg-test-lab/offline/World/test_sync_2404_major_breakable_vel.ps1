@@ -126,7 +126,7 @@ class EtgMultiplayerPlugin
     bool EnvironmentReplayAllowed() { return true; }
     void DeferEnvironmentReplay(int id, byte[] p, bool readyForUpdate = false) { pendingEnvironmentReplays[id] = (byte[])p.Clone(); }
     void ClearPendingEnvironmentReplay(int id) { pendingEnvironmentReplays.Remove(id); }
-    void ClearPendingEnvironmentRequestsForObject(int id, byte status = 0) {}
+    void ClearPendingEnvironmentRequestsForObject(int id, byte status = 0, byte trapAction = 0) {}
     void ConfirmEnvironmentApplied(byte[] p) { environmentStates[BitConverter.ToInt32(p, 8)].terminalApplied = true; }
     Component FindEnvironmentObject(int id, byte kind, Vector2 pos, byte source, bool indexedOnly = false)
     { return target != null && target.id == id ? target : null; }

@@ -333,7 +333,7 @@ namespace EtgMultiplayer
                 RageFaceView view = pair.Value;
                 Peer owner = PlayerShotPeer(view.Frame.Slot);
                 if (Time.unscaledTime - view.At >= PlayerRageFaceLeaseSeconds
-                    || owner == null || owner.originBinding != view.Binding || owner.floor != (IsClient ? myFloor : hostFloorCounter))
+                    || owner == null || owner.originBinding != view.Binding || !PlayerShotPeerOnFloor(owner))
                 { view.Visual.Clear(); playerRageFaceDisplayState.rageFaceViewsScratch.Add(pair.Key); continue; }
                 GameObject ghost;
                 PlayerVitals vitals;

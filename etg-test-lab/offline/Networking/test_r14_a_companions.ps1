@@ -34,7 +34,7 @@ function Block($s,$start) { (Slice $s $start "`n        }")+"`n        }" }
 $r12=ReadText (Join-Path $PSScriptRoot 'test_r12_a_babydragun.ps1')
 $fixture=(Slice $r12 'using System;' '        static void Cancellation()') +
          (Slice $r12 '        static EtgMultiplayerPlugin Convert(bool fail)' '        PlayerOrbital Equip(')
-$fixture=$fixture.Replace('public int assignedSlot;', 'public int assignedSlot, floor=5;').
+$fixture=$fixture.Replace('public int assignedSlot;', 'public int assignedSlot, floor=5, loadedFloor;').
     Replace('public static bool HasInstance=true;', 'public static bool HasInstance=true; public bool IsLoadingLevel;').
     Replace('class PlayerController {','public class PlayerController {').
     Replace('public List<PlayerOrbital> orbitals','internal List<PlayerOrbital> orbitals').
@@ -55,6 +55,8 @@ $w=Product World
 $j=Product PlayerJetpack
 $b=Product PlayerBattleStandard
 $r=Product PlayerRageFace
+$cardboard=Product PlayerCardboard
+$speech=Product TalkingGun
 $petting=Product CompanionPetting
 # The shared engine literal can contain either the old fields or the migrated facades.
 # In both layouts Baby Dragun and the envelope dispatcher use the actual product owners.
@@ -97,6 +99,18 @@ $parts=@(
     (Block $w 'private void DispatchWorldEnvelope(')
     (Block $w 'private bool TryGetClientWorldSender(')
     (Block (Product BigShotgun) 'private Peer PlayerShotPeer(')
+    (Block (Product BigShotgun) 'private bool PlayerShotPeerOnFloor(')
+    (Block (Product Blanks) 'private Peer FindPeerBySlot(')
+    (Slice $cardboard 'private const float PlayerCardboardLeaseSeconds' 'private void InstallPlayerCardboardHooks(')
+    ((Slice $cardboard 'private void TickPlayerCardboard(' 'for (int index = playerCardboardDisplayState.cardboardSources.Count')+'}')
+    (Block $cardboard 'private bool AcceptPlayerCardboard(')
+    (Block $cardboard 'private void RetirePlayerCardboardGhost(')
+    (Block $cardboard 'private void ClearPlayerCardboardGhosts(')
+    (Slice $speech 'private sealed class TalkingGunView' 'private void InstallTalkingGunHooks(')
+    (Block $speech 'private void TickTalkingGun(')
+    (Block $speech 'private bool ReceiveTalkingGun(')
+    (Block $speech 'private void ClearTalkingGunSlot(')
+    (Block $speech 'private void ClearTalkingGun(')
     (Slice $j 'private const byte MsgPlayerJetpackState' 'private void InstallPlayerJetpackHooks(')
     (Block $j 'private void SamplePlayerJetpack(')
     (Slice $j 'private void HandlePlayerJetpackUplink(' "`n    }")
@@ -108,12 +122,14 @@ $parts=@(
     (Slice $r 'private void QueuePlayerRageFaceEvent(' 'private static PlayerRageFaceWire.Frame Capture')
     (Slice $r 'private void HandlePlayerRageFaceUplink(' "`n    }")
 )
-$units=foreach($name in 'Protocol','PacketInput','PacketSlice','ProjectileWire','CompanionsWire','CompanionPetWire','BabyDragunWire','Playout','SampleHistory','BabyDragun','EnemyReplicaAdmissionRuntimeCore') {
+$units=foreach($name in 'Protocol','PacketInput','PacketSlice','ProjectileWire','PlayerCardboardWire','CompanionsWire','CompanionPetWire','BabyDragunWire','Playout','SampleHistory','BabyDragun','EnemyReplicaAdmissionRuntimeCore') {
     $raw=Product $name
     if ($name -eq 'Protocol') { $raw=(Slice $raw 'namespace EtgMultiplayer' 'public sealed class RemotePoseGate')+'}' }
     $raw.Substring($raw.IndexOf('namespace EtgMultiplayer'))
 }
 $units+=ReadSource 'PoseBufferSlot.cs'
+$talkWire=ReadSource 'TalkingGunWire.cs'
+$units+=$talkWire.Substring($talkWire.IndexOf('namespace EtgMultiplayer'))
 foreach($type in 'Jetpack','BattleStandard','RageFace') {
     foreach($kind in 'Wire','Visual') {
         $raw=ReadSource "Player$type$kind.cs"
@@ -128,9 +144,23 @@ $stubs=@'
         class PlayerVitals {}
         Dictionary<int,GameObject> ghosts=new Dictionary<int,GameObject>();
         Dictionary<int,PlayerVitals> playerVitals=new Dictionary<int,PlayerVitals>();
-        Peer FindPeerBySlot(int slot) {Peer p;return remotePlayers.TryGetValue(slot,out p)?p:null;}
         tk2dBaseSprite BodySpriteFor(int slot,GameObject go){return go.GetComponent<tk2dBaseSprite>();}
         bool LocalVitalsReady(){return true;}
+        class Gun {} class TalkingGunSource {}
+        void SampleTalkingGunHand(PlayerController player,int hand){}
+        bool TryResolveRemoteGunEffectAnchor(int slot,bool secondary,ushort gun,ushort revision,out Transform anchor,out bool visible){
+            anchor=ghosts[slot].transform;visible=true;return true;
+        }
+        class TalkingGunVisual {
+            public bool shown;
+            public void Apply(TalkingGunWire.Frame frame,Transform anchor,bool ready){shown=ready;}
+            public void Clear(){shown=false;}
+        }
+        static class SpawnManager { public static void Despawn(GameObject visual){Object.Destroy(visual);} }
+        void ApplyPlayerCardboard(CardboardView view){
+            foreach(var box in view.Frame.Boxes)
+                if(!view.Sprites.ContainsKey(box.Instance))view.Sprites[box.Instance]=new GameObject().Add(new tk2dSprite());
+        }
         SendResult TrySendTo(byte[] p,PeerHandle target){return SendTo(p,target);}
         SendResult TrySendWorldPacketToPeer(byte[] p,PeerHandle target){throw new Exception("unexpected raw relay");}
         internal class PlayerRageFacePoolReference {public RageFaceSource Source;}
@@ -282,7 +312,11 @@ $tests=@'
         }
         static EtgMultiplayerPlugin Receiver(bool client){
             var h=client?Client(2,99):new EtgMultiplayerPlugin();
-            if(!client){h.Connect(1,88);h.Connect(2,99);}
+            if(!client){
+                var connection=h.Connect(1,88);connection.loadedFloor=5;connection.floor=0;
+                h.remotePlayers[1]=new Peer{assignedSlot=1,originBinding=88};
+                h.Connect(2,99);
+            }
             h.worldReplayOrigin.AdmitWorldEnvelope(88);
             var ghost=new GameObject();ghost.Add(new tk2dSprite());
             h.ghosts[1]=ghost;h.playerVitals[1]=new PlayerVitals();
@@ -307,6 +341,22 @@ $tests=@'
             Check(PlayerBattleStandardWire.Valid(data,255),"flag shape");return data;
         }
         void TickGear(){TickPlayerJetpack();TickPlayerBattleStandard();}
+        static void BoxAndSpeech(bool client){
+            var receiver=Receiver(client);Time.unscaledTime=1;
+            var frame=new PlayerCardboardWire.Frame{Slot=1,Sequence=3,Boxes=new[]{new PlayerCardboardWire.State{Instance=7}}};
+            var text=TalkingGunWire.Encode(new TalkingGunWire.Frame{Slot=1,Flags=TalkingGunWire.Present,Instance=1,Sequence=3,Text="hello"},255);
+            Check(receiver.AcceptPlayerCardboard(frame)&&receiver.ReceiveTalkingGun(text),"remote box and speech admitted");
+            receiver.TickPlayerCardboard();receiver.TickTalkingGun();
+            var view=receiver.playerCardboardDisplayState.cardboardViews[1];
+            var speech=receiver.talkingGunTailState.talkingGunViews[1,0];
+            Check(view.Sprites.Count==1&&speech!=null&&speech.Visual.shown,"same-floor box and speech applied");
+            var box=view.Sprites[7];var owner=receiver.PlayerShotPeer(1);
+            owner.floor=client?6:5;owner.loadedFloor=client?5:6;
+            receiver.TickPlayerCardboard();receiver.TickTalkingGun();
+            Check(view.Sprites.Count==0&&box.gameObject.destroyed&&!box.renderer.enabled&&!speech.Visual.shown&&
+                receiver.talkingGunTailState.talkingGunViews[1,0]==null,"cross-floor box and speech removed");
+            Check(!receiver.AcceptPlayerCardboard(frame),"retired box keeps sequence watermark");
+        }
         bool Gear(bool on){
             return (jetpackState.jetpackViews[1].Visual.Root!=null && jetpackState.jetpackViews[1].Visual.Sprites[0].renderer.enabled)==on &&
                 (battleStandardState.battleStandardViews[1].Visual.Sprite!=null && battleStandardState.battleStandardViews[1].Visual.Sprite.renderer.enabled)==on;
@@ -342,11 +392,16 @@ $tests=@'
             Check(h.ReceivePlayerJetpack(Jet(26,false)) && h.ReceivePlayerBattleStandard(Flag(26,false)) && h.Gear(false),"explicit absence immediate");
             Check(!h.ReceivePlayerJetpack(Jet(25)) && !h.ReceivePlayerBattleStandard(Flag(25)),"absence blocks replay");
             h.worldReplayOrigin.AdmitWorldEnvelope(91);
-            h.remotePlayers[1].originBinding=91;
+            h.PlayerShotPeer(1).originBinding=91;
             Check(h.ReceivePlayerJetpack(Jet(uint.MaxValue)) && h.ReceivePlayerBattleStandard(Flag(uint.MaxValue)) &&
                 h.ReceivePlayerJetpack(Jet(0)) && h.ReceivePlayerBattleStandard(Flag(0)),"rebind and wrap");
             var ghost=h.ghosts[1];h.ghosts.Clear();Time.unscaledTime+=.75f;h.TickGear();
             h.ghosts[1]=ghost;h.TickGear();Check(h.Gear(false),"ghost cannot restart lease");
+            Check(h.ReceivePlayerJetpack(Jet(1)) && h.ReceivePlayerBattleStandard(Flag(1)),"fresh gear after rebind");
+            h.TickGear();Check(h.Gear(true),"gear follows rebound owner");
+            var owner=h.PlayerShotPeer(1);
+            owner.floor=client?6:5;owner.loadedFloor=client?5:6;
+            h.TickGear();Check(h.jetpackState.jetpackViews[1]==null && h.battleStandardState.battleStandardViews[1]==null,"wrong floor drops both views");
         }
         static byte[] Face(uint id,uint seq,bool alive=true,bool life=true){
             var f=new PlayerRageFaceWire.Frame{Instance=id,Slot=1,Sequence=seq,Sprite=190,Clip=25,
@@ -361,7 +416,7 @@ $tests=@'
         }
         static void Relay(EtgMultiplayerPlugin h,EtgMultiplayerPlugin c,byte[] p){
             int before=h.sends[2];
-            h.HandlePlayerRageFaceUplink(p,h.remotePlayers[1]);
+            h.HandlePlayerRageFaceUplink(p,h.PlayerShotPeer(1));
             h.TickPlayerRageFace();
             WireEnvelope e;string error;
             Check(h.sends[2]==before+1 && h.sends[1]==0 && h.rageFaceSends.Count==0,"one relay to observer");
@@ -380,7 +435,7 @@ $tests=@'
             Check(h.Showing(1)&&h.Showing(2)&&c.Showing(1)&&c.Showing(2),"overlap before A end");
             Relay(h,c,Face(1,11,false));
             Check(!h.Showing(1)&&!c.Showing(1)&&h.Showing(2)&&c.Showing(2)&&!old.renderer.enabled,"B birth 12 before A end 11");
-            h.HandlePlayerRageFaceUplink(Face(1,11,false),h.remotePlayers[1]);
+            h.HandlePlayerRageFaceUplink(Face(1,11,false),h.PlayerShotPeer(1));
             Check(h.rageFaceSends.Count==0 && !h.ReceivePlayerRageFace(Face(1,10)) &&
                 !c.ReceivePlayerRageFace(Face(1,10,true,false)),"duplicate end and late birth/state");
             Time.unscaledTime=10.5f;
@@ -401,7 +456,7 @@ $tests=@'
             h.worldReplayOrigin.AdmitWorldEnvelope(99);
             Check(!h.ReceivePlayerRageFace(Face(3,19,false)),"reject foreign binding");
             h.worldReplayOrigin.AdmitWorldEnvelope(92);
-            h.remotePlayers[1].originBinding=92;
+            h.PlayerShotPeer(1).originBinding=92;
             Check(h.ReceivePlayerRageFace(Face(1,uint.MaxValue)) && h.rageFaceViews.Count==1 &&
                 h.ReceivePlayerRageFace(Face(1,0,false)) && !h.ReceivePlayerRageFace(Face(1,uint.MaxValue)) &&
                 !h.ReceivePlayerRageFace(Face(1,0,false)),"binding reset, sequence wraps through zero");
@@ -468,6 +523,7 @@ $tests=@'
             GameManager.Instance.Dungeon.room.enemies.Add(ai);
             prefab=Baby(20);
             PickupObjectDatabase.item=new PlayerOrbitalItem{OrbitalPrefab=prefab.GetComponent<PlayerOrbital>()};
+            BoxAndSpeech(false);BoxAndSpeech(true);
             PetRoutes();NoBaby();Equipment(false);Equipment(true);Rage();Warm();
             Console.WriteLine("PASS R14A checks={0} failures=0 wire=255 compat=412 offline=true",checks);
         }
@@ -476,7 +532,7 @@ $tests=@'
             catch(Exception ex){Console.Error.WriteLine(ex);return 1;}
         }
 '@
-$code=@("using Object=UnityEngine.Object;", $fixture, $stubs, ($parts -join "`n"), $tests,
+$code=@("using Object=UnityEngine.Object;using System.Text;", $fixture, $stubs, ($parts -join "`n"), $tests,
     '    }','}', $engine, ($units -join "`n")) -join "`n"
 Add-Type -TypeDefinition $code -CompilerOptions '/langversion:5','/warn:0','/optimize+','/define:MEASURE'
 [EtgMultiplayer.EtgMultiplayerPlugin]::RunR14A()

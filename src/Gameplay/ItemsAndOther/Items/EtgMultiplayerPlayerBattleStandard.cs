@@ -153,7 +153,7 @@ namespace EtgMultiplayer
                 if (view == null) continue;
                 Peer owner = PlayerShotPeer(slot);
                 GameObject ghost;
-                if (owner == null || owner.originBinding != view.Binding || owner.floor != (IsClient ? myFloor : hostFloorCounter))
+                if (owner == null || owner.originBinding != view.Binding || !PlayerShotPeerOnFloor(owner))
                 {
                     ClearPlayerBattleStandardSlot(slot);
                     continue;

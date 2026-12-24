@@ -378,7 +378,7 @@ namespace EtgMultiplayer { internal static class TeamRoomEntryFlow {' + (Read-Me
     if ($summary.Count -ne 1) { throw 'Missing unique summary.' }
     [void]($summary[0] -match '^RECONNECT-STREAMS checks=(\d+) failures=(\d+) errors=(\d+) ')
     if ([int]$Matches[1] -ne $result.checks -or [int]$Matches[2] -ne $result.failures.Count -or
-        [int]$Matches[3] -ne 0 -or $result.checks -ne 19) { throw 'Summary/count mismatch.' }
+        [int]$Matches[3] -ne 0 -or $result.checks -ne 23) { throw 'Summary/count mismatch.' }
     if ($NegativeControl -eq 'none') {
         if ($result.testExit -ne 0 -or $result.failures.Count) { throw 'Positive behavioral counterexample.' }
         $result.status = 'PASS_OFFLINE_ONLY'

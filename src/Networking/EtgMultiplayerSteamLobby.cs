@@ -901,7 +901,7 @@ namespace EtgMultiplayer
 
         public void NoteBaselineInstalled()
         {
-            if (Phase != SteamLobbyPhase.BaselineSync && Phase != SteamLobbyPhase.Reconnecting) return;
+            if (Phase != SteamLobbyPhase.BaselineSync) return;
             reconnectAttempts = 0;
             Phase = SteamLobbyPhase.Playing;
             lastReason = "playing";

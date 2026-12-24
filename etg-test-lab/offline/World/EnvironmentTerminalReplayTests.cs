@@ -173,7 +173,7 @@ class EnvironmentTerminalReplayTests
     void HandleKickableState(byte[] packet) {}
     void HandleCrestDoorState(byte[] packet) {}
     void TryReplayDragunBridge(EnvironmentState state) {}
-    void ClearPendingEnvironmentRequestsForObject(int id, byte status = 0) { clearedRequests++; }
+    void ClearPendingEnvironmentRequestsForObject(int id, byte status = 0, byte trapAction = 0) { clearedRequests++; }
     BasicTrapController FindTrap(int id, Vector2 position) { return null; }
     HangingObjectController FindHanging(int id, Vector2 position) { return null; }
     void CallHangingFall(HangingObjectController hanging) {}
@@ -531,7 +531,7 @@ namespace EtgMultiplayer
         private Coop ChangeCoopChest(Chest chest, bool coop) { return new Coop(); }
         private void DeferEnvironmentReplay(int id, byte[] packet, bool readyForUpdate = false) { pendingEnvironmentReplays[id] = packet; }
         private void ClearPendingEnvironmentReplay(int id) { pendingEnvironmentReplays.Remove(id); }
-        private void ClearPendingEnvironmentRequestsForObject(int id, byte status = 0) {}
+        private void ClearPendingEnvironmentRequestsForObject(int id, byte status = 0, byte trapAction = 0) {}
         private void ConfirmEnvironmentApplied(byte[] p) { environmentStates[BitConverter.ToInt32(p, 8)].terminalApplied = true; }
         private Component FindEnvironmentObject(int id, byte kind, Vector2 pos, int source, bool indexedOnly = false)
         {
