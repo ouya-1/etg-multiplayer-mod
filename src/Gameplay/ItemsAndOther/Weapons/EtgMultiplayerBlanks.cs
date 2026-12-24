@@ -126,7 +126,6 @@ namespace EtgMultiplayer
         private const byte BlankReasonBusy = 1;
         private const byte BlankReasonStale = 2;
         private const byte BlankReasonInvalid = 3;
-        private static Action<SilencerInstance, BlankModificationItem, Vector2, PlayerController> blankAdditionalEffects;
         private static SilencerInstance blankDamageSilencer;
         private static BlankEffectProfiles.BlankEffectSpec blankDamageCapability;
 
@@ -476,8 +475,6 @@ namespace EtgMultiplayer
             MethodInfo additional = AccessTools.Method(typeof(SilencerInstance), "ProcessBlankModificationItemAdditionalEffects");
             harmony.Patch(additional, transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin),
                 "BlankAdditionalAmmoTranspiler"));
-            blankAdditionalEffects = (Action<SilencerInstance, BlankModificationItem, Vector2, PlayerController>)Delegate.CreateDelegate(
-                typeof(Action<SilencerInstance, BlankModificationItem, Vector2, PlayerController>), additional);
             harmony.Patch(AccessTools.Method(typeof(SilencerInstance), "HandleSilence"),
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BlankReflectionPrefix"));
             Type handleSilenceIter = AccessTools.Inner(typeof(SilencerInstance), "<HandleSilence>c__Iterator0");
@@ -1701,7 +1698,8 @@ namespace EtgMultiplayer
         // The world effect itself.  authoritative=true is the host running the
         // event for the world: it damages enemies, breaks what the event says
         // and never reads a local player's passive items (user=null), because
-        // the blank belongs to the client that sent it.  authoritative=false is
+        // the blank belongs to the client that sent it.
+        // authoritative=false is
         // a receiver showing the same event: no radial damage, no prop breaks,
         // no wall breaks - the host owns those - but enemy-projectile replicas
         // in range are destroyed for ordinary blanks. A reflective blank
@@ -1738,14 +1736,6 @@ namespace EtgMultiplayer
                 bool breakProps = authoritative && breaksObjects;
                 bool breakWalls = authoritative && breaksWalls;
                 if (!authoritative) silencer.ForceNoDamage = true;
-                if (authoritative && capability != null && GameManager.HasInstance
-                    && GameManager.Instance.Dungeon != null && GameManager.Instance.Dungeon.data != null
-                    && GameManager.Instance.Dungeon.data.GetAbsoluteRoomFromPosition(center.ToIntVector2()) != null)
-                    foreach (BlankModificationItem item in capability.items)
-                    {
-                        started = true;
-                        blankAdditionalEffects(silencer, item, center, null);
-                    }
                 SilencerInstance previousSilencer = blankDamageSilencer;
                 BlankEffectProfiles.BlankEffectSpec previousCapability = blankDamageCapability;
                 blankDamageSilencer = silencer;

@@ -27,6 +27,13 @@
 |[DeathPage](../../etg-test-lab/offline/Presentation/test_death_page_ownership.ps1)|`InitializeDeathPageRight` 原体被跳过时不重排未知归属的装备格；左页计数独立，不写背包和存档。|不保证第三方自绘格子次序或双端 UI 一致。|
 |[WeaponWheelSelect 1.1.0](../../etg-test-lab/offline/Gameplay/test_compat_weapon_wheel_guard.ps1)|可选工厂守卫核插件、程序集和四参签名；联机仅转发一次，离线保留轮盘。自编工厂另验真实 Harmony/RuntimeDetour 两种注册顺序。|不覆盖其他版本、已开启的轮盘、下游再次接管或实体输入恢复。|
 
+## 第二批：远客空响与 GGV（#3426 / #3427）
+
+|范围|已核的契约|不作何种推断|
+|---|---|---|
+|Frost / Retrash / ChildrenOfKaliber 远客空响|`ExecuteBlankEffect(..., authoritative:true, ...)` 不再从能力包手动进入 `ProcessBlankModificationItemAdditionalEffects(..., user:null)`；保留能力包已解析的伤害、半径、力倍率、反射等数值路径。主机本地原生 `TriggerSilencer` 仍携带真实玩家身份。`test_r7_blanks_sync.ps1` 覆盖带能力包回放、一次执行、ACK/relay、空 user 负控和暖路径零分配。|用户绑定的第三方 `BlankModificationItem` 回调在没有安全 owner 时刻意跳过；不借主机身份代发，不声称 Frost 的三种、Retrash 的 Barrier/Shatterblank 或 Children 的 `SprenOrbital` 所有副作用已同步。|
+|GGV `Optimize Goop Updates`|启动阶段发现已加载 `pretzel.etg.ggv` 后，下一帧只读取 `GGV.GGVConfig.OPT_GOOP`；开启时记录一次警告，不改配置、不吞异常、不禁用 GGV，且没有逐帧入口。`test_ggv_goop_warning.ps1` 覆盖开启/关闭、字段 ABI 和无关程序集负控。|Goop 的先写后拒原体仍是 E3；主机和所有客机仍须关闭该开关。`InfiniteBeamAmmoFix` 固定查询 `MagazineRack`，与联机 `MagazineRack:<instanceId>` 隔离键冲突，仍不单边绕过。|
+
 ## 31 个根包
 
 |ZIP|根声明依赖|重合|接入点、证据与剩余风险|
@@ -35,8 +42,8 @@
 |ApacheThunder-ExpandTheGungeon-3.0.9.zip|M1.9.2↓|25|楼层、道具与钻头 detour；自有迭代器绕过原生参与者和输入修正。E3，P2，仅限替代流程。|
 |ApacheThunder-TheGarbageCollector-1.4.5.zip|M1.9.2↓|1|切层后 GC 调度 Hook，不是预加载器。E1，P3，待验切层和重连。|
 |CaptainPretzel-Gunfig-1.2.0.zip|M1.9.2↓|9|配置菜单暂停前后有本地副作用；调用原委托不证明输入已归还。E2，P2。|
-|CaptainPretzel-GungeonCraft-1.35.1.zip|M1.9.2↓、A0.6.0、G1.1.11↓、V1.7.0↓|79|穿甲、反射空响、Pogo 三处局部 E4；Ark 第二插入点仍有冲突，E3，P1。依赖 GGV，仍须核 Goop 开关。|
-|CaptainPretzel-Gungeon_Go_Vroom-1.7.2.zip|M1.9.2↓、G1.1.11↓|23|弹药架安装局部 E4，固定键玩法未修。Goop 先写再拒原体，E3，P0。附带 OptimizeIMGUI。|
+|CaptainPretzel-GungeonCraft-1.35.1.zip|M1.9.2↓、A0.6.0、G1.1.11↓、V1.7.0↓|79|穿甲、反射空响、Pogo 三处局部 E4；Ark 第二锚点与 `CheckIfShouldGoToNoRegretsPast` 注入仍冲突，E3，P1。依赖 GGV，须关 Goop。|
+|CaptainPretzel-Gungeon_Go_Vroom-1.7.2.zip|M1.9.2↓、G1.1.11↓|23|弹药架安装局部 E4；启动警告已 E4，固定键玩法未修。Goop 先写再拒原体，E3，P0。附带 OptimizeIMGUI。|
 |Dallan-Breach_Renovations-1.7.0.zip|M1.9.2↓、B缺、R1.2.3↓|0|大厅贴图，无托管 DLL，不替代 Breach_Extended。E0，P3。|
 |Glorfindel-ItemTips-2.2.0.zip|M1.9.2↓、G1.1.8↓|0|反射注册拾取、商店提示；已查两个回调各调原委托一次。提示不代表交易成功。E2，P3。|
 |HellfireJune-JuneLib-1.0.10.zip|M1.5.7↓、A0.2.1↓|7|替代发射绕过模块和命中特效观察；普通、镜像每发的实例和来源未齐。替代清房的实际启用条件未定。E3，P2。|
@@ -45,11 +52,11 @@
 |Morphious86-Reloaded_HUD-1.1.1.zip|M1.1.3↓|0|插件标 1.1.0；暂停、恢复、死亡 detour 保留原委托，但编辑和淡出另算。E2，P2。|
 |Morphious86-WeaponWheelSelect-1.1.0.zip|M1.1.3↓|0|替代协程绕过禁慢动作，单枪早退可能漏清理。E3，P1；精确工厂守卫局部 E4。|
 |MtG_API-Mod_the_Gungeon_API-1.9.3.zip|B缺|15|开箱、弹药拾取事件及 `.mm` 的 Instantiate 改写。待核拒绝后的订阅副作用及实际绑定。E2，P2。|
-|Neighborino-Frost_and_Gunfire-1.0.5007.zip|B缺、A0.1.3↓|14|角色、冠军敌和道具；三种 BlankModHook 在原委托后对空 user 调 HasPickupID。E3，P1。|
+|Neighborino-Frost_and_Gunfire-1.0.5007.zip|B缺、A0.1.3↓|14|角色、冠军敌和道具；三种 BlankModHook 的用户绑定回调在远客空 user 边界被安全跳过，数值空响仍回放。E4（边界修复），P1。|
 |Nevernamed-Miniboss_Healthbars_Reloaded-1.0.0.zip|M1.6.0↓|0|小 Boss 血条，两个 getter 未见改 HP；样式未验。E1，P3。|
 |Nevernamed-More_Map_Icons-1.0.0.zip|M1.6.0↓、A0.2.20↓|4|机关、揭图图标；本地显示不证明授权揭图。E1，P3。|
 |Nevernamed-Once_More_Into_The_Breach-1.33.0.zip|M1.9.2↓、A0.4.19↓、G1.1.1↓、Breach_Extended 1.0.0 缺|26|MakingAnItem 特定箱自行掉落并跳过原体，#3420 不覆盖。E3，P1。|
-|Retrash-Retrash_Custom_Items_Collection-5.0.3.zip|M1.5.3↓|4|插件标 5.0.2；Blunderbeast 的 Barrier/Shatterblank 在原委托后读空 user。E3，P1。|
+|Retrash-Retrash_Custom_Items_Collection-5.0.3.zip|M1.5.3↓|4|插件标 5.0.2；Blunderbeast 的 Barrier/Shatterblank 用户绑定回调不再从远客空 user 路径进入，数值空响仍回放。E4（边界修复），P1。|
 |Ricky2148-The_Cult_of_the_Lamb_Mod-1.1.1.zip|M1.9.2↓、A0.5.8↓、CC2.2.8、N1.0.2↓|0|角色、Red Crown；PatchAll 不证明具体补丁已装。待核角色键、血量与影子。E1，P2。|
 |Skilotar-Knife_to_a_Gunfight-2.3.3.zip|M1.7.2↓、A0.3.35↓|19|自定义交易可绕入口，普通店仍走原委托。核扣款、授物、偷窃和影子归属。E3，P1。|
 |SpecialAPI-No_Base_Specific_CC_Breach_Effects-1.0.3.zip|M1.9.3|1|大厅外观 Postfix 在原体被跳过时仍可能执行；未证全局身份替换。E1，P3。|
@@ -60,13 +67,15 @@
 |TeamPlanetside-Auto_Reload-1.0.0.zip|M1.5.1↓|0|可直接调主副枪 Reload，无需注册 Hook；待核本地输入及影子隔离。E1，P2。|
 |TeamPlanetside-Modular_Remastered-1.3.21.zip|M1.6.2↓、J1.0.7↓、A0.5.6↓、AM1.0.1↓|28|持核心的随机枪分支替代 Update，可绕宠物及尘效；额外货架可能漏快照。E3，P1。|
 |TeamPlanetside-Planetside_Of_Gunymede_PreRelease-1.3.208.zip|M1.5.1↓、A0.5.10↓、AM1.0.1↓|75|个人宝箱组合构建局部 E4；清房独立随机彩虹箱、Malice 先写状态、Boss 奖励另有风险。E3，P0。|
-|UnstableStrafe-ChildrenOfKaliber-4.0.15.zip|M1.9.2↓、A0.4.24↓|12|插件标 4.0.11；Items.dll、SaveAPI、SprenOrbital 空响，旗标可在原委托前写。HuntDelta 不撤销该写入。E3，P1。|
+|UnstableStrafe-ChildrenOfKaliber-4.0.15.zip|M1.9.2↓、A0.4.24↓|12|插件标 4.0.11；`SprenOrbital` 用户绑定空响回调纳入安全跳过边界，数值空响仍回放；Items.dll/SaveAPI 旗标可在原委托前写，HuntDelta 不撤销该写入。E4（空响边界）/E3（旗标），P1。|
 |www_Day_Dream-CessilCellsCeaChells-0.3.6.zip|无|0|两个 DLL、一个预加载入口；Cecil 合并不在运行时 Hook 索引内。E2，P2。|
 
 ## 证据与复核边界
 
 - **装载**：根 `manifest.json`、BepInPlugin、程序集版本分列。Frost 同 DLL 有两个插件，`plugins/manifest.json` 的旧版依赖不计入根清单。GGV 的 `OptimizeIMGUI/OptimizeIMGUI.dll` 是独立插件而非预加载器。MtG 附带四个库及 `UnityEngine.CoreModule.MTGAPIPatcher.mm.dll`；随包 Json 11 与部分引用的 Json 13、`.mm` 引用的 MonoMod 22.7.31.1 与宿主 RuntimeDetour/Utils 22.1.29.1 不齐，实际解析未验。
 - **方法体**：样本清单及只读 Cecil 索引来自 `C:\workbase\挺进地牢热门mod` 的归档。以原版 `EtG_Data/Managed/Assembly-CSharp.dll` 核重载、分支和迭代器，不能用 publicized 参考程序集或旧模板依赖推断实际 IL。ILSpy 辅助静读；UnityExplorer 需进游戏，GAER 面向资源，均非此处的离线验收。未收录第三方二进制、反编译代码或原始索引。
+- **第二批方法体复核**：原版 `TriggerSilencer` 只在非空 `user` 下遍历 `passiveItems`；本 Mod 先前的能力包补发却直接调用 `ProcessBlankModificationItemAdditionalEffects(..., null)`，Frost/Retrash/Children 等第三方后置回调因此可解引用空 user。现移除该非法入口，保留主机原生真实 user 路径。GungeonCraft 的 `ArkController.<HandleClockhair>c__Iterator3::MoveNext` 补丁精确匹配 `shotPlayer.characterIdentity == 7` 的原始序列；本 Mod 改写第二锚点后其匹配静默失败，保留原锚点也不能阻止 GungeonCraft 自行 `LoadCustomLevel("cg_armisticefloor")` 绕过联机切层队列，故不单边强修。
+- **第二批定案**：Planetside 的 `HandleRoomClearRewardHook` / `GalaxyChestReward`、Alexandria 的 `RoomRewardAPI` / `RewardPedestalDetermineContentsPatch`、Once More 的 `MakingAnItem` 特定箱路径、各自定义商店交互和 JuneLib 的 `OverrideShootSingleProjectile` 都能绕过原生事务边界；Planetside `Malice::PlacePotsIntoRoom` 还会在加载时直接写房间陷阱状态。它们需要生产者提供主机唯一登记、受益人/买主、单次结算、重连恢复或逐发实例证据，本仓没有安全低侵入单边修复。`PlusPedestals` 未在 31 ZIP 中找到独立托管 DLL，保持未证，不把名称当行为证据。
 - **优先级**：对照 [#3417](network-il-roi.md)，优先处理能直接写世界状态的 Goop、普通房和 Boss 奖励，再看替代发射、交易、钻头和切层。`TorchController.OnEnterTrigger` 在碰撞调用之前已有火花、铺设与点燃副作用，改成方法级前后置会改变采样时点；未见本组样本冲突，不作此替换。
-- **集成**：`BuildOnly` 成功（41 条编译警告，未部署），[Stage6.16](../../etg-test-lab/contracts/test_stage6_16_build_source_discovery.ps1) 递归 980 源，八项定向均过。[DLL 契约](../../tools/check_harmony_contracts.ps1) 1,583 站、2,666 对，31 条审核例外，错误/警告 0/0。轮盘例外限定 `TryInstallWeaponWheelGuard` 的 `IL_00EE`、精确选择和前缀；Muncher 只按唯一调用、原 Harmony 参数和未重绑的插件类型定位外层调用边。Stage1.6 角色 2,479 对齐、481 条安装边无缺多，反射 29、未达 3；硬错误 0/0，负控 17/17、9/9。测试清单 705→708 仅加 Hunt、DeathPage、轮盘无外部框架模式，另五项需指定框架。
-- **非全绿**：`e1a92ddeb` 对照 Core 9 过 2 失败，集成后 10 过 1 失败。Stage1.6 的缺 7 多 8 已消除；`test_version_badge.ps1` 外层 OnGUI 夹具仍失败，内部 66 项不能代替它。对齐前 Affected 705 过、14 失败、59 阻塞，含 9 项既有失败。本轮仅复跑其中指定的五项，四过；`test_p3b_07.ps1` 已核猎杀首槽，仍报主线已有的 `LateUpdate` 与 `InstallStartupProgressAndLifecycleHooks`（光束安装）漂移。未将其计为通过，也不从定向结果推算全套通过数。
+- **集成**：本候选的 `BuildOnly`、[Stage6.16](../../etg-test-lab/contracts/test_stage6_16_build_source_discovery.ps1)、[GGV/空响定向测试](../../etg-test-lab/offline/Gameplay/test_ggv_goop_warning.ps1) 和 [Harmony 契约](../../tools/check_harmony_contracts.ps1) 以最终复跑结果为准；本批不启动游戏。
+- **非全绿**：历史 `test_p3b_07.ps1` 的 `LateUpdate` / `InstallStartupProgressAndLifecycleHooks` 漂移和其它旧失败不改写。`test_version_badge.ps1` 的 `profileEnabled`/`AllocNow` OnGUI 投影仅做无风险夹具同步，不替代历史失败或实机证据。

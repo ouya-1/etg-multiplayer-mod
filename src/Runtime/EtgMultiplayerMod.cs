@@ -445,6 +445,7 @@ namespace EtgMultiplayer
             Application.runInBackground = true;
 
             BindStartupConfig();
+            StartThirdPartyCompatibilityDiagnostics();
 
             InitRoomVisibilityDiagnostics();
             ParseArgs();

@@ -6584,6 +6584,16 @@
         "compiler"
       ],
       "review": "In-memory room page batch, callback exception, stale and duplicate pages, music, doors and warm allocations."
+    },
+    {
+      "path": "offline/Gameplay/test_ggv_goop_warning.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Checks the one-frame-delayed GGV Optimize Goop Updates warning, exact static-field ABI, disabled and unrelated-assembly controls, and no per-frame hook."
     }
   ]
 }

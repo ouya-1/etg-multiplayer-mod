@@ -2,11 +2,11 @@
 
 ## 兼容与武器
 
-[#3418 矩阵](mod-compat-matrix.md) · [运行限制](mod-compat-runtime-limits.md)：#3419 接线、#3420 组合及六项修复仅 E4。定向 8/8，Core 10/11，旧失败保留。各端关 GGV Goop 优化，固定键补弹未修。
+[#3418 矩阵](mod-compat-matrix.md) · [运行限制](mod-compat-runtime-limits.md)：二批空响、GGV 告警离线 E4；其余 C/E3 定案。失败保留；Goop 须关，固定键补弹未修。
 
 **[复验与门禁](architecture-v2-handoff.md)**：wire255/compat412。#3412/14/15 武器、Impact、长帧归因、Goop 已改，仅定向离线，未证全局根因。#3317 实发 374/379 非全绿。#3315–16 快照、桌面报错及 196 保留。#3290 墙炮、#3280–83 蝙蝠/魅惑、#3285 易碎物已修，双倍宝箱停用。#3288 互捡未增发，挂点报错保留。#3274 核七项；#3276 摇杆 12/12、#3277 末帧。#3271/72 无头过；#3278 桌面 FAIL、实体手柄待验，#3275 墙王 RED。未部署、未用 WINDOW、未验 Steam/异地。#3232 仍 7/10，#3242 缺新消息、资源、Boss。
 
-旧 Core 11/11；Affected 711/0/52 未准入。[#3417](network-il-roi.md) · [#3421](online-coop-comparison.md)。
+Core 待最终复跑；Affected 未准入；旧失败及 `test_p3b_07.ps1` 漂移不改写。[#3417](network-il-roi.md) · [#3421](online-coop-comparison.md)。
 
 ## 发行与现场记录
 
