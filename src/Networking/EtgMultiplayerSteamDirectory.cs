@@ -328,7 +328,6 @@ namespace EtgMultiplayer
             if (!port.HasLobby || !port.IsHostSide()) return;
             steamRoomPublicationPending = true;
             steamRoomPublicationAt = 0f;
-            TickSteamRoomPublication();
         }
 
         internal void TickSteamRoomPublication()
@@ -570,6 +569,8 @@ namespace EtgMultiplayer
                 DifficultyCode = difficulty,
                 Compatible = compatible,
                 Joinable = compatible && SteamTransportCapabilities.SupportsVisibility(meta.TransportCapability, visibility)
+                    && (phase != "lobby" || visibility == "public"
+                        || SteamFriends.GetFriendRelationship(owner) == EFriendRelationship.k_EFriendRelationshipFriend)
                     && SteamRejoinRules.CanJoin(meta.Joinable, phase,
                     SteamMatchmaking.GetLobbyData(lobby, SteamRejoinRules.MetadataKey), port.OwnId(),
                     SteamMatchmaking.GetLobbyData(lobby, SteamRejoinRules.MidRunJoinMetadataKey) == "1", combinedCount, cap)

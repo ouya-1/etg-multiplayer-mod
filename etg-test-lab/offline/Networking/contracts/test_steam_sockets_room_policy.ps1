@@ -96,6 +96,7 @@ $members = @(
         'steamMetadataPublished','steamCreateResults')
     Get-PluginMembers $transportHost @('steamSocketsTransport','steamTransport')
     Get-PluginMembers SteamDirectory @('ReadDirectoryRoom','DirectoryFriends','ValidateSteamRoomAuthority','ChangeSteamVisibility','SteamVisibilityChangeAvailable','SetSteamRoomJoinable','TrySetSteamRoomJoinable','PublishSteamDiscovery',
+        'PublishSteamRecoveryMembers','TickSteamRoomPublication','DirectoryRefreshSeconds',
         'IsActualSteamMember','IsExpectedSteamMember','IsSteamControlPeer','steamRoomName','DiscoveryMod','steamRoomPublicationPending','steamRoomPublicationAt',
         'steamParticipantBindings','steamMembershipSnapshot','steamMembershipLobby','steamMembershipSession','steamMembershipOperation')
     if ($currentDirectory) { 'private SteamRoomVisibility steamRoomVisibility { get { return steamDirectoryVisibility.RoomVisibility; } }' }

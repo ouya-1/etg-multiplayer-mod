@@ -389,6 +389,9 @@ public static class R13ContractTests
         recovered.BeginReconnect(50.0, out d1);
         Check(!recovered.ReconnectDue(50.2) && recovered.ReconnectDue(50.5),
             "reconnect: the next attempt is due only after its own delay elapsed");
+        recovered.NoteBaselineInstalled();
+        Check(recovered.Phase == SteamLobbyPhase.Reconnecting && recovered.ReconnectAttempts == 1,
+            "reconnect: a baseline from the old link cannot confirm a new transport");
         recovered.NoteReconnectEstablished();
         Check(recovered.Phase == SteamLobbyPhase.BaselineSync,
             "reconnect: a reconnected peer re-enters the baseline instead of jumping to Playing");

@@ -122,6 +122,8 @@ namespace EtgMultiplayer
         private static string SteamAvailabilityDetail() { return "offline"; }
         private static void InstallSteamBridge() { }
         private readonly UnusedDirectoryLocations directoryLocations = new UnusedDirectoryLocations();
+        private readonly DirectoryTiming steamDirectoryTailState = new DirectoryTiming();
+        private sealed class DirectoryTiming { internal float directoryMarkerAt; }
         private sealed class UnusedDirectoryLocations
         {
             internal void Publish(CSteamID room, bool isPublic, string root) { }
@@ -300,9 +302,21 @@ namespace EtgMultiplayer
                 SteamMatchmaking.Members.Add(Guest);
                 Require(client.ValidateSteamRoomAuthority(client.steamLobbyId, Metadata("sns2"), out recovering)
                     && !recovering, "lobby seat return is not a mid-run handoff");
+                SteamFriends.Relations.Remove(Host);
+                Require(!client.ValidateSteamRoomAuthority(client.steamLobbyId, Metadata("sns2"), out recovering),
+                    "lobby reservation cannot bypass a change to friends only");
+                SteamMatchmaking.Members.Remove(Guest);
+                Require(!client.ReadDirectoryRoom(SteamMatchmaking.Room).Joinable, "nonfriend cannot use a friends-only lobby seat");
+                SteamMatchmaking.Data["etgm_visibility"] = "public";
+                Require(client.ReadDirectoryRoom(SteamMatchmaking.Room).Joinable, "public lobby seat for a nonfriend");
             }
             using (var host = new EtgMultiplayerPlugin(true)) {
+                host.occupiedSeats = 3;
+                host.PublishSteamRecoveryMembers();
                 host.occupiedSeats = 4;
+                host.TickSteamRoomPublication();
+                Require(SteamMatchmaking.Data["etgm_members"] == "4" && !SteamMatchmaking.Joinable,
+                    "publication used the mixed room seat count before assignment");
                 Require(host.SetSteamRoomJoinable(true, "lobby") && !SteamMatchmaking.Joinable,
                     "full LAN seats cannot open the lobby");
                 host.steamLobby.SetLobbyMembers(new[]{ SteamIdText(Host), GuestId });

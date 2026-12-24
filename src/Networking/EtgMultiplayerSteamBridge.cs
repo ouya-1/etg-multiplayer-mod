@@ -1733,7 +1733,10 @@ namespace EtgMultiplayer
                     return;
                 }
                 if (left && IsClient && changed == OwnSteamId())
+                {
+                    CancelPendingSteamConnection();
                     steamLobby.NoteSessionFailure("own-lobby-membership-lost");
+                }
                 // 房主离开当前 lobby：玩法连不上了，按计划 16.3 进 Suspended（有限的退避重连），
                 // 而不是假装还在一局里。权威本身**不**因为 owner 变化而转移（第 7 条）。
                 if (left && steamLobby != null && steamLobby.HostSteamId.Length > 0
@@ -2338,6 +2341,14 @@ namespace EtgMultiplayer
             }
         }
 
+        private void CancelPendingSteamConnection()
+        {
+            PeerHandle pending;
+            if (steamSocketsFlow == null || !steamSocketsFlow.TryGetPeer(steamSocketsAttempt, out pending)) return;
+            steamSocketsFlow.Fail(steamSocketsAttempt, "membership-lost");
+            steamSocketsTransport.Close(pending, DisconnectReason.LocalClose);
+        }
+
         private void TickSteamReconnect(float dt)
         {
             if (steamLobby.Phase != SteamLobbyPhase.Suspended && steamLobby.Phase != SteamLobbyPhase.Reconnecting) return;
@@ -2362,12 +2373,7 @@ namespace EtgMultiplayer
             if (!steamLobby.ReconnectDue(now)) return;
             if (steamBridgeState.membershipRecovery.RequiresConfirmation || !IsActualSteamMember(OwnSteamId()))
             {
-                PeerHandle pending;
-                if (steamSocketsFlow != null && steamSocketsFlow.TryGetPeer(steamSocketsAttempt, out pending))
-                {
-                    steamSocketsFlow.Fail(steamSocketsAttempt, "membership-lost");
-                    steamSocketsTransport.Close(pending, DisconnectReason.LocalClose);
-                }
+                CancelPendingSteamConnection();
                 BeginSteamMembershipRecovery();
                 return;
             }
