@@ -10,11 +10,11 @@ Core 待最终复跑；Affected 未准入；旧失败及 `test_p3b_07.ps1` 漂�
 
 ## 发行与现场记录
 
-[#3422 v0.412.0 双开九项](player-feedback-412.md)：仅排查，0/9。
+仅排查：[#3422 双开](player-feedback-412.md) 0/9、[#3429 电视/换层](player-feedback-409.md) 0/3。
 
-[v0.401.0](RELEASE-v0.401.0.md) [20261213-1 四人 UDP](steam-stutter-audit-20261120.md) #2360–#2366 各 0/2，仅排查，未复测。
+[401.0](RELEASE-v0.401.0.md) [四人 UDP](steam-stutter-audit-20261120.md) #2360–66 各 0/2，未复测。
 
-[394.4](RELEASE-v0.394.4.md)：重连与热加入双开冒烟过，已发未部署。
+[394.4](RELEASE-v0.394.4.md) 重连/热加入双开冒烟过，已发未部署。
 
 #2367 [难度](lobby-difficulty-design.md)三档＋自定义，不随机双王。#2173 [特殊模式](special-modes-redteam-20261205.md)：04 覆写、FSM、彩虹、HCP、祝福阻断。均仅审查。
 
