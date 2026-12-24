@@ -49,6 +49,15 @@ namespace EtgMultiplayer
         public const int MaxRecords = 32;
         // 实测 `AIActor.EnemyGuid` 是 32 位十六进制文本，40 是留了余量的硬上限。
         public const int ActorGuidMax = 40;
+
+        internal static bool CanEncodeIdentity(string text, int maximum)
+        {
+            if (text.Length > maximum) return false;
+            for (int index = 0; index < text.Length; index++)
+                if (text[index] < 0x20 || text[index] > 0x7E) return false;
+            return true;
+        }
+
         // 环绕体身份的**变体标记**最大长度（ASCII，跟在 4 字节物品 id 之后）。
         // 原生有两条以上创建链会产出 `SourceItem == null` 的合法环绕体
         // （`decompiled/OrbitalSynergyProcessor.cs:37-49` 与 `decompiled/CompanionItem.cs:52-57`），

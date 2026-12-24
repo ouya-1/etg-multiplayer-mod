@@ -1,8 +1,8 @@
 # 第三方 Mod 兼容性矩阵 · #3418
 
-**开房前：主机和所有客机都应关闭 Gungeon Go Vroom 的 `Optimize Goop Updates`。** [第二批](#第二批新样本24-包)、[第三批](#第三批新样本14-包)、[第四批](#第四批新样本30-包)另有轮盘、限伤、奖励和恢复限制。配置建议及待验场景见[运行时限制](mod-compat-runtime-limits.md)。
+**开房前：各端关闭 Gungeon Go Vroom 的 `Optimize Goop Updates`，只用一个联机引擎。** [第二批](#第二批新样本24-包)、[第三批](#第三批新样本14-包)、[第四批](#第四批新样本30-包)、[第五批](#第五批新样本30-包)另有轮盘、限伤、奖励、跨世界地点和恢复限制。见[运行时限制](mod-compat-runtime-limits.md)。
 
-样本索引基线 `582f39672`，首批集成基线 `e1a92ddeb`（中间仅文档变化）。版本标识仍为 **v0.412.0 / compat412 / wire255**。这里的修复指本批源码，不追记到已发行的同版本包。未部署、未启动游戏、未执行样本插件入口，未用 WINDOW。**最高 E4，不表示任何一包已实机兼容。**
+五批共 **129 包 / 141 个托管 DLL 条目**。首批 v0.412.0 索引基线 `582f39672`，集成基线 `e1a92ddeb`（中间仅文档变化）。第五批是 v0.412.1 发版后的源码，仍为 **compat412 / wire255**，不在已发行的 v0.412.1 包内。未部署、未启动游戏、未执行样本插件入口，未用 WINDOW。**最高 E4，不表示任何一包已实机兼容。**
 
 ## 怎么读表
 
@@ -234,6 +234,54 @@
 - **#3462、#3463**：满充随从和三条持枪修正分别使夹具旧快照多存 2、3 项。现从 `ExtantCompanion` 上的活动控制器（含派生 Mox）和枪上已施加的实际词缀收集引用；两例都只留同值永久项。核未激活、退充、换枪、异主、非空原生扩展和错版本。未修改活对象，旧副本无法追溯来源。
 
 交叉核对了 12 个可取源码的仓库，按实际 DLL 定案。例如 [GunRev](https://github.com/Notsoartificialintelligence/Gundustrial-Revolution/tree/5c03881793)、[Anti-Key](https://github.com/blazeykat/JuneGunJamSubmissionTwo/tree/de8d8bd503)、[黑名单](https://github.com/kleirof/Item_Blacklist/tree/f9eeb934d4)、[协作奖励](https://github.com/Averito/ETGCoopMultipleItems/tree/04fcf8ffd5)、[Botanika](https://github.com/Some-Bunny/Botanika_Items/tree/843f755ccd)。来源快照不证明版本相同。四项反例均在同一装备入口内计一次，集成门禁见 [#3418](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/3418)。不计入两条历史未准入脚本，不以替身替代真实联机或实际补丁顺序。
+
+## 第五批新样本：30 包
+
+2026-12-24，#3418。`4852bfb3a` 起审，接续含 #3459 和 v0.412.1 发行记录的 `25faff26f`。实时目录返回 403，沿用第二批 476 项快照，按跨版本累计下载量及机制选样，不是实时排名。按忽略大小写和版本的 `owner-name` 排除前四批 99 包，交集为零。新增 **30 ZIP / 30 个托管 DLL**，五批 **129 / 141**（99/111 + 30/30）。每包一个托管 DLL；ArchipelaGun 附带的原生库不计入。
+
+六组静读以归档版本的方法体、宿主和本仓调用链为准，另对照 18 个可取源码的项目。上游 [Gungeon Online](https://github.com/AlexUnknown37/GungeonOnline) 0.161.0、[Sandling Invasion](https://github.com/DarkJune0122/Sandling-Invasion) 0.2.0 均不是样本版。五批索引未见插件 GUID 重名；DifficultyIncreaser 的程序集名 `Mod` 与 The_mist、The_Western_Bullet 相同，不等于已证实加载失败。
+
+|根包与版本|累计下载|静态条件与边界（E2/E3）|
+|---|---:|---|
+|Glorfindel-RatSolutions 1.0.0|17922|P2 C/E3：箭头不推进迷宫，但启用后加载楼层时客机可先于主机揭开活暗门。|
+|HeartbeatStudios-QualityColors 1.0.3|14659|P2 C/E3：插件 1.0.2 给货架和台座加品质色；借用描边后固定还黑会丢色，见 #3466。|
+|TeamPlanetside-WhatGunClassIsItFrom 1.0.1|10779|P3 A/E2：修饰 `GetModifiedLongDescription` 返回文本，不改枪种或装备键。|
+|SpecialAPI-Hat_Loader 1.3.1|8912|P3 E2：`Start` 后缀和本地装饰；共用挂点不能证明影子也会执行。|
+|MaoBoulve-ArchipelaGun_Multiworld_Randomizer 0.1.7|7718|P0 C/E3：重挂历史被动仍走地点队首检查；可能消费下一地点，断连时还可能报错。|
+|KCLU-HiddenStats 1.0.4|5525|P3 A/E2：界面查本地对象与统计，不是网络队伍统计或奖励写入。|
+|KyleTheScientist-Uncapped 1.0.0|4912|P1 C/E3：启用时替代 `HealthHaver.Start`，写负 Boss 上限并跳过单击上限初始化。|
+|ApacheThunder-NewPerspective 1.3.0|4225|P2 C/E3：4:3 模式持续写回缩放，可与机甲鼠镜头冲突；3D 或禁遮挡另改遮挡层。|
+|Lynceus_and_Round_King-MiscAmmonomicons 1.0.0|4138|P2 A/E2：17 个图鉴别名可进入目录，不是改写原敌人实体 GUID；注册差异另验。|
+|WafflesAreTasty-Playable_Sonic 2.0.3|3367|P1 C/E3：Tails 的 22 字节键合法；选敌会过滤禁用的复制体，斩击直伤另缺归属。|
+|Holo-Revolution_Pricing 1.0.1|3024|P2 A/E2：改大厅选角和快速重开的价格，不是普通商店扣款；未证静态目标必崩。|
+|Qaday-AlwaysDoug 1.0.2|2653|P2 E2：启动及商店更新写本地旗标；DLL 还要求 Alexandria，不能只按包清单判断准入。|
+|TeamDogPig-MurdocInGungeon 1.3.1|2371|P1 C/E3：指定 Glitch 房命中名单时前缀可独立生成八台座；未证本包单独填表。扩展角色和骰筒另验。|
+|KonoobiSandlingsUnited-Sandling_Invasion 0.1.8|1522|P1 C/E3：改原犬，按 `AllPlayers` 持犬数计算投骰参数，漏远客；未证双掉。|
+|SpecialAPI-Jammed_Lord_of_the_Jammed 1.1.1|1519|P1 C/E3：神龛接受分支可早于实际效果写组件；追兵强化按本地诅咒而非队伍均值。|
+|Silstrom-Aimbot 1.0.0|1505|P2 C/E3：本地菜单覆盖期间仍可能移动系统光标；未证客机一定有可选目标。|
+|Nevernamed-Tim_Companion 1.1.0|1477|P1 C/E3：完整 41 字节键截为 40 仍可能合法，见 #3467；踢击直伤另判。|
+|Silstrom-LuckyChest 1.0.0|1400|P1 C/E3：默认关；开启后可换模板、销毁放置中的特殊箱或禁引线，分支条件不同。|
+|GoTeamAlex-Gungeon_Online 0.122.0|1372|P0 C/E3：同装即有菜单及默认 F8 冲突；双会话才另争死亡、血量和生成权，见 #3465。|
+|Shi_Gen-ReviveMod 1.0.0|1276|P1 C/E3：插件 4.2 按原生双人找搭档，独立复活和写血；伤害热键不以存在搭档为前提。|
+|SpecialAPI-Room_Tool 1.0.1|1243|P2 E2：改变房间和 Boss 候选筛选；主机选房和客机回放所选布局分判。|
+|SpecialAPI-Just_In_Case 1.0.1|1206|P2 E2：原地追加双持协同；双手采发不证明影子也会激活原生组件。|
+|HackedGamesStudios-DifficultyIncreaser 0.0.0|1186|P2 A/E2：难度令牌是被动属性，不是重写 AI 难度缩放；多件叠加另验。|
+|SpecialAPI-All_Undodgeable_Bullets 1.0.3|1045|P1 C/E3：默认关；普通碰撞和延迟伤害有不同的翻滚判定，不能外推为无视全部无敌。|
+|KyleTheScientist-Oops_All_Fairies 1.0.2|1010|P1 C/E3：插件 1.0.1，命令启用后破罐完成回调可绕过回放禁生妖精的入口。|
+|LingotStudio-PIMod 1.0.2|926|P2 E2：动态登记 `PIstol` 和克隆弹体，未按固定 175 号注册；未证必然失配。|
+|UltimateDespair-Ultra_Despair_Mod 1.0.0|858|P1 C/E3：`MonokumasSpecialPoison.Dead` 靠掉落退订，恢复销毁旧实例时仍可触发，见 #3464。|
+|Silstrom-GungeonUnstuck 1.0.0|853|P1 C/E3：手动救援强写控制与房间状态，客机开门还可能进入解锁请求。|
+|wgowl-PreventJammedCompanions 1.0.0|568|P2 A/E2：仅开关打开且已有 `CompanionOwner` 时截黑化，不接管普通无主敌人。|
+|RealmsCrossMyths-Items_from_RealmsCrossMyths_0 1.1.0|366|P1 C/E3：`Nexeye.KilledBoss` 仅掉落前退订，旧实例可重复加共享计数，见 #3464。|
+
+### 第五批局部离线修复
+
+以下只验证本仓路径，不是对样本整包评级。集成门禁见 [#3418](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/3418)。
+
+- **#3464 [装备恢复](../../etg-test-lab/offline/Session/test_recovery_mod_equipment.ps1)**：原生按索引销毁不走 `Drop` / `OnPreDrop`。在同一玩家的新件准备完成、两类旧表清空前，按引用只撤旧主被动的直接实例伤害监听。保留绑定旧件为首参的静态方法、闭包、异主和离列对象，不触发掉落或回写共享计数。单击反例从 7→9 改为 7→8。
+- **#3465 [启动诊断](../../etg-test-lab/offline/Gameplay/test_ggv_goop_warning.ps1)**：`Awake` 先读表会漏后载项。改在下一帧只读一次，已加载的另一联机引擎与 GGV 真值分别告警；缺实例、假值、错误字段或近似键不报。不轮询、不改配置。
+- **#3466 [拾取高亮](../../etg-test-lab/offline/Gameplay/test_t3_p3_w14_12.ps1)**：借入或换绑时记颜色和阈值。第三方单改颜色、单改阈值或同时修改后，直接退出和跨帧重新亮白再退出均保留最新外改，另一项不误存白或零。另核自建回收、换材质与原生仍亮。不是对实际像素或所有白色来源的识别。
+- **#3467 [随从身份与容量](../../etg-test-lab/offline/Gameplay/test_plan_13_orbital_knife_capacity.ps1)**：Alexandria 0.6.0 按完整键建模和登记。只发布 1–40 字节可打印 ASCII 的 Actor 键，不截尾、不窄化。登记前先清退离列或换键的旧随从。满 32 槽时 A 变非法、B 同拍进入，两种枚举顺序均只发 A 的退场，克隆与邻项保留原键；无克隆也不迟一拍。轨道变体、分页预算不变；另核 [R14A](../../etg-test-lab/offline/Networking/test_r14_a_companions.ps1)。不支持完整 Tim 显示，不修复旧发送端已经截出的短键。
 
 ## 证据与复核边界
 

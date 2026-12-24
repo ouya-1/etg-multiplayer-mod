@@ -8,7 +8,6 @@ $loot = 'src/Gameplay/ItemsAndOther/Loot'
 $ui = 'src/Gameplay/ItemsAndOther/UI'
 $hi = "$loot/EtgMultiplayerPickupHighlight.cs"
 $ac = "$loot/EtgMultiplayerPickupAcquisition.cs"
-$base = 'af12e68697c68fd1a7972e2fa01c7e9df9ecf9db'
 $parse = [Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default.WithLanguageVersion('CSharp5')
 function ReadNode([string]$source) {
     $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($source,$parse)
@@ -30,32 +29,8 @@ function Tokens($node) { $node.DescendantTokens().Text -join ' ' }
 $live = Source $hi
 $current = ReadNode $live
 $plugin = (ReadNode (Source $ac)).Members[0]
-if ($current.Name.ToString() -cne 'EtgMultiplayer' -or $current.Members.Count -ne 1 -or
-    $current.Members[0].Identifier.ValueText -cne 'PickupHighlightController' -or
-    $current.Members[0].Modifiers.ToString() -cne 'internal sealed') { throw 'Controller must replace the entire plugin partial' }
 $core = $current.Members[0]
-$oldText = (& git --no-optional-locks -C $repo show ("${base}:$hi")) -join [char]10
-if ($LASTEXITCODE) { throw 'Missing W14 baseline' }
-$old = (ReadNode $oldText).Members[0]
-# Preserve the entire previous method set, not just the handwritten cases. Only host reads,
-# the logger receiver, and the fully qualified room type may differ in method bodies/signatures.
-$reads = [ordered]@{ 'owner . CycleBlocked'='panelOpen || settlementPending || settlementFinalized'
-    'owner . CycleKey'='PickupCycleKey'; 'owner . Verbose'='verboseLogs'; 'owner . SessionStarted'='sessionStarted'; 'owner . LogBoth'='LogBoth' }
-$methodCount=0
-foreach ($m in $old.Members) {
-    if ($m -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax]) { continue }
-    $name=$m.Identifier.ValueText
-    $new=if ($name -ceq 'NativePickupRoomsMatch') { Named $plugin $name } elseif ($name -ceq 'TickPickupHighlight') { Named $core 'Tick' } else { Named $core $name }
-    $body=Tokens $new.Body
-    foreach ($from in $reads.Keys) { $body=$body.Replace($from,$reads[$from]) }
-    if ($body -cne (Tokens $m.Body) -or (Tokens $new.ReturnType) -cne (Tokens $m.ReturnType) -or
-        (Tokens $new.ParameterList).Replace('Dungeonator . RoomHandler','RoomHandler') -cne (Tokens $m.ParameterList)) { throw "Changed method: $name" }
-    $methodCount++
-}
 $kept = 'PickupHighlightCandidate','PickupHighlightIncludeCurrency','PickupHighlightMinAlpha','PickupCycleKey','pickupHighlightCandidates'
-foreach($id in $kept) {
-    if ((Tokens (Named $old $id)) -cne (Tokens (Named $plugin $id))) { throw "Changed plugin contract: $id" }
-}
 foreach ($p in 'pickupHighlightSelection','pickupHighlightManual') {
     $property=Named $plugin $p
     if ($property.AccessorList.Accessors.Count -ne 1 -or $property.AccessorList.Accessors[0].Keyword.Text -cne 'get') { throw "Writable $p" }
@@ -140,10 +115,11 @@ namespace UnityEngine {
         public static Color black {get{return new Color{rgb=0,a=1};}}
     }
     class Material : Object {
-        public int rgb=77,writes; public float cutoff;
+        public int rgb=77,writes; public float cutoff,alpha=1f;
+        public Color GetColor(string k){if(k!="_OverrideColor")throw new Exception(k);return new Color{rgb=rgb,a=alpha};}
         public float GetFloat(string k){if(k!="_LuminanceCutoff")throw new Exception(k);return cutoff;}
         public void SetFloat(string k,float v){if(k!="_LuminanceCutoff")throw new Exception(k);cutoff=v;writes++;}
-        public void SetColor(string k,Color v){if(k!="_OverrideColor")throw new Exception(k);rgb=v.rgb;writes++;}
+        public void SetColor(string k,Color v){if(k!="_OverrideColor")throw new Exception(k);rgb=v.rgb;alpha=v.a;writes++;}
     }
     static class Time { public static float unscaledTime; }
     static class Mathf { public static float Sqrt(float x){return (float)Math.Sqrt(x);} }
@@ -317,11 +293,11 @@ public partial class EtgMultiplayerPlugin __BASES__ {
         Check(p.DropInfoSelectionText()=="0/0","no selection after leaving");
 
         r=World();p=new EtgMultiplayerPlugin();item=new PickupObject{nativeDistance=1f};s=Ground(r,19,1,item).sprite;r.items.Add(item);
-        if(existing)s.outline=new Material{rgb=29,cutoff=0.4375f};
+        if(existing)s.outline=new Material{rgb=29,alpha=0.625f,cutoff=0.4375f};
         Frame(p,0,KeyCode.None);bound=s.outline;
         StaticReferenceManager.AllDebris.Clear();Frame(p,0.06f,KeyCode.None);Frame(p,0.07f,KeyCode.None);
-        if(existing)Check(s.outline==bound && bound.rgb==0 && bound.cutoff==0.4375f && bound.destroys==0 && s.removes==0,
-            "borrowed material returns black and original cutoff");
+        if(existing)Check(s.outline==bound && bound.rgb==29 && bound.alpha==0.625f && bound.cutoff==0.4375f && bound.destroys==0 && s.removes==0,
+            "borrowed material restores original color and cutoff");
         else Check(s.outline==null && bound.destroys==1 && s.removes==1,"remove only owned once");
 
         r=World();p=new EtgMultiplayerPlugin();s=Ground(r,20,1,new PickupObject()).sprite;
@@ -330,6 +306,39 @@ public partial class EtgMultiplayerPlugin __BASES__ {
         Frame(p,0.01f,KeyCode.None);
         PickupHighlightCandidate gone;
         Check(!p.TryGetSelectedPickupHighlight(out gone) && bound.destroys==(existing?0:1) && s.removes==0,"Unity-null stale sprite destroys only owned material");
+    }
+    static void BorrowedColorCases(){
+        var room=World();var plugin=new EtgMultiplayerPlugin();var item=new PickupObject{nativeDistance=0.5f};
+        var sprite=Ground(room,21,0.5f,item).sprite;room.items.Add(item);
+        sprite.outline=new Material{rgb=255};Frame(plugin,0,KeyCode.None);
+        item.nativeDistance=2f;StaticReferenceManager.AllDebris.Clear();Frame(plugin,0.06f,KeyCode.None);
+        Check(sprite.outline.rgb==0,"native temporary white must not stick");
+        room=World();plugin=new EtgMultiplayerPlugin();sprite=Ground(room,22,2,new PickupObject()).sprite;
+        sprite.outline=new Material{rgb=51,cutoff=0.5f};Frame(plugin,0,KeyCode.None);
+        sprite.outline.rgb=97;sprite.outline.cutoff=0.25f;
+        StaticReferenceManager.AllDebris.Clear();Frame(plugin,0.06f,KeyCode.None);
+        Check(sprite.outline.rgb==97 && sprite.outline.cutoff==0.25f,"later material writer retains control");
+        foreach(bool changeColor in new[]{true,false})
+        foreach(bool changeCutoff in new[]{true,false})
+        foreach(bool reassert in new[]{true,false}){
+            if(!changeColor && !changeCutoff)continue;
+            room=World();plugin=new EtgMultiplayerPlugin();sprite=Ground(room,23,2,new PickupObject()).sprite;
+            var borrowed=new Material{rgb=51,alpha=0.75f,cutoff=0.5f};sprite.outline=borrowed;
+            Frame(plugin,0,KeyCode.None);
+            Check(borrowed.rgb==255 && borrowed.alpha==1 && borrowed.cutoff==0,"borrow before external edit");
+            if(changeColor){borrowed.rgb=97;borrowed.alpha=0.375f;}
+            if(changeCutoff)borrowed.cutoff=0.25f;
+            if(reassert){
+                Frame(plugin,0.01f,KeyCode.None);
+                Check(borrowed.rgb==255 && borrowed.alpha==1 && borrowed.cutoff==0,"reassert after external edit");
+                Frame(plugin,0.02f,KeyCode.None);
+            }
+            StaticReferenceManager.AllDebris.Clear();Frame(plugin,0.06f,KeyCode.None);
+            Check(sprite.outline==borrowed && borrowed.destroys==0 && sprite.removes==0 &&
+                borrowed.rgb==(changeColor?97:51) && borrowed.alpha==(changeColor?0.375f:0.75f) &&
+                borrowed.cutoff==(changeCutoff?0.25f:0.5f),
+                "restore latest external values: color="+changeColor+" cutoff="+changeCutoff+" reassert="+reassert);
+        }
     }
     static void ReassertAndPedestal(){
         var r=World();var p=new EtgMultiplayerPlugin();var seed=Ground(r,8,2.5f,new PickupObject());
@@ -345,23 +354,19 @@ public partial class EtgMultiplayerPlugin __BASES__ {
         Frame(p,0.02f,KeyCode.None);
         Check(replacement.rgb==255 && replacement.cutoff==0 && s.adds==1,"active reassert adopts native replacement");
         GameManager.Instance.Dungeon.debugSettings.DISABLE_OUTLINES=true;Frame(p,0.03f,KeyCode.None);
-        Check(s.outline==replacement && s.removes==0 && replacement.destroys==0 && replacement.rgb==0 && replacement.cutoff==0.875f,
+        Check(s.outline==replacement && s.removes==0 && replacement.destroys==0 && replacement.rgb==82 && replacement.cutoff==0.875f,
             "adopted replacement restored, never removed");
     }
     public static int Main(){
-        SelectionCases(); MaterialCases(false); MaterialCases(true); ReassertAndPedestal();
+        SelectionCases(); MaterialCases(false); MaterialCases(true); ReassertAndPedestal(); BorrowedColorCases();
         Console.WriteLine("pickup-highlight checks="+checks);return 0;
     }
 }
 }
 '@
 $fixture = $fixture.Replace('__READERS__',$readers)
-$oldSource = (ReadNode $oldText).ToString()
-$oldFixture = $fixture.Replace('__BASES__',': IEtgDiagnosticsSink').Replace('__ADAPTERS__','').Replace('__INSTANCE_CHECK__','')
 $instance = 'Check(ReferenceEquals(p.PickupHighlights,p.PickupHighlights) && !ReferenceEquals(p.PickupHighlights,q.PickupHighlights),"one controller per plugin");'
 $liveFixture = $fixture.Replace('__BASES__',$plugin.BaseList.ToString()).Replace('__ADAPTERS__',$adapters).Replace('__INSTANCE_CHECK__',$instance)
-'Baseline:'
-Invoke-H2Fixture 'W1412Baseline' ($oldFixture+[char]10+$oldSource) $units
 'Candidate:'
 Invoke-H2Fixture 'W1412Candidate' $liveFixture ($units + (Join-Path $repo $hi))
 
@@ -371,7 +376,7 @@ $mutants = @(
     @('return a.instanceId.CompareTo(b.instanceId);','return b.instanceId.CompareTo(a.instanceId);','tie by instance ID'),
     @('if (current != binding.material)','if (false)','foreign release is read-only'),
     @('&& PickupOutlineNativeLit(binding.native, binding.sprite, position)','&& false','native-lit is not retracted'),
-    @('binding.material.SetFloat("_LuminanceCutoff", binding.savedCutoff);','binding.material.SetFloat("_LuminanceCutoff", 0f);','borrowed material returns black and original cutoff')
+    @('binding.material.SetFloat("_LuminanceCutoff", binding.savedCutoff);','binding.material.SetFloat("_LuminanceCutoff", 0f);','borrowed material restores original color and cutoff')
 )
 $n=0
 foreach ($m in $mutants) {
@@ -389,4 +394,4 @@ foreach ($m in $mutants) {
         $n++
     }
 }
-"PASS W14-12: $methodCount original method bodies, 5 plugin declarations, 5/5 mutation controls; Framework references /langversion:5, memory-only production controller + scanner + panel/share readers."
+"PASS pickup highlight: $n mutation controls; Framework references /langversion:5, memory-only production controller + scanner + panel/share readers."

@@ -817,6 +817,17 @@ namespace EtgMultiplayer
                     createdActives[i] = CreateRecoveryItem(inventory.actives[i], player);
                 if (player.CurrentGun != null) player.CurrentGun.CeaseAttack(false);
                 player.inventory.DestroyAllGuns();
+                if (player.OnAnyEnemyReceivedDamage != null)
+                {
+                    foreach (Action<float, bool, HealthHaver> callback in player.OnAnyEnemyReceivedDamage.GetInvocationList())
+                    {
+                        object target = callback.Target;
+                        if (!(target is PickupObject) || callback.Method.IsStatic) continue;
+                        if (player.passiveItems.Exists(item => ReferenceEquals(item, target))
+                            || player.activeItems.Exists(item => ReferenceEquals(item, target)))
+                            player.OnAnyEnemyReceivedDamage -= callback;
+                    }
+                }
                 player.RemoveAllPassiveItems();
                 player.RemoveAllActiveItems();
                 player.ownerlessStatModifiers = new List<StatModifier>();

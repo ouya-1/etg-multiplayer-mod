@@ -8,10 +8,21 @@ $names = 'RecoveryEquipment','RecoveryInventory','CaptureRecoveryEquipment','Cap
     'ExcludeRecoveryCompanionModifiers','ExcludeRecoveryGunModifiers',
     'ExcludeRecoveryModifier','ExcludeRecoveryActiveModifiers','RequireRecovery','RecoveryItemMounted','MountRecoveryItem',
     'RecoveryPluginAssembly','RecoveryPluginComponent','ExcludeRecoveryPlayerModifiers','TransferRecoveryGunGrowth','MountRecoveryGun'
-$members = $index.Compilation.SyntaxTrees[0].GetRoot().DescendantNodes() | Where-Object {
+$plugin = $index.Compilation.SyntaxTrees[0].GetRoot().DescendantNodes() | Where-Object {
     $_.Parent -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and
-    $_.Parent.Identifier.ValueText -eq 'EtgMultiplayerPlugin' -and $_.Identifier.ValueText -in $names
-} | ForEach-Object ToString
+    $_.Parent.Identifier.ValueText -eq 'EtgMultiplayerPlugin'
+}
+$members = $plugin | Where-Object { $_.Identifier.ValueText -in $names } | ForEach-Object ToString
+$apply = $plugin | Where-Object { $_.Identifier.ValueText -ceq 'ApplyRecoveryInventory' }
+$initial = $apply.Body.Statements | Where-Object { [string]$_.Declaration.Type -ceq 'PickupObject[]' }
+$native = $apply.Body.Statements | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.TryStatementSyntax] }
+$swap = foreach ($statement in $native.Block.Statements) {
+    if ([string]$statement.Expression.Left -ceq 'player.ownerlessStatModifiers') { break }
+    $statement.ToString()
+}
+$mount = $native.Block.Statements | Where-Object {
+    $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ForStatementSyntax] -and $_.ToString().Contains('MountRecoveryItem(')
+}
 $code = @"
 using System;
 using System.IO;
@@ -46,6 +57,7 @@ class PassiveItem : PickupObject {
     public bool SpentAtPickup;
     public PlayerController Owner;
     public override void Pickup(PlayerController player) { Owner = player; player.passiveItems.Add(this); }
+    public void Drop(PlayerController player) { throw new Exception("unexpected passive drop"); }
 }
 class CompanionItem : PassiveItem { public GameObject ExtantCompanion; }
 namespace GunRev {
@@ -172,6 +184,7 @@ namespace Minstrel {
     }
 }
 class Gun : PickupObject {
+    public void CeaseAttack(bool force) {}
     public List<int> DuctTapeMergedGunIDs;
     public PlayerController CurrentOwner;
     public List<object> deserialized;
@@ -204,7 +217,37 @@ class HellRage {
         public void Bind(PlayerController owner,StatModifier buff,bool active) { _owner=owner; _damageMod=buff; _buffActive=active; }
     }
 }
-class PlayerItem : PickupObject { public PlayerController LastOwner; }
+class PlayerItem : PickupObject {
+    public PlayerController LastOwner;
+    public void OnPreDrop(PlayerController player) { throw new Exception("unexpected active drop"); }
+}
+class HealthHaver : List<string> {}
+class DamagePassive : PassiveItem {
+    public string label;
+    public override bool Equals(object other) { return other is DamagePassive; }
+    public override int GetHashCode() { return 1; }
+    public override void Pickup(PlayerController player) {
+        base.Pickup(player);
+        player.OnAnyEnemyReceivedDamage += Dead;
+    }
+    public void Dead(float amount, bool fatal, HealthHaver target) { if (fatal) target.Add(label); }
+    public void Other(float amount, bool fatal, HealthHaver target) { target.Add("other method"); }
+}
+class DamageActive : PlayerItem {
+    public string label;
+    public static int bosses;
+    public override bool Equals(object other) { return other is DamageActive; }
+    public override int GetHashCode() { return 1; }
+    public override void Pickup(PlayerController player) {
+        LastOwner = player;
+        player.activeItems.Add(this);
+        player.OnAnyEnemyReceivedDamage -= KilledBoss;
+        player.OnAnyEnemyReceivedDamage += KilledBoss;
+    }
+    public void KilledBoss(float amount, bool fatal, HealthHaver target) {
+        if (fatal) { bosses++; target.Add(label); }
+    }
+}
 namespace TF2Stuff {
     class Bonk_Soda : PlayerItem {
         private bool isCurrentlyActive;
@@ -264,6 +307,10 @@ namespace LichItems {
 class Bloodthirst {}
 class StatModifier { public int statToBoost, modifyType; public bool ignoredForSaveData, isMeatBunBuff; public float amount; }
 class PlayerController : Component {
+    public Action<float, bool, HealthHaver> OnAnyEnemyReceivedDamage, beforeClear;
+    public void DestroyAllGuns() { AllGuns = new List<Gun>(); }
+    public void RemoveAllPassiveItems() { beforeClear = OnAnyEnemyReceivedDamage; passiveItems.Clear(); }
+    public void RemoveAllActiveItems() { activeItems.Clear(); }
     public PlayerController inventory, healthHaver, carriedConsumables;
     public int characterIdentity, MasteryTokensCollectedThisRun, KeyBullets, Currency, Blanks, ResourcefulRatKeys, spiceCount;
     public bool IsUsingAlternateCostume, CharacterUsesRandomGuns, HasTakenDamageThisRun, HasFiredNonStartingGun, IsTemporaryEeveeForUnlock;
@@ -298,6 +345,91 @@ public class RecoveryEquipmentProbe {
     static void ApplyTransformGunSynergyAmmo(Gun gun,int ammo) {}
     void LogBoth(string message) {}
     $($members -join "`n")
+    static void RestoreGunSoulRecoveryPlayer(PlayerController player, object gunSoul) {}
+    bool failActive;
+    PickupObject CreateRecoveryItem(RecoveryEquipment saved, PlayerController player) {
+        if (saved.state.kind == 2) return new DamagePassive { label = "new passive" };
+        if (failActive) throw new InvalidDataException("active creation failed");
+        return new DamageActive { label = "new active" };
+    }
+    void ReplaceItems(PlayerController player, RecoveryInventory inventory, object gunSoul = null) {
+        $($initial -join "`n")
+        $($swap -join "`n")
+        $($mount -join "`n")
+    }
+    static RecoveryInventory DamageInventory() {
+        var inventory = new RecoveryInventory();
+        inventory.passives.Add(new RecoveryEquipment { state = new PickupState { kind = 2 } });
+        inventory.actives.Add(new RecoveryEquipment { state = new PickupState { kind = 3 } });
+        return inventory;
+    }
+    static string Dispatch(Action<float, bool, HealthHaver> callbacks) {
+        var hit = new HealthHaver();
+        callbacks?.Invoke(1, true, hit);
+        return string.Join(",", hit);
+    }
+    static void Observe(float amount, bool fatal, HealthHaver target) { target.Add("static"); }
+    static void ObserveBound(DamagePassive item, float amount, bool fatal, HealthHaver target) { target.Add("bound:" + item.label); }
+    public static void DamageReplacement() {
+        var player = new PlayerController();
+        new DamagePassive { label = "old passive" }.Pickup(player);
+        new DamageActive { label = "old active" }.Pickup(player);
+        DamageActive.bosses = 7;
+        new RecoveryEquipmentProbe().ReplaceItems(player, DamageInventory());
+        if (((DamagePassive)player.passiveItems.Single()).label != "new passive" || ((DamageActive)player.activeItems.Single()).label != "new active")
+            throw new Exception("equipment not replaced");
+        if (DamageActive.bosses != 7) throw new Exception("shared boss count changed during replacement");
+        string calls = Dispatch(player.OnAnyEnemyReceivedDamage);
+        if (calls != "new passive,new active" || DamageActive.bosses != 8 || player.beforeClear != null)
+            throw new Exception("one fatal hit: " + calls + "; bosses=7->" + DamageActive.bosses);
+    }
+    public static void DamageOwnership() {
+        var player = new PlayerController();
+        var other = new PlayerController();
+        var foreignPassive = new DamagePassive { label = "foreign passive" };
+        var foreignActive = new DamageActive { label = "foreign active" };
+        foreignPassive.Pickup(other);
+        foreignActive.Pickup(other);
+        var passive = new DamagePassive { label = "old" };
+        var active = new DamageActive { label = "old active" };
+        player.OnAnyEnemyReceivedDamage += Observe;
+        passive.Pickup(player);
+        var method = typeof(RecoveryEquipmentProbe).GetMethod("ObserveBound", BindingFlags.Static | BindingFlags.NonPublic);
+        var bound = (Action<float, bool, HealthHaver>)method.CreateDelegate(typeof(Action<float, bool, HealthHaver>), passive);
+        if (!bound.Method.IsStatic || !ReferenceEquals(bound.Target, passive)) throw new Exception("expected a closed static callback");
+        player.OnAnyEnemyReceivedDamage += bound;
+        player.OnAnyEnemyReceivedDamage += foreignPassive.Dead;
+        active.Pickup(player);
+        player.OnAnyEnemyReceivedDamage += passive.Other;
+        player.OnAnyEnemyReceivedDamage += (amount, fatal, hit) => hit.Add("closure:" + passive.label);
+        player.OnAnyEnemyReceivedDamage += passive.Dead;
+        player.OnAnyEnemyReceivedDamage += new DamagePassive { label = "unlisted", Owner = player }.Dead;
+        player.OnAnyEnemyReceivedDamage += foreignActive.KilledBoss;
+        player.OnAnyEnemyReceivedDamage += active.KilledBoss;
+        player.OnAnyEnemyReceivedDamage += Observe;
+        var probe = new RecoveryEquipmentProbe();
+        probe.ReplaceItems(player, new RecoveryInventory());
+        if (player.passiveItems.Count != 0 || player.activeItems.Count != 0) throw new Exception("old equipment retained");
+        const string kept = "static,bound:old,foreign passive,closure:old,unlisted,foreign active,static";
+        string actual = Dispatch(player.OnAnyEnemyReceivedDamage);
+        if (actual != kept || Dispatch(player.beforeClear) != kept || Dispatch(other.OnAnyEnemyReceivedDamage) != "foreign passive,foreign active")
+            throw new Exception("retained damage callbacks: " + actual);
+        probe.ReplaceItems(new PlayerController(), new RecoveryInventory());
+    }
+    public static void DamagePreparation() {
+        var player = new PlayerController();
+        var passive = new DamagePassive { label = "old passive" };
+        var active = new DamageActive { label = "old active" };
+        passive.Pickup(player);
+        active.Pickup(player);
+        try {
+            new RecoveryEquipmentProbe { failActive = true }.ReplaceItems(player, DamageInventory());
+            throw new Exception("active creation failure ignored");
+        } catch (InvalidDataException error) when (error.Message == "active creation failed") {}
+        if (!ReferenceEquals(player.passiveItems.Single(), passive) || !ReferenceEquals(player.activeItems.Single(), active)
+            || Dispatch(player.OnAnyEnemyReceivedDamage) != "old passive,old active" || player.beforeClear != null)
+            throw new Exception("failed preparation changed live equipment or subscriptions");
+    }
     static void Mount(RecoveryEquipment saved, PassiveItem clone, bool expected) {
         if (!new RecoveryEquipmentProbe().MountRecoveryItem(clone, saved, new PlayerController()) || clone.SpentAtPickup != expected)
             throw new Exception(clone.GetType().Name + " consumption at Pickup should be " + expected);
@@ -794,7 +926,7 @@ Add-Type -TypeDefinition $code -CompilerOptions '/nowarn:0649'
 'PASS recovery book zone: held item, exact player and modifier, same value, inactive, expired, native exclusions and version'
 $failed = @()
 foreach ($case in 'BankerPayment','AngelRevival','BankerModifier','TimedModifiers','KillStreak','GunGrowth','PlayerBuff',
-    'FirstPickupReward','DerivedBonus','CompanionModifiers','GunAffixModifiers') {
+    'FirstPickupReward','DerivedBonus','CompanionModifiers','GunAffixModifiers','DamageReplacement','DamageOwnership','DamagePreparation') {
     try {
         [RecoveryEquipmentProbe]::$case()
         "PASS recovery $case"

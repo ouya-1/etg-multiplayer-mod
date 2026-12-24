@@ -28,8 +28,6 @@ using PickupHighlightCandidate = EtgMultiplayer.EtgMultiplayerPlugin.PickupHighl
 //     不读网络表、不广播、不发消息、不新增协议面、不升版本；远端玩家靠近本端不掉落物不影响本端显示。
 //   * 渲染只写描边子精灵材质的 `_OverrideColor` / `_LuminanceCutoff`（必要时按原生参数新建一条描边
 //     子精灵）；不碰拾取/碰撞/伤害/掉落物时序等任何游戏逻辑状态。
-//   * 幂等：同一件目标每帧只重写材质颜色，目标不变不重复创建对象；目标被销毁（捡走/换层）后立刻清状态
-//     （Unity 假 null 用 `!= null` 比较）。
 //
 // "可见"的口径（用户 2026-09-20 明确要求写清）：
 //   候选必须**确实会画出来** —— 物件未被销毁、`activeInHierarchy` 为真、**它的 sprite renderer
@@ -57,9 +55,6 @@ using PickupHighlightCandidate = EtgMultiplayer.EtgMultiplayerPlugin.PickupHighl
 //     （`BraveOutlineSprite` 子物体，`decompiled/SpriteOutlineManager.cs:141-172`）。
 //   * 切换键只在玩家可控时生效（`CurrentInputState` 是 AllInput/FoyerInputOnly 且输入未被接管，
 //     与原生找可交互物的门一致）⇒ 过场/菜单里按键不会被我们抢走。
-//   * 性能：候选扫描 20Hz 节流（`PickupHighlightScanInterval`），先判 `IsPickupObject` 再算平方距离，
-//     只有进了半径的候选才付 `gameObject`/`GetComponent` 这些原生调用；命中后每帧 2 次材质属性写入
-//     （必须每帧，见 `ReassertPickupOutline`）。窗口行的 `hitPeak=`/`debris=` 给出实际规模。
 //   * 调试档 `Dungeon.debugSettings.DISABLE_OUTLINES` 打开时**不给描边改色**（并把已加的还回去），
 //     与原生 `AddOutlineToSprite` 的行为一致（`decompiled/SpriteOutlineManager.cs:298`）；但候选扫描照做，
 //     因为左侧信息面板是文字 UI、不属于"描边"这个调试开关。
@@ -94,18 +89,13 @@ namespace EtgMultiplayer
         // 下界理由（不得更小）：若我们的窗口比原生 1f 还小，会出现"原生已还原成黑、我们还在白"的闪烁区。
         private const float PickupHighlightRadius = 2.5f;
 
-        // 原生 1f 高亮窗口（只用于"退出时该不该动颜色"的例外判断，见 `PickupOutlineNativeLit`）。
         private const float PickupHighlightNativeRadius = 1f;
 
         // 原生参数照抄（`Gun.cs:5552` 高亮 = AddOutlineToSprite(sprite, Color.white, 0.1f)，第 3 参是 z
         // 偏移、第 4 参 `_LuminanceCutoff` 取默认 0；`:5562` 静息 = Color.black, 0.1f, 0.05f）。
         private const float PickupHighlightZOffset = 0.1f;
         private static readonly Color PickupHighlightColor = Color.white;
-        private static readonly Color PickupHighlightRestColor = Color.black;
 
-        // 候选扫描节流：20Hz 足够（"靠近"是几何事件，玩家 8 单位/秒 ⇒ 50ms 只走 0.4 格），换来把每帧的
-        // `AllDebris` 线性扫描降到每 3 帧一次。**每帧仍然重写白色** —— 那只有 2 次材质属性写入，但必须
-        // 每帧才能盖过原生同帧的 Remove+Add。
         private const float PickupHighlightScanInterval = 0.05f;
 
         // 有界日志：窗口行每 10s 一行（与 `[diag]` 的 5s 错开）；进出目标各最多 8 行。
@@ -121,8 +111,21 @@ namespace EtgMultiplayer
             public int candidateId;         // 候选身份（地面=物件 / 奖励台=台子 / 商店=货位）
             public Material material;       // 我们写色用的那个材质实例
             public bool owned;              // 该材质实例是否由本 mod 的 AddOutlineToSprite 新建
+            public Color savedColor;
             public float savedCutoff;       // 改色前该材质的 _LuminanceCutoff（owned=false 时还原用）
             public int pickupId;            // `PickupObject.PickupObjectId`（日志用）
+
+            public void Borrow(Material current)
+            {
+                material = current;
+                owned = false;
+                savedCutoff = current.GetFloat("_LuminanceCutoff");
+                savedColor = current.GetColor("_OverrideColor");
+                Vector2 position;
+                if (savedColor.Equals(PickupHighlightColor) && PickupOutlineTryPlayerPosition(out position)
+                    && PickupOutlineNativeLit(native, sprite, position))
+                    savedColor = Color.black;
+            }
         }
 
         private static readonly Comparison<PickupHighlightCandidate> PickupHighlightCandidateOrder =
@@ -175,8 +178,6 @@ namespace EtgMultiplayer
             if (!PickupHighlightScanReady(out position))
             {
                 // 暂停 / 加载中 / 本地还没有玩家：清空候选与选中（左侧面板随之消失），但**保留已加的描边**
-                //（原生此刻也不会跑 OnExitRange；我们若把颜色写回黑，玩家解暂停后原生不会重进
-                // OnEnteredRange，物件会一直显示黑边）。
                 pickupHighlightCandidates.Clear();
                 pickupHighlightSelection = -1;
                 pickupHighlightManual = false;
@@ -371,10 +372,12 @@ namespace EtgMultiplayer
             binding.sprite = sprite;
             binding.native = candidate.native;
             binding.candidateId = candidate.instanceId;
-            binding.material = material;
-            binding.owned = owned;
-            // 先读后写：这是"原生自己的"阈值，退出时写回它（我们只在窗口内把它压成原生高亮用的 0）。
-            binding.savedCutoff = owned ? 0f : material.GetFloat("_LuminanceCutoff");
+            if (owned)
+            {
+                binding.material = material;
+                binding.owned = true;
+            }
+            else binding.Borrow(material);
             binding.pickupId = PickupHighlightId(pickup);
             WritePickupOutlineWhite(binding);
             pickupHighlight = binding;
@@ -402,18 +405,21 @@ namespace EtgMultiplayer
                     }
                     binding.material = current;
                     binding.owned = true;
-                    binding.savedCutoff = 0f;
                     pickupHighlightLocalState.pickupHighlightCreated++;
                 }
                 else if (current != binding.material)
                 {
-                    // 原生刚做过 Remove+Add（玩家进了它的 1f 窗口）⇒ 接管新材质：它已经不归我们建，
-                    // 退出时只写回静息色、不销毁它。
-                    binding.material = current;
-                    binding.owned = false;
-                    binding.savedCutoff = current.GetFloat("_LuminanceCutoff");
+                    binding.Borrow(current);
                 }
-                // 每帧重写是有意的：双方写的是同一个属性，逐帧重写保证"谁最后写都收敛到白"。
+                else if (!binding.owned)
+                {
+                    Color color = current.GetColor("_OverrideColor");
+                    float cutoff = current.GetFloat("_LuminanceCutoff");
+                    bool white = color.Equals(PickupHighlightColor);
+                    if (white && cutoff == 0f) return;
+                    if (!white) binding.savedColor = color;
+                    if (cutoff != 0f) binding.savedCutoff = cutoff;
+                }
                 WritePickupOutlineWhite(binding);
                 pickupHighlightLocalState.pickupHighlightReasserted++;
             }
@@ -430,9 +436,6 @@ namespace EtgMultiplayer
             binding.material.SetFloat("_LuminanceCutoff", 0f);
         }
 
-        // 还原。刻意**不**记录"进入时的颜色"再写回去：进入时玩家若已在原生 1f 窗口内，记录到的就是原生
-        // 写的白，退出时把白写回去 ⇒ 描边永久变白（原生不会再来纠正它）。原生静息色是常量黑
-        //（`Gun.cs:5562`），写它是确定性的：原生自己的 OnExitRange 与我们的写入同值，先后不影响结果。
         private void ReleasePickupHighlight(string reason)
         {
             PickupHighlightBinding binding = pickupHighlight;
@@ -451,7 +454,6 @@ namespace EtgMultiplayer
                 Material current = SpriteOutlineManager.GetOutlineMaterial(binding.sprite);
                 if (current != binding.material)
                 {
-                    // 描边已被原生换成新的一条 ⇒ 当前这条不归我们管，什么都不做（只动自己建的）。
                     pickupHighlightLocalState.pickupHighlightForeign++;
                     LogPickupHighlightOff(binding, "foreign", reason);
                     return;
@@ -460,8 +462,6 @@ namespace EtgMultiplayer
                 if (binding.native != null && PickupOutlineTryPlayerPosition(out position)
                     && PickupOutlineNativeLit(binding.native, binding.sprite, position))
                 {
-                    // 原生此刻自己就想把它点亮（它在房间的未注册可交互表里、且玩家在它 1f 内）⇒
-                    // 把颜色写回黑会盖掉原生刚写的白，玩家站在物件上却看到黑边。这种时刻只放弃所有权。
                     pickupHighlightLocalState.pickupHighlightLeftNative++;
                     LogPickupHighlightOff(binding, "native-lit", reason);
                     return;
@@ -474,8 +474,11 @@ namespace EtgMultiplayer
                 }
                 else
                 {
-                    binding.material.SetColor("_OverrideColor", PickupHighlightRestColor);
-                    binding.material.SetFloat("_LuminanceCutoff", binding.savedCutoff);
+                    bool restoreColor = current.GetColor("_OverrideColor").Equals(PickupHighlightColor);
+                    bool restoreCutoff = current.GetFloat("_LuminanceCutoff") == 0f;
+                    if (!restoreColor && !restoreCutoff) return;
+                    if (restoreColor) binding.material.SetColor("_OverrideColor", binding.savedColor);
+                    if (restoreCutoff) binding.material.SetFloat("_LuminanceCutoff", binding.savedCutoff);
                     LogPickupHighlightOff(binding, "rest", reason);
                 }
                 pickupHighlightLocalState.pickupHighlightRestored++;
@@ -497,8 +500,6 @@ namespace EtgMultiplayer
             return true;
         }
 
-        // 原生 1f 窗口的复刻判据（`RoomHandler.GetNearestInteractable`，`decompiled/Dungeonator/
-        // RoomHandler.cs:3806-3857` + `PlayerController.cs:8296` 的 maxDistance=1f）。
         private static bool PickupOutlineNativeLit(IPlayerInteractable interactable, tk2dBaseSprite sprite,
             Vector2 position)
         {
