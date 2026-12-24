@@ -41,6 +41,12 @@
   4. `POST https://thunderstore.io/api/experimental/submission/submit/`：提交 `{"author_name": "ouya_1", "communities": ["enter-the-gungeon"], "community_categories": {"enter-the-gungeon": ["mods", "misc", "ai-generated"]}, "has_nsfw_content": false, "upload_uuid": "<uuid>"}`（注意分类必须写在 `community_categories` 字典内，不要用全局旧字段 `categories`）。
 - **上传后复核**：查询 `GET https://thunderstore.io/api/experimental/package/ouya_1/EtgMultiplayerMod/<Version>/`，确认 `is_active == true` 且主页 `https://thunderstore.io/c/enter-the-gungeon/p/ouya_1/EtgMultiplayerMod/` 正常。
 
+## 2026-12-24 v0.412.1正式发行
+
+- 覆盖自 `v0.412.0` 以来合入主线的全部 **26 项核心修复与改进**（UDP 域名直连、Steam 离房重入与满编保座、大厅自定义滑块/微调按钮、F 键冲突误报消除、哀悼之星客机蓄力、异教徒决斗空响防异常、黄色膛室延迟/增援隔离、小狗与清房被动掉落、幼龙直授与兜底图文、枪王挑战等待真实清场、矿车连射变道、翻桌归属、超期陷阱丢弃、二层捷径退场保存与坠落切层、弹药巨蛇死亡动画/加农巴尔罗格烟雾/完整单片光束/弱网死亡流、六类队友挂件按楼层维护及燃烧粒子零分配、以及四批共 99 个第三方 Mod 兼容加固）。兼容代保持 **412 / wire255**（底层与 `v0.412.0` 互通，强烈建议全队统一升级至 `v0.412.1`），tag `v0.412.1` 固定 `3a7a17400b7b77e3450eff95e7c9b3b363c633d0`。[发布说明（大白话版）](RELEASE-v0.412.1.md)。
+- 原生桥沿用 ABI 5 / `buildId=2026120301`；`EtgMultiplayerMod.dll` = `8,903,168` B，SHA256 `5A0F762C6C7341EFE69DAC5AD2F8A149BA271423AEF221B3FCF51A2AD095B707`；Harmony 静态校验 1,587 补丁点 / 2,670 补丁对 / 19,146 成员引用 0 错 0 警告；Core 离线套件 11/11 全通；`Build` 470 项、本地 `Verify` 462 项、下载回读 `Verify` 462 项均通过。
+- Gitea Release `id=80`（asset `212`/`213`/`214`）、GitHub Release `id=496077427`（asset `934356778`/`934357274`/`934358194`，脱敏提交 `701ab29e`）、Thunderstore `ouya_1-EtgMultiplayerMod-0.412.1`（`is_active=true`）三平台同步完成。
+
 ## 2026-12-23 v0.412.0正式发行
 
 - 覆盖自 `v0.409.2` 以来合入的全部 **554 个提交（51 项逐条大白话改动）**，涵盖 M6 Wave 1/2、全仓渐进重构与 Architecture V2、客机手柄辅助瞄准、分房探索与跨房战斗 R1/R2 缺陷清扫、379 枪视觉/尾迹/光束/蓄力受击特效/Site7 弹体音效闭环、地面液体 2ms 预算让出与 768 重放窗口、天降光柱与 0x79 kind 6 特殊光束 Impact 接管及测试实验室三端升级。兼容代升级至 **412 / wire255**（不再与 `v0.409.x` 及更早版本互通），tag `v0.412.0` 固定 `c0cbebe75937d24db6df658168192e4846cef9c1`。[发布说明（大白话版）](RELEASE-v0.412.0.md)。
