@@ -65,7 +65,8 @@ namespace EtgMultiplayer{
  void RefreshSteamMembership(){}bool SteamIsHostSide(){return !IsClient;}void LeaveLegacyPublicRoom(){throw new Exception("legacy");}
  int publications,lobbyStage=0,lobbyHoldMask=0,publishedHolds;bool sessionStarted=false,lobbyReturning=false;
  void SetSteamRoomJoinable(bool open,string phase){if(!open||phase!="lobby")throw new Exception("wrong publication");publications++;publishedHolds=lobbyHoldMask;}
- void MembershipChanged(bool left,string changed){
+ int seats=3;int OccupiedRunSeats(){return seats;}
+ void MembershipChanged(bool left,string changed,bool entered=false){
 '@ + $publication[0].ToString() + $departure.ToString() + @'
  }
  SteamBackendKind SelectedSteamBackendKind(){return SteamBackendKind.Sockets;}
@@ -83,11 +84,14 @@ namespace EtgMultiplayer{
   var host=new EtgMultiplayerPlugin{IsClient=false};
   host.MembershipChanged(true,"other");Check(host.publications==1,"leave before hold must republish the lobby");
   host.lobbyHoldMask=2;host.MembershipChanged(true,"other");Check(host.publications==2&&host.publishedHolds==2,"leave after hold must republish the lobby");
-  host.MembershipChanged(false,"other");host.MembershipChanged(true,OwnSteamId());
-  host.lobbyStage=1;host.MembershipChanged(true,"other");host.lobbyStage=0;
+  host.MembershipChanged(false,"other",true);host.MembershipChanged(true,OwnSteamId());
+  Check(host.publications==2,"no republish for ordinary entry or self");
+  host.seats=4;host.MembershipChanged(false,"other",true);
+  Check(host.publications==3&&host.publishedHolds==2,"full lobby must recheck SDK access on seat return");
+  host.lobbyStage=1;host.MembershipChanged(true,"other");host.MembershipChanged(false,"other",true);host.lobbyStage=0;
   host.lobbyReturning=true;host.MembershipChanged(true,"other");host.lobbyReturning=false;
   host.sessionStarted=true;host.MembershipChanged(true,"other");
-  Check(host.publications==2,"no re-open on enter, self, countdown, return or run");
+  Check(host.publications==3,"no re-open on countdown, return or run");
   var p=new EtgMultiplayerPlugin();Time.unscaledTime=20;Time.realtimeSinceStartup=87;
   string error;SteamConnectFlow.AttemptRecord completed;
   var waiting=new EtgMultiplayerPlugin();waiting.steamLobby.retries=5;

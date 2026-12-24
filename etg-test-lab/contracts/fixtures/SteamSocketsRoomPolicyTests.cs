@@ -339,6 +339,12 @@ namespace EtgMultiplayer
                 host.steamDirectoryVisibility.InvalidateMembership();
                 Require(host.SetSteamRoomJoinable(true, "lobby") && SteamMatchmaking.Joinable
                     && SteamMatchmaking.Data["etgm_members"] == "4", "absent Steam guest must be able to reach held seat");
+                SteamMatchmaking.Members.Add(Guest);
+                host.steamDirectoryVisibility.InvalidateMembership();
+                Require(host.SetSteamRoomJoinable(true, "lobby") && !SteamMatchmaking.Joinable
+                    && SteamMatchmaking.Data["etgm_members"] == "4", "returning Steam guest must close the full mixed lobby");
+                SteamMatchmaking.Members.Remove(Guest);
+                host.steamDirectoryVisibility.InvalidateMembership();
                 Require(host.SetSteamRoomJoinable(false, "starting") && !SteamMatchmaking.Joinable,
                     "held seat cannot reopen departure countdown");
                 writes = SteamMatchmaking.JoinableWrites;

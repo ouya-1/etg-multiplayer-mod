@@ -1699,8 +1699,9 @@ namespace EtgMultiplayer
                 if (left) RefreshSteamMembership(update.m_ulSteamIDUserChanged);
                 RefreshSteamRoster();
                 if (left && steamLobby != null) steamLobby.ForgetPeer(changed);
-                if (left && !sessionStarted && !lobbyReturning && lobbyStage == 0
-                    && SteamIsHostSide() && changed != OwnSteamId()) SetSteamRoomJoinable(true, "lobby");
+                if (!sessionStarted && !lobbyReturning && lobbyStage == 0 && SteamIsHostSide() && changed != OwnSteamId()
+                    && (left || (entered && OccupiedRunSeats() == SteamLobbySession.Capacity)))
+                    SetSteamRoomJoinable(true, "lobby");
                 // 计划 7.3（c）：被移除（Kicked/Banned）要撤销准入并整局退出，**绝不**自动重连把
                 // 自己加回去；只有普通的 Left/Disconnected（掉线）才走 §7.1 的有限退避重连。
                 if (left && changed == OwnSteamId()
