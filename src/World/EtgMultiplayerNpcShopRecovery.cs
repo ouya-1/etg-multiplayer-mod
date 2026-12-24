@@ -548,6 +548,11 @@ namespace EtgMultiplayer
             foreach (NpcShopSlotRuntime slot in runtime.slots)
             {
                 ReadNpcShopItem(slot);
+                if (slot.saved.index < 0 && slot.saved.pickup >= 0 && slot.item != null)
+                {
+                    List<ShopItemController> items = (List<ShopItemController>)NpcShopItems.GetValue(shop);
+                    slot.saved.index = items.IndexOf(slot.item);
+                }
                 saved.slots.Add(slot.saved.Copy());
             }
             if (shop.baseShopType == BaseShopController.AdditionalShopType.RESRAT_SHORTCUT

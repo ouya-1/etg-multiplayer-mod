@@ -1,6 +1,6 @@
 # 第三方 Mod 兼容性矩阵 · #3418
 
-**开房前：主机和所有客机都应关闭 Gungeon Go Vroom 的 `Optimize Goop Updates`。** [第二批新样本](#第二批新样本24-包)另有轮盘、限伤、奖励和恢复限制。配置建议及待验场景见[运行时限制](mod-compat-runtime-limits.md)。
+**开房前：主机和所有客机都应关闭 Gungeon Go Vroom 的 `Optimize Goop Updates`。** [第二批](#第二批新样本24-包)、[第三批](#第三批新样本14-包)另有轮盘、限伤、奖励和恢复限制。配置建议及待验场景见[运行时限制](mod-compat-runtime-limits.md)。
 
 样本索引基线 `582f39672`，首批集成基线 `e1a92ddeb`（中间仅文档变化）。版本标识仍为 **v0.412.0 / compat412 / wire255**。这里的修复指本批源码，不追记到已发行的同版本包。未部署、未启动游戏、未执行样本插件入口，未用 WINDOW。**最高 E4，不表示任何一包已实机兼容。**
 
@@ -154,6 +154,39 @@
 ### 来源差异
 
 以下载版为准。例如 [WeaponWheel2](https://github.com/pcrain/WeaponWheelSelect/tree/2240b9d9b1223ffa893c164e5ce4dd542c59f2c4)、[MetaLimits](https://github.com/bassforte123/MetaLimits/tree/07b6e9cd14f96ad578c7b7aa383079e24feea639) 可逐点对照。BlammCo 公开源码 2.2.1、PushingTheLimits 公开源码 1.0.5、CustomItems 旧 `ETGModule` 只作旁证。Captain、Project GNC 等未找到可靠同版源码处保留缺证。静态交点不是安装数；没有把 24 包增量混进原 31 包的 183 条历史查询。
+
+## 第三批新样本：14 包
+
+2026-12-24，#3418，审计与修复起点 `60fc9d35b`。这里按样本分批，不是首批 31 包的第三轮复审。按 55 份 ZIP 根清单与归档名核包，排除不分大小写的 `owner-name` 全版本。复用[社区目录](https://thunderstore.io/c/enter-the-gungeon/api/v1/package/) 476 项，去弃用和失效版本，按累计下载、点赞及玩法选样；从 Thunderstore 实际下载，逐个核 ZIP、托管目录和程序集。Afflicted 未见托管 DLL，不纳入。**14 包 / 14 托管 DLL，交集 0；累计 31+24+14=69 包、37+26+14=77 个托管条目**，不代表兼容率。
+
+两组分别用 Cecil 静读 7 包，按事件、补丁、存档与世界写入追 IL，ILSpy 11.2 深核关键体，并与生产源码、游戏原版程序集、MtG 和可得上游对照。下表按该目录快照下载量排列。E4 仅限四处恢复路径，其余均为局部排除、风险或条件反例。
+
+|包与版本|下载|分级|方法体交点与结论|
+|---|---:|---|---|
+|SpecialAPI_and_Lynceus-Cut_Characters_Reborn 1.1.4|13192|P1 局部 E4|#3457 `DotZipCarbine` 成长与两项容量引用。`HandleRage`、Vegas 增益另存于协程；Lamey 动态枚举顺序仍需核。|
+|Lynceus-The_Minstrel_Custom_Character 1.2.0|8899|P1 局部 E4|#3456 `Neumetronome` 是直接派生被动件，不是原版节拍器枪链。引用 Alexandria 不等于已装载。|
+|SpecialAPI_and_Lynceus-Little_Guy_Companion 1.3.2|8569|P1 C/E3|`StrangeRoot.Pickup` 先按实例 `hasgal` 创建；完成旗标不能恢复等待时间。`LittleGuyFindBehavior` 延迟生物，客机非币不由本仓出生后缀登记。|
+|KLEIROF-Controller_Aimer 1.2.1|7126|P2 C/E3|`InputGuidedProjectile.Move` 原体内的瞄准注入不覆盖已接管的影子弹；非影子原体放行（A）。不能把局部变量序号当跨版本 ABI。|
+|SpecialAPI-Justice 1.0.2|7030|P2 A/B|`ChangeActiveRarity` 只在容量不足时把主动件权重乘 0.1；全部等比例缩放不改归一化结果。代理人背包可能不同。|
+|SpecialAPI-Free_Oub_Entrance 1.0.1|7026|P2 C/E3|`Start` 前清空下水道 `WorldLocks`，不再符合共享双锁判定；未自行扣钥匙或强制切层（A）。|
+|NevernamedAndLynceus-The_Geneticist 1.0.1|6793|P1 C/E3|入口 1.0.0。`GeneDriver.DoEffect` 写克隆的变异体 GUID、颜色与基因，`GeneticCode.CreateCompanion` 先查库；同 ID 不能恢复这些字段或未合成采样。|
+|RatQueenMarcy-TheRatPack 1.1.6|6471|P2 B/E2|入口 1.1.5。`burstedshells` 改弹组与随机射程，`pocketshotgun` 先出生再赋主；`GMStart` 未见直接注册两种破桌件（A）。|
+|RPGteam-RPGworld 1.1.2|6247|P0 C/E3|持 Ankh 盾枪且触发 Pig 献祭时，`HandleDeath_CR` 替代枚举器可绕开原迭代器的联机处理；盾枪开火豁免依赖本机玩家列表。|
+|RoundKing-Reloaded_Content_Pack 2.4.0|6029|P1 C/E3|`GreyJumpsuit.Upgrade` 的 5 秒加成依赖原引用；`BulletBishop` 死亡随机箱登记小地图不等于网络登记。|
+|Lynceus_and_Round_King-Vammopires 1.2.0|5440|P1 C/E3|`ProjectileBloodthirstMod.Upgrade` 的 3 秒加成同类。Holy Goop 恐惧选 PrimaryPlayer；短敌人键不等于出生失败（A）。|
+|Silstrom-BetterShop 1.1.0|5007|P0 局部 E4|入口 1.0.0。#3455 普通店 Group2 空位补货。未覆盖额外 NPC、地狱商店和跨端选房。|
+|An3s-No_Enemy_Health_Scaling 1.0.0|4394|P2 A|`DelayedStartCR` 修改已列楼层的生命系数，不抹掉本仓人数因子，也不改 Boss 限伤。|
+|Milz-Loop_The_Gungeon 1.1.5|4305|P1 局部 E4|#3458 `HellRageOnCombat` 临时伤害引用。`BossDpsCapPatch` 可选写 -1，循环计数、额外出生与神龛层数另验。|
+
+### 恢复路径与反例
+
+- **#3455** [货架](../../src/World/EtgMultiplayerNpcShopRecovery.cs)：我方 `DoSetup` 后缀先看到空锚，另一后缀 `Initialize` 后才追加控制器。旧初态和现态可写出有货但序号 −1 的记录，读回报 `Invalid shop shelf.`。现在捕获时只为缺号商品按实际控制器列表补号，未入列不猜，已售、空锚与 pending 不重排。[读写对照](../../etg-test-lab/offline/Session/test_client_drop_recovery.ps1)含同 ID 逆序、原位替换、重复与未入列拒绝。
+- **#3456、#3457** [装备](../../src/Session/EtgMultiplayerRecoveryState.cs)：只对核实的插件 GUID、版本、程序集、类型和字段使用已有 `extra` 的标签加整型或浮点标量，原生非空时不追加。两件连杀 2/1 旧挂载为 0/0，现于 `Pickup` 前恢复，不模拟击杀。枪旧捕获把两个引用与同值永久项一并保存，移除后留下副本；现只留永久项，保存实际成长值，挂载时写回组件和已创建的两项引用，延迟创建则从该值开始。未修改地面通道、协议、存档格式版本或旧记录。
+- **#3458** 玩家组件与枪组件均从已装插件程序集按类型定位。旧快照把同值永久伤害和活动增益两份都保存；现仅排除活动组件持有且属于本人的引用，不依靠倍数、持续时间或物品名推断，不恢复剩余时间。[实例与引用](../../etg-test-lab/offline/Session/test_recovery_mod_equipment.ps1)核反例、缺插件、错版本、异主、异类、清零、旧空档、续杀、即时/延迟挂载和移除。[生产编解码](../../etg-test-lab/offline/Gameplay/test_t3_p3_w6_03.ps1)核标量类型与跨端重编号。使用自编替身，不执行样本入口。
+
+上游按点对照：[Cut](https://github.com/november-23/ReturnUnusedCharacters/tree/92e1cfa208cd034539d232d9640ffea48a995aec)、[Little Guy](https://github.com/november-23/LittleGuy/tree/fced09b2d7621522efa5e724fecc3dc7aab512c6)、[Justice](https://github.com/november-23/Justice/tree/4b3e9413e73df7fb2b7f0138c1514326589c059a)、[Free Oub](https://github.com/november-23/FreeOubEntrance/tree/fa9f35404ea12876ff57da75ca306705342eefd1)、[RPGworld](https://github.com/DainPLay/RPGworld-mod/tree/fd06eb80fb33f31943ac9d19f8e808530de0d455)、[BetterShop](https://github.com/appletree3232/BetterShop/tree/1abd0380eb63c353ffb18217df7e1095ff9de072)。Reloaded 和 Vammopires 均声明 [Reload](https://github.com/Lichton/Reload/tree/ffaae18a26cdd8cb34b214683b9f93e0b152408d)，入口均报 1.0，不能据该仓库替代两份发行 DLL。其他六包清单未声明源码。
+
+隔离树 BuildOnly 和五项定向通过。集成门禁及回读见 [#3418](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/3418)。另探未准入旧入口 `test_compat_chest_reconnect.ps1` 缺终态类型、`test_r17_a_compatpersistentvi.ps1` 仍取旧字段，基线失败保留，不计 PASS。正式 M6 复用原宝箱夹具，R19-C、R17-B、R22-C 等按自身覆盖分列，不代旧脚本通过。未跑 Affected/Full，未用 WINDOW。
 
 ## 证据与复核边界
 

@@ -5,7 +5,7 @@ $root = (Resolve-Path "$PSScriptRoot/../../..").Path
 $files = 'Session/EtgMultiplayerReconnect.cs','World/EtgMultiplayerFloors.cs','World/EtgMultiplayerHiddenFloorEntry.cs',
     'Gameplay/ItemsAndOther/Loot/EtgMultiplayerPickups.cs','World/EtgMultiplayerNpcShopRecovery.cs'
 $sources = foreach ($file in $files) { @{Path=$file; Text=[IO.File]::ReadAllText("$root/src/$file")} }
-$index = New-TestInputIndex -VirtualSource ($sources + @{Path='Game.cs'; Text='class PlayerController {} class RecoveryPickupRefs {}'})
+$index = New-TestInputIndex -VirtualSource ($sources + @{Path='Game.cs'; Text='class PlayerController {} class RecoveryPickupRefs {} class ShopItemController {} class BaseShopController {}'})
 $owner = 'EtgMultiplayer.EtgMultiplayerPlugin'
 $members = foreach ($name in 'ClientRecoverySaveResult','LocalDrop','PendingDrop','NpcShopState','NpcShopSlot') {
     (Get-TestMember -Index $index -Id "T:$owner.$name").Source
@@ -13,7 +13,7 @@ $members = foreach ($name in 'ClientRecoverySaveResult','LocalDrop','PendingDrop
 $members += foreach ($name in 'SaveClientRecovery','ReportClientSaveFailure','CompleteClientRecoveryWrite',
     'PersistClientRecovery','RetryFailedClientRecoveryWrite','FlushRecoveryWrites','GroundedLocalDrop','FinishReplacedDrop','SendPendingDrop',
     'ReclaimUnsentDrop','ClientPitInProgress','TickRecoveryFloor','FollowClientPitRespawn','CaptureNpcShopState',
-    'WriteNpcShopState','ReadNpcShopState') {
+    'WriteNpcShopState','ReadNpcShopState','ReadNpcShopItem','NpcShopItemInitialized') {
     (Get-TestMember -Index $index -TypeName $owner -Kind Method -Name $name).Source
 }
 $code = @'
@@ -21,35 +21,52 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.IO;
+using EtgMultiplayerPlugin = DropRecovery;
 public class DropRecovery {
-    struct Vector2 {
+    public struct Vector2 {
         public float x,y;
         public Vector2(float x,float y){this.x=x;this.y=y;}
         public float sqrMagnitude { get { return x*x+y*y; } }
     }
-    class Transform { public Vector2 position = new Vector2(5,7); }
+    public class Transform { public Vector2 position = new Vector2(5,7); public Transform parent; }
     class GameObject {
         public bool activeSelf=true;
         public void SetActive(bool active){activeSelf=active;}
         public DebrisObject AddComponent<T>(){return new DebrisObject{gameObject=this};}
     }
-    class BaseShopController {
+    public class BaseShopController {
         public enum AdditionalShopType { NONE, RESRAT_SHORTCUT=8 }
         public AdditionalShopType baseShopType=AdditionalShopType.RESRAT_SHORTCUT;
         public object shopkeepFSM;
-        public GameObject cat;
+        public class Cat {public bool activeSelf;}
+        public Cat cat;
         public Transform transform=new Transform();
         public int ItemsStolen;
         public float StealChance=1f;
         public bool WasCaughtStealing;
     }
     enum BelloShopState { Gone=5 }
-    class ShopItemController {public enum ShopCurrencyType { BLANKS=4 }}
+    public class ShopItemController {
+        public enum ShopCurrencyType { BLANKS=4 }
+        public Transform transform=new Transform();
+        public ShopItemController item {get{return this;}}
+        public int PickupObjectId,CurrentPrice,itemFacing,CurrencyType,FlagToSetOnSteal;
+        public int? OverridePrice;
+        public bool Acquired,Locked,PrecludeAllDiscounts,SetsFlagOnSteal;
+    }
     class DungeonData {public enum Direction { North }}
     enum GungeonFlags { NONE }
     class NpcShopBelloState {public bool betrayed; public string idleAnimation,idleChat,idleChatStopper,purchaseAnimation,purchaseChat,talkAnimation;}
     class NpcShopRuntime {public BaseShopController shop=new BaseShopController();public List<NpcShopSlotRuntime> slots=new List<NpcShopSlotRuntime>();}
-    class NpcShopSlotRuntime {public NpcShopSlot saved=new NpcShopSlot {pickup=83,index=0,acquired=true,sign=true};}
+    class NpcShopSlotRuntime {
+        public Transform anchor;
+        public ShopItemController item;
+        public NpcShopSlot saved=new NpcShopSlot {pickup=83,index=0,acquired=true,sign=true};
+    }
+    static DropRecovery Instance;
+    bool npcShopRebuilding;
+    NpcShopRuntime BindNpcShop(BaseShopController shop){return shop==merchant.shop?merchant:null;}
+    Field NpcShopItems=new Field{value=new List<ShopItemController>()};
     class Field {public object value; public object GetValue(object target){return value;}}
     Field NpcShopStateField=new Field{value=0},NpcShopPurchased=new Field{value=1},NpcShopFirstTypeCount=new Field{value=1},
         NpcShopEntered=new Field{value=true},NpcShopFirstTime=new Field{value=false},NpcShopPreventTeleport=new Field{value=false},
@@ -60,7 +77,6 @@ public class DropRecovery {
     static void WriteCheckpointString(BinaryWriter writer,string value,int max){writer.Write(value);}
     static string ReadCheckpointString(BinaryReader reader,int max){return reader.ReadString();}
     static bool ReadCheckpointBool(BinaryReader reader){return reader.ReadBoolean();}
-    void ReadNpcShopItem(NpcShopSlotRuntime slot){}
     void CaptureNpcShopKeeper(BaseShopController shop,NpcShopState saved){
         if(shop.shopkeepFSM==null)throw new InvalidOperationException("");
         saved.interactable=true;
@@ -236,9 +252,53 @@ $code += ($members -join "`n") + @'
         recoveryFileWriter.Error=null;TickRecoveryFloor();TickRecoveryFloor();
         Check(loads==1 && failedClientRecoveryWrites.Count==0,"consume exactly once after durable retry");
     }
-    public static void Run(){new DropRecovery().TestShopAndRetry();new DropRecovery().TestThrow();new DropRecovery().TestWriteFailure();new DropRecovery().TestFloor();}
+    NpcShopState RoundTripShop(NpcShopState saved){
+        using(var stream=new MemoryStream()){
+            WriteNpcShopState(new BinaryWriter(stream),saved,null);
+            stream.Position=0;
+            return ReadNpcShopState(new BinaryReader(stream),null);
+        }
+    }
+    void TestLateShelves(){
+        Instance=this;
+        merchant.shop.baseShopType=BaseShopController.AdditionalShopType.NONE;
+        merchant.shop.shopkeepFSM=new object();
+        var controllers=(List<ShopItemController>)NpcShopItems.value;
+        controllers.Add(new ShopItemController {PickupObjectId=83,Acquired=true});
+        merchant.slots.Add(new NpcShopSlotRuntime());
+        var left=new Transform {position=new Vector2(1,0)};
+        var right=new Transform {position=new Vector2(2,0)};
+        foreach(var anchor in new[]{left,right,new Transform()})
+            merchant.slots.Add(new NpcShopSlotRuntime {anchor=anchor,saved=new NpcShopSlot {position=anchor.position}});
+        var empty=CaptureNpcShopState(merchant);
+        foreach(var anchor in new[]{right,left}){
+            var incoming=new ShopItemController {PickupObjectId=83,CurrentPrice=12};
+            incoming.transform.parent=anchor;
+            NpcShopItemInitialized(incoming,merchant.shop);
+            controllers.Add(incoming);
+        }
+        var initial=RoundTripShop(CaptureNpcShopState(merchant));
+        Check(initial.slots[1].index==2 && initial.slots[2].index==1 && initial.slots[1].price==12,"actual controller order, not anchor or pickup id");
+        Check(initial.slots[0].sign && initial.slots[0].acquired && initial.slots[3].index==-1 && empty.slots[2].pickup==-1,"sold, empty and previous snapshot preserved");
+        controllers[1].PickupObjectId=42;
+        NpcShopItemInitialized(controllers[1],merchant.shop);
+        var current=RoundTripShop(CaptureNpcShopState(merchant));
+        Check(current.slots[2].index==1 && current.slots[2].pickup==42 && initial.slots[2].pickup==83,"in-place replacement");
+        current.slots[2].index=2;
+        bool rejected=false;
+        try { RoundTripShop(current); } catch(InvalidDataException){ rejected=true; }
+        Check(rejected,"duplicate shelf must not decode");
+        var detached=new ShopItemController {PickupObjectId=88};
+        detached.transform.parent=merchant.slots[3].anchor;
+        NpcShopItemInitialized(detached,merchant.shop);
+        rejected=false;
+        try { RoundTripShop(CaptureNpcShopState(merchant)); } catch(InvalidDataException){ rejected=true; }
+        Check(rejected,"unlisted controller must not get a guessed index");
+        Instance=null;
+    }
+    public static void Run(){new DropRecovery().TestShopAndRetry();new DropRecovery().TestThrow();new DropRecovery().TestWriteFailure();new DropRecovery().TestFloor();new DropRecovery().TestLateShelves();}
 }
 '@
 Add-Type -TypeDefinition $code -CompilerOptions '/langversion:5','/nowarn:0649,0169'
 [DropRecovery]::Run()
-'PASS client drop recovery: merchant snapshot, capture/encode/write failures, local reclaim, throw/roll/pit, floor handoff (offline)'
+'PASS client drop recovery: merchant snapshot, late shelves, capture/encode/write failures, local reclaim, throw/roll/pit, floor handoff (offline)'

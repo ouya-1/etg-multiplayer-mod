@@ -4,8 +4,9 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $SourceRoot 'tools/test_input_index.ps1')
 $index = New-TestInputIndex -SourceFiles (Join-Path $SourceRoot 'src/Session/EtgMultiplayerRecoveryState.cs')
 $names = 'RecoveryEquipment','RecoveryInventory','CaptureRecoveryEquipment','CaptureRecoveryInventory',
-    'MatchesRecoveryPlugin','CultOneShotField','ResolveRecoveryPassive','RecoveryItemField','LichBookZoneModifier',
-    'ExcludeRecoveryModifier','ExcludeRecoveryActiveModifiers','RequireRecovery','RecoveryItemMounted','MountRecoveryItem'
+    'ResolveRecoveryPassive','RecoveryItemField',
+    'ExcludeRecoveryModifier','ExcludeRecoveryActiveModifiers','RequireRecovery','RecoveryItemMounted','MountRecoveryItem',
+    'RecoveryPluginAssembly','RecoveryPluginComponent','ExcludeRecoveryPlayerModifiers','TransferRecoveryGunGrowth','MountRecoveryGun'
 $members = $index.Compilation.SyntaxTrees[0].GetRoot().DescendantNodes() | Where-Object {
     $_.Parent -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and
     $_.Parent.Identifier.ValueText -eq 'EtgMultiplayerPlugin' -and $_.Identifier.ValueText -in $names
@@ -21,12 +22,19 @@ using GungeonCOTL.passive_items;
 using LichItems;
 using LOLItems.passive_items;
 using TF2Stuff;
-namespace UnityEngine { static class Object { public static void Destroy(object instance) {} } }
+using UnityEngine;
+namespace UnityEngine {
+    static class Object { public static void Destroy(object instance) {} }
+    class Component {
+        public Component attached;
+        public Component GetComponent(Type type) { return type.IsInstanceOfType(attached) ? attached : null; }
+    }
+}
 namespace BepInEx {
     class PluginInfo { public object Instance; public PluginInfo Metadata { get { return this; } } public Version Version; }
     namespace Bootstrap { static class Chainloader { public static Dictionary<string, PluginInfo> PluginInfos = new Dictionary<string, PluginInfo>(); } }
 }
-class PickupObject {
+class PickupObject : Component {
     public bool PreventSaveSerialization;
     public object gameObject;
     public List<object> nativeExtra = new List<object>();
@@ -82,11 +90,55 @@ namespace LOLItems.passive_items {
     }
 }
 class OtherPassive : PassiveItem {
+    private int m_sequentialKills;
+    public int Kills { get { return m_sequentialKills; } }
     public bool gaveMoney, hasRevived;
     public StatModifier mod;
     public override void Pickup(PlayerController player) { base.Pickup(player); SpentAtPickup = gaveMoney || hasRevived; }
 }
-class Gun : PickupObject { public List<int> DuctTapeMergedGunIDs; }
+namespace Minstrel {
+    class Neumetronome : PassiveItem {
+        private int m_sequentialKills;
+        public int AtPickup;
+        public int Kills { get { return m_sequentialKills; } }
+        public void Kill() { m_sequentialKills++; }
+        public void Break() { m_sequentialKills=0; }
+        public override void Pickup(PlayerController player) { AtPickup=Kills; base.Pickup(player); }
+    }
+}
+class Gun : PickupObject {
+    public List<int> DuctTapeMergedGunIDs;
+    public PlayerController CurrentOwner;
+    public List<object> deserialized;
+    public void MidGameDeserialize(List<object> data) { deserialized=data; }
+}
+class PickupObjectDatabase { public static Gun GetById(int id) { return new Gun(); } }
+class DuctTapeItem { public static void DuctTapeGuns(Gun from,Gun to) { throw new Exception("unexpected merge"); } }
+namespace ReturnUnusedCharacters.Characters.Lamey.Items {
+    class DotZipCarbine : Component {
+        public float stats=1f;
+        private StatModifier ammoMod,clipMod;
+        public void Attach(PlayerController owner) {
+            ammoMod=new StatModifier { statToBoost=9,amount=stats };
+            clipMod=new StatModifier { statToBoost=16,amount=stats };
+            owner.ownerlessStatModifiers.Add(ammoMod);
+            owner.ownerlessStatModifiers.Add(clipMod);
+        }
+        public void Grow() { stats+=0.0005f; ammoMod.amount=clipMod.amount=stats; }
+        public void Drop(PlayerController owner) {
+            owner.ownerlessStatModifiers.Remove(ammoMod);
+            owner.ownerlessStatModifiers.Remove(clipMod);
+        }
+    }
+}
+class HellRage {
+    public class HellRageOnCombat : Component {
+        private PlayerController _owner;
+        private bool _buffActive;
+        private StatModifier _damageMod;
+        public void Bind(PlayerController owner,StatModifier buff,bool active) { _owner=owner; _damageMod=buff; _buffActive=active; }
+    }
+}
 class PlayerItem : PickupObject { public PlayerController LastOwner; }
 namespace TF2Stuff {
     class Bonk_Soda : PlayerItem {
@@ -146,7 +198,7 @@ namespace LichItems {
 }
 class Bloodthirst {}
 class StatModifier { public int statToBoost, modifyType; public bool ignoredForSaveData, isMeatBunBuff; public float amount; }
-class PlayerController {
+class PlayerController : Component {
     public PlayerController inventory, healthHaver, carriedConsumables;
     public int characterIdentity, MasteryTokensCollectedThisRun, KeyBullets, Currency, Blanks, ResourcefulRatKeys, spiceCount;
     public bool IsUsingAlternateCostume, CharacterUsesRandomGuns, HasTakenDamageThisRun, HasFiredNonStartingGun, IsTemporaryEeveeForUnlock;
@@ -155,6 +207,14 @@ class PlayerController {
     public PlayerItem CurrentItem;
     public List<StatModifier> ownerlessStatModifiers = new List<StatModifier>();
     public List<Gun> AllGuns;
+    public bool delayed;
+    public Gun AddGunToInventory(Gun source,bool makeActive) {
+        var behavior=new ReturnUnusedCharacters.Characters.Lamey.Items.DotZipCarbine();
+        var gun=new Gun { attached=behavior,CurrentOwner=this };
+        AllGuns.Add(gun);
+        if(!delayed) behavior.Attach(this);
+        return gun;
+    }
     public List<PassiveItem> passiveItems = new List<PassiveItem>();
     public List<PlayerItem> activeItems = new List<PlayerItem>();
     public PlayerController() { inventory = healthHaver = carriedConsumables = this; }
@@ -163,13 +223,14 @@ class PlayerController {
 }
 static class NpcOxHeldItemRecovery { public static byte Capture(PlayerController player) { return 0; } }
 public class RecoveryEquipmentProbe {
-    private class PickupState { public int pickupId; public byte kind = 2; public List<object> extra = new List<object>(); }
+    private class PickupState { public int pickupId,ammo; public byte kind = 2; public List<object> extra = new List<object>(); }
     static RecoveryEquipmentProbe Instance;
     void AssertNpcTradeInventoryCapture() {}
     static PickupState CapturePickupStateCore(PickupObject pickup) { return new PickupState { extra = new List<object>(pickup.nativeExtra) }; }
     static int CaptureRecoveryChallengeMode() { return 0; }
     static void EncodeRecoveryInventory(RecoveryInventory inventory) {}
     void ApplyPickupState(PickupObject pickup, PickupState state, bool inventory) {}
+    static void ApplyTransformGunSynergyAmmo(Gun gun,int ammo) {}
     void LogBoth(string message) {}
     $($members -join "`n")
     static void Mount(RecoveryEquipment saved, PassiveItem clone, bool expected) {
@@ -267,6 +328,77 @@ public class RecoveryEquipmentProbe {
                 copy.modifyType != source.modifyType || copy.isMeatBunBuff != source.isMeatBunBuff)
                 throw new Exception(label + ": wrong modifier at " + index);
         }
+    }
+    public static void KillStreak() {
+        const string guid="Lynceus.etg.Minstrel";
+        var plugin=Register(guid,new Version(1,2,0));
+        var owner=new PlayerController();
+        var first=new Minstrel.Neumetronome(); var second=new Minstrel.Neumetronome();
+        first.Pickup(owner); second.Pickup(owner); first.Kill(); first.Kill(); second.Kill();
+        var records=CaptureRecoveryInventory(owner).passives;
+        var clone=new Minstrel.Neumetronome(); var other=new Minstrel.Neumetronome();
+        Mount(records[0],clone,false); Mount(records[1],other,false);
+        if(clone.AtPickup!=2 || other.AtPickup!=1) throw new Exception("counts at Pickup: "+clone.AtPickup+"/"+other.AtPickup);
+        var unrelated=new OtherPassive(); Mount(records[0],unrelated,false);
+        if(unrelated.Kills!=0) throw new Exception("streak applied to unrelated passive");
+        clone.Kill(); if(clone.Kills!=3) throw new Exception("did not continue streak");
+        clone.Break(); if(CaptureRecoveryInventory(clone.Owner).passives[0].state.extra.Count!=0) throw new Exception("reset persisted");
+        first.nativeExtra.Add(17);
+        var native=CaptureRecoveryInventory(owner).passives[0];
+        var unmarked=new Minstrel.Neumetronome(); Mount(native,unmarked,false);
+        if(unmarked.Kills!=0 || !native.state.extra.SequenceEqual(new object[]{17})) throw new Exception("opaque native count");
+        plugin.Version=new Version(1,3,0);
+        var wrong=new Minstrel.Neumetronome(); Mount(records[0],wrong,false);
+        if(wrong.Kills!=0 || CaptureRecoveryInventory(owner).passives[1].state.extra.Count!=0) throw new Exception("unsupported version");
+        BepInEx.Bootstrap.Chainloader.PluginInfos.Remove(guid);
+    }
+    public static void GunGrowth() {
+        const string guid="spapi.etg.cutcharactersreborn";
+        var plugin=Register(guid,new Version(1,1,4));
+        var owner=new PlayerController { AllGuns=new List<Gun>() };
+        var gun=owner.AddGunToInventory(new Gun(),false);
+        var source=(ReturnUnusedCharacters.Characters.Lamey.Items.DotZipCarbine)gun.attached;
+        source.Grow(); source.Grow();
+        var permanent=new StatModifier { statToBoost=9,amount=source.stats };
+        owner.ownerlessStatModifiers.Add(permanent);
+        CheckModifiers(owner,"capacity copies",permanent);
+        var record=CaptureRecoveryInventory(owner).guns[0];
+        foreach(bool delayed in new[]{false,true}) {
+            var receiver=new PlayerController { AllGuns=new List<Gun>(),delayed=delayed };
+            var clone=new RecoveryEquipmentProbe().MountRecoveryGun(record,receiver);
+            var behavior=(ReturnUnusedCharacters.Characters.Lamey.Items.DotZipCarbine)clone.attached;
+            if(delayed) behavior.Attach(receiver);
+            if(behavior.stats!=source.stats || receiver.ownerlessStatModifiers.Count!=2 || receiver.ownerlessStatModifiers.Any(mod=>mod.amount!=source.stats) || clone.deserialized.Count!=0)
+                throw new Exception("growth and both bound modifiers must survive mounting");
+            behavior.Grow(); if(behavior.stats<=source.stats || receiver.ownerlessStatModifiers.Any(mod=>mod.amount!=behavior.stats)) throw new Exception("growth continuation");
+            behavior.Drop(receiver); if(receiver.ownerlessStatModifiers.Count!=0) throw new Exception("growth orphaned after drop");
+        }
+        var legacy=new RecoveryEquipment { state=new PickupState {kind=1} };
+        var fresh=new RecoveryEquipmentProbe().MountRecoveryGun(legacy,new PlayerController { AllGuns=new List<Gun>() });
+        if(fresh.deserialized.Count!=0 || fresh.CurrentOwner.ownerlessStatModifiers.Any(mod=>mod.amount!=1f)) throw new Exception("invented old gun growth");
+        gun.nativeExtra.Add(2f);
+        var native=CaptureRecoveryInventory(owner);
+        var old=new RecoveryEquipmentProbe().MountRecoveryGun(native.guns[0],new PlayerController { AllGuns=new List<Gun>() });
+        if(native.modifiers.Count!=3 || !old.deserialized.SequenceEqual(new object[]{2f}) || old.CurrentOwner.ownerlessStatModifiers[0].amount!=1f)
+            throw new Exception("native gun data consumed");
+        gun.nativeExtra.Clear(); gun.CurrentOwner=new PlayerController();
+        if(CaptureRecoveryInventory(owner).modifiers.Count!=3) throw new Exception("foreign gun");
+        gun.CurrentOwner=owner; plugin.Version=new Version(1,1,5);
+        if(CaptureRecoveryInventory(owner).modifiers.Count!=3) throw new Exception("wrong version");
+        BepInEx.Bootstrap.Chainloader.PluginInfos.Remove(guid);
+    }
+    public static void PlayerBuff() {
+        const string guid="milz.etg.loopthegungeon";
+        var plugin=Register(guid,new Version(1,1,5));
+        var rage=new HellRage.HellRageOnCombat(); var player=new PlayerController { attached=rage };
+        var buff=new StatModifier { amount=2 }; var permanent=new StatModifier { amount=2 };
+        player.ownerlessStatModifiers.AddRange(new[]{buff,permanent});
+        rage.Bind(player,buff,true); CheckModifiers(player,"active player buff",permanent);
+        rage.Bind(player,buff,false); CheckModifiers(player,"expired buff",buff,permanent);
+        rage.Bind(new PlayerController(),buff,true); CheckModifiers(player,"foreign owner",buff,permanent);
+        rage.Bind(player,buff,true); plugin.Version=new Version(1,1,6); CheckModifiers(player,"other version",buff,permanent);
+        plugin.Version=new Version(1,1,5); plugin.Instance=new object(); CheckModifiers(player,"other assembly",buff,permanent);
+        BepInEx.Bootstrap.Chainloader.PluginInfos.Remove(guid); CheckModifiers(player,"missing plugin",buff,permanent);
     }
     public static void BankerModifier() {
         var plugin = Register("spapi.etg.bankeritems", new Version(1,2,6));
@@ -442,7 +574,7 @@ Add-Type -TypeDefinition $code -CompilerOptions '/nowarn:0649'
 [RecoveryEquipmentProbe]::BookZone()
 'PASS recovery book zone: held item, exact player and modifier, same value, inactive, expired, native exclusions and version'
 $failed = @()
-foreach ($case in 'BankerPayment','AngelRevival','BankerModifier','TimedModifiers') {
+foreach ($case in 'BankerPayment','AngelRevival','BankerModifier','TimedModifiers','KillStreak','GunGrowth','PlayerBuff') {
     try {
         [RecoveryEquipmentProbe]::$case()
         "PASS recovery $case"

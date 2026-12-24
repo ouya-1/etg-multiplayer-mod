@@ -4,13 +4,28 @@
 
 ## 开房前
 
-各端使用同一批联机源码、相同内容包与依赖。两组样本（31 + 24 个 ZIP）以实际程序集为准，Thunderstore 对齐版本，GitHub/GitLab 仅用于核对方法和注册时序。新增的局部修复不在已发行的同版本包里。能对齐拾取物编号，不代表自定义角色、房间、商店或额外掉落有可共用的网络身份。
+各端使用同一批联机源码、相同内容包与依赖。三组样本（31 + 24 + 14 个 ZIP）以实际程序集为准，Thunderstore 对齐版本，GitHub/GitLab 仅用于核对方法和注册时序。新增的局部修复不在已发行的同版本包里。能对齐拾取物编号，不代表自定义角色、房间、商店或额外掉落有可共用的网络身份。
 
 1. **主机和所有客机都关闭 Gungeon Go Vroom 1.7.2 的 `Optimize Goop Updates`。** 包括为 GungeonCraft 安装 GGV 的玩家。该选项能在跳过原方法之前直接增删地面液体，还能替换递归通电协程。拒绝原方法无法撤回这些写入。本批不改设置、不吞异常、不禁用 GGV；若检测到 GGV 已加载且开关为真，启动后下一帧只记录一次明确警告。
 2. **不要依赖 `Infinite Beam Ammo Fix` 给联机弹药架补弹。** 如需避开这条路径，各端关闭该选项。GGV 的 `InfiniteBeamAmmoFix` 仍以固定键 `"MagazineRack"` 查询无限弹药；本 Mod 联机按 `MagazineRack:<实例ID>` 分架，只有离线沿用原键。查询可能直接失败并早退。恢复全局键会让多个架互相影响，换加载顺序也不能修复这个问题。
 3. **联机避开 ExpandTheGungeon 3.0.9 的 seamless 钻头替代流程。** 它用自己的协程选择、传送玩家，不经过本 Mod 对原生参与者和输入的处理。这里不限制原版钻头。GungeonCraft 的 Ark 第二插入点精确依赖原版 `shotPlayer.characterIdentity == 7` 锚点；本 Mod 的联机分支改写该锚点后，`CheckIfShouldGoToNoRegretsPast` 会静默不插入。即使保留锚点，GungeonCraft 自行 `LoadCustomLevel("cg_armisticefloor")` 仍可绕过联机权威切层队列；有无队列都只跳一次无法单边保证。
 4. **需要可靠结算时，先避开依赖开箱、拾弹事件发奖的物品。** 重点是 Retrash 的 `RepositoryDamned`，以及 Once More 的 `AM0`、`BloodyAmmo`、`MengerAmmoBox`、`RustyCasing` 等。已发现未获授权也能进入回调的条件，尚未实测是否出现重复实物或收益。
 5. **使用第二批新包时，关掉 WeaponWheel2 的 `Enable Weapon Wheel`，需要保留联机人数限伤时各端停用 PushingTheLimits 和 MetaLimits。** 还原菜单默认值不能保证无覆盖。不要在网络局用 `playpunchout` 建场。其他组合按下表选用，并非建议禁用所有内容包。
+
+6. **需要多人 Boss 限伤时，各端保持 Loop The Gungeon 的 `Break DPS cap` 为 `Nah`。** 别依靠后缀顺序恢复上限。不要把持盾献祭、独立奖励或自定义随从的重连当成已支持功能。
+
+## 第三批新样本的运行时边界
+
+|场景|条件、后果及复验重点|
+|---|---|
+|Boss 与死亡|Loop 开关为 `Yeah` 时可将 Boss 上限写成 −1，早写不再得到有效人数限伤，晚写覆盖结果。关掉后仍需核既有 Boss 的缓存值。No Enemy Health Scaling 改的是楼层系数。RPGworld 受管最后一人持盾并触发 Pig 时，自有死亡迭代器可绕过原体；盾枪店内射击豁免遍历 `AllPlayers`，远端请求不带盾身份。须分别测无盾、主客持盾、同室开火、普通死亡及献祭，不能借用主机身份。|
+|货架与奖励|BetterShop 补号仅覆盖已入列、可绑定的商品。旧坏档、控制器移除/重排、同锚多货、独立生成商店未解决。分别核两种补丁顺序、空位与替换、已购、断线及 pending。Little Guy 普通房清房后可延迟 2.84 秒独立出物，Reloaded 的 Bishop 死亡可另生箱；要核实际登记与受益人，不从本地回调断言双发。Justice 只改权重。|
+|角色与随从|Little Guy 的 `hasgal` 与 450 秒等待属于单件实例，不由完成旗标决定。Geneticist `GeneticCode` 先按变异体键查库，再使用基因与颜色；同物品号不足以恢复整只随从。不要用随机补种或强发第二只代替原状态。Lamey 的扩展枚举依赖注册顺序；同装先核身份、依赖解析、普通换层和新实例恢复。|
+|装备恢复|Minstrel 只恢复连杀，不补播事件；Cut 只处理实际挂在枪上的成长组件，未保证变形、胶带合枪、覆盖原生扩展、调换插件或真实挂载次序。非空原生数据不覆盖；若外部也用完全相同的标签和数值类型，无法仅凭内容判定来源。旧档不反推。Loop 只排除本人活动狂暴的伤害对象，不延长计时、不处理神龛永久层数。|
+|短效与世界状态|`GreyJumpsuit`（5 秒）、`ProjectileBloodthirstMod`（3 秒）、Cut 的狂暴及 Vegas 加成由协程持有，活动期快照可复制成脱离清理的属性。不要按数值删同值永久项。另核 Reloaded 破桌先发回调的嵌套顺序、Holy Goop 逃离主角、远端归属、循环切层与出生。|
+|操作与表现|Controller Aimer 的原体注入不等于影子弹瞄准。Free Oub 清掉下水道锁后不再匹配共享双锁，免费行为不证明两端切层一致。TheRatPack 变程弹组、先出生后赋主与短程重判需逐发比对。|
+
+以上没有 E5/E6 结果。先记录各端加载顺序、版本与开关，再对照同装、交换主客和断线重入；不靠改原生跳层或伪造玩家证明成功。
 
 ## 第二批新样本的运行时边界
 
