@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Reflection;
-using System.Linq.Expressions;
 using System.Text;
 using Dungeonator;
 using HarmonyLib;
@@ -31,8 +30,9 @@ namespace EtgMultiplayer
         {
             FieldInfo field = AccessTools.Field(typeof(TeleporterController), name);
             if (field == null || field.FieldType != typeof(T)) return null;
-            ParameterExpression pad = Expression.Parameter(typeof(TeleporterController), "pad");
-            return Expression.Lambda<Func<TeleporterController, T>>(Expression.Field(pad, field), pad).Compile();
+            var pad = System.Linq.Expressions.Expression.Parameter(typeof(TeleporterController), "pad");
+            var value = System.Linq.Expressions.Expression.Field(pad, field);
+            return System.Linq.Expressions.Expression.Lambda<Func<TeleporterController, T>>(value, pad).Compile();
         }
 
         private static readonly MethodInfo MasteryTeleporterActivateMethod =
