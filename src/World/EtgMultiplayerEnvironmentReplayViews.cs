@@ -223,8 +223,9 @@ namespace EtgMultiplayer
                     // The host also echoes our own authorized flip. Only other
                     // origins are replays: capture the actual cover before Flip
                     // can schedule the Table Tech coroutine or move the table.
-                    worldReplayOrigin.EnterTableReplay(IsRemoteBlankTable(target) ? target : null);
-                    target.ForceSetFlipper(GameManager.Instance.PrimaryPlayer);
+                    bool remote = IsRemoteBlankTable(target);
+                    worldReplayOrigin.EnterTableReplay(remote ? target : null);
+                    target.ForceSetFlipper(remote ? null : GameManager.Instance.PrimaryPlayer);
                     target.Flip((DungeonData.Direction)direction);
                 }
                 if (!target.IsFlipped || (byte)target.DirectionFlipped != direction
