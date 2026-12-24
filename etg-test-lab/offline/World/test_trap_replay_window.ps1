@@ -1,0 +1,131 @@
+#requires -Version 7
+$ErrorActionPreference = 'Stop'
+$root = (Resolve-Path "$PSScriptRoot/../../..").Path
+. "$root/tools/test_input_index.ps1"
+$sources = foreach ($unit in 'Environment','EnvironmentRequests','EnvironmentReplayViews','TrapAndFuseRules') {
+    $path = "World/EtgMultiplayer$unit.cs"
+    @{Path=$path;Text=[IO.File]::ReadAllText("$root/src/$path")}
+}
+$index = New-TestInputIndex -VirtualSource ($sources + @{Path='Unity.cs';Text='namespace UnityEngine { public class Component {} }'})
+$plugin = 'EtgMultiplayer.EtgMultiplayerPlugin'
+$members = foreach ($name in 'DeferEnvironmentReplay','DrainEnvironmentReplays','ClearPendingEnvironmentReplay',
+    'EnvironmentReplayEpisodeExhausted','EnvironmentReplayEpisodeClear','DiscardExpiredTrapReplay') {
+    (Get-TestMember -Index $index -TypeName $plugin -Kind Method -Name $name).Source
+}
+foreach ($name in 'EnvironmentReplayRetrySeconds','EnvironmentTerminalReplayRetrySeconds','EnvironmentReplayAttemptWindowSeconds',
+    'EnvironmentSnapshotReplayMaxBackoffSeconds','EnvironmentReplayMaxAttempts','EnvironmentReplayGiveUpLogCap',
+    'EnvironmentIndexCapacity','EnvironmentFlipDirectionOffset','EnvironmentTrap') {
+    $members += (Get-TestMember -Index $index -TypeName $plugin -Kind Field -Name $name).Source
+}
+foreach ($name in 'ClassifyBasicTrapReplayState','TryDecodeMineCartSwitchDirection') {
+    $members += (Get-TestMember -Index $index -TypeName 'EtgMultiplayer.TrapAndFuseRules' -Kind Method -Name $name).Source
+}
+$dispatch = (Get-TestMember -Index $index -TypeName $plugin -Kind Method -Name TryReplayEnvironmentState).Node
+$trap = $dispatch.Body.Statements | Where-Object { [string]$_.Condition -eq 'kind == EnvironmentTrap' }
+$replay = foreach ($statement in $trap.Statement.Statements) {
+    if ($statement.Declaration.Type.Identifier.ValueText -eq 'ForgeFlamePipeController') { break }
+    $statement.ToString()
+}
+$code = @'
+using System;
+using System.Collections.Generic;
+public class TrapReplay {
+    static class Time {public static float unscaledTime;}
+    struct Vector2 {public Vector2(float left,float top){}}
+    class EnvironmentState {public int snapshotReplayCycles; public float replayOnSnapshotAt;}
+    class Store {
+        public int depth;
+        public Store replayQueue {get{return this;}}
+        public void BeginTrapReplay(){depth++;}
+        public void EndTrapReplay(){depth--;}
+        public Dictionary<int,EnvironmentState> environmentStates=new Dictionary<int,EnvironmentState>();
+        public Dictionary<int,byte[]> pendingEnvironmentReplays=new Dictionary<int,byte[]>();
+        public Dictionary<int,float> pendingEnvironmentReplayFirstAt=new Dictionary<int,float>(),
+            pendingEnvironmentReplayAt=new Dictionary<int,float>(),pendingEnvironmentReplayDeferredAt=new Dictionary<int,float>();
+        public Dictionary<int,int> pendingEnvironmentReplayAttempts=new Dictionary<int,int>(),pendingEnvironmentReplayFloor=new Dictionary<int,int>();
+        public Dictionary<int,uint> pendingEnvironmentReplayEpoch=new Dictionary<int,uint>();
+        public int environmentReplaysDeferred,environmentReplaysPendingMax,environmentReplaysStale,environmentReplaysGaveUp,environmentReplaysGiveUpLogged;
+    }
+    Store environmentState=new Store();
+    const byte EnvironmentChest=5,EnvironmentTableSpawn=4,EnvironmentMajor=2,EnvironmentPedestal=8,
+        EnvironmentTriggered=5,EnvironmentSpawned=2,EnvironmentOpened=3,EnvironmentAlive=0,EnvironmentBroken=1,EnvironmentChestCarried=8,EnvironmentChestMimicTransformed=9;
+    uint sessionEpoch=1;
+    int myFloor=1,receipts,switches,crushes;
+    bool awake,persistent,door;
+    System.Diagnostics.Stopwatch profileClock=new System.Diagnostics.Stopwatch();
+    double ProfileSeconds(long ticks){return 0;}
+    void PerfDeferredWork(double elapsed,string name){} void LogBoth(string text){}
+    bool ClientRecoveryEnvironmentHeld(){return false;}
+    bool IsColumnTerminalStatus(byte kind,byte status){return false;}
+    bool TryReplayBossRewardChestBirth(int id){throw new Exception();}
+    bool TrySpawnFoldingTable(EnvironmentState state){throw new Exception();}
+    bool TryReplayChestOpen(int id,Vector2 point){throw new Exception();}
+    bool TryReplayMajorHitPoints(int id,Vector2 point,float hp){throw new Exception();}
+    void ConfirmEnvironmentApplied(byte[] packet){receipts++;}
+    class BasicTrapController {
+        public enum TriggerMethod { Timer, Other }
+        public TriggerMethod triggerMethod=TriggerMethod.Timer;
+        public int triggers;
+        public void Trigger(){triggers++;}
+    }
+    class ProjectileTrapController : BasicTrapController {}
+    class HangingObjectController {}
+    class ForgeCrushDoorController {}
+    class MineCartSwitch {}
+    ProjectileTrapController target=new ProjectileTrapController(),replayingModuleTrap;
+    uint replayingModuleHash;
+    float trapIndexRefreshAt;
+    System.Reflection.FieldInfo ChallengeTrapPhase=null;
+    System.Reflection.MethodInfo ChallengeTrapSetState=null;
+    BasicTrapController FindTrap(int id,Vector2 point){
+        trapIndexRefreshAt=Time.unscaledTime;
+        return awake && !persistent && !door ? target : null;
+    }
+    HangingObjectController FindHanging(int id,Vector2 point){return null;}
+    bool CallHangingFall(HangingObjectController hanging){throw new Exception();}
+    void EnvironmentLogThrottled(string channel,string message){}
+    ForgeCrushDoorController FindCrushDoor(int id,Vector2 point,float refresh){return door ? new ForgeCrushDoorController() : null;}
+    bool TryStartCrushDoor(ForgeCrushDoorController found){crushes++;return true;}
+    MineCartSwitch FindMineCartSwitch(int id,Vector2 point,float refresh){
+        return persistent && refresh!=trapIndexRefreshAt ? new MineCartSwitch() : null;
+    }
+    bool ApplyMineCartSwitchRoomState(MineCartSwitch found,bool alternate){if(alternate)switches++;return true;}
+    bool TryReplayEnvironmentState(byte[] packet){
+        int id=BitConverter.ToInt32(packet,8);
+        var position=new Vector2(0,0);
+'@ + ($replay -join "`n") + @'
+        return false;
+    }
+'@ + ($members -join "`n") + @'
+    byte[] packet=new byte[40];
+    void Revision(){
+        ClearPendingEnvironmentReplay(7);
+        environmentState.environmentStates[7]=new EnvironmentState();
+        packet[8]=7;packet[24]=EnvironmentTriggered;packet[25]=EnvironmentTrap;packet[26]=(byte)(persistent ? 2 : 0);
+        DeferEnvironmentReplay(7,packet);
+    }
+    void Drain(float after){Time.unscaledTime+=after;DrainEnvironmentReplays(1);}
+    void Check(bool result,string name){if(!result)throw new Exception(name);}
+    void Cases(){
+        Revision();for(int attempt=1;attempt<8;attempt++)Drain(.25f);
+        awake=true;Drain(5f);
+        Check(target.triggers==0 && receipts==0 && environmentState.pendingEnvironmentReplays.Count==0,"exhausted attack must retire without ACK");
+        Revision();Drain(.25f);Check(target.triggers==1 && receipts==1,"new revision applies");
+        Revision();Drain(2f);Check(target.triggers==1 && receipts==1,"time boundary independent of attempt count");
+        Revision();awake=false;for(int attempt=1;attempt<8;attempt++)Drain(.25f);Drain(5f);
+        Check(environmentState.environmentStates[7].snapshotReplayCycles==1,"unresolved episode");
+        Drain(5f);DeferEnvironmentReplay(7,packet);awake=true;Drain(.25f);
+        Check(target.triggers==1 && receipts==1,"same revision cannot renew expired attack");
+        door=true;Revision();Drain(2f);Check(crushes==0 && receipts==1,"expired door stays idle");
+        Revision();Drain(.25f);Check(crushes==1 && receipts==2,"timely door fires");
+        door=false;persistent=true;Revision();Drain(7f);Check(switches==1 && receipts==3,"persistent switch sees original refresh time");
+        Revision();myFloor++;Drain(.25f);Revision();sessionEpoch++;Drain(.25f);
+        Check(switches==1 && receipts==3 && environmentState.environmentReplaysStale==6,"floor and session isolation");
+        Check(environmentState.depth==0 && replayingModuleTrap==null && replayingModuleHash==0,"native scope restored");
+    }
+    public static void Run(){new TrapReplay().Cases();}
+}
+'@
+Add-Type -TypeDefinition $code -CompilerOptions '/langversion:5'
+[TrapReplay]::Run()
+'PASS deferred trap replay: expired, revision, snapshot, persistent switch, floor/session isolation (offline)'

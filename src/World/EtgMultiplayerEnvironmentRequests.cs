@@ -339,6 +339,17 @@ namespace EtgMultiplayer
             environmentState.pendingEnvironmentReplayFirstAt.Remove(id);
         }
 
+        private bool DiscardExpiredTrapReplay(int id)
+        {
+            float first;
+            if (!environmentState.pendingEnvironmentReplayFirstAt.TryGetValue(id, out first)) return false;
+            if (Time.unscaledTime - first < EnvironmentReplayAttemptWindowSeconds
+                && environmentState.environmentStates[id].snapshotReplayCycles == 0) return false;
+            environmentState.environmentReplaysStale++;
+            EnvironmentReplayEpisodeClear(id);
+            return true;
+        }
+
         private void ClearPendingEnvironmentReplay(int id)
         {
             environmentState.pendingEnvironmentReplays.Remove(id);
@@ -404,7 +415,7 @@ namespace EtgMultiplayer
                 if (done) ConfirmEnvironmentApplied(packet);
                 // Still not resolvable: park it again unless it is a plain
                 // "alive" state, which needs no replay at all.
-                if (!done)
+                if (!done && (kind != EnvironmentTrap || environmentState.pendingEnvironmentReplayFirstAt.ContainsKey(id)))
                 {
                     int attempts;
                     if ((IsColumnTerminalStatus(kind, status)
@@ -444,7 +455,7 @@ namespace EtgMultiplayer
                     }
                     else DeferEnvironmentReplay(id, packet);
                 }
-                else EnvironmentReplayEpisodeClear(id);
+                else if (done) EnvironmentReplayEpisodeClear(id);
                 PerfDeferredWork(ProfileSeconds(profileClock.ElapsedTicks - replayStart) * 1000.0,
                     "env-replay");
             }
