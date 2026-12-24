@@ -20,3 +20,5 @@
 准入 `0.415.0 / compat415 / wire255`，各端同更，414 与 415 双向拒绝。门禁使用 `BuildOnly`、Harmony 元数据、Core、Stage1.6、Stage6.16 和 `Affected -MaxParallel 1`，外部原版投影输入见[实验室说明](../../etg-test-lab/README.md)。
 
 全域基线 723 PASS / 13 FAIL / 60 未准入。旧失败：Diagnostics R33B，Gameplay shot-body、R27A、R39A、Stage1.5、F1、Q2，Networking restored P3B-07、W17-07，Session J3，World restored W2-01、G2 config、R34A。原脚本不改，旧版本断言仍冻结。另有非默认 BossRush 投影两败与 AssocHandoff 的 MotionHistory.Delay 缺失，不记通过。
+
+首次集成 `780b9f868`：构建、Harmony 2691 对（0 错 0 警告）、Core 11/11、安装边 485、路径 982 无差。Affected 726 PASS / 15 FAIL / 60 未准入。两项新增失败：跨会话金币夹具未建 originBinding，补投影后单跑通过；R12-C 首次暖路径分配 1816 字节且活动债务断言失败，原样在三个独占临时目录单跑均 186 项、零分配，首败原因未定。保留旧失败，最终候选另跑门禁并在关联票登记。

@@ -329,7 +329,7 @@ $units += $projectionUnits
 if (!$SourceRevision) { $units += Read-Product CoinWire }
 if ($currentCoinFlow) {
     function Product([string]$name) { Read-Product ('EtgMultiplayer' + $name) }
-    $fixture = $coinFixture.Replace('private sealed class Peer {', 'internal sealed class Peer {').
+    $fixture = $coinFixture.Replace('private sealed class Peer {', 'internal sealed class Peer { internal uint originBinding = 10;').
         Replace('private Dungeonator.RoomHandler CoinAttractRoomAt(Vector2 point)', 'private static Dungeonator.RoomHandler CoinAttractRoomAt(Vector2 point)').
         Replace('client.coinTerminalStaleRejects', 'client.currencyState.coinTerminalStaleRejects')
     # Direct legacy observations and setup use the same real baseline gate as the product.
