@@ -768,28 +768,12 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin p = Instance;
             if (p == null || !p.sessionStarted || p.IsClient) return;
             int id = __instance.GetInstanceID();
-            int previous;
-            if (p.environmentState.hostBabyDragunFeeder.TryGetValue(id, out previous) && previous == -2) return;
+            Guid? previous;
+            if (p.environmentState.hostBabyDragunFeeder.TryGetValue(id, out previous) && !previous.HasValue) return;
             PickupObject item = __0 as PickupObject;
             NetPickup entry;
-            Guid owner = item != null && p.netPickupsByObject.TryGetValue(item.GetInstanceID(), out entry)
+            p.environmentState.hostBabyDragunFeeder[id] = item != null && p.netPickupsByObject.TryGetValue(item.GetInstanceID(), out entry)
                 && (entry.state.flags & 1) != 0 ? entry.owner : Guid.Empty;
-            RoomHandler room = __instance.m_room;
-            PlayerController host = GameManager.Instance.PrimaryPlayer;
-            int seat = -1;
-            if (room != null)
-            {
-                if ((owner == Guid.Empty || owner == p.participantId) && host != null && !host.IsGhost
-                    && !host.healthHaver.IsDead && !p.localDowned && host.CurrentRoom == room) seat = 0;
-                foreach (KeyValuePair<int, Peer> pair in p.remotePlayers)
-                {
-                    if ((owner != Guid.Empty && owner != pair.Value.participantId)
-                        || p.ResolveRemoteRoom(pair.Value) != room) continue;
-                    if (seat >= 0) { seat = -1; break; }
-                    seat = pair.Key;
-                }
-            }
-            p.environmentState.hostBabyDragunFeeder[id] = seat;
         }
 
         public static IEnumerable<CodeInstruction> BabyDragunRewardTranspiler(IEnumerable<CodeInstruction> instructions,
@@ -817,26 +801,38 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin p = Instance;
             if (p == null || !p.sessionStarted) { LootEngine.GivePrefabToPlayer(prefab, native); return; }
-            if (p.IsClient) return;
-            int id = jail.GetInstanceID(), seat;
-            bool known = p.environmentState.hostBabyDragunFeeder.TryGetValue(id, out seat);
-            if (known && seat == -2) return;
-            p.environmentState.hostBabyDragunFeeder[id] = -2; // consume once across both native coroutines
-            if (known && seat == 0 && native != null && native == GameManager.Instance.PrimaryPlayer
-                && !native.healthHaver.IsDead && !native.IsGhost && !p.localDowned && native.CurrentRoom == jail.m_room)
-                LootEngine.GivePrefabToPlayer(prefab, native);
-            else
-                p.StartCoroutine(p.SpawnBabyDragunReward(prefab, jail.CagedBabyDragun.WorldCenter, p.sessionEpoch, p.hostFloorCounter));
+            if (p.IsClient || jail.m_itemsEaten < jail.RequiredItems) return;
+            int id = jail.GetInstanceID();
+            Guid? feeder;
+            if (p.environmentState.hostBabyDragunFeeder.TryGetValue(id, out feeder) && !feeder.HasValue) return;
+            p.environmentState.hostBabyDragunFeeder[id] = null;
+            p.StartCoroutine(p.SpawnBabyDragunReward(prefab, jail.CagedBabyDragun.WorldCenter, jail.m_room,
+                feeder.GetValueOrDefault(), p.sessionEpoch, p.hostFloorCounter));
         }
 
-        private System.Collections.IEnumerator SpawnBabyDragunReward(GameObject prefab, Vector2 position, uint epoch, int floor)
+        private System.Collections.IEnumerator SpawnBabyDragunReward(GameObject prefab, Vector2 position, RoomHandler room,
+            Guid feeder, uint epoch, int floor)
         {
-            // The generic world-loot observer makes a personal copy per participant.
-            // Use the existing public ground definition/claim path instead: one net ID, one winner.
             while (sessionStarted && !IsClient && sessionEpoch == epoch && hostFloorCounter == floor)
             {
+                PlayerController host = GameManager.Instance.PrimaryPlayer;
+                bool hostPresent = room != null && IsLivingLocalRoomOccupant(host) && host.CurrentRoom == room;
+                int recipient = 0;
+                foreach (KeyValuePair<int, Peer> pair in remotePlayers)
+                {
+                    if (room == null || pair.Value.participantId == Guid.Empty || ResolveRemoteRoom(pair.Value) != room) continue;
+                    if (pair.Value.participantId == feeder) { recipient = pair.Key; break; }
+                    if (!hostPresent && feeder == Guid.Empty) recipient = recipient == 0 ? pair.Key : -1;
+                }
+                if (recipient == 0 && hostPresent)
+                {
+                    LootEngine.GivePrefabToPlayer(prefab, host);
+                    yield break;
+                }
                 if (!HasHostPickupCapacity()) { yield return null; continue; }
-                PickupState state = CapturePickupState(prefab.GetComponent<PickupObject>());
+                PickupObject reward = prefab.GetComponent<PickupObject>();
+                if (recipient > 0 && CommitDirectHostPickup(reward, (byte)recipient, position)) yield break;
+                PickupState state = CapturePickupState(reward);
                 NetPickup created = state == null ? null : CreateOwnedSharedPickup(
                     pickupGrantAndIdentity.TakePickupNetId(), state, position, Guid.Empty);
                 if (created != null) PublishPickupDefinition(created);

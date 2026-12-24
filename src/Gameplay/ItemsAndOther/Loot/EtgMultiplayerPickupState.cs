@@ -445,6 +445,13 @@ namespace EtgMultiplayer
             }
             else
             {
+                if (!inventory && pickup.PickupObjectId == 735 && pickup is PlayerOrbitalItem)
+                {
+                    PlayerOrbital orbital = ((PlayerOrbitalItem)pickup).OrbitalPrefab;
+                    BabyDragunController baby = orbital != null ? orbital.GetComponent<BabyDragunController>() : null;
+                    tk2dBaseSprite head = baby != null && baby.HeadAnimator != null ? baby.HeadAnimator.sprite : null;
+                    if (head != null && pickup.sprite != null) pickup.sprite.SetSprite(head.Collection, head.spriteId);
+                }
                 FieldInfo picked = pickup is PassiveItem ? PassivePickedThisRun : ActivePickedThisRun;
                 picked.SetValue(pickup, inventory || (state.flags & 1) != 0);
                 PlayerItem active = pickup as PlayerItem;
