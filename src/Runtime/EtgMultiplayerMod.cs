@@ -1200,8 +1200,7 @@ namespace EtgMultiplayer
             //     日志实测 boss 战中途命中并强制收了 187MB——正是要避免的"战斗中收"；
             //   * 根因二：强制收集后堆在 480↔746MB 之间摆动，Boehm 的收集成本随堆线性增长，
             //     强行收反而让后续引擎收集更贵。
-            // 结论：这条路在客机侧不成立，已回退；保留 `src/EtgMultiplayerGcPacer.cs` 作为失败记录，
-            // 不再接入 Update。详见票 #242。
+            // 结论：这条路在客机侧不成立，已回退，不再接入 Update。详见票 #242。
             TickLog(dt);
             AllocFrameEnd();
             ProfileMark("epilogue");
