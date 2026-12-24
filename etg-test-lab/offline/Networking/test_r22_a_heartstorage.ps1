@@ -211,6 +211,11 @@ $cs += @'
         }
         class Transform { public Vector2 position; }
         class HealthPickup : PickupObject { public float healAmount=0.5f,armorAmount; }
+        const int CompanionClearDrop = -1678002, PassiveClearDrop = -1678003;
+        class OwnerRoomClearDrop { public int operation = 0; }
+        readonly List<OwnerRoomClearDrop> pendingRoomClearDrops = new List<OwnerRoomClearDrop>();
+        bool ResolveOwnerRoomClearDrop(Peer peer, int source, PickupObject reward, Vector2 position,
+            out PickupState state, out Guid owner) { throw new Exception("heart routed as room reward"); }
         class Gun : PickupObject { public void GetRidOfMinimapIcon(){} }
         class MetronomeItem : PickupObject { public void MidGameSerialize(List<object> list){} public void MidGameDeserialize(List<object> list){} }
         class DebrisObject { public GameObject gameObject=new GameObject(); }

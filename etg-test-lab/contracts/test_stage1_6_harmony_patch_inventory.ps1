@@ -2394,6 +2394,41 @@ namespace EtgMultiplayer {
 
     // Compatibility wave: hand-authored deltas against the immutable reference, never
     // generated from the candidate. Preserve all other targets, slots, and startup order.
+    static void IncludeReviewedCombatAndRewardHooks(Dictionary<string,CompilationUnitSyntax> reference)
+    {
+        const string npc="World/EtgMultiplayerNpcCoopFixes.cs", king="World/EtgMultiplayerNpcGunslingChallenge.cs",
+            loot="World/EtgMultiplayerWorldLoot.cs", rooms="World/EtgMultiplayerRooms.cs",
+            status="Gameplay/Combat/EtgMultiplayerStatusMorphKillSynergies.cs";
+        const string target="prefix: new HarmonyMethod(hooks, \"NpcGunslingCheckRoomPrefix\"));";
+        reference[npc]=Parse(npc,ReplaceOnce(reference[npc].ToFullString(),target,target+@"
+            harmony.Patch(AccessTools.DeclaredMethod(typeof(CheckGunslingChallengeComplete), ""OnLateUpdate""),
+                prefix: new HarmonyMethod(hooks, ""NpcGunslingLateUpdatePrefix""));",npc+".completion"));
+        const string enter="public static void NpcGunslingChallengeEntered(";
+        reference[king]=Parse(king,ReplaceOnce(reference[king].ToFullString(),enter,
+            "public static bool NpcGunslingLateUpdatePrefix(CheckGunslingChallengeComplete __instance, bool ___m_success) { return true; }\n        "+enter,king+".completion"));
+        const string plugin="public partial class EtgMultiplayerPlugin\n    {";
+        const string heart="prefix: new HarmonyMethod(hooks.GetMethod(\"WorldHeartStoragePrefix\")));";
+        var drops=ReplaceOnce(reference[loot].ToFullString(),heart,heart+@"
+            harmony.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(DogItemFindBehavior), ""DelayedSpawnItem"")),
+                transpiler: new HarmonyMethod(hooks, ""OwnerRoomClearDropTranspiler""));
+            harmony.Patch(AccessTools.Method(typeof(SpawnItemOnRoomClearItem), ""RoomCleared""),
+                transpiler: new HarmonyMethod(hooks, ""OwnerRoomClearDropTranspiler""));",loot+".drops");
+        drops=ReplaceOnce(drops,"public static bool ClientWorldRewardGuard()",
+            "public static bool ClientWorldRewardGuard(RoomHandler __instance)",loot+".room");
+        reference[loot]=Parse(loot,ReplaceOnce(drops,plugin,plugin+@"
+        private static IEnumerable<CodeInstruction> OwnerRoomClearDropTranspiler(
+            IEnumerable<CodeInstruction> instructions, MethodBase __originalMethod) { return instructions; }",loot+".drop-handler"));
+        const string roomLog="LogBoth(\"Per-room authority and remote room activation hooks applied.\");";
+        var wave=ReplaceOnce(reference[rooms].ToFullString(),roomLog,
+            @"harmony.Patch(AccessTools.Method(typeof(RoomHandler), ""TriggerReinforcementLayer""),
+                postfix: new HarmonyMethod(hooks, ""YellowChamberReinforcementPostfix""));"+roomLog,rooms+".wave");
+        reference[rooms]=Parse(rooms,ReplaceOnce(wave,plugin,plugin+@"
+        private static void YellowChamberReinforcementPostfix(RoomHandler __instance, bool __result) {}",rooms+".wave-handler"));
+        reference[status]=Parse(status,ReplaceOnce(reference[status].ToFullString(),
+            "ClientEnemyStatusEffectPrefix(GameActor __instance, GameActorEffect __0,",
+            "ClientEnemyStatusEffectPrefix(GameActor __instance, ref GameActorEffect __0,",status+".actor-effect"));
+    }
+
     static void IncludeReviewedCompatibilityHooks(Dictionary<string,CompilationUnitSyntax> reference)
     {
         const string npc="World/EtgMultiplayerNpcPersonalRewards.cs",
@@ -2485,6 +2520,7 @@ namespace Fixture { class H {
         IncludeReviewedRoomHooks(referenceRoots);
         IncludeReviewedProjectileHooks(referenceRoots);
         IncludeReviewedCompatibilityHooks(referenceRoots);
+        IncludeReviewedCombatAndRewardHooks(referenceRoots);
         ReviewedRoleFiveControls();
         var expected=new Wiring(referenceRoots,Gates);
         SwapProductionFinders(referenceRoots,expected);
@@ -2510,7 +2546,7 @@ namespace Fixture { class H {
         bool audit=AuditPair(ReviewedReflection,ReviewedUncalled,expected.ReflectionRecords,expected.UncalledRecords,actual.ReflectionRecords,actual.UncalledRecords,true) && FourRoles(actual.Rows);
         foreach(string row in actual.Errors)Console.WriteLine("WIRING-DIAGNOSTIC "+row);
         foreach(string row in actual.HardErrors)Console.WriteLine("WIRING-ERROR "+row);
-        Console.WriteLine("PINNED {0} + reviewed #3281/#3285/#3296-#3309/#3340/#3342 rows={1} anomalies={2}; candidate rows={3}; missing={4} extra={5} orderedMultisetEqual={6}",
+        Console.WriteLine("PINNED {0} + reviewed #3281/#3285/#3296-#3309/#3340/#3342/#3459 rows={1} anomalies={2}; candidate rows={3}; missing={4} extra={5} orderedMultisetEqual={6}",
             commit,expected.Rows.Count,expected.Errors.Count,actual.Rows.Count,missing.Length,extra.Length,same);
         Console.WriteLine("SOURCE INVENTORY reached={0}, expandedPatchCalls={1}, roleRows={2} [prefix/postfix/transpiler/finalizer/ilmanipulator={3}]; unresolvedPhysicalSites={4}, distinctDiagnostics={5}, externalNameOnlySelectors={6}, negativesRejected={7}",
             actual.Reach,actual.Instances,actual.Rows.Count,string.Join("/",actual.RoleCounts.Skip(1)),actual.OpenSites,actual.Errors.Count,actual.ExternalNameOnly,negatives);

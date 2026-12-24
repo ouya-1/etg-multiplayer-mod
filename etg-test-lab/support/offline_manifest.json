@@ -6629,6 +6629,31 @@
         "scratch"
       ],
       "review": "Checks the one-frame-delayed GGV Optimize Goop Updates warning, exact static-field ABI, disabled and unrelated-assembly controls, and no per-frame hook."
+    },
+    {
+      "path": "offline/Gameplay/test_duel_blank_destruction.ps1",
+      "capabilities": ["offline", "source", "compiler", "scratch"],
+      "review": "Framework dictionary removal on synchronous duel projectile destruction, immunity, range and owner exclusions."
+    },
+    {
+      "path": "offline/World/test_jail_reward_ownership.ps1",
+      "capabilities": ["offline", "source", "compiler"],
+      "review": "Baby Dragun feeder identity, one direct reward, public fallback, floor and duplicate controls."
+    },
+    {
+      "path": "offline/World/test_gunsling_challenge.ps1",
+      "capabilities": ["offline", "source", "compiler", "scratch"],
+      "review": "Gunsling target admission, challenge completion and retirement with stale, pending and confirmed room evidence."
+    },
+    {
+      "path": "offline/Gameplay/test_mourning_star.ps1",
+      "capabilities": ["offline", "source", "compiler", "scratch"],
+      "review": "Mourning Star local charge, column ownership and damage, ordinary bleed and shadow controls."
+    },
+    {
+      "path": "offline/World/test_owner_room_clear_drops.ps1",
+      "capabilities": ["offline", "source", "compiler", "scratch"],
+      "review": "Owner-triggered room loot, host validation, key collision, shared credit and duplicate transaction controls."
     }
   ]
 }
