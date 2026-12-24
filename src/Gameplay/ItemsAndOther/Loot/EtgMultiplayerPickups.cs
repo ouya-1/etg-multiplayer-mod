@@ -477,6 +477,10 @@ namespace EtgMultiplayer
             if (plugin == null || !plugin.sessionStarted || __0 == null) return true;
             if (ArkController.IsResettingPlayers) return true;
             if (plugin.droppingGunSoulIntoPile) return true;
+            if (plugin.recoveryActiveItems != null)
+                foreach (PickupObject active in plugin.recoveryActiveItems)
+                    if (ReferenceEquals(active, __0))
+                        throw new System.IO.InvalidDataException("Restoring inventory would drop a saved active item.");
             if (__0 is Gun && ReadShareKey(false) && (plugin.shareKeyConsumed || plugin.PrivatePickupToShare() != null))
             {
                 plugin.pickupShareInputLatch.ConsumePress();

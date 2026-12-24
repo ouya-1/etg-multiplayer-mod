@@ -4,7 +4,7 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $SourceRoot 'tools/test_input_index.ps1')
 $index = New-TestInputIndex -SourceFiles (Join-Path $SourceRoot 'src/Session/EtgMultiplayerRecoveryState.cs')
 $names = 'RecoveryEquipment','RecoveryInventory','CaptureRecoveryEquipment','CaptureRecoveryInventory',
-    'ResolveRecoveryPassive','RecoveryItemField','RecoveryEffectValue',
+    'ResolveRecoveryPassive','RecoveryItemField','RecoveryEffectValue','IsReplacedItemListener',
     'ExcludeRecoveryCompanionModifiers','ExcludeRecoveryGunModifiers',
     'ExcludeRecoveryModifier','ExcludeRecoveryActiveModifiers','RequireRecovery','RecoveryItemMounted','MountRecoveryItem',
     'RecoveryPluginAssembly','RecoveryPluginComponent','ExcludeRecoveryPlayerModifiers','TransferRecoveryGunGrowth','MountRecoveryGun'
@@ -12,7 +12,13 @@ $plugin = $index.Compilation.SyntaxTrees[0].GetRoot().DescendantNodes() | Where-
     $_.Parent -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and
     $_.Parent.Identifier.ValueText -eq 'EtgMultiplayerPlugin'
 }
-$members = $plugin | Where-Object { $_.Identifier.ValueText -in $names } | ForEach-Object ToString
+$members = $plugin | Where-Object {
+    $_.Identifier.ValueText -in $names -or $_.Declaration.Variables.Identifier.ValueText -ccontains 'recoveryActiveItems'
+} | ForEach-Object ToString
+$drops = New-TestInputIndex -SourceFiles (Join-Path $SourceRoot 'src/Gameplay/ItemsAndOther/Loot/EtgMultiplayerPickups.cs')
+$prefix = $drops.Compilation.SyntaxTrees[0].GetRoot().DescendantNodes() | Where-Object {
+    $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'EquipmentDropAllowedPrefix'
+}
 $apply = $plugin | Where-Object { $_.Identifier.ValueText -ceq 'ApplyRecoveryInventory' }
 $initial = $apply.Body.Statements | Where-Object { [string]$_.Declaration.Type -ceq 'PickupObject[]' }
 $native = $apply.Body.Statements | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.TryStatementSyntax] }
@@ -21,7 +27,11 @@ $swap = foreach ($statement in $native.Block.Statements) {
     $statement.ToString()
 }
 $mount = $native.Block.Statements | Where-Object {
-    $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ForStatementSyntax] -and $_.ToString().Contains('MountRecoveryItem(')
+    [string]$_.Expression.Left -ceq 'recoveryActiveItems' -or
+        ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ForStatementSyntax] -and $_.ToString().Contains('MountRecoveryItem('))
+}
+$finish = $native.Finally.Block.Statements[0].Finally.Block.Statements | Where-Object {
+    [string]$_.Expression.Left -ceq 'recoveryActiveItems'
 }
 $code = @"
 using System;
@@ -29,6 +39,7 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Collections.Generic;
+using EtgMultiplayerPlugin = RecoveryEquipmentProbe;
 using BankerItems;
 using GungeonCOTL.passive_items;
 using GunRev;
@@ -217,11 +228,21 @@ class HellRage {
         public void Bind(PlayerController owner,StatModifier buff,bool active) { _owner=owner; _damageMod=buff; _buffActive=active; }
     }
 }
+static class ArkController { public static bool IsResettingPlayers; }
 class PlayerItem : PickupObject {
     public PlayerController LastOwner;
     public void OnPreDrop(PlayerController player) { throw new Exception("unexpected active drop"); }
 }
 class HealthHaver : List<string> {}
+class Projectile : List<string> {}
+class ShotPassive : PassiveItem {
+    public string label;
+    public override void Pickup(PlayerController player) {
+        player.PostProcessProjectile += Process;
+        base.Pickup(player);
+    }
+    public void Process(Projectile shot, float chance) { shot.Add(label); }
+}
 class DamagePassive : PassiveItem {
     public string label;
     public override bool Equals(object other) { return other is DamagePassive; }
@@ -235,11 +256,13 @@ class DamagePassive : PassiveItem {
 }
 class DamageActive : PlayerItem {
     public string label;
+    public void Process(Projectile shot, float chance) { shot.Add(label); }
     public static int bosses;
     public override bool Equals(object other) { return other is DamageActive; }
     public override int GetHashCode() { return 1; }
     public override void Pickup(PlayerController player) {
         LastOwner = player;
+        if (player.equip != null) player.equip(this);
         player.activeItems.Add(this);
         player.OnAnyEnemyReceivedDamage -= KilledBoss;
         player.OnAnyEnemyReceivedDamage += KilledBoss;
@@ -307,7 +330,14 @@ namespace LichItems {
 class Bloodthirst {}
 class StatModifier { public int statToBoost, modifyType; public bool ignoredForSaveData, isMeatBunBuff; public float amount; }
 class PlayerController : Component {
+    public Action<PlayerItem> equip;
     public Action<float, bool, HealthHaver> OnAnyEnemyReceivedDamage, beforeClear;
+    public event Action<Projectile, float> PostProcessProjectile;
+    public string Fire() {
+        var shot = new Projectile();
+        PostProcessProjectile?.Invoke(shot, 1f);
+        return string.Join(",", shot);
+    }
     public void DestroyAllGuns() { AllGuns = new List<Gun>(); }
     public void RemoveAllPassiveItems() { beforeClear = OnAnyEnemyReceivedDamage; passiveItems.Clear(); }
     public void RemoveAllActiveItems() { activeItems.Clear(); }
@@ -344,18 +374,33 @@ public class RecoveryEquipmentProbe {
     void ApplyPickupState(PickupObject pickup, PickupState state, bool inventory) {}
     static void ApplyTransformGunSynergyAmmo(Gun gun,int ammo) {}
     void LogBoth(string message) {}
+    bool sessionStarted = true, droppingGunSoulIntoPile, shareKeyConsumed, blockDrops;
+    int npcShopPurchasing, dropSaves;
+    static bool ReadShareKey(bool press) { return false; }
+    PickupObject PrivatePickupToShare() { return null; }
+    RecoveryEquipmentProbe pickupShareInputLatch { get { return this; } }
+    void ConsumePress() {}
+    void LogDropBlockThrottled(string reason, PickupObject item) {}
+    bool CanBeginLocalEquipmentDrop(PickupObject item, out string reason) { reason = "not ready"; return !blockDrops; }
+    void PersistClientRecovery() { dropSaves++; }
+    static bool AllowDrop(PickupObject __0) $($prefix.Body.ToString())
     $($members -join "`n")
     static void RestoreGunSoulRecoveryPlayer(PlayerController player, object gunSoul) {}
     bool failActive;
     PickupObject CreateRecoveryItem(RecoveryEquipment saved, PlayerController player) {
+        if (saved.state.pickupId == 71) return new ShotPassive { label = "new" };
         if (saved.state.kind == 2) return new DamagePassive { label = "new passive" };
         if (failActive) throw new InvalidDataException("active creation failed");
         return new DamageActive { label = "new active" };
     }
     void ReplaceItems(PlayerController player, RecoveryInventory inventory, object gunSoul = null) {
         $($initial -join "`n")
-        $($swap -join "`n")
-        $($mount -join "`n")
+        try {
+            $($swap -join "`n")
+            $($mount -join "`n")
+        } finally {
+            $($finish -join "`n")
+        }
     }
     static RecoveryInventory DamageInventory() {
         var inventory = new RecoveryInventory();
@@ -370,6 +415,75 @@ public class RecoveryEquipmentProbe {
     }
     static void Observe(float amount, bool fatal, HealthHaver target) { target.Add("static"); }
     static void ObserveBound(DamagePassive item, float amount, bool fatal, HealthHaver target) { target.Add("bound:" + item.label); }
+    static void ObserveShot(Projectile shot, float chance) { shot.Add("observer"); }
+    static void BoundShot(ShotPassive item, Projectile shot, float chance) { shot.Add("bound:" + item.label); }
+    public static void ActiveCapacity(bool blockDrops, int slots) {
+        var player = new PlayerController();
+        var saved = new RecoveryInventory();
+        for (int index = 0; index < 2; index++)
+            saved.actives.Add(new RecoveryEquipment { state = new PickupState { pickupId = 100 + index, kind = 3 } });
+        var probe = new RecoveryEquipmentProbe { blockDrops = blockDrops };
+        Instance = probe;
+        try {
+            int attempts = 0;
+            var other = new DamageActive();
+            player.equip = incoming => {
+                if (AllowDrop(other) == blockDrops) throw new Exception("unrelated active changed");
+                if (player.activeItems.Count < slots) return;
+                var first = player.activeItems[0];
+                for (; attempts < 100;) {
+                    attempts++;
+                    if (AllowDrop(first)) { player.activeItems.RemoveAt(0); return; }
+                }
+                if (!AllowDrop(incoming)) throw new Exception("no progress after 100 denied drops");
+            };
+            bool failed = false;
+            try { probe.ReplaceItems(player, saved); }
+            catch (InvalidDataException error) when (error.InnerException is InvalidDataException) { failed = true; }
+            if (failed != (slots == 1) || attempts != 2 - slots || player.activeItems.Count != slots
+                || probe.dropSaves != (blockDrops ? 0 : 2))
+                throw new Exception("active eviction: attempts=" + attempts + ", saves=" + probe.dropSaves + ", aborted=" + failed);
+            probe.blockDrops = false;
+            if (!AllowDrop(player.activeItems[0])) throw new Exception("drop not released after restore");
+        } finally { Instance = null; }
+    }
+    public static void ShotReplacement() {
+        var saved = new RecoveryInventory();
+        saved.passives.Add(new RecoveryEquipment { state = new PickupState { pickupId = 71 } });
+        foreach (bool observerFirst in new[] { true, false }) {
+            var player = new PlayerController();
+            if (observerFirst) player.PostProcessProjectile += ObserveShot;
+            new ShotPassive { label = "old" }.Pickup(player);
+            if (!observerFirst) player.PostProcessProjectile += ObserveShot;
+            var probe = new RecoveryEquipmentProbe();
+            for (int restore = 0; restore < 2; restore++) {
+                probe.ReplaceItems(player, saved);
+                string calls = player.Fire();
+                if (calls != "observer,new") throw new Exception("one shot after restore: " + calls);
+            }
+        }
+    }
+    public static void ShotOwnership() {
+        var player = new PlayerController();
+        var other = new PlayerController();
+        var old = new ShotPassive { label = "old" };
+        var active = new DamageActive { label = "active" };
+        var foreign = new ShotPassive { label = "foreign" };
+        old.Pickup(player);
+        active.Pickup(player);
+        foreign.Pickup(other);
+        player.PostProcessProjectile += foreign.Process;
+        player.PostProcessProjectile += active.Process;
+        player.PostProcessProjectile += (shot, chance) => shot.Add("closure:" + old.label);
+        player.PostProcessProjectile += old.Process;
+        player.PostProcessProjectile += new ShotPassive { label = "unlisted", Owner = player }.Process;
+        var method = typeof(RecoveryEquipmentProbe).GetMethod("BoundShot", BindingFlags.Static | BindingFlags.NonPublic);
+        player.PostProcessProjectile += (Action<Projectile, float>)method.CreateDelegate(typeof(Action<Projectile, float>), old);
+        new RecoveryEquipmentProbe().ReplaceItems(player, new RecoveryInventory());
+        string calls = player.Fire();
+        if (calls != "foreign,closure:old,unlisted,bound:old" || other.Fire() != "foreign")
+            throw new Exception("retained projectile callbacks: " + calls);
+    }
     public static void DamageReplacement() {
         var player = new PlayerController();
         new DamagePassive { label = "old passive" }.Pickup(player);
@@ -422,12 +536,14 @@ public class RecoveryEquipmentProbe {
         var active = new DamageActive { label = "old active" };
         passive.Pickup(player);
         active.Pickup(player);
+        player.PostProcessProjectile += active.Process;
         try {
             new RecoveryEquipmentProbe { failActive = true }.ReplaceItems(player, DamageInventory());
             throw new Exception("active creation failure ignored");
         } catch (InvalidDataException error) when (error.Message == "active creation failed") {}
         if (!ReferenceEquals(player.passiveItems.Single(), passive) || !ReferenceEquals(player.activeItems.Single(), active)
-            || Dispatch(player.OnAnyEnemyReceivedDamage) != "old passive,old active" || player.beforeClear != null)
+            || Dispatch(player.OnAnyEnemyReceivedDamage) != "old passive,old active" || player.beforeClear != null
+            || player.Fire() != "old active")
             throw new Exception("failed preparation changed live equipment or subscriptions");
     }
     static void Mount(RecoveryEquipment saved, PassiveItem clone, bool expected) {
@@ -925,8 +1041,21 @@ Add-Type -TypeDefinition $code -CompilerOptions '/nowarn:0649'
 [RecoveryEquipmentProbe]::BookZone()
 'PASS recovery book zone: held item, exact player and modifier, same value, inactive, expired, native exclusions and version'
 $failed = @()
+foreach ($slots in 1,2) {
+    foreach ($denied in $true,$false) {
+        $scenario = "ActiveCapacity slots=$slots denied=$denied"
+        try {
+            [RecoveryEquipmentProbe]::ActiveCapacity($denied, $slots)
+            "PASS recovery $scenario"
+        } catch {
+            $failed += $scenario
+            "FAIL recovery ${scenario}: $($_.Exception.GetBaseException().Message)"
+        }
+    }
+}
 foreach ($case in 'BankerPayment','AngelRevival','BankerModifier','TimedModifiers','KillStreak','GunGrowth','PlayerBuff',
-    'FirstPickupReward','DerivedBonus','CompanionModifiers','GunAffixModifiers','DamageReplacement','DamageOwnership','DamagePreparation') {
+    'FirstPickupReward','DerivedBonus','CompanionModifiers','GunAffixModifiers','DamageReplacement','DamageOwnership','DamagePreparation',
+    'ShotReplacement','ShotOwnership') {
     try {
         [RecoveryEquipmentProbe]::$case()
         "PASS recovery $case"

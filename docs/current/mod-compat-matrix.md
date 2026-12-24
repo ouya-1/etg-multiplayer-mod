@@ -1,8 +1,8 @@
 # 第三方 Mod 兼容性矩阵 · #3418
 
-**开房前：各端关闭 Gungeon Go Vroom 的 `Optimize Goop Updates`，只用一个联机引擎。** [第二批](#第二批新样本24-包)、[第三批](#第三批新样本14-包)、[第四批](#第四批新样本30-包)、[第五批](#第五批新样本30-包)另有轮盘、限伤、奖励、跨世界地点和恢复限制。见[运行时限制](mod-compat-runtime-limits.md)。
+**开房前：各端关闭 Gungeon Go Vroom 的 `Optimize Goop Updates`，只用一个联机引擎。** [第二批](#第二批新样本24-包)、[第三批](#第三批新样本14-包)、[第四批](#第四批新样本30-包)、[第五批](#第五批新样本30-包)、[第六批](#第六批新样本30-包)另有轮盘、限伤、奖励、跨世界地点、自定义角色恢复和在线翻译限制。见[运行时限制](mod-compat-runtime-limits.md)。
 
-五批共 **129 包 / 141 个托管 DLL 条目**。首批 v0.412.0 索引基线 `582f39672`，集成基线 `e1a92ddeb`（中间仅文档变化）。第五批是 v0.412.1 发版后的源码，仍为 **compat412 / wire255**，不在已发行的 v0.412.1 包内。未部署、未启动游戏、未执行样本插件入口，未用 WINDOW。**最高 E4，不表示任何一包已实机兼容。**
+六批共 **159 包 / 145 个托管 DLL 条目**。首批 v0.412.0 索引基线 `582f39672`，集成基线 `e1a92ddeb`（中间仅文档变化）。第五、六批修复不在已发行的 v0.412.1 包内。第六批从 compat412 起审，集成时快进至 #3422 的 `266d6ce05`（源码 0.413.0，**compat413 / wire255**），本批未改协议。未部署、未启动游戏、未执行样本插件入口，未用 WINDOW。**最高 E4，不表示任何一包已实机兼容。**
 
 ## 怎么读表
 
@@ -282,6 +282,65 @@
 - **#3465 [启动诊断](../../etg-test-lab/offline/Gameplay/test_ggv_goop_warning.ps1)**：`Awake` 先读表会漏后载项。改在下一帧只读一次，已加载的另一联机引擎与 GGV 真值分别告警；缺实例、假值、错误字段或近似键不报。不轮询、不改配置。
 - **#3466 [拾取高亮](../../etg-test-lab/offline/Gameplay/test_t3_p3_w14_12.ps1)**：借入或换绑时记颜色和阈值。第三方单改颜色、单改阈值或同时修改后，直接退出和跨帧重新亮白再退出均保留最新外改，另一项不误存白或零。另核自建回收、换材质与原生仍亮。不是对实际像素或所有白色来源的识别。
 - **#3467 [随从身份与容量](../../etg-test-lab/offline/Gameplay/test_plan_13_orbital_knife_capacity.ps1)**：Alexandria 0.6.0 按完整键建模和登记。只发布 1–40 字节可打印 ASCII 的 Actor 键，不截尾、不窄化。登记前先清退离列或换键的旧随从。满 32 槽时 A 变非法、B 同拍进入，两种枚举顺序均只发 A 的退场，克隆与邻项保留原键；无克隆也不迟一拍。轨道变体、分页预算不变；另核 [R14A](../../etg-test-lab/offline/Networking/test_r14_a_companions.ps1)。不支持完整 Tim 显示，不修复旧发送端已经截出的短键。
+
+## 第六批新样本：30 包
+
+2026-12-24，#3418，起点 `dff9ba418`。[Thunderstore 社区 API](https://thunderstore.io/c/enter-the-gungeon/api/v1/package/) 返回 476 项。按不分大小写的 `owner-name` 排除前五批全部版本和弃用、无有效当前版的包；不计两款跨游戏管理器、BepInExPack_EtG 框架和独立制图工具 RoomArchitectTool。按全版本下载合计降序取接下来的 30 个游戏内包，不以是否有 DLL 挑样。Tip Pack 下载入口超时，改从 Thunderstore CDN 取得同版，未替换样本。Afflicted 第三批仅预筛、未入分母，本次按角色配置纳入。
+
+30 份根清单名称、版本、依赖集合与目录相符，和历史 129 包交集 0。四包各有一个托管 DLL，另 26 包只有资源或配置，无纯依赖包；帽子包内嵌 ZIP 仅六张图片。**129/141 + 30/4 = 159/145**。六组交叉静读，以 Cecil 读实际程序集、原版 `Assembly-CSharp.dll` 和本仓构建 DLL 补丁对，另追配置消费者。表中 CC 为 Custom Characters 2.2.8，R 为 Reskin Switcher 1.2.4，另核 MtG 1.9.3、Alexandria 0.6.0、ItemTips 2.2.0 等；不假定与声明的旧版相同。补读 Hat Loader 1.3.0 和 Emulate the Gungeon 1.0.1 只作依赖对照，均不计入样本和 DLL 数。
+
+|根包与版本|累计下载|静态交叉与反证（未注明 DLL 的行均为资源或配置）|
+|---|---:|---|
+|KLEIROF-Auto_Translate 1.2.15|17878|P1 `AutoTranslate.dll`。A/E2：两处同靶不改切层决策或余额。C/E3：启用在线翻译后，房名、昵称标签可能进入服务队列，见下节。|
+|Glorfindel-Glorfindels_Tip_Pack 1.0.1|17084|P3 A/E2：三份 `.tip` 含 98 个物品键、61 条协同。ItemTips 隐藏提示再调原委托，不裁决商店、拾取或台座；Ornate Pistol 提示 300 与 Retrash 注册 200 不符。|
+|Dallan-Dallans_Item_Reskin_Pack 7.0.1|14167|P2 E2：R 高级替换含轨道、随从和道具特效，改材质、UV 与顶点。与下一包未见同集合且同名的 PNG；不能由此断定碰撞或缓存一致。|
+|Dallan-Dallans_Blasphemy_Reskin_Pack 9.0.0|13735|P2 C/E3：214 份剑皮定义，同名蓄力帧有 13 种尺寸，集合指纹不区分顶点、纹理。与 Lamb 均声明 No Blasphemy Beam Shader 1.0.0，本批读到的是 1.0.1。|
+|Retrash-The_Afflicted_Custom_Character 3.0.2|12592|P1 C/E3：Soldier、无限 Ornate Pistol、旧纹章。Blight 根据甲或纹章重算自身被动属性，不能推成重复保存永久增益。|
+|Crostil-Kirby_With_a_Gun_Custom_Character 1.0.1|12201|P1 C/E3：Convict、无限 Magnum。普通玩家同 ID 枪可来自已改的本机预制体。|
+|Dallan-Omicron_the_Loop_Hero_Lich_Custom_Character 2.4.2|12182|P1 C/E3：Hunter 与 Pilgrim 同为 Guide；无限 Makarov。去基底特效名单指向 `playeromicron`，不等于清走队友的狗。|
+|Dallan-Dallans_Hat_Pack 4.0.0|10283|P3 A/E3：540 份帽子定义按所在目录寻图，重名文件不等于登记键冲突。Hat Loader 与 Alexandria 的 Start 后缀涉及玩家；影子实际佩戴与跨端显示仅 E2。|
+|Jorindi-JohnWick 1.1.0|8259|P1 C/E3：短名 John、Pilot、无限 Trank Gun，附狗和射击加成；随从键不能还原角色基底上的差异。|
+|Gustaavin-CustomCharacterPortPack 1.0.1|7032|P1 C/E3：简介称 14 角，实有 12 份 `characterdata.txt`、11 个内层 manifest。Prince 引用 Bleaker 枪及七颗玻璃石，多个角色共用 Convict 或 Soldier。|
+|Dallan-The_Lamb_Skin_Pack 5.0.0|6557|P2 E2：12 份定义覆盖角色和武器，普通、替代武器组有同名 VFX；选择与撤销顺序可能改变本地表现。|
+|SpecialAPI-No_Blasphemy_Beam_Shader 1.0.1|6549|P2 `GungeonNoBlasphemyBeamShader.dll`。A/E2：`Awake` 改 417、813 首弹的共享精灵定义，不是逐发拦截。R 撤销与 `materialInst` 写入顺序另判。|
+|Dallan-Warmer_Bullet_Kin 1.3.1|6360|P3 A/E2：35 张整图走 MtG，另有可玩 Bullet 换肤与 Lamb 同组；不是改写敌人身份或生成。|
+|Dallan-Robot_Alt_Reskin_Colorful_Termbots 1.2.0|6328|P3 E2：15 套替代色共用 Robot 换装位；恢复的服装标志不是配色编号。|
+|Dallan-Breach_Christmas 2.1.0|6284|P3 E2：大厅 67 张贴图与 Breach Renovations 同组，和 Halloween 也有同名键；同组选项不作叠加。|
+|Stogie-The_Cosmonaut 1.2.0|6279|P1 C/E3：Pilot、无限 Makarov。`nn:moonrock` 生成环绕子弹并调玩家后处理；有效 Owner 的 `OnDestroy` 有退订，不能照搬 Dax 结论。内层 `.md` 不计第二角色。|
+|Sussybakaamongmrfeaster-Cultist 1.3.0|6082|P1 C/E3：CoopCultist 基底，Dart Gun、Number 2、Ration；原生自救口粮不是友情饼干，选旗与队伍效果分判。|
+|Law-Doom_Slayer 1.0.2|5847|P1 C/E3：Soldier，配置一心四甲；Super Shotgun 由 R 换 `elephant_gun`，不是一把新增的网络枪。|
+|Fridgenstuffs-dax_Custom_Character 2.0.0|5751|P1 `Daxmod.dll`。C/E3：Hunter、无限 Witch Pistol。Weird Bell 恢复残留监听见 #3468；自行变形和随后改生命上限仍未接管。|
+|An3s-Boom_Damage_Sound 1.0.0|5595|P2 `BoomMod.dll`。C/E3：Detour 调用原委托后订阅受伤和真死亡；倒地截流与远端表现不保证派发这两种原生事件。未见其改伤害。|
+|PortsGalore-Sakuya 1.0.1|5308|P1 C/E3：Convict、无限 Klobbe、Aged Bell 和 Knife Shield，额外主动容量 1，见 #3469。`Sakuya/characterdata.txt` 需落在 CC 扫描范围；Emulate 扫 DLL 不代替 CC 读配置。|
+|totally_real_team-The_Child_CC 1.0.0|5226|P1 C/E3：`Rogue` 在 CC 解析失败时回落到 0（Pilot），不是稳定新枚举；无限 Tear Jerker 不等于 Demon Head 也无限。|
+|EpimetheusEntertainment-EpimetheusEntertainmentsRat 1.0.2|5165|P1 C/E3：Convict、无限鼠层枪、主动容量 +2，见 #3469。Gnawed Key 316 是 `SpecialKeyItem`，727 是 `KeyBulletPickup`，鼠锁退款按实际 `keyType` 判。|
+|Dallan-Dallans_Marine_Reskin_Pack 1.2.1|5119|P3 A/E2：四套高级替换修改 Marine、大厅和小地图素材，未见改动角色身份或初装。|
+|Sanikymodsnstuff-Sonic_the_Hedgehog 1.1.0|4965|P1 C/E3：Convict、无限 .38 Special、Bullet Time，配置翻滚伤害 90。原生 `ApplyRollDamage` 读本机属性，重选基底并不保留该值。|
+|Dallan-Breach_Halloween 1.4.0|4823|P3 A/E2：52 张大厅贴图与 Breach Christmas 共享相对键，门面换图不产生开门或换层事务。|
+|Dallan-Hunter_Reskin_Gun_Monk 1.5.0|4817|P3 A/E2：Guide 的两张摸宠帧不是狗的资源，不改变随从 `EnemyGuid`、Owner 或 Petter。|
+|Dallan-Gungeon_Christmas 1.4.0|4810|P2 C/E3：清单涉及矿车、商店和瓦片，未列环境整图及 Synergrace 共 32 张；与依赖包的 `Christmas/christmas-resprite.spapi` 仅大小写不同，Windows 平铺可覆盖。|
+|Warrens-The_Ninja 1.0.5|4701|P1 C/E3：Pilot，Magnum 与无限 .38 Special 并存，另有血巾、暗影弹和诱饵；恢复枪 ID 不代替围巾及诱饵归属。|
+|Golden-AimbotCC 1.0.3|4600|P1 C/E3：Robot 基底，明确写甲 1、无限狙击枪、Scouter 和激光瞄具。不是自动瞄准插件；不能由配置断言最终血甲。|
+
+### 第六批交叉定位
+
+- **同靶与异常**：四个新 DLL 中定位三处直接重合。Auto Translate 的 `GameManager.LoadNextLevel` 无返回值前缀只尝试复制图集，无论先后都不代替本仓的客机拒绝、主机检查点或原生 `nextLevelIndex` 递增。被拒时仍可能执行；`NativeFloorLoadFinalizer` 只按作用域收尾并返回原异常。`GameUIRoot.UpdatePlayerConsumables` 前缀写两个标签的 `autoSize`，本仓后缀维持硬币可见性，不写同一字段；前缀直接解引用标签，不能保证异常后后缀仍运行。Boom 的 `PlayerController.Start` 包装先调下一层再订阅；本仓可拒影子原体，不保证在外层的包装不订阅，也未证影子实际触发伤害或死亡事件。
+- **共享 UI**：[房间列表](../../src/Gameplay/ItemsAndOther/UI/EtgMultiplayerBrowserUi.cs)与[席位名](../../src/Session/EtgMultiplayerLobbyPanel.cs)写 `dfLabel.Text`。翻译后缀可经 `DfLabelTextAddCall → AddTranslationRequest → SubmitRequest → TranslateBatchCoroutine → ITranslationService.StartTranslation` 交给服务；须接受声明、配置有效、启用标签翻译、通过筛选且未命中缓存等。不是直接读协议，也未证实际外发。可选 ItemTips 补丁介入字体、换行与提示定位，不能把提示当成交回执。
+- **选角**：15 包含 26 份不同短名的角色配置。CC `FoyerCallbacks` 调原委托后追加选角，本仓同挂 `Foyer.SetUpCharacterCallbacks` 处理 Cultist。CC 2.2.8 只有 21 个 `foyerPositions`，`AddCharacterToFoyer` 遇到序号 ≥21 返回空；若全登记，至少五个不能靠该路径摆旗，不预测顺序。`CharacterBuilder` 的顺序号不是主玩家 `characterIdentity`；[恢复选旗](../../src/Session/EtgMultiplayerReconnect.cs)按原版枚举找原版路径，[影子](../../src/Gameplay/ItemsAndOther/Runtime/EtgMultiplayerCompatShadowCharacter.cs)的 11–254 扩展身份无法区分同基底。
+- **枪与归属**：22 份配置写有 `infinite`。`CheckInfiniteGuns` 首次还写数据库预制体，`ResetInfiniteGuns` 按本机主副玩家恢复备份，不是永久污染，也不是影子枪 `LocalInfiniteAmmo`。本仓 `SelfEquipText` 按持有实例上报有限枪资格，不按主机预制体推断对方资格。重新挂枪取本地库，弹量、弹匣并不还原 CC 的无限、死亡保留、禁丢和初始持有人限制。不能按同 ID 给全员补旗标。
+- **换肤与复用**：R 的 `IndividualReplacement` 改 `materialInst`、UV 和可选顶点，撤回时恢复先前记录；剑气插件另改共享 `material` 及 `materialInst`。若后者夹在换皮与撤销之间，二者来源可分离，实际命中同一定义及顺序待验。队友弹 `0x77` 不传材质；同集合同帧复借也可重建材质，掉落卡在暂停等门禁不满足时清图标，不能仅凭缓存键相同断言旧纹理残留。不为此逐帧刷新或改池策略。
+
+### #3468 旧道具的弹丸后处理 · C/E3 → 局部 E4
+
+`weirdbell.Pickup` 在基类前直接订阅 `PostProcessProjectile`，每次派发独立抽取 1/16 的挂命中回调机会。原版 `RemoveAllPassiveItems → RemovePassiveItemAt` 移出并销毁，不走 `Drop`；该类未通过 `DisableEffect` 清理此事件，模拟掉落反而会调用 `HealthHaver.Die`。同一玩家重装后，`DoPostProcessProjectile` 会把新弹交给新旧两件。
+
+[恢复替换](../../src/Session/EtgMultiplayerRecoveryState.cs)在新件准备成功、旧列表尚在时，读取原版私有 `Action<Projectile,float>` 事件委托，按引用筛出本人在列旧主被动的直接实例监听，经事件退订。与 #3464 共用归属判据，不整表覆盖、不碰在途弹丸、不按插件名分支。[装备回归](../../etg-test-lab/offline/Session/test_recovery_mod_equipment.ps1)在修复前宿主复现 `observer,old,new` 和清空后旧件残留，候选为 `observer,new`。覆盖观察者先后注册、两次连续恢复、重复订阅、准备失败、空表、异主、离列、闭包和绑定旧件的静态方法。仅离线替身，非实际插件加载顺序。
+
+### #3469 主动槽不足时的恢复 · C/E3 → 局部 E4
+
+Sakuya 与 Rat 各有两件主动。若重选回单槽 Convict 且没有其它扩槽，原生 `GetEquippedWith` 为第二件调用 `DropActiveItem`。放行会丢出刚恢复的首件；若重连未就绪等条件持续拒绝，试 100 次后仍插入，重算属性时 `UpdateInventoryMaxItems` 会一直尝试丢出末件。返回 `false` 不能终止该循环。
+
+[掉落前缀](../../src/Gameplay/ItemsAndOther/Loot/EtgMultiplayerPickups.cs)在原生确实试图丢弃本次重建的主动实例时抛出恢复错误，沿用挂载失败隔离，退出后释放引用。不预判原生叠放、扩槽与传送器配对规则，不增加容量。装备夹具用有界模型重现误丢和拒绝无进展；两种掉落策略均在第一次冲突中止，正常双槽、同型异物、退出后丢弃另验。未回滚已发生的原生副作用，不是 CC 身份恢复成功。集成门禁见 [#3418](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/3418)。
 
 ## 证据与复核边界
 

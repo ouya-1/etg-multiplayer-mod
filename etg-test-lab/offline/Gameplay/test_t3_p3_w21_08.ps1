@@ -97,6 +97,7 @@ $code = @(
     Members (Owner EtgMultiplayerCombat.cs) 'StatsBytes IsFinite'
     Members $rec 'LocalWallet WalletFor IncomeBranch IncomeApplicationReady CommitContentHash PutIncomeWord32 PutIncomeWord64'
     Members $pick 'NetPickup MsgPickupSpawn PickupWireBytes BuildPickupControl netPickupsById netPickupsByObject pickupOutcomes EquipmentDropAllowedPrefix'
+    Members (Owner EtgMultiplayerRecoveryState.cs) recoveryActiveItems
     Members (Owner EtgMultiplayerPedestal.cs) pedestalPickups
     Members (Owner EtgMultiplayerPickupAcquisition.cs) PickupHighlightCandidate
     'internal sealed class Peer {'
