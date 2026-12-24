@@ -30,6 +30,7 @@ namespace EtgMultiplayer
             internal AmmonomiconDeathPageController deathSummaryAppliedPage;
             internal AmmonomiconPageRenderer deathSummaryRightRenderer;
             internal AmmonomiconDeathPageController deathSummaryRightPageOwner;
+            internal bool deathSummaryRightOwnershipUnknown;
             internal Transform deathSummaryRightHost;
             internal dfPanel deathSummaryRightPanel;
             internal readonly List<tk2dBaseSprite> deathSummaryRightSprites = new List<tk2dBaseSprite>();
@@ -242,6 +243,10 @@ namespace EtgMultiplayer
         private void ApplyDeathSummaryEquipmentPage(AmmonomiconDeathPageController page, PlayerRunStats stats,
             string who, List<int> slots)
         {
+            // A replacement layout has no native cell-to-player contract, even at the same count.
+            if (deathSummaryState.deathSummaryRightOwnershipUnknown ||
+                (deathSummaryState.deathSummaryRightPageOwner != null &&
+                 !ReferenceEquals(deathSummaryState.deathSummaryRightPageOwner, page))) return;
             RefreshMissingTeammateEquipment(page);
             int shown = 0, total = 0;
             List<tk2dBaseSprite> visibleSprites = new List<tk2dBaseSprite>();
@@ -594,18 +599,18 @@ namespace EtgMultiplayer
             catch (Exception) { }
         }
 
-        public static void DeathSummaryPagePostfix(AmmonomiconPageRenderer __instance)
+        public static void DeathSummaryPagePostfix(AmmonomiconPageRenderer __instance, bool __runOriginal)
         {
             if (Instance == null) return;
-            Instance.CaptureDeathSummaryEquipment(__instance);
+            Instance.CaptureDeathSummaryEquipment(__instance, __runOriginal);
             Instance.TickDeathSummary(0f);
         }
 
         // 采集：把原版刚摆好的那些格子按 `AllPlayers` 顺序切成每人一组。
-        private void CaptureDeathSummaryEquipment(AmmonomiconPageRenderer renderer)
+        private void CaptureDeathSummaryEquipment(AmmonomiconPageRenderer renderer, bool runOriginal)
         {
             deathSummaryState.deathSummaryEquipment.Clear();
-            deathSummaryState.deathSummarySlot = -1;
+            deathSummaryState.deathSummaryRightOwnershipUnknown = !runOriginal;
             deathSummaryState.deathSummaryRightRenderer = null;
             deathSummaryState.deathSummaryRightPageOwner = null;
             deathSummaryState.deathSummaryRightHost = null;
@@ -614,6 +619,14 @@ namespace EtgMultiplayer
             deathSummaryState.deathSummaryArrangedSlot = -1;
             deathSummaryState.deathSummaryArrangedCount = -1;
             deathSummaryState.deathSummaryArrangedRenderer = null;
+            if (!runOriginal)
+            {
+                deathSummaryState.deathSummaryEquipmentCells = 0;
+                deathSummaryState.deathSummaryShownCells = 0;
+                deathSummaryState.deathSummaryCaptureSkip = "replacement-no-owner-map";
+                return;
+            }
+            deathSummaryState.deathSummarySlot = -1;
             deathSummaryState.deathSummaryCaptureSkip = "none";
             try
             {

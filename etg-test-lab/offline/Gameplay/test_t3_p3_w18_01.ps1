@@ -40,6 +40,16 @@ $preserve = @($oldOwner.Members[0].Members[0].Members) + @($before.Members[0].Me
 $members = $newOwner.Members[0].Members[0].Members
 foreach ($m in $preserve) {
     $same = @($members | Where-Object { (MemberKey $_) -ceq (MemberKey $m) })
+    if ((MemberKey $m) -ceq 'InstallPersonalGunSelectHooks') {
+        $wheel = [Microsoft.CodeAnalysis.CSharp.SyntaxFactory]::ParseStatement('TryInstallStartupHook("WeaponWheelSelect", delegate {
+            if (!TryInstallWeaponWheelGuard(harmony)) StartCoroutine(RetryWeaponWheelAfterStartup(harmony));
+        });')
+        $expected = $m.WithBody($m.Body.AddStatements($wheel))
+        if ($same.Count -ne 1 -or ![Microsoft.CodeAnalysis.CSharp.SyntaxFactory]::AreEquivalent($expected,$same[0])) {
+            throw 'Gun selection hook order or optional wheel guard changed'
+        }
+        continue
+    }
     if ($same.Count -ne 1 -or ($same[0].ToString() -replace '\r','') -cne ($m.ToString() -replace '\r','')) {
         throw ('Changed original registration, game selection or anchor adapter: ' + (MemberKey $m))
     }
@@ -69,8 +79,15 @@ using System;
 using System.Collections.Generic;
 using System.Reflection;
 using UnityEngine;
+namespace BepInEx {
+    public sealed class PluginInfo { public object Instance; public BepInPlugin Metadata; }
+    public sealed class BepInPlugin { public string GUID; public Version Version; }
+    namespace Bootstrap {
+        public static class Chainloader { public static readonly Dictionary<string,PluginInfo> PluginInfos = new Dictionary<string,PluginInfo>(); }
+    }
+}
 namespace HarmonyLib {
-    public sealed class Harmony { public void Patch(MethodInfo original, HarmonyMethod transpiler) {} }
+    public sealed class Harmony { public void Patch(MethodInfo original, HarmonyMethod prefix = null, HarmonyMethod transpiler = null) {} }
     public sealed class HarmonyMethod { public HarmonyMethod(Type type, string name) {} }
     public sealed class CodeInstruction { public object operand; public bool Calls(MethodInfo method) { return false; } }
     public static class AccessTools {
@@ -153,7 +170,7 @@ using UnityEngine;
 namespace EtgMultiplayer {
     public partial class EtgMultiplayerPlugin {
         __CONSTANTS__
-        internal sealed class Peer { public int assignedSlot; public ushort floor; public uint originBinding; }
+        internal sealed class Peer { public int assignedSlot; public ushort floor,loadedFloor; public uint originBinding; }
         private sealed class RemoteWeaponDescriptor { public ushort equipmentRevision,gunId,secondaryGunId; public byte secondaryFlags; }
         private struct RemoteGunVisual { public GameObject go; public tk2dBaseSprite sprite; public bool drawReady; public ushort gunId; }
         private sealed class Weapons {
@@ -177,6 +194,7 @@ namespace EtgMultiplayer {
         private IEnumerator loop; private object wait;
         private bool LocalVitalsReady() { vitalsReads++;return vitals; }
         private static EtgMultiplayerPlugin Instance { get { return null; } }
+        private bool TryInstallStartupHook(string name, Action install) { throw new InvalidOperationException(name); }
         private void SetSteamNotice(string s,float t) {} private static string MenuText(string a,string b) { return a; }
         private void StartCoroutine(IEnumerator r) { starts++;loop=r;Check(r.MoveNext(),"start must yield");wait=r.Current; }
         private void SendWorldPacket(byte[] p,object target) { Check(ReferenceEquals(target,manualPeer),"manual uplink target");sent.Add(p); }
@@ -245,19 +263,19 @@ namespace EtgMultiplayer {
             Light found=null;foreach(Light l in GameObject.Live)if(l.transform.parent==anchor) {if(found!=null)throw new Exception("duplicate light at anchor");found=l;}
             return found;
         }
-        private void RemoteCases() {
+        private void RemoteCases(bool split) {
             sessionStarted=true;
             var main=Visual(2,false,10);var d=new RemoteWeaponDescriptor {gunId=10,secondaryGunId=20,secondaryFlags=1,equipmentRevision=7};
             descriptors[2]=d;
-            var connection=new Peer {assignedSlot=2,originBinding=41,floor=5};
+            var connection=new Peer {assignedSlot=2,originBinding=41,loadedFloor=5,floor=(ushort)(split?0:5)};
             var a=Packet(2,3,300,1010,7);var b=Packet(2,7,2,1020,7);
-            var owner=new Peer {assignedSlot=2,originBinding=41,floor=5};owners[2]=owner;
+            var owner=connection;owners[2]=owner;
             HandleGunLightUplink(a,new Peer {assignedSlot=3,originBinding=41});Reject(relayed.Count==0,"wrong assigned slot despite valid mapped owner");
             HandleGunLightUplink(a,new Peer {assignedSlot=2,originBinding=40});Reject(relayed.Count==0,"wrong connection binding despite valid mapped owner");
             owners.Remove(2);HandleGunLightUplink(a,connection);Reject(relayed.Count==0,"no owner for slot");
-            owner.originBinding=40;owners[2]=owner;
+            owners[2]=new Peer {assignedSlot=2,originBinding=40,loadedFloor=5};
             HandleGunLightUplink(a,connection);Reject(relayed.Count==0,"slot reowned, envelope mismatch");
-            owner.originBinding=41;IsClient=true;Reject(!ReceiveGunLight(a),"client's own slot");IsClient=false;
+            owners[2]=owner;IsClient=true;Reject(!ReceiveGunLight(a),"client's own slot");IsClient=false;
             Reject(!ReceiveGunLight(Packet(2,3,300,5000,7)),"unknown gun map");
             HandleGunLightUplink(a,connection);
             Check(relayed.Count==1 && ReferenceEquals(a,relayed[0]) && ReferenceEquals(connection,relayedOwner) && relayedFloor==5 &&
@@ -296,7 +314,9 @@ namespace EtgMultiplayer {
             Check(ReceiveGunLight(Packet(2,3,uint.MaxValue,1020,8)) && !oldOwnerLight.enabled && GameObject.Live.Count==0,"binding change retires previous frame before tick");
             Check(ReceiveGunLight(Packet(2,3,0,1020,8)),"sequence wrap");Reject(!ReceiveGunLight(Packet(2,3,uint.MaxValue,1020,8)),"stale pre-wrap frame");
             TickGunLight();Check(GameObject.Live.Count==1,"new binding visual");
+            owner=new Peer {assignedSlot=2,originBinding=42,floor=5,loadedFloor=9};owners[2]=owner;
             IsClient=true;mySlot=1;TickGunLight();Check(GameObject.Live.Count==0,"client floor checked, not host floor");
+            owner.loadedFloor=0;
             owner.floor=(ushort)myFloor;Check(ReceiveGunLight(Packet(2,3,1,1020,8)),"new site after floor retirement");TickGunLight();
             var other=new EtgMultiplayerPlugin();other.ClearGunLight();Check(GameObject.Live.Count==1,"two plugin instances do not share state");
             ClientRecoveryBlocked=true;TickGunLight();Check(GameObject.Live.Count==0 && GameObject.Created==GameObject.Destroyed,"recovery clears all views");
@@ -304,20 +324,22 @@ namespace EtgMultiplayer {
         public static int[] RunGunLightCases() {
             Check(MsgGunLightState==0x2B && ProtocolRevision==255 && WireProtocol.CompatibilityRevision==412,"message and compatibility");
             new EtgMultiplayerPlugin().CaptureCases();int capture=checks;
-            new EtgMultiplayerPlugin().RemoteCases();
+            new EtgMultiplayerPlugin().RemoteCases(__SPLIT__);
             return new int[] {capture,checks-capture,negatives,GameObject.Created,GameObject.Destroyed};
         }
     }
 }
 '@
-$harness = $harness.Replace('__CONSTANTS__',$pluginConstants)
+$floorCheck = (Tree (Source ($weapons+'EtgMultiplayerBigShotgun.cs'))).GetRoot().DescendantNodes() | Where-Object { $_.Identifier.ValueText -ceq 'PlayerShotPeerOnFloor' }
+$harness = $harness.Replace('__CONSTANTS__',$pluginConstants + [Environment]::NewLine + $floorCheck.ToString())
 $refs = [Microsoft.CodeAnalysis.MetadataReference[]]@(foreach ($dll in Get-ChildItem (Join-Path $PSHOME 'ref') -Filter '*.dll' -File) {
     [Microsoft.CodeAnalysis.MetadataReference]::CreateFromFile($dll.FullName)
 })
-$shared = @($wireProtocol,$native,$harness,(Source 'src/Networking/EtgMultiplayerProjectileWire.cs'),(Source 'src/Networking/GunLightWire.cs'),
+$shared = @($wireProtocol,$native,(Source 'src/Networking/EtgMultiplayerProjectileWire.cs'),(Source 'src/Networking/GunLightWire.cs'),
     (Source 'src/Presentation/GunLightVisual.cs'),(Source ($weapons+'EtgMultiplayerGunEffectAnchor.cs')))
 function Run-Probe([string]$name,[string]$domain,[string]$caller) {
-    $trees = [Microsoft.CodeAnalysis.SyntaxTree[]]@(foreach ($s in @($domain,$caller)+$shared) { Tree $s })
+    $actors = $harness.Replace('__SPLIT__', ($name -eq 'split').ToString().ToLowerInvariant())
+    $trees = [Microsoft.CodeAnalysis.SyntaxTree[]]@(foreach ($s in @($domain,$caller,$actors)+$shared) { Tree $s })
     $opts = [Microsoft.CodeAnalysis.CSharp.CSharpCompilationOptions]::new('DynamicallyLinkedLibrary')
     $comp = [Microsoft.CodeAnalysis.CSharp.CSharpCompilation]::Create(('GunLight_'+$name+'_'+[guid]::NewGuid().ToString('N')),$trees,$refs,$opts)
     $ms = [IO.MemoryStream]::new()
@@ -328,8 +350,10 @@ function Run-Probe([string]$name,[string]$domain,[string]$caller) {
         $type.GetMethod('RunGunLightCases').Invoke($null,$null)
     } finally { $ms.Dispose() }
 }
+$split = @(Run-Probe 'split' $newLight $newAdapter)
 $baseline = @(Run-Probe 'baseline' $oldLight $oldAdapter)
 $current = @(Run-Probe 'extracted' $newLight $newAdapter)
+if (($split -join ',') -cne ($current -join ',')) { throw 'Connection and pose floor observations differ' }
 if (($current -join ',') -cne ($baseline -join ',')) { throw "Baseline/candidate observations differ: $baseline vs $current" }
 Write-Host (("PASS #3036 W18-01 C#5 in-memory baseline and candidate each {0} checks (capture {1}, receive/tick {2}; {3} negative controls), " +
     "test light objects created/destroyed {4}/{5}, 0x2B absent/present 20/104 B, wire255 compat412.") -f

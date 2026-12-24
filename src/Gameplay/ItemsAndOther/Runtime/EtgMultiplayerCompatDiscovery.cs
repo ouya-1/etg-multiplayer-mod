@@ -25,8 +25,6 @@ namespace EtgMultiplayer
                 if (trackable == null || string.IsNullOrEmpty(trackable.EncounterGuid)) continue;
                 string guid = trackable.EncounterGuid;
                 // Base64url is reversible and ordinal, including spaces, ':' and non-ASCII.
-                // 90 UTF-8 bytes occupy at most 120 characters after the 8-byte prefix.
-                if (guid.Length > 90 || Encoding.UTF8.GetByteCount(guid) > 90) continue;
                 byte[] bytes = Encoding.UTF8.GetBytes(guid);
                 // Do not let malformed UTF-16 alias a real replacement-character GUID.
                 if (Encoding.UTF8.GetString(bytes, 0, bytes.Length) != guid) continue;

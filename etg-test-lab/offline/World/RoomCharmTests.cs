@@ -6,8 +6,12 @@ public sealed partial class EtgMultiplayerPlugin
         public sealed class Area { public int basePosition; }
         public Area area = new Area();
         public List<AIActor> actors = new List<AIActor>();
-        public List<AIActor> GetActiveEnemies(ActiveEnemyType type) { return actors; }
-        public void ResetEnemyHPPercentage() { }
+        public List<AIActor> GetActiveEnemies(ActiveEnemyType type)
+        {
+            return type == ActiveEnemyType.All ? actors : actors.FindAll(actor => !actor.IgnoreForRoomClear);
+        }
+        public int resets;
+        public void ResetEnemyHPPercentage() { resets++; }
     }
     sealed class Health { public bool IsBoss, IsDead; public bool IsAlive { get { return !IsDead; } } }
     sealed class GameActorCharmEffect { }
@@ -48,12 +52,22 @@ public sealed partial class EtgMultiplayerPlugin
     {
         public static class Random
         {
-            public static float value { get { rolls++; return .5f; } }
-            public static int Range(int min, int max) { return max - 1; }
+            public static float roll;
+            public static float value { get { rolls++; return roll; } }
+            public static int Range(int min, int max) { selections++; return max - 1; }
         }
     }
-    struct PeerHandle { }
-    sealed class Peer { public bool hasPos = true; public int floor = 1; public Vector2 netPos; }
+    struct PeerHandle { public int slot; public bool IsValid { get { return slot > 0; } } }
+    sealed class Peer
+    {
+        public bool hasPos = true;
+        public int floor = 1, assignedSlot = 1, environmentInFlight;
+        public float poseUpdatedAt;
+        public Vector2 netPos;
+        public PeerHandle handle = new PeerHandle { slot = 1 };
+        public uint connectionGeneration = 1;
+        public readonly EnvironmentTransactionLedger environmentLedger = new EnvironmentTransactionLedger();
+    }
     sealed class EnemyState { public int floor = 1; public AIActor actor; public ushort wireId; public Vector2 net; }
     static RoomHandler RemoteRoomAt(Peer remote, Dungeon dungeon) { return remote.netPos.room; }
     static int NetworkRoomKey(int origin) { return origin; }
@@ -63,14 +77,18 @@ public sealed partial class EtgMultiplayerPlugin
     readonly Dictionary<int, Peer> remotePlayers = new Dictionary<int, Peer>();
     static readonly GameActorCharmEffect standard = new GameActorCharmEffect();
     static GameActorCharmEffect ResolveStandardCharmEffect() { return standard; }
-    const byte EnvironmentAckUnknown = 1, EnvironmentAckApplied = 2;
-    int mySlot = 1, myFloor = 1, hostFloorCounter = 1, sends, sentId;
+    byte mySlot = 1;
+    int myFloor = 1, hostFloorCounter = 1, sends, sentId;
     byte sentAction, ack;
-    static int rolls;
+    static int rolls, selections;
     bool IsLivingLocalRoomOccupant(PlayerController player) { return player != null; }
     bool IsCoopDown(int slot) { return false; }
-    void SendEnvironmentAck(PeerHandle peer, byte result, uint txn, int id, float amount) { ack = result; }
-    void SendEnvironmentTrapRequest(Transform owner, byte action) { sends++; sentAction = action; }
+    void SendEnvironmentTrapRequest(Transform owner, byte action)
+    {
+        sends++;
+        sentAction = action;
+        sentPacket = BuildEnvironmentTrapRequestPacket(7, owner.position, (uint)sends, action);
+    }
     bool SendCustomEnvironmentTrapRequest(int id, Vector2 pos, byte action) { sends++; sentId = id; sentAction = action; return true; }
 
     static void CheckRoomCharms()
@@ -82,14 +100,16 @@ public sealed partial class EtgMultiplayerPlugin
         var player = chamber.owner = GameManager.Instance.PrimaryPlayer;
         player.CurrentRoom = room;
         var client = Instance = new EtgMultiplayerPlugin { IsClient = true, hosting = false };
-        chamber.ChanceToHappen = .4f;
+        chamber.ChanceToHappen = .60f;
+        UnityEngine.Random.roll = .60f;
         ClientYellowChamberEnteredCombatPrefix(chamber);
-        chamber.ChanceToHappen = 1f;
+        UnityEngine.Random.roll = .5999f;
         ClientYellowChamberEnteredCombatPrefix(chamber);
-        Check(rolls == 1 && client.sends == 0, "failed first roll cannot retry at reinforcement");
+        Check(rolls == 1 && client.sends == 0, "exactly 60% fails and cannot reroll at reinforcement");
         client.myFloor++;
         ClientYellowChamberEnteredCombatPrefix(chamber);
-        Check(rolls == 2 && client.sends == 1 && client.sentAction == 0xF4, "same room coordinates on new floor");
+        ClientYellowChamberEnteredCombatPrefix(chamber);
+        Check(rolls == 2 && client.sends == 1 && client.sentAction == 0xF4, "below 60% sends once on new floor");
         client.roomItemFloors.ResetYellowChamberFloor();
         ClientYellowChamberEnteredCombatPrefix(chamber);
         Check(rolls == 3 && client.sends == 2, "same floor after session reset");
@@ -99,7 +119,7 @@ public sealed partial class EtgMultiplayerPlugin
         var first = new AIActor { id = 1, ParentRoom = room };
         var second = new AIActor { id = 2, ParentRoom = room };
         var late = new AIActor { id = 3, ParentRoom = room, IsInReinforcementLayer = true };
-        var handle = new PeerHandle();
+        var handle = peer.handle;
         room.actors.AddRange(new[] { first, second, late });
         host.LiveRoomClearEnemies(room);
         late.IsInReinforcementLayer = false;
@@ -159,5 +179,15 @@ public sealed partial class EtgMultiplayerPlugin
         Check(sniper.applied == GameManager.Instance.Dungeon.sharedSettingsPrefab.DefaultPermanentCharmEffect, "native permanent charm on enemy zero");
         ApplyClientCharmStatusTrapPrefix(host, 1, 1, 11, handle, pos, 0xC3);
         Check(second.applied == standard && sniper.effects == 1, "ordinary charm still uses direct wire and ordinary effect");
+        client.mySlot = 2;
+        UnityEngine.Random.roll = .6001f;
+        ClientYellowChamberEnteredCombatPrefix(chamber);
+        UnityEngine.Random.roll = .5f;
+        ClientYellowChamberEnteredCombatPrefix(chamber);
+        Check(rolls == 4 && client.sends == 3, "another slot rolls once and above 60% fails");
+        client.mySlot = 3;
+        chamber.ChanceToHappen = .4f;
+        ClientYellowChamberEnteredCombatPrefix(chamber);
+        Check(rolls == 5 && client.sends == 3, "uses the item's actual chance rather than a hardcoded threshold");
     }
 }

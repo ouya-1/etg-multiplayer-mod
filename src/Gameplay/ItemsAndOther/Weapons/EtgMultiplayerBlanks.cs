@@ -126,7 +126,6 @@ namespace EtgMultiplayer
         private const byte BlankReasonBusy = 1;
         private const byte BlankReasonStale = 2;
         private const byte BlankReasonInvalid = 3;
-        private static Action<SilencerInstance, BlankModificationItem, Vector2, PlayerController> blankAdditionalEffects;
         private static SilencerInstance blankDamageSilencer;
         private static BlankEffectProfiles.BlankEffectSpec blankDamageCapability;
 
@@ -476,8 +475,6 @@ namespace EtgMultiplayer
             MethodInfo additional = AccessTools.Method(typeof(SilencerInstance), "ProcessBlankModificationItemAdditionalEffects");
             harmony.Patch(additional, transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin),
                 "BlankAdditionalAmmoTranspiler"));
-            blankAdditionalEffects = (Action<SilencerInstance, BlankModificationItem, Vector2, PlayerController>)Delegate.CreateDelegate(
-                typeof(Action<SilencerInstance, BlankModificationItem, Vector2, PlayerController>), additional);
             harmony.Patch(AccessTools.Method(typeof(SilencerInstance), "HandleSilence"),
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BlankReflectionPrefix"));
             Type handleSilenceIter = AccessTools.Inner(typeof(SilencerInstance), "<HandleSilence>c__Iterator0");
@@ -661,27 +658,42 @@ namespace EtgMultiplayer
             }
         }
 
-        private static IEnumerable<CodeInstruction> BlankRangeTranspiler(IEnumerable<CodeInstruction> instructions)
+        private static IEnumerable<CodeInstruction> BlankRangeTranspiler(IEnumerable<CodeInstruction> instructions, ILGenerator generator)
         {
             MethodInfo immunity = AccessTools.PropertyGetter(typeof(Projectile), "ImmuneToBlanks");
             MethodInfo reflect = AccessTools.Method(typeof(PassiveReflectItem), "ReflectBullet");
-            foreach (CodeInstruction instruction in instructions)
+            MethodInfo item = AccessTools.PropertyGetter(typeof(List<Projectile>), "Item");
+            List<CodeInstruction> code = new List<CodeInstruction>(instructions);
+            int call = code.FindIndex(delegate(CodeInstruction op) { return op.Calls(reflect); });
+            if (call < 7 || !code[call - 7].Calls(item) || !code[call - 5].IsLdarg(4)
+                || code.FindIndex(call + 1, delegate(CodeInstruction op) { return op.Calls(reflect); }) >= 0)
+                throw new InvalidOperationException("Unrecognized blank reflection call site.");
+            LocalBuilder projectile = generator.DeclareLocal(typeof(Projectile));
+            for (int i = 0; i < code.Count; i++)
             {
+                CodeInstruction instruction = code[i];
                 if (instruction.Calls(immunity))
                 {
                     instruction.opcode = OpCodes.Call;
                     instruction.operand = AccessTools.Method(typeof(EtgMultiplayerPlugin), "BlankSkipsProjectile");
                 }
-                else if (instruction.Calls(reflect))
-                    instruction.operand = AccessTools.Method(typeof(EtgMultiplayerPlugin), "ReflectBlankProjectile");
                 yield return instruction;
+                if (i == call - 7)
+                {
+                    yield return new CodeInstruction(OpCodes.Dup);
+                    yield return new CodeInstruction(OpCodes.Stloc, projectile);
+                }
+                else if (i == call)
+                {
+                    yield return new CodeInstruction(OpCodes.Ldloc, projectile);
+                    yield return new CodeInstruction(code[call - 5].opcode, code[call - 5].operand);
+                    yield return new CodeInstruction(OpCodes.Call, AccessTools.Method(typeof(EtgMultiplayerPlugin), "ObserveBlankReflection"));
+                }
             }
         }
 
-        private static void ReflectBlankProjectile(Projectile projectile, bool retarget, GameActor owner,
-            float speed, float scale, float damage, float spread)
+        private static void ObserveBlankReflection(Projectile projectile, GameActor owner)
         {
-            PassiveReflectItem.ReflectBullet(projectile, retarget, owner, speed, scale, damage, spread);
             EtgMultiplayerPlugin plugin = Instance;
             if (owner == null && plugin != null && plugin.hosting && plugin.sessionStarted
                 && projectile.Owner == null && !projectile.collidesWithPlayer && projectile.collidesWithEnemies)
@@ -1686,7 +1698,8 @@ namespace EtgMultiplayer
         // The world effect itself.  authoritative=true is the host running the
         // event for the world: it damages enemies, breaks what the event says
         // and never reads a local player's passive items (user=null), because
-        // the blank belongs to the client that sent it.  authoritative=false is
+        // the blank belongs to the client that sent it.
+        // authoritative=false is
         // a receiver showing the same event: no radial damage, no prop breaks,
         // no wall breaks - the host owns those - but enemy-projectile replicas
         // in range are destroyed for ordinary blanks. A reflective blank
@@ -1723,14 +1736,6 @@ namespace EtgMultiplayer
                 bool breakProps = authoritative && breaksObjects;
                 bool breakWalls = authoritative && breaksWalls;
                 if (!authoritative) silencer.ForceNoDamage = true;
-                if (authoritative && capability != null && GameManager.HasInstance
-                    && GameManager.Instance.Dungeon != null && GameManager.Instance.Dungeon.data != null
-                    && GameManager.Instance.Dungeon.data.GetAbsoluteRoomFromPosition(center.ToIntVector2()) != null)
-                    foreach (BlankModificationItem item in capability.items)
-                    {
-                        started = true;
-                        blankAdditionalEffects(silencer, item, center, null);
-                    }
                 SilencerInstance previousSilencer = blankDamageSilencer;
                 BlankEffectProfiles.BlankEffectSpec previousCapability = blankDamageCapability;
                 blankDamageSilencer = silencer;

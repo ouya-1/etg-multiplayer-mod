@@ -31,9 +31,18 @@ Need $h 'ApplyMinimapMarker(view.marker, minimap, view.anchor'
 $base = '214feb739b29827f3142f7563c1ae54fa8b07e12'
 $old = (git --no-optional-locks -C $root show "${base}:$prefix/EtgMultiplayerGhostForm.cs") -join "`n"
 if($LASTEXITCODE){throw 'missing pinned host'}
-# All historic host members, including physical Harmony sites, must remain byte-identical.
-$end=$old.LastIndexOf('    }')
-if(!$h.Replace("`r`n","`n").StartsWith($old.Substring(0,$end),[StringComparison]::Ordinal)){throw 'historic host changed'}
+$hostSource=$h.Replace("`r`n","`n")
+$camera='public static bool GhostCameraManualControl('
+$before=$old.Substring(0,$old.IndexOf('public static bool GhostAnimationIsFlying('))
+$after=$old.Substring($old.IndexOf($camera),$old.LastIndexOf('    }')-$old.IndexOf($camera))
+if(!$hostSource.StartsWith($before,[StringComparison]::Ordinal) -or
+    !$hostSource.Substring($hostSource.IndexOf($camera)).StartsWith($after,[StringComparison]::Ordinal)){throw 'historic host changed'}
+$mask=Extract $h 'public static bool MaskGhostFlightAnimation(bool flying, PlayerController player)'
+Need $mask 'return flying && !IsNetworkGhost(player);'
+$animation=Extract ($hostSource -replace '\s+',' ') 'public static IEnumerable<CodeInstruction> GhostAnimationTranspiler(IEnumerable<CodeInstruction> original, MethodBase __originalMethod)'
+Need $animation 'AccessTools.PropertyGetter(typeof(GameActor), "IsFlying")'
+Need $animation 'AccessTools.Method(typeof(EtgMultiplayerPlugin), "MaskGhostFlightAnimation")'
+Need $animation 'AccessTools.Method(typeof(EtgMultiplayerPlugin), "GhostAnimationIsGhost")'
 $v=Extract $h 'internal sealed class GhostCorpseView'
 $s=Extract $h 'internal sealed class GhostCorpseState'
 $m=Extract $h 'internal static void ReleaseGhostCorpseMarker'
@@ -93,4 +102,4 @@ public static class W1703Checks {
 $shim=$shim.Replace('Check(Object.ReferenceEquals','Check(object.ReferenceEquals')
 Add-Type -TypeDefinition ($c + "`n" + $shim) -CompilerOptions '/langversion:5','/nowarn:0649'
 [EtgMultiplayer.W1703Checks]::Run()
-'W17-03 PASS: C#5 production lifecycle, replacement/deaths/floor, duplicate live slot, loading, marker and instance isolation; pinned Harmony host unchanged.'
+'W17-03 PASS: C#5 production lifecycle, replacement/deaths/floor, duplicate live slot, loading, marker and instance isolation; ghost animation mask and host checked.'

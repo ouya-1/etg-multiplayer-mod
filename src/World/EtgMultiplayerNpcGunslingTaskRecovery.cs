@@ -20,6 +20,7 @@ namespace EtgMultiplayer
             public int source, target, gunPrefab = -1, gunIndex = -1;
             public GunslingChallengeType challenge;
             public NpcGunslingPhase phase;
+            public uint clearCycleAtEntry;
             public string kingMode = "modeBegin";
             public byte rewardSteps;
             public PickupState groundState;
@@ -181,6 +182,7 @@ namespace EtgMultiplayer
             if (!IsNpcGunslingAction(__instance, "NPC_GunslingKing")) return;
             NpcGunslingTask task = Instance.FindNpcGunslingTask(__instance);
             if (task == null) return;
+            task.clearCycleAtEntry = Instance.networkRoomLedger.ClientClearCycle;
             task.phase = NpcGunslingPhase.Active;
             task.kingMode = "modeQuest";
             Instance.PersistClientRecovery();

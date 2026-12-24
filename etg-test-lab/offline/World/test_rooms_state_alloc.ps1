@@ -71,7 +71,7 @@ $fixture = @'
     bool CanCreateEnemyDummies() { return ready; }
     bool PressureDoorNativeOpen(DungeonDoorController door) { return true; }
     bool HasLiveBossInRoom(RoomHandler r) { return r.boss; }
-    int LiveRoomClearEnemies(RoomHandler r) { return r.live; }
+    int LiveRoomClearEnemies(RoomHandler room) { return room.GetActiveEnemiesCount(RoomHandler.ActiveEnemyType.RoomClear); }
     int BossWallRoomFlag(RoomHandler r) { return r.wall; }
     byte[] last;
     int sent;

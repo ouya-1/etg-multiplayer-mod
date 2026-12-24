@@ -307,11 +307,10 @@ namespace EtgMultiplayer
         internal long hangingTriggerPublishes;
         internal long hangingTriggerReplays;
 
-        internal readonly Dictionary<int, float> mineCartSwitchRequestAt = new Dictionary<int, float>();
         internal readonly Dictionary<int, float> flamePipeRequestAt = new Dictionary<int, float>();
         internal readonly Dictionary<int, float> alarmMushroomRequestAt = new Dictionary<int, float>();
         internal readonly Dictionary<int, int> hostBabyDragunEatenPublished = new Dictionary<int, int>();
-        internal readonly Dictionary<int, int> hostBabyDragunFeeder = new Dictionary<int, int>();
+        internal readonly Dictionary<int, System.Guid?> hostBabyDragunFeeder = new Dictionary<int, System.Guid?>();
         internal readonly Dictionary<int, int> invisibleBridgeGeneration = new Dictionary<int, int>();
         internal readonly Dictionary<int, float> invisibleBridgeRequestAt = new Dictionary<int, float>();
         internal EtgMultiplayerPlugin.EnvironmentState lightingClientChest;

@@ -109,9 +109,14 @@ $drawMethods = @([regex]::Matches($body,'(?<![\w.])(Draw\w+)\s*\(\s*\)\s*;') |
 $recorder = @'
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 public sealed class BadgeFrameProbe {
     static class GameManager { public static bool HasInstance; }
     readonly List<string> draws = new List<string>();
+    bool profileEnabled = true;
+    readonly Stopwatch profileClock = Stopwatch.StartNew();
+    long guiFrameTicks, guiFrameGrowth;
+    static long AllocNow() { return 0L; }
     void Record(string name) { draws.Add(name); }
     class Port {
         public void DrawVersionBadge(BadgeFrameProbe h) { h.Record("badge"); }

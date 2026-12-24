@@ -52,7 +52,8 @@ namespace EtgMultiplayer
 
         internal bool Register(string key, int localId)
         {
-            if (localId < 0 || key == null || key.Length > MaxKeyBytes) return false;
+            if (localId < 0 || key == null || (key.Length > MaxKeyBytes
+                && !key.StartsWith("journal:", StringComparison.Ordinal))) return false;
             int colon = -1;
             for (int i = 0; i < key.Length; ++i)
             {

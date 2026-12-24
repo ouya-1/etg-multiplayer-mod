@@ -237,8 +237,8 @@ namespace EtgMultiplayer
                         transpiler: new HarmonyMethod(hooks, "NpcPersonalRewardSiteTranspiler"));
             harmony.Patch(AccessTools.Method(typeof(SpawnPickup), "OnEnter"),
                 transpiler: new HarmonyMethod(hooks, "NpcPersonalRewardSiteTranspiler"));
-            harmony.Patch(AccessTools.Method(typeof(Chest), "SpewContentsOntoGround"),
-                transpiler: new HarmonyMethod(hooks, "NpcPersonalRewardSiteTranspiler"));
+            harmony.Patch(AccessTools.Method(typeof(Chest), "SpewContentsOntoGround", new Type[] { typeof(List<Transform>) }),
+                ilmanipulator: new HarmonyMethod(hooks, "NpcPersonalChestSpewILManipulator"));
             harmony.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(ThievingRatGrabby), "HandleGrabby")),
                 transpiler: new HarmonyMethod(hooks, "NpcPersonalRewardSiteTranspiler"));
             harmony.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(Chest), "SpawnBehavior_CR")),
@@ -331,6 +331,49 @@ namespace EtgMultiplayer
             return __exception;
         }
 
+        public static void NpcPersonalChestSpewILManipulator(MonoMod.Cil.ILContext il)
+        {
+            MethodInfo spew = null;
+            foreach (MethodInfo method in typeof(LootEngine).GetMethods(
+                BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly))
+            {
+                if (method.Name != "SpewLoot" || method.IsGenericMethod || method.ReturnType != typeof(List<DebrisObject>))
+                    continue;
+                ParameterInfo[] parameters = method.GetParameters();
+                if (parameters.Length != 2 || parameters[0].ParameterType != typeof(List<GameObject>)
+                    || parameters[1].ParameterType != typeof(Vector3)) continue;
+                spew = method;
+                break;
+            }
+            Mono.Cecil.Cil.Instruction site = null;
+            int matches = 0;
+            foreach (Mono.Cecil.Cil.Instruction instruction in il.Instrs)
+                if (spew != null && MonoMod.Cil.ILPatternMatchingExt.MatchCall(instruction, spew))
+                {
+                    site = instruction;
+                    matches++;
+                }
+            bool boundary = false;
+            if (matches == 1)
+            {
+                foreach (MonoMod.Cil.ILLabel label in il.GetIncomingLabels(site)) { boundary = true; break; }
+                foreach (Mono.Cecil.Cil.ExceptionHandler handler in il.Body.ExceptionHandlers)
+                    if (site == handler.TryStart || site == handler.TryEnd || site == handler.HandlerStart
+                        || site == handler.HandlerEnd || site == handler.FilterStart) boundary = true;
+            }
+            if (matches != 1 || boundary)
+            {
+                string message = "NPC: Chest.SpewContentsOntoGround SpewLoot anchor mismatch: count=" + matches + " boundary=" + boundary;
+                if (Instance != null) Instance.LogBoth(message);
+                else UnityEngine.Debug.LogWarning(message);
+                return;
+            }
+            Mono.Cecil.MethodReference wrapper = il.Import(typeof(EtgMultiplayerPlugin).GetMethod("NpcPersonalChestSpewLoot",
+                new Type[] { typeof(List<GameObject>), typeof(Vector3), typeof(Chest) }));
+            il.IL.InsertBefore(site, il.IL.Create(Mono.Cecil.Cil.OpCodes.Ldarg_0));
+            site.Operand = wrapper;
+        }
+
         public static IEnumerable<CodeInstruction> NpcPersonalRewardSiteTranspiler(
             IEnumerable<CodeInstruction> instructions, MethodBase __originalMethod)
         {
@@ -358,8 +401,6 @@ namespace EtgMultiplayer
                         replacement = "NpcBlacksmithSpawnItem";
                     else if (__originalMethod.DeclaringType == typeof(SpawnPickup) && called.Name == "TryGivePrefabToPlayer")
                         replacement = "NpcPersonalGivePrefab";
-                    else if (__originalMethod.DeclaringType == typeof(Chest) && called.Name == "SpewLoot")
-                        replacement = "NpcPersonalChestSpewLoot";
                     else if (__originalMethod.DeclaringType.DeclaringType == typeof(ThievingRatGrabby)
                         && called.Name == "SpawnItem")
                     {

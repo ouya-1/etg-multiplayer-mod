@@ -83,7 +83,8 @@ namespace UnityEngine
         public static int FloorToInt(float n) { return (int)Math.Floor(n); }
         public static int RoundToInt(float n) { return (int)Math.Round(n,MidpointRounding.ToEven); }
         public static float Min(float a,float b) { return Math.Min(a,b); }
-        public static float Min(params float[] v) { float a=v[0]; for(int i=1;i<v.Length;i++)a=Math.Min(a,v[i]); return a; }
+        public static int ParamCalls;
+        public static float Min(params float[] v) { ParamCalls++; float a=v[0]; for(int i=1;i<v.Length;i++)a=Math.Min(a,v[i]); return a; }
     }
 }
 public class GameManager {
@@ -383,6 +384,9 @@ $common = @($native,$wire,$fixture)
 $before = @(RunCases (Compile ($common + $old)))
 $assembly = Compile ($common + @($domain,$binding))
 $after = @(RunCases $assembly)
+if ($assembly.GetType('UnityEngine.Mathf').GetField('ParamCalls').GetValue($null) -ne 0) {
+    throw 'Meter tick allocated a params array via Mathf.Min'
+}
 if ($before.Count -ne 3 -or $after.Count -ne 3 -or $before[0] -cne $after[0] -or $before[1] -cne $after[1] -or $before[2] -cne $after[2]) {
     throw 'Differential checks/diagnostics/particle trace mismatch'
 }

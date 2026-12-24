@@ -2,6 +2,9 @@ using System;
 using System.Runtime.InteropServices;
 using System.Collections.Generic;
 using System.Text;
+using System.Reflection;
+using System.Reflection.Emit;
+using HarmonyLib;
 using UnityEngine;
 
 namespace EtgMultiplayer
@@ -56,12 +59,100 @@ namespace EtgMultiplayer
             huntProgressTailState.huntProgressRun = current;
         }
 
-        public static void HuntProgressPostfix(AIActor __0)
+        // Stack-local to the original ProcessKill, including reentrant calls and exceptions.
+        private struct HuntKillState
         {
-            EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || !plugin.sessionStarted || plugin.IsClient) return;
-            if (__0.EnemyGuid == string.Empty) return;
-            plugin.PublishHuntProgress(0, __0.EnemyGuid);
+            internal EtgMultiplayerPlugin host;
+            internal MonsterHuntQuest quest;
+            internal int id;
+            internal string guid;
+            internal WireSessionKey run;
+            internal bool accepted;
+        }
+
+        private static HuntKillState BeginHuntKill(MonsterHuntProgress owner, AIActor target)
+        {
+            HuntKillState state = new HuntKillState();
+            EtgMultiplayerPlugin host = Instance;
+            if (host == null || !host.sessionStarted || host.IsClient || target == null || owner.ActiveQuest == null)
+                return state;
+            string guid = target.EnemyGuid;
+            if (guid == null || guid.Length != 32) return state;
+            state.host = host;
+            state.quest = owner.ActiveQuest;
+            state.id = owner.CurrentActiveMonsterHuntID;
+            state.guid = guid;
+            state.run = new WireSessionKey(host.wireSessionId, host.sessionEpoch);
+            return state;
+        }
+
+        // Called immediately AFTER the unique native counter++, BEFORE Complete can change quests.
+        private static void MarkHuntKill(ref HuntKillState state, MonsterHuntProgress owner, AIActor target, int incrementOperand)
+        {
+            if (state.host != null && ReferenceEquals(state.quest, owner.ActiveQuest)
+                && state.id == owner.CurrentActiveMonsterHuntID && target != null && target.EnemyGuid == state.guid
+                && (long)owner.CurrentActiveMonsterHuntProgress == (long)incrementOperand + 1L)
+                state.accepted = true;
+        }
+
+        private static void FinishHuntKill(ref HuntKillState state)
+        {
+            if (!state.accepted) return;
+            state.accepted = false;
+            EtgMultiplayerPlugin host = Instance;
+            if (host != null && ReferenceEquals(state.host, host) && host.sessionStarted && !host.IsClient
+                && state.run.Equals(new WireSessionKey(host.wireSessionId, host.sessionEpoch)))
+                host.PublishHuntProgress(0, state.guid);
+        }
+
+        public static IEnumerable<CodeInstruction> HuntKillTranspiler(IEnumerable<CodeInstruction> instructions, ILGenerator generator)
+        {
+            List<CodeInstruction> code = new List<CodeInstruction>(instructions);
+            FieldInfo count = AccessTools.Field(typeof(MonsterHuntProgress), "CurrentActiveMonsterHuntProgress");
+            int store = -1;
+            for (int i = 0; i < code.Count; ++i)
+            {
+                if (code[i].opcode != OpCodes.Stfld || !Equals(code[i].operand, count)) continue;
+                if (store >= 0 || i < 5 || code[i-5].opcode != OpCodes.Ldarg_0
+                    || code[i-4].opcode != OpCodes.Dup
+                    || code[i-3].opcode != OpCodes.Ldfld || !Equals(code[i-3].operand, count)
+                    || code[i-2].opcode != OpCodes.Ldc_I4_1 || code[i-1].opcode != OpCodes.Add)
+                    throw new InvalidOperationException("Unexpected ProcessKill counter write");
+                store = i;
+            }
+            if (store < 0) throw new InvalidOperationException("ProcessKill counter increment not found");
+            LocalBuilder state = generator.DeclareLocal(typeof(HuntKillState));
+            LocalBuilder before = generator.DeclareLocal(typeof(int));
+            yield return new CodeInstruction(OpCodes.Ldarg_0);
+            yield return new CodeInstruction(OpCodes.Ldarg_1);
+            yield return new CodeInstruction(OpCodes.Call, AccessTools.Method(typeof(EtgMultiplayerPlugin), "BeginHuntKill"));
+            yield return new CodeInstruction(OpCodes.Stloc, state);
+            for (int i = 0; i < code.Count; ++i)
+            {
+                if (code[i].opcode == OpCodes.Ret)
+                {
+                    // Branch targets on a normal return must run Finish too.
+                    code[i].opcode = OpCodes.Ldloca;
+                    code[i].operand = state;
+                    yield return code[i];
+                    yield return new CodeInstruction(OpCodes.Call, AccessTools.Method(typeof(EtgMultiplayerPlugin), "FinishHuntKill"));
+                    yield return new CodeInstruction(OpCodes.Ret);
+                    continue;
+                }
+                yield return code[i];
+                // IL_003A loads the actual ++ operand, after ContainsEnemy and any reentrant work.
+                if (i == store - 3)
+                {
+                    yield return new CodeInstruction(OpCodes.Dup);
+                    yield return new CodeInstruction(OpCodes.Stloc, before);
+                }
+                if (i != store) continue;
+                yield return new CodeInstruction(OpCodes.Ldloca, state);
+                yield return new CodeInstruction(OpCodes.Ldarg_0);
+                yield return new CodeInstruction(OpCodes.Ldarg_1);
+                yield return new CodeInstruction(OpCodes.Ldloc, before);
+                yield return new CodeInstruction(OpCodes.Call, AccessTools.Method(typeof(EtgMultiplayerPlugin), "MarkHuntKill"));
+            }
         }
         public static void StatueHuntProgressPostfix()
         {

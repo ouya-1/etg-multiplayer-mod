@@ -120,6 +120,13 @@ namespace EtgMultiplayer
         {
             public PickupState state;
             public readonly List<int> mergedGuns = new List<int>();
+
+            private const string ScalarTag = "etgm:scalar:1";
+            public object Scalar
+            {
+                get { return state.extra.Count == 2 && ScalarTag.Equals(state.extra[0]) ? state.extra[1] : null; }
+                set { state.extra.Add(ScalarTag); state.extra.Add(value); }
+            }
         }
 
         // A credential starts before the first native change. Only its owner can publish it.
@@ -162,6 +169,191 @@ namespace EtgMultiplayer
             return result;
         }
 
+        private static Assembly RecoveryPluginAssembly(string guid, Version version)
+        {
+            BepInEx.PluginInfo plugin;
+            return BepInEx.Bootstrap.Chainloader.PluginInfos.TryGetValue(guid, out plugin)
+                && plugin.Instance != null && plugin.Metadata.Version == version ? plugin.Instance.GetType().Assembly : null;
+        }
+
+        private static Component RecoveryPluginComponent(Component host, string guid, Version version, string name)
+        {
+            Assembly assembly = RecoveryPluginAssembly(guid, version);
+            Type type = assembly == null ? null : assembly.GetType(name);
+            return type == null ? null : host.GetComponent(type);
+        }
+
+        private static FieldInfo RecoveryItemField(Type type, string name, Type expected,
+            BindingFlags visibility = BindingFlags.NonPublic)
+        {
+            FieldInfo field = type.GetField(name, BindingFlags.Instance | BindingFlags.DeclaredOnly | visibility);
+            if (field == null || field.FieldType != expected || (visibility == BindingFlags.NonPublic && !field.IsPrivate)) return null;
+            return field;
+        }
+
+        private static void ExcludeRecoveryModifier(Component item, HashSet<StatModifier> excluded, string name,
+            BindingFlags visibility = BindingFlags.NonPublic)
+        {
+            FieldInfo field = RecoveryItemField(item.GetType(), name, typeof(StatModifier), visibility);
+            if (field == null) return;
+            StatModifier modifier = (StatModifier)field.GetValue(item);
+            if (modifier != null) excluded.Add(modifier);
+        }
+
+        private static FieldInfo ResolveRecoveryPassive(PassiveItem item, PlayerController player,
+            HashSet<StatModifier> excluded = null)
+        {
+            Type type = item.GetType();
+            FieldInfo field;
+            switch (type.FullName)
+            {
+                case "GungeonCOTL.passive_items.DoctrineOfSin":
+                case "GungeonCOTL.passive_items.CrownUpgradeResurrection":
+                    if (type.Assembly != RecoveryPluginAssembly("Ricky2148.etg.GungeonCOTL", new Version(1, 1, 1))) return null;
+                    string name = type.Name == "DoctrineOfSin" ? "ChestSpawned" : "hasRevived";
+                    field = RecoveryItemField(type, name, typeof(bool), BindingFlags.Public | BindingFlags.NonPublic);
+                    break;
+                case "BankerItems.BankerItem":
+                    if (type.Assembly != RecoveryPluginAssembly("spapi.etg.bankeritems", new Version(1, 2, 6))) return null;
+                    if (excluded != null && item.Owner == player)
+                        ExcludeRecoveryModifier(item, excluded, "mod", BindingFlags.Public);
+                    field = RecoveryItemField(type, "gaveMoney", typeof(bool), BindingFlags.Public);
+                    break;
+                case "LOLItems.passive_items.GuardianAngel":
+                    if (type.Assembly != RecoveryPluginAssembly("Ricky2148.etg.LOLItems", new Version(3, 2, 1))) return null;
+                    field = RecoveryItemField(type, "hasRevived", typeof(bool));
+                    break;
+                case "LccMod.Chunkan":
+                    if (type.Assembly != RecoveryPluginAssembly("creator.etg.lordfortress", new Version(1, 0, 3))) return null;
+                    field = RecoveryItemField(type, "effectsApplied", typeof(bool));
+                    break;
+                case "DimensionHopper.Goggles":
+                    if (excluded != null && item.Owner == player
+                        && type.Assembly == RecoveryPluginAssembly("somebunny.etg.ellerymod", new Version(1, 0, 2)))
+                        ExcludeRecoveryModifier(item, excluded, "Coolness", BindingFlags.Public);
+                    return null;
+                case "Minstrel.Neumetronome":
+                    if (type.Assembly != RecoveryPluginAssembly("Lynceus.etg.Minstrel", new Version(1, 2, 0))) return null;
+                    field = RecoveryItemField(type, "m_sequentialKills", typeof(int));
+                    break;
+                default: return null;
+            }
+            return field != null && !field.IsInitOnly ? field : null;
+        }
+
+        private static void ExcludeRecoveryActiveModifiers(PlayerItem item, PlayerController player, HashSet<StatModifier> excluded)
+        {
+            Type type = item.GetType();
+            bool soda = type.FullName == "TF2Stuff.Bonk_Soda";
+            if (soda || type.FullName == "TF2Stuff.Buffalo_Steak")
+            {
+                if (item.LastOwner != player || type.Assembly != RecoveryPluginAssembly("qaday.etg.blammcocatalogue", new Version(2, 2, 3))) return;
+                FieldInfo active = soda ? RecoveryItemField(type, "isCurrentlyActive", typeof(bool))
+                    : RecoveryItemField(type, "isActive", typeof(bool), BindingFlags.Public);
+                if (active == null || !(bool)active.GetValue(item)) return;
+                ExcludeRecoveryModifier(item, excluded, "speed");
+                if (soda) ExcludeRecoveryModifier(item, excluded, "rollDamage");
+                else
+                {
+                    ExcludeRecoveryModifier(item, excluded, "firerate");
+                    ExcludeRecoveryModifier(item, excluded, "damage");
+                    ExcludeRecoveryModifier(item, excluded, "reloadspeed");
+                }
+                return;
+            }
+            if (type.FullName != "LichItems.LichsBookItem"
+                || type.Assembly != RecoveryPluginAssembly("spapi.etg.lichitems", new Version(1, 0, 11))) return;
+            const BindingFlags fields = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
+            FieldInfo instance = type.GetField("m_instanceBook", fields);
+            GameObject root = instance == null ? null : instance.GetValue(item) as GameObject;
+            if (root == null) return;
+            Type zoneType = type.Assembly.GetType("LichItems.LichsBook");
+            FieldInfo bonuses = zoneType == null ? null : zoneType.GetField("statModifiers", fields);
+            if (bonuses == null) return;
+            var zone = root.GetComponent(zoneType);
+            var byPlayer = zone == null ? null : bonuses.GetValue(zone) as Dictionary<PlayerController, StatModifier>;
+            StatModifier modifier;
+            if (byPlayer != null && byPlayer.TryGetValue(player, out modifier) && modifier != null) excluded.Add(modifier);
+        }
+
+        private static void ExcludeRecoveryPlayerModifiers(PlayerController player, HashSet<StatModifier> excluded)
+        {
+            Component effect = RecoveryPluginComponent(player, "milz.etg.loopthegungeon", new Version(1, 1, 5),
+                "HellRage+HellRageOnCombat");
+            if (effect == null) return;
+            FieldInfo owner = RecoveryItemField(effect.GetType(), "_owner", typeof(PlayerController));
+            FieldInfo active = RecoveryItemField(effect.GetType(), "_buffActive", typeof(bool));
+            if (owner != null && ReferenceEquals(owner.GetValue(effect), player) && active != null && (bool)active.GetValue(effect))
+                ExcludeRecoveryModifier(effect, excluded, "_damageMod");
+        }
+
+        private static T RecoveryEffectValue<T>(Type type, object source, string name)
+        {
+            FieldInfo field = RecoveryItemField(type, name, typeof(T), BindingFlags.Public | BindingFlags.NonPublic);
+            return field == null ? default(T) : (T)field.GetValue(source);
+        }
+
+        private static void ExcludeRecoveryCompanionModifiers(CompanionItem item, PlayerController player,
+            Assembly assembly, HashSet<StatModifier> excluded)
+        {
+            if (item.Owner != player || item.ExtantCompanion == null) return;
+            Type type = assembly.GetType("GunRev.EnergyCell+EnergyModuleCompanionBehaviour");
+            Component effect = type == null ? null : item.ExtantCompanion.GetComponent(type);
+            if (effect == null || !ReferenceEquals(RecoveryEffectValue<PlayerController>(type, effect, "Owner"), player)
+                || !RecoveryEffectValue<bool>(type, effect, "m_ModifiedStats")) return;
+            StatModifier fire = RecoveryEffectValue<StatModifier>(type, effect, "fireSpeedMod");
+            StatModifier reload = RecoveryEffectValue<StatModifier>(type, effect, "reloadSpeedMod");
+            if (fire != null) excluded.Add(fire);
+            if (reload != null) excluded.Add(reload);
+        }
+
+        private static void ExcludeRecoveryGunModifiers(Gun gun, PlayerController player,
+            Assembly assembly, HashSet<StatModifier> excluded)
+        {
+            Type type = assembly.GetType("GunRev.GunAffixBehaviour");
+            Component effect = type == null ? null : gun.GetComponent(type);
+            if (effect == null || !ReferenceEquals(RecoveryEffectValue<PlayerController>(type, effect, "player"), player)
+                || !RecoveryEffectValue<bool>(type, effect, "StatsApplied")) return;
+            Type affixType = type.GetNestedType("Affix");
+            if (affixType == null) return;
+            FieldInfo affixes = RecoveryItemField(type, "CurrentAffixes", typeof(List<>).MakeGenericType(affixType), BindingFlags.Public);
+            if (affixes == null) return;
+            foreach (object affix in (System.Collections.IEnumerable)affixes.GetValue(effect))
+            {
+                List<StatModifier> modifiers = RecoveryEffectValue<List<StatModifier>>(affixType, affix, "StatModifiers");
+                if (modifiers != null) excluded.UnionWith(modifiers);
+            }
+        }
+
+        private static bool TransferRecoveryGunGrowth(Gun gun, RecoveryEquipment equipment, bool restoring,
+            HashSet<StatModifier> excluded = null)
+        {
+            Component behavior = RecoveryPluginComponent(gun, "spapi.etg.cutcharactersreborn", new Version(1, 1, 4),
+                "ReturnUnusedCharacters.Characters.Lamey.Items.DotZipCarbine");
+            if (behavior == null) return false;
+            Type type = behavior.GetType();
+            FieldInfo value = RecoveryItemField(type, "stats", typeof(float), BindingFlags.Public);
+            FieldInfo capacity = RecoveryItemField(type, "ammoMod", typeof(StatModifier));
+            FieldInfo clip = RecoveryItemField(type, "clipMod", typeof(StatModifier));
+            if (value == null || value.IsInitOnly || capacity == null || clip == null) return false;
+            StatModifier ammoMod = (StatModifier)capacity.GetValue(behavior);
+            StatModifier clipMod = (StatModifier)clip.GetValue(behavior);
+            if (restoring)
+            {
+                float amount = (float)equipment.Scalar;
+                value.SetValue(behavior, amount);
+                if (ammoMod != null) ammoMod.amount = amount;
+                if (clipMod != null) clipMod.amount = amount;
+            }
+            else
+            {
+                equipment.Scalar = value.GetValue(behavior);
+                if (excluded != null && ammoMod != null) excluded.Add(ammoMod);
+                if (excluded != null && clipMod != null) excluded.Add(clipMod);
+            }
+            return true;
+        }
+
         private static RecoveryInventory CaptureRecoveryInventory(PlayerController player)
         {
             if (Instance != null) Instance.AssertNpcTradeInventoryCapture();
@@ -184,13 +376,23 @@ namespace EtgMultiplayer
             result.ratKeys = player.carriedConsumables.ResourcefulRatKeys;
             result.spiceCount = player.spiceCount;
             result.selectedGun = -1;
+            HashSet<StatModifier> excluded = player.ownerlessStatModifiers != null && player.ownerlessStatModifiers.Count > 0
+                ? new HashSet<StatModifier>() : null;
+            Assembly equipmentEffects = excluded == null ? null : RecoveryPluginAssembly("notsoai.etg.gunrev", new Version(0, 1, 0));
+            if (excluded != null) ExcludeRecoveryPlayerModifiers(player, excluded);
             if (player.inventory.AllGuns != null)
             {
                 foreach (Gun gun in player.inventory.AllGuns)
                 {
                     if (gun == null || gun.PreventSaveSerialization) continue;
                     if (ReferenceEquals(gun, player.CurrentGun)) result.selectedGun = result.guns.Count;
-                    result.guns.Add(CaptureRecoveryEquipment(gun));
+                    RecoveryEquipment equipment = CaptureRecoveryEquipment(gun);
+                    if (gun.CurrentOwner == player)
+                    {
+                        if (equipmentEffects != null) ExcludeRecoveryGunModifiers(gun, player, equipmentEffects, excluded);
+                        if (equipment.state.extra.Count == 0) TransferRecoveryGunGrowth(gun, equipment, false, excluded);
+                    }
+                    result.guns.Add(equipment);
                 }
             }
             if (player.passiveItems != null)
@@ -198,7 +400,17 @@ namespace EtgMultiplayer
                 foreach (PassiveItem item in player.passiveItems)
                 {
                     if (item == null || item.PreventSaveSerialization) continue;
-                    result.passives.Add(CaptureRecoveryEquipment(item));
+                    RecoveryEquipment equipment = CaptureRecoveryEquipment(item);
+                    if (equipmentEffects != null && item is CompanionItem)
+                        ExcludeRecoveryCompanionModifiers((CompanionItem)item, player, equipmentEffects, excluded);
+                    FieldInfo field = ResolveRecoveryPassive(item, player, excluded);
+                    if (field != null && equipment.state.extra.Count == 0)
+                    {
+                        object value = field.GetValue(item);
+                        if (true.Equals(value)) equipment.state.extra.Add(true);
+                        else if (value is int && (int)value > 0 && item.Owner == player) equipment.Scalar = value;
+                    }
+                    result.passives.Add(equipment);
                 }
             }
             result.selectedItem = -1;
@@ -209,11 +421,12 @@ namespace EtgMultiplayer
                     if (item == null || item.PreventSaveSerialization) continue;
                     if (ReferenceEquals(item, player.CurrentItem)) result.selectedItem = result.actives.Count;
                     result.actives.Add(CaptureRecoveryEquipment(item));
+                    if (excluded != null) ExcludeRecoveryActiveModifiers(item, player, excluded);
                 }
             }
             if (player.ownerlessStatModifiers != null)
                 foreach (StatModifier modifier in player.ownerlessStatModifiers)
-                    if (!modifier.ignoredForSaveData)
+                    if (!modifier.ignoredForSaveData && (excluded == null || !excluded.Contains(modifier)))
                         result.modifiers.Add(new StatModifier {
                             statToBoost = modifier.statToBoost, modifyType = modifier.modifyType, amount = modifier.amount,
                             isMeatBunBuff = modifier.isMeatBunBuff });
@@ -475,6 +688,14 @@ namespace EtgMultiplayer
         {
             try
             {
+                if (prepared is PassiveItem && item.state.extra.Count != 0)
+                {
+                    FieldInfo field = ResolveRecoveryPassive((PassiveItem)prepared, player);
+                    if (field != null && field.FieldType == typeof(bool) && item.state.extra.Count == 1 && true.Equals(item.state.extra[0]))
+                        field.SetValue(prepared, true);
+                    else if (field != null && field.FieldType == typeof(int) && item.Scalar is int && (int)item.Scalar > 0)
+                        field.SetValue(prepared, item.Scalar);
+                }
                 prepared.Pickup(player);
                 RequireRecovery(RecoveryItemMounted(prepared, player), "The native inventory rejected a saved item.");
                 ApplyPickupState(prepared, item.state, true);
@@ -503,9 +724,10 @@ namespace EtgMultiplayer
                 RequireRecovery(gun != null, "The native inventory rejected a saved gun.");
                 foreach (int id in item.mergedGuns)
                     DuctTapeItem.DuctTapeGuns(PickupObjectDatabase.GetById(id) as Gun, gun);
+                bool growth = item.Scalar is float && TransferRecoveryGunGrowth(gun, item, true);
                 ApplyPickupState(gun, item.state, true);
                 ApplyTransformGunSynergyAmmo(gun, item.state.ammo);
-                gun.MidGameDeserialize(new List<object>(item.state.extra));
+                gun.MidGameDeserialize(growth ? new List<object>() : new List<object>(item.state.extra));
                 return gun;
             }
             catch (Exception error)

@@ -1014,6 +1014,7 @@ namespace EtgMultiplayer
 
         private static string DropInfoName(PickupObject pickup)
         {
+            if (pickup is PlayerOrbitalItem && pickup.PickupObjectId == 735) return MenuText("Baby Dragun", "幼龙");
             try
             {
                 string name = pickup.EncounterNameOrDisplayName;
@@ -1085,6 +1086,8 @@ namespace EtgMultiplayer
 
         private string DropInfoDescription(PickupObject pickup, Gun gun)
         {
+            if (pickup is PlayerOrbitalItem && pickup.PickupObjectId == 735)
+                return MenuText("The rescued Baby Dragun follows its new owner.", "获救的幼龙会跟随拾取者。");
             EncounterTrackable trackable = pickup.GetComponent<EncounterTrackable>();
             JournalEntry entry = trackable != null ? trackable.journalData : null;
             if (entry == null) return "";

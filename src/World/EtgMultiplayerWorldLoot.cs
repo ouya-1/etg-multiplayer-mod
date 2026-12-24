@@ -452,6 +452,10 @@ namespace EtgMultiplayer
                 harmony.Patch(keyBulletUpdate, prefix: new HarmonyMethod(hooks.GetMethod("KeyBulletUpdatePrefix")));
             harmony.Patch(typeof(HealthPickup).GetMethod("Interact"),
                 prefix: new HarmonyMethod(hooks.GetMethod("WorldHeartStoragePrefix")));
+            harmony.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(DogItemFindBehavior), "DelayedSpawnItem")),
+                transpiler: new HarmonyMethod(hooks, "OwnerRoomClearDropTranspiler"));
+            harmony.Patch(AccessTools.Method(typeof(SpawnItemOnRoomClearItem), "RoomCleared"),
+                transpiler: new HarmonyMethod(hooks, "OwnerRoomClearDropTranspiler"));
         }
 
         public static bool KeyBulletUpdatePrefix(KeyBulletPickup __instance)
@@ -462,10 +466,164 @@ namespace EtgMultiplayer
             return true;
         }
 
-        public static bool ClientWorldRewardGuard()
+        private sealed class OwnerRoomClear
+        {
+            public RoomHandler room;
+            public Guid participant;
+            public float until;
+            public readonly HashSet<int> held = new HashSet<int>();
+            public readonly HashSet<int> awarded = new HashSet<int>();
+        }
+
+        private readonly List<OwnerRoomClear> recentOwnerClears = new List<OwnerRoomClear>();
+
+        public static bool ClientWorldRewardGuard(RoomHandler __instance)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            return plugin == null || !plugin.sessionStarted || !plugin.IsClient;
+            if (plugin == null || !plugin.sessionStarted) return true;
+            if (plugin.IsClient) return false;
+            float now = Time.unscaledTime;
+            for (int index = plugin.recentOwnerClears.Count - 1; index >= 0; index--)
+            {
+                OwnerRoomClear previous = plugin.recentOwnerClears[index];
+                if (previous.until <= now) plugin.recentOwnerClears.RemoveAt(index);
+                else if (previous.room == __instance) return true;
+            }
+            foreach (KeyValuePair<int, RoomHandler> occupant in plugin.observedPlayerRooms)
+            {
+                if (occupant.Value != __instance) continue;
+                OwnerRoomClear clear = new OwnerRoomClear { room = __instance, until = now + PickupWaitTtl,
+                    participant = plugin.ParticipantForSlot(occupant.Key) };
+                plugin.CollectPersonalSlotOwnedIds(occupant.Key, clear.held);
+                plugin.recentOwnerClears.Add(clear);
+            }
+            return true;
+        }
+
+        private const int CompanionClearDrop = -1678002;
+        private const int PassiveClearDrop = -1678003;
+
+        private sealed class OwnerRoomClearDrop
+        {
+            public int operation;
+            public byte[] packet;
+            public PickupWait retry;
+        }
+
+        private readonly List<OwnerRoomClearDrop> pendingRoomClearDrops = new List<OwnerRoomClearDrop>();
+
+        private static IEnumerable<CodeInstruction> OwnerRoomClearDropTranspiler(
+            IEnumerable<CodeInstruction> instructions, MethodBase __originalMethod)
+        {
+            MethodInfo spawn = AccessTools.Method(typeof(LootEngine), "SpawnItem");
+            MethodInfo replacement = AccessTools.Method(typeof(EtgMultiplayerPlugin), "SpawnOwnerRoomClearDrop");
+            int source = __originalMethod.DeclaringType == typeof(SpawnItemOnRoomClearItem)
+                ? PassiveClearDrop : CompanionClearDrop;
+            foreach (CodeInstruction instruction in instructions)
+            {
+                if (instruction.Calls(spawn))
+                {
+                    instruction.opcode = OpCodes.Ldc_I4;
+                    instruction.operand = source;
+                    yield return instruction;
+                    yield return new CodeInstruction(OpCodes.Call, replacement);
+                }
+                else yield return instruction;
+            }
+        }
+
+        private static DebrisObject SpawnOwnerRoomClearDrop(GameObject item, Vector3 position, Vector2 direction,
+            float force, bool invalidUntilGrounded, bool doDefaultItemPoof, bool disableHeightBoost, int source)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            PickupObject pickup = item != null ? item.GetComponent<PickupObject>() : null;
+            byte kind = EquipmentKind(pickup);
+            if (plugin == null || !plugin.sessionStarted || !plugin.IsClient || kind == 0 || pickup is CurrencyPickup)
+                return LootEngine.SpawnItem(item, position, direction, force,
+                    invalidUntilGrounded, doDefaultItemPoof, disableHeightBoost);
+
+            if (plugin.clientGameplayReadiness != ClientGameplayReadiness.Ready || plugin.mySlot == 0
+                || !plugin.CanAdmitLocalPickupDrop()) return null;
+            RoomHandler room = position.GetAbsoluteRoom();
+            NetworkRoom snapshot;
+            if (room == null || (plugin.networkRooms.TryGetValue(NetworkRoomKey(room.area.basePosition), out snapshot)
+                && ((snapshot.remoteDoorRevision & 1) != 0 || (snapshot.flags & 1) != 0 || snapshot.enemies != 0))) return null;
+            PickupState request = new PickupState { pickupId = pickup.PickupObjectId, kind = kind };
+            request.extra.Add(source);
+            int operation = plugin.nextDropId;
+            byte[] packet = BuildPickupMessage(MsgPickupDrop, operation, request, position, plugin.participantId, plugin.mySlot);
+            if (packet == null) return null;
+            PickupWireBytes.Write(packet, 5, (ushort)plugin.myFloor);
+            plugin.pickupGrantAndIdentity.CommitPreparedDrop();
+            OwnerRoomClearDrop drop = new OwnerRoomClearDrop { operation = operation, packet = packet };
+            float now = Time.unscaledTime;
+            drop.retry.until = now + PickupWaitTtl;
+            drop.retry.Retry(now, PickupSpawnRetryLimit);
+            plugin.pendingRoomClearDrops.Add(drop);
+            plugin.SendRunPacket(packet, plugin.manualPeer);
+            return null;
+        }
+
+        private void RetryOwnerRoomClearDrops()
+        {
+            for (int index = pendingRoomClearDrops.Count - 1; index >= 0; index--)
+            {
+                OwnerRoomClearDrop drop = pendingRoomClearDrops[index];
+                float now = Time.unscaledTime;
+                if (now >= drop.retry.until)
+                {
+                    LogBoth("Room-clear drop timed out operation=" + drop.operation);
+                    pendingRoomClearDrops.RemoveAt(index);
+                    continue;
+                }
+                if (now < drop.retry.due) continue;
+                drop.retry.Retry(now, PickupSpawnRetryLimit);
+                SendRunPacket(drop.packet, manualPeer);
+            }
+        }
+
+        private bool ResolveOwnerRoomClearDrop(Peer peer, int source, PickupObject reward, Vector2 position,
+            out PickupState state, out Guid owner)
+        {
+            state = null;
+            owner = peer.participantId;
+            RoomHandler room = position.GetAbsoluteRoom();
+            if (reward is CurrencyPickup || reward is NPCCellKeyItem || room == null) return true;
+            byte doors;
+            if (!IsNetworkRoomAuthoritativelyCleared(room)
+                || (remoteEntryDoorRevisions.TryGetValue(room, out doors) && (doors & 1) != 0)) return false;
+            foreach (OwnerRoomClear clear in recentOwnerClears)
+            {
+                if (clear.room != room || clear.participant != peer.participantId || clear.until <= Time.unscaledTime) continue;
+                CollectPersonalSlotOwnedIds(peer.assignedSlot, clear.held);
+                foreach (int itemId in clear.held)
+                {
+                    if (!MatchesRoomClearReward(PickupObjectDatabase.GetById(itemId), source, reward)) continue;
+                    if (!clear.awarded.Add(itemId)) return true;
+                    state = CapturePickupState(reward);
+                    if (IsOrdinarySharedKey(reward)) owner = Guid.Empty;
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private static bool MatchesRoomClearReward(PickupObject item, int source, PickupObject reward)
+        {
+            if (source == PassiveClearDrop)
+            {
+                SpawnItemOnRoomClearItem passive = item as SpawnItemOnRoomClearItem;
+                return passive != null && passive.spawnItemId == reward.PickupObjectId;
+            }
+            CompanionItem companion = item as CompanionItem;
+            if (companion == null || string.IsNullOrEmpty(companion.CompanionGuid)) return false;
+            AIActor prefab = EnemyDatabase.GetOrLoadByGuid(companion.CompanionGuid);
+            DogItemFindBehavior find = prefab == null ? null
+                : EnemyFormReplication.FindBehavior<DogItemFindBehavior>(prefab.behaviorSpeculator);
+            if (find == null || find.ItemFindLootTable == null) return false;
+            foreach (WeightedGameObject entry in find.ItemFindLootTable.GetCompiledRawItems())
+                if (entry.weight > 0f && entry.gameObject == reward.gameObject) return true;
+            return false;
         }
 
         public static bool WorldRewardPassiveFlag(Type flagType)
@@ -1857,12 +2015,14 @@ namespace EtgMultiplayer
             }
             if (!plugin.IsNetworkGroundPickup(__instance))
             {
+                if (plugin.spawningSharedPickup) return false;
                 if (__instance is FragileGunItemPiece && (plugin.ClientRecoveryBlocked || plugin.CheckpointLocalBlocked))
                     return false;
                 if (plugin.IsClient && !__instance.IsBeingSold && __instance.transform != null
                     && IsOpenedSecretRoom(__instance.transform.position.GetAbsoluteRoom()))
                     return false;
-                return true;
+                if (!plugin.IsClient || !IsOrdinarySharedKey(__instance) || plugin.directPrefabGrantDepth > 0
+                    || NpcPersonalSource(__instance) != null) return true;
             }
             PlayerController player = __0 != null ? __0.GetComponent<PlayerController>() : null;
             if (player != null) EquipmentPickupPrefix(__instance, player);
@@ -1957,6 +2117,8 @@ namespace EtgMultiplayer
         private void ClearWorldLootState()
         {
             currencySpawnDepth = 0;
+            pendingRoomClearDrops.Clear();
+            recentOwnerClears.Clear();
             bossRewardRooms.Clear();
             adoptedSecretRooms.Clear();
             clientSecretRoomSpawns.Clear();

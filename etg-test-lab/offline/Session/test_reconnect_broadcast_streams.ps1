@@ -53,7 +53,7 @@ $specifications = [ordered]@{
     'EtgMultiplayerCoinAttract.cs' = @('coinAttractSnapshot','CoinAttractSnapshotFrameCore')
     'EtgMultiplayerReconnect.cs' = @('ReconnectCurrentClient', 'ResetCurrentClientForReconnect', 'ResetUnstartedClientForRebind', 'RebindSteamClientForReconnect')
     'EtgMultiplayerMenu.cs' = @('BeginClientConnection', 'ClearPeersAndEnemiesForEntry')
-    'EtgMultiplayerModNetworkHeartbeat.cs' = @('connectionState','link','linkError','sinceLastRx','IsClient', 'ParseConnectTarget', 'SetManualPeer', 'ClearManualPeer')
+    'EtgMultiplayerModNetworkHeartbeat.cs' = @('connectionState','link','linkError','sinceLastRx','IsClient', 'SetManualPeer', 'ClearManualPeer')
     'EtgMultiplayerChallengeRoomTransport.cs' = @('receiveFlow','DropDeferredPacketsFrom')
     'EtgMultiplayerModEnemyLifecycle.cs' = @('ClearDeathDescriptorResends')
     'EtgMultiplayerMod.cs' = @('MsgLeaveSession', 'NativeLeaveSendCount', 'PacketSize', 'BuildPacket', 'WritePacketHeader','MaxPeers','lobbyPanelInput')
@@ -362,7 +362,7 @@ namespace EtgMultiplayer { internal static class TeamRoomEntryFlow {' + (Read-Me
     $code = @($product,$receiveCode,$deathCode,$helloCode,$leaveCode,$native,$fixture)
     foreach ($name in 'EtgMultiplayerWorkScheduler.cs','EtgMultiplayerSteamNoticeCore.cs','EtgMultiplayerConnectionStateCore.cs','EtgMultiplayerProtocol.cs','EtgMultiplayerReliableStream.cs','EtgMultiplayerDeathStreamWire.cs','EtgMultiplayerProjectileWire.cs',
         'EtgMultiplayerClientRecoveryGateCore.cs','EtgMultiplayerRosterAnnouncementLedgerCore.cs',
-        'EtgMultiplayerSessionAdmissionTransitionsCore.cs','EtgMultiplayerLobbyPanelInputSessionCore.cs') {
+        'EtgMultiplayerSessionAdmissionTransitionsCore.cs','EtgMultiplayerLobbyPanelInputSessionCore.cs','EtgMultiplayerUdpConnectTarget.cs') {
         $code += [IO.File]::ReadAllText((Resolve-N3Source $source $name))
     }
     $run = Invoke-N3Fixture $code 'ReconnectBroadcastStreamMain'
@@ -378,7 +378,7 @@ namespace EtgMultiplayer { internal static class TeamRoomEntryFlow {' + (Read-Me
     if ($summary.Count -ne 1) { throw 'Missing unique summary.' }
     [void]($summary[0] -match '^RECONNECT-STREAMS checks=(\d+) failures=(\d+) errors=(\d+) ')
     if ([int]$Matches[1] -ne $result.checks -or [int]$Matches[2] -ne $result.failures.Count -or
-        [int]$Matches[3] -ne 0 -or $result.checks -ne 19) { throw 'Summary/count mismatch.' }
+        [int]$Matches[3] -ne 0 -or $result.checks -ne 23) { throw 'Summary/count mismatch.' }
     if ($NegativeControl -eq 'none') {
         if ($result.testExit -ne 0 -or $result.failures.Count) { throw 'Positive behavioral counterexample.' }
         $result.status = 'PASS_OFFLINE_ONLY'

@@ -381,7 +381,7 @@ namespace EtgMultiplayer
             if (plugin == null) return;
             foreach (NpcShopRuntime runtime in plugin.npcShopRuntimes.Values)
             {
-                if (runtime.shop == null || runtime.keeper == null
+                if (runtime.shop == null || runtime.keeper == null || runtime.shop.shopkeepFSM == null
                     || runtime.shop.shopkeepFSM.gameObject != __instance.gameObject) continue;
                 runtime.keeper.bulletCollider = (PixelCollider)AccessTools.Field(typeof(UltraFortunesFavor), "m_bulletBlocker").GetValue(__instance);
                 runtime.keeper.beamCollider = (PixelCollider)AccessTools.Field(typeof(UltraFortunesFavor), "m_beamReflector").GetValue(__instance);
@@ -537,11 +537,6 @@ namespace EtgMultiplayer
         private NpcShopState CaptureNpcShopState(NpcShopRuntime runtime)
         {
             BaseShopController shop = runtime.shop;
-            TalkDoerLite keeper = shop.shopkeepFSM.GetComponent<TalkDoerLite>();
-            FsmString mode = shop.shopkeepFSM.FsmVariables.FindFsmString("currentMode");
-            FsmBool talked = shop.shopkeepFSM.FsmVariables.FindFsmBool("talkedThisTime");
-            NpcShopRestoredFsm binding = shop.shopkeepFSM.GetComponent<NpcShopRestoredFsm>();
-            bool deferred = binding != null && binding.target == shop.shopkeepFSM && !binding.applied;
             NpcShopState saved = new NpcShopState { position = shop.transform.position, kind = (byte)shop.baseShopType,
                 state = Convert.ToByte(NpcShopStateField.GetValue(shop)),
                 purchased = (int)NpcShopPurchased.GetValue(shop), stolen = shop.ItemsStolen, stealChance = shop.StealChance,
@@ -549,19 +544,51 @@ namespace EtgMultiplayer
                 entered = (bool)NpcShopEntered.GetValue(shop), firstTime = (bool)NpcShopFirstTime.GetValue(shop),
                 caught = shop.WasCaughtStealing, hits = (int)NpcShopHits.GetValue(shop),
                 hitTimer = (float)NpcShopHitTimer.GetValue(shop), teleportTimer = (float)NpcShopTeleportTimer.GetValue(shop),
-                preventTeleport = (bool)NpcShopPreventTeleport.GetValue(shop), interactable = keeper.IsInteractable,
-                suppressEvents = keeper.SuppressRoomEnterExitEvents, fsmEnabled = shop.shopkeepFSM.enabled,
-                bodyEnabled = keeper.specRigidbody.enabled, catActive = shop.cat != null && shop.cat.activeSelf,
-                mode = deferred ? binding.mode : mode == null ? "" : mode.Value,
-                talked = deferred ? binding.talked : talked != null && talked.Value,
-                clip = keeper.spriteAnimator.CurrentClip == null ? "" : keeper.spriteAnimator.CurrentClip.name,
-                animationFrame = keeper.spriteAnimator.CurrentClip == null ? 0 : keeper.spriteAnimator.CurrentFrame,
-                clipTime = keeper.spriteAnimator.clipTime,
-                animationPlaying = keeper.spriteAnimator.Playing, fortune = keeper.ultraFortunesFavor != null,
-                behavior = keeper.behaviorSpeculator != null && keeper.behaviorSpeculator.enabled,
-                animator = keeper.aiAnimator.enabled, spriteAnimator = keeper.spriteAnimator.enabled,
-                spriteHeight = keeper.sprite.HeightOffGround, forceNonInteractable = keeper.ForceNonInteractable,
-                interactableTimer = (float)NpcShopInteractableTimer.GetValue(keeper) };
+                preventTeleport = (bool)NpcShopPreventTeleport.GetValue(shop), catActive = shop.cat != null && shop.cat.activeSelf };
+            foreach (NpcShopSlotRuntime slot in runtime.slots)
+            {
+                ReadNpcShopItem(slot);
+                if (slot.saved.index < 0 && slot.saved.pickup >= 0 && slot.item != null)
+                {
+                    List<ShopItemController> items = (List<ShopItemController>)NpcShopItems.GetValue(shop);
+                    slot.saved.index = items.IndexOf(slot.item);
+                }
+                saved.slots.Add(slot.saved.Copy());
+            }
+            if (shop.baseShopType == BaseShopController.AdditionalShopType.RESRAT_SHORTCUT
+                && (shop.shopkeepFSM == null || saved.state == (byte)BelloShopState.Gone))
+            {
+                saved.state = (byte)BelloShopState.Gone;
+                return saved;
+            }
+            CaptureNpcShopKeeper(shop, saved);
+            return saved;
+        }
+
+        private void CaptureNpcShopKeeper(BaseShopController shop, NpcShopState saved)
+        {
+            TalkDoerLite keeper = shop.shopkeepFSM.GetComponent<TalkDoerLite>();
+            FsmString mode = shop.shopkeepFSM.FsmVariables.FindFsmString("currentMode");
+            FsmBool talked = shop.shopkeepFSM.FsmVariables.FindFsmBool("talkedThisTime");
+            NpcShopRestoredFsm binding = shop.shopkeepFSM.GetComponent<NpcShopRestoredFsm>();
+            bool deferred = binding != null && binding.target == shop.shopkeepFSM && !binding.applied;
+            saved.interactable = keeper.IsInteractable;
+            saved.suppressEvents = keeper.SuppressRoomEnterExitEvents;
+            saved.fsmEnabled = shop.shopkeepFSM.enabled;
+            saved.bodyEnabled = keeper.specRigidbody.enabled;
+            saved.mode = deferred ? binding.mode : mode == null ? "" : mode.Value;
+            saved.talked = deferred ? binding.talked : talked != null && talked.Value;
+            saved.clip = keeper.spriteAnimator.CurrentClip == null ? "" : keeper.spriteAnimator.CurrentClip.name;
+            saved.animationFrame = keeper.spriteAnimator.CurrentClip == null ? 0 : keeper.spriteAnimator.CurrentFrame;
+            saved.clipTime = keeper.spriteAnimator.clipTime;
+            saved.animationPlaying = keeper.spriteAnimator.Playing;
+            saved.fortune = keeper.ultraFortunesFavor != null;
+            saved.behavior = keeper.behaviorSpeculator != null && keeper.behaviorSpeculator.enabled;
+            saved.animator = keeper.aiAnimator.enabled;
+            saved.spriteAnimator = keeper.spriteAnimator.enabled;
+            saved.spriteHeight = keeper.sprite.HeightOffGround;
+            saved.forceNonInteractable = keeper.ForceNonInteractable;
+            saved.interactableTimer = (float)NpcShopInteractableTimer.GetValue(keeper);
             BelloBinding bello;
             saved.presentationOwned = belloBindings.TryGetValue(shop, out bello) && bello.PresentationOwned;
             if (deferred) saved.bello = binding.bello;
@@ -577,12 +604,6 @@ namespace EtgMultiplayer
                     purchaseChat = variables.FindFsmString("PurchaseChatKey").Value,
                     talkAnimation = variables.FindFsmString("TalkAnimName").Value };
             }
-            foreach (NpcShopSlotRuntime slot in runtime.slots)
-            {
-                ReadNpcShopItem(slot);
-                saved.slots.Add(slot.saved.Copy());
-            }
-            return saved;
         }
 
         private NpcShopRecovery CaptureNpcShopRecovery(PlayerController player)
@@ -680,7 +701,7 @@ namespace EtgMultiplayer
                     bello.TeleportCompleted = false;
                 }
                 TalkDoerLite keeper = (TalkDoerLite)NpcShopKeeper.GetValue(runtime.shop);
-                if (runtime.initial.fortune && runtime.initial.state != (byte)BelloShopState.Gone
+                if (keeper != null && runtime.initial.fortune && runtime.initial.state != (byte)BelloShopState.Gone
                     && keeper.ultraFortunesFavor == null)
                 {
                     keeper.specRigidbody.PixelColliders.Remove(runtime.keeper.bulletCollider);
@@ -813,6 +834,21 @@ namespace EtgMultiplayer
             NpcShopTeleportTimer.SetValue(shop, saved.teleportTimer);
             NpcShopPreventTeleport.SetValue(shop, saved.preventTeleport);
             TalkDoerLite keeper = (TalkDoerLite)NpcShopKeeper.GetValue(shop);
+            if (shop.baseShopType == BaseShopController.AdditionalShopType.RESRAT_SHORTCUT)
+            {
+                if (keeper == null) return;
+                if (saved.state == (byte)BelloShopState.Gone)
+                {
+                    room.DeregisterInteractable(keeper);
+                    keeper.gameObject.SetActive(false);
+                    return;
+                }
+                if (!keeper.gameObject.activeSelf)
+                {
+                    keeper.gameObject.SetActive(true);
+                    room.RegisterInteractable(keeper);
+                }
+            }
             BelloBinding bello = shop.cat == null ? null : BindBello(shop);
             keeper.IsInteractable = saved.interactable;
             keeper.SuppressRoomEnterExitEvents = saved.suppressEvents;

@@ -211,6 +211,7 @@ public partial class EtgMultiplayerPlugin {
     Member PacketInput 'internal static byte[] CopyOwned('
     '}'
     Member BigShotgun 'private Peer PlayerShotPeer('
+    Member BigShotgun 'private bool PlayerShotPeerOnFloor('
     Member Blanks 'private Peer FindPeerBySlot('
     Member PlayerShots 'private static ulong PlayerShotKey('
     # Rebind to the actual announcement cursor, state and authority port.

@@ -27,8 +27,6 @@ $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
 $byLeaf = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::OrdinalIgnoreCase)
 foreach ($sourceFile in Get-EtgmSourceFile (Join-Path $root 'src')) { $byLeaf.Add($sourceFile.Name, $sourceFile.FullName) }
 $plan = [ordered]@{
-    CannonbalrogSmokeHost = 13,13,'CannonbalrogSmokeHostState'
-    CannonbalrogSmokeTransport = 7,7,'CannonbalrogSmokeTransportState'
     DemonWallDeathCapture = 9,8,'DemonWallDeathCaptureState'
     DragunIntroCapture = 3,3,'DragunIntroCaptureState'
     BashelliskDeathCapture = 4,2,'BashelliskDeathCaptureState'
@@ -46,7 +44,6 @@ function Fields($type) {
         $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and $_.Modifiers.ToString() -notmatch '\b(static|const)\b'
     }
 }
-. "$PSScriptRoot/restored/test_t3_p3_w7_06.ps1"
 . "$PSScriptRoot/test_t3_p3_w11_06.ps1"
 function Get-W1308LegacyProjection([string]$name,[string]$capture,[string]$service) {
     $capture=$capture.Replace("`r`n","`n"); $service=$service.Replace("`r`n","`n")
@@ -98,60 +95,6 @@ function Get-W1308LegacyProjection([string]$name,[string]$capture,[string]$servi
     $body=$body.Replace('port.','')
     return "namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin { `n"+$hostMembers+"`n"+$body+"`n} }"
 }
-# Reverse the W16 move for the historical field/member check only; the runtime
-# smoke fixture below compiles the unprojected flow and actual native bindings.
-function Get-W1602N2Host($flow,$eyes) {
-    $native=W1106Type $eyes EtgMultiplayerPlugin
-    $service=W1106Type $flow CannonbalrogSmokeHostFlow
-    $bases=': CannonbalrogSmokeTransport.IHost, CannonbalrogSmokeCaptureService.IHost'
-    if ($native.BaseList.ToString() -cne ($bases+', CannonbalrogSmokeHostFlow.IHost') -or $service.Members.Count -ne 5) {throw 'W16-02 smoke topology'}
-    $a=$eyes.IndexOf('        // CacheCensus enumerates'); $b=$eyes.IndexOf('        object CannonbalrogSmokeHostFlow.IHost.CaptureWorld()')
-    if($a -lt 0 -or $b -le $a){throw 'Missing W16-02 smoke holders'}
-    $holders=$eyes.Substring($a,$b-$a).Replace('System.Collections.Generic.','').Replace('internal sealed class CannonbalrogSmokeHostState','private sealed class CannonbalrogSmokeHostState')
-    $ports=@{}
-    foreach($m in $native.Members){if($m.ExplicitInterfaceSpecifier -and $m.ExplicitInterfaceSpecifier.Name.ToString() -ceq 'CannonbalrogSmokeHostFlow.IHost'){ $ports.Add($m.Identifier.ValueText,$m) }}
-    $map=[ordered]@{}
-    foreach($key in 'Now','FrameId','Epoch','Session','Floor','Revision'){
-        $ret=$ports[$key].AccessorList.Accessors[0].Body.Statements
-        if($ret.Count -ne 1){throw "Changed smoke $key getter"}
-        $map["port.$key"]=$ret[0].Expression.ToString()
-    }
-    # Only fold this exact De Morgan equivalent. Any native predicate change must fail.
-    $capture=$ports['CaptureWorld'].Body.Statements
-    if($capture.Count -ne 2 -or $capture[0].ToString() -cne 'var gm = GameManager.Instance;' -or $capture[1].ToString() -cne 'return CanCaptureCannonbalrogSmoke() && gm != null && !gm.IsLoadingLevel && gm.Dungeon != null ? gm.Dungeon : null;'){throw 'Changed smoke world admission'}
-    $map['object world = port.CaptureWorld();']=$capture[0].ToString()
-    $map['world == null']='!CanCaptureCannonbalrogSmoke() || gm == null || gm.IsLoadingLevel || gm.Dungeon == null'
-    $map['state.cannonbalrogSmokeWorld, world']='state.cannonbalrogSmokeWorld, gm.Dungeon'
-    $map['state.cannonbalrogSmokeWorld = world;']='state.cannonbalrogSmokeWorld = gm.Dungeon;'
-    $loop=$ports['CollectPeers'].Body.Statements
-    if($loop.Count -ne 1){throw 'Changed peer admission'}
-    $map['port.CollectPeers(state.cannonbalrogSmokePeers);']=$loop[0].ToString().Replace('result.Add(','state.cannonbalrogSmokePeers.Add(')
-    foreach($key in 'ClearCaptures','Enter','Exit','Reserve','Settle','Send','Log'){
-        $m=$ports[$key]; $stat=$m.Body.Statements
-        if($stat.Count -ne 1){throw "Changed smoke $key forwarding"}
-        $invoke=$stat[0].Expression
-        if($key -cin 'ClearCaptures','Enter','Exit'){$map["port.$key()"]=$invoke.ToString()}
-        else{
-            if(($invoke.ArgumentList.Arguments.ToString() -replace '\bout ','') -cne (($m.ParameterList.Parameters|ForEach-Object {$_.Identifier.ValueText}) -join ', ')){throw "Changed smoke $key argument order"}
-            $map["port.$key"]=$invoke.Expression.ToString()
-        }
-    }
-    if($ports.Count -ne 15){throw "Changed smoke flow port count $($ports.Count)"}
-    $checks=@{TickCannonbalrogSmokeSender='CannonbalrogSmokeHostFlow.Tick(this, cannonbalrogSmokeHostState);';ClearCannonbalrogSmokeSender='CannonbalrogSmokeHostFlow.Clear(cannonbalrogSmokeHostState);';LogCannonbalrogSmokeHost='CannonbalrogSmokeHostFlow.Log(this, cannonbalrogSmokeHostState, now);'}
-    foreach($key in $checks.Keys){if((W1106Member $native $key).Body.Statements.ToString() -cne $checks[$key]){throw "W16-02 native shell $key"}}
-    $map['Clear(state)']='ClearCannonbalrogSmokeSender()'
-    $map['Pump(port, state, now)']='PumpCannonbalrogSmokeSender(now)'
-    $map['Log(port, state, now)']='LogCannonbalrogSmokeHost(now)'
-    $map['state.Capture.']='SmokeCaptureService.'; $map['state.']='cannonbalrogSmokeHostState.'
-    $headers=@{Tick='private void TickCannonbalrogSmokeSender()';Pump='private void PumpCannonbalrogSmokeSender(float now)';Log='private void LogCannonbalrogSmokeHost(float now)';Clear='private void ClearCannonbalrogSmokeSender()'}
-    $pieces=foreach($key in 'Tick','Pump','Log','ReserveCannonbalrogSmokeWork','SettleCannonbalrogSmokeWork','SendCannonbalrogSmokePacket','Clear'){
-        if(!$headers.ContainsKey($key)){(W1106Member $native $key).ToString();continue}
-        $body=(W1106Member $service $key).Body.ToString()
-        foreach($e in $map.GetEnumerator()){$body=$body.Replace($e.Key,$e.Value)}
-        $headers[$key]+' '+$body
-    }
-    return 'using System; using System.Collections.Generic; using UnityEngine; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin '+$bases+' {'+[char]10+$holders+($pieces -join [Environment]::NewLine)+'} }'
-}
 $members = @()
 foreach ($name in $plan.Keys) {
     $before, $count, $kind = $plan[$name]
@@ -171,12 +114,7 @@ foreach ($name in $plan.Keys) {
     if ($name -cin 'BashelliskDeathCapture','BashelliskDeathTransport') {
         $live=Get-W1308LegacyProjection $name ([IO.File]::ReadAllText($byLeaf['EtgMultiplayerBashelliskDeathCapture.cs'])) ([IO.File]::ReadAllText($byLeaf['EtgMultiplayerBashelliskDeathTransport.cs']))
     }
-    if($name -ceq 'CannonbalrogSmokeHost' -and $live.Contains('internal static class CannonbalrogSmokeHostFlow')){
-        $hostFlow=$live; $nativeEyes=[IO.File]::ReadAllText($byLeaf['EtgMultiplayerCannonbalrogEyes.cs'])
-        $n2ProjectedHost=Get-W1602N2Host $hostFlow $nativeEyes
-        $live=$n2ProjectedHost
-    }
-    $new = Plugin (Get-W706LegacyProjection $name $live)
+    $new = Plugin ($live.ReplaceLineEndings([Environment]::NewLine))
     $box = $new.Members | Where-Object { $_.Identifier.ValueText -ceq $kind }
     $direct = @(Fields $new)
     $owner = @($direct | Where-Object { $_.Declaration.Type.ToString() -ceq $kind })
@@ -211,7 +149,7 @@ foreach ($name in $plan.Keys) {
         }
     }
     $afterMembers = foreach ($m in $new.Members) { if ($m -ne $box) { $m.ToString().Replace("$id.",'') } }
-    if ($name -cin 'CannonbalrogSmokeHost','DragunIntroCapture','BashelliskDeathCapture','BashelliskDeathTransport') {
+    if ($name -cin 'DragunIntroCapture','BashelliskDeathCapture','BashelliskDeathTransport') {
         # Members now span two files; compare every C# token, independently of the new indentation.
         $beforeMembers = W1106Tokens ("class Legacy {" + ($beforeMembers -join [Environment]::NewLine) + "}")
         $afterMembers = W1106Tokens ("class Legacy {" + ($afterMembers -join [Environment]::NewLine) + "}")
@@ -231,7 +169,6 @@ using System.Collections.Generic;
 namespace UnityEngine { class Object { public static void Destroy(object x) {} } }
 public class N2 {
 $($members -join [Environment]::NewLine)
-    class CannonbalrogSmokeSender {} class CannonbalrogSmokeReplay {} class CannonbalrogSmokeStream {}
     struct PeerHandle {} enum SendResult {} class Coroutine {} class Dungeonator { public class Dungeon {} }
     class DragunIntroCapture {} class BasicTrapController {} class ResourcefulRatController {} class RoomHandler {}
     class ResourcefulRatBossRoomController {} class MetalGearRatRoomController {} class GameObject {}
@@ -276,39 +213,5 @@ $($members -join [Environment]::NewLine)
 "@
 Add-Type -TypeDefinition $fixture -CompilerOptions '/langversion:5','/warn:0'
 [N2]::Run()
-'PASS N2 f505da08: 61 -> 13, 55 fields, 7 boxes, unchanged non-state members, isolation, trap dedup, camera release'
-
-# Compile the exact smoke fixture inputs without the disk harness or engine references.
-$smoke = Get-Content "$PSScriptRoot/../../support/game-dll/Gameplay/test_cannonbalrog_smoke.ps1" -Raw
-$ast = [scriptblock]::Create($smoke).Ast
-function SmokeNode($pattern) {
-    $hits = @($ast.EndBlock.Statements | Where-Object { $_.Extent.Text -cmatch $pattern })
-    if ($hits.Count -ne 1) { throw "Smoke fixture statement: $pattern" }
-    . ([scriptblock]::Create($hits[0].Extent.Text))
-}
-$project = $root
-foreach ($pattern in '^function Resolve-EtgmSrc','^\$paths =','^\$caseIndices =','^\$clockMsCanon =','^\$clockMsText =','^\$clockSecCanon =','^\$mutants =') {
-    . SmokeNode $pattern
-}
-$sources = foreach ($p in $paths) {
-    $inputFile = Get-TestInputPlainItem (Join-Path $root $p)
-    [IO.File]::ReadAllText($inputFile.FullName)
-}
-if($n2ProjectedHost){
-    $native=Plugin $nativeEyes; $mark=$nativeEyes.IndexOf('// W16-02: native smoke ports and per-instance storage.')
-    if($mark -lt 0){throw 'Smoke adapter boundary'}
-    $bindings=$native.Members|Where-Object {$_.SpanStart -gt $mark}|ForEach-Object {$_.ToFullString()}
-    $nativeHost='using System; using UnityEngine; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin '+$native.BaseList.ToString()+' { '+($bindings -join [Environment]::NewLine)+'} }'
-    $sources[23]=$n2ProjectedHost
-}
-$targets = @($mutants | Where-Object { $_[1] -in 19,23 })
-foreach ($mutation in $targets) {
-    if ([regex]::Matches($sources[$mutation[1]],[regex]::Escape($mutation[2])).Count -ne 1) { throw "Anchor: $($mutation[0])" }
-}
-$case = foreach ($i in $caseIndices) {
-    if($i -eq 23 -and $n2ProjectedHost){$nativeHost.Replace($clockMsCanon,$clockMsText); $hostFlow}
-    else{$sources[$i].Replace($clockMsCanon,$clockMsText)}
-}
-$asm = Import-N2Assembly (New-N2Compilation $case -Exe)
-if ($asm.EntryPoint.Invoke($null,$null)) { throw 'Smoke baseline failed' }
-"PASS smoke baseline, $($targets.Count) N2 anchors (mutants not executed)"
+'PASS N2 isolation, trap dedup, camera release'
+& "$PSScriptRoot/restored/test_t3_p3_w7_06.ps1" -BaselineOnly

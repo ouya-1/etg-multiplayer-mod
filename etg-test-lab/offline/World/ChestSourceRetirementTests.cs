@@ -547,7 +547,7 @@ namespace EtgMultiplayer
         private void EnvironmentLogThrottled(string key, string value) {}
         private static double ProfileSeconds(long ticks) { return 0; }
         private void PerfDeferredWork(double milliseconds, string name) {}
-        private void ClearPendingEnvironmentRequestsForObject(int id, byte status = 0) {}
+        private void ClearPendingEnvironmentRequestsForObject(int id, byte status = 0, byte trapAction = 0) {}
         private static Chest FindTruthChest(int id) { return null; }
         private static void ApplyTruthChestUnseal(Chest chest)
         { throw new NotSupportedException("Truth chest unseal is outside the chest source fixture."); }

@@ -60,7 +60,7 @@ namespace EtgMultiplayer
                 {
                     EtgMultiplayerPlugin plugin = FreshSession(host, true);
                     string address = "127.0.0.1:202";
-                    if (scenario == "invalid-address") address = "not-an-address";
+                    if (scenario == "invalid-address") address = "not an address";
                     if (scenario == "invalid-port") address = "127.0.0.1:0";
                     if (scenario == "listen-failed") plugin.listenFailed = true;
                     if (scenario == "missing-adapter") plugin.udpTransport = null;
@@ -69,7 +69,7 @@ namespace EtgMultiplayer
                     object transport = plugin.activeTransport;
                     ClientRecoveryJournal journal = plugin.pendingClientJournal;
                     Guid admission = plugin.admissionAttemptId;
-                    bool accepted = plugin.BeginClientConnection(address);
+                    bool accepted = plugin.BeginClientConnection(UdpConnectTarget.Parse(address, plugin.cfgRemotePort.Value));
                     Check(plugin.sent.Count == 0 && plugin.combatResets == 0 && plugin.steamLeaves == 0
                         && plugin.hosting == host && plugin.HasManualPeer == !host && plugin.sessionStarted
                         && plugin.sessionEpoch == 37 && plugin.pendingClientJournal == journal
@@ -86,7 +86,7 @@ namespace EtgMultiplayer
             ClientRecoveryJournal journal = plugin.pendingClientJournal;
             SavedInput checkpoint = plugin.continuingHostCheckpoint;
             Guid admission = plugin.admissionAttemptId, participant = plugin.participantId, wire = plugin.wireSessionId;
-            Check(plugin.BeginClientConnection("127.0.0.1:101"), "same target reconnect is accepted");
+            Check(plugin.BeginClientConnection(UdpConnectTarget.Parse("127.0.0.1:101", 7777)), "same target reconnect is accepted");
             Check(plugin.sent.Count == 0 && plugin.combatResets == 0 && plugin.steamLeaves == 0
                 && plugin.persistCalls == 1 && plugin.sessionStarted && plugin.sessionEpoch == 37
                 && plugin.pendingClientJournal == journal && plugin.continuingHostCheckpoint == checkpoint
@@ -98,7 +98,7 @@ namespace EtgMultiplayer
                 && plugin.link == LinkState.Connecting && plugin.protections == 1 && plugin.clientRecoveryHandshake == null,
                 "same target reconnect rotates admission and reapplies recovery endpoint");
             plugin = FreshSession(false, false);
-            Check(plugin.BeginClientConnection("127.0.0.1:101"), "same target pre-run retry is accepted");
+            Check(plugin.BeginClientConnection(UdpConnectTarget.Parse("127.0.0.1:101", 7777)), "same target pre-run retry is accepted");
             Check(plugin.sent.Count == 0 && plugin.combatResets == 0 && plugin.steamLeaves == 0 && plugin.persistCalls == 0
                 && plugin.HasManualPeer && plugin.manualPeer.value == 101 && !plugin.sessionStarted
                 && plugin.pendingClientJournal == plugin.availableClientJournal && plugin.link == LinkState.Connecting,
@@ -129,7 +129,7 @@ namespace EtgMultiplayer
                     oldHost.FixtureDispatchHostLeave(packet, seat.handle);
                 };
                 GameManager localManager = GameManager.Instance;
-                Check(client.BeginClientConnection(" 127.0.0.1:202 "), "different target client connection is accepted");
+                Check(client.BeginClientConnection(UdpConnectTarget.Parse(" 127.0.0.1:202 ", 7777)), "different target client connection is accepted");
                 // #1214 retires the old life, retaining only an unowned revision fence for this slot.
                 CoopLife fence;
                 Check(client.sent.Count == NativeLeaveSendCount && oldHost.peers.Count == 0 && oldHost.participants.Count == 0
@@ -181,7 +181,7 @@ namespace EtgMultiplayer
                 try { recipients[target.value].FixtureDispatchClientLeave(packet); }
                 finally { GameManager.Instance = localManager; Instance = host; }
             };
-            if (entry == "replace") Check(host.BeginClientConnection("127.0.0.1:202"), "host to client replacement accepted");
+            if (entry == "replace") Check(host.BeginClientConnection(UdpConnectTarget.Parse("127.0.0.1:202", 7777)), "host to client replacement accepted");
             else if (entry == "panel")
             {
                 GUILayout.click = false; GUILayout.buttonCalls = 0; host.ProjectionDrawPanelStopButton();

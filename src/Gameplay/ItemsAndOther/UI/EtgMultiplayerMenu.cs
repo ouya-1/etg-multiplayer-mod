@@ -451,6 +451,9 @@ namespace EtgMultiplayer
         private const float SteamJoinTimeoutSeconds = 20f;
         private NetworkMenuView networkMenuView;
         private readonly EtgMultiplayerJoinClockCore joinClock = new EtgMultiplayerJoinClockCore();
+        private enum DirectJoinSource { Menu, Panel, CommandLine }
+        private UdpConnectTarget pendingLookup;
+        private DirectJoinSource lookupSource;
         private int networkMenuBackFrame = -1;
         private bool leavingSession;
 
@@ -1069,7 +1072,8 @@ namespace EtgMultiplayer
             {
                 case '\x16': // Ctrl+V：Win32 直读 + 清洗（换行/控制字符会顶乱输入框）
                     {
-                        string paste = ClipboardText.Clean(ClipboardBridge.GetText());
+                        string paste = ClipboardText.Clean(ClipboardBridge.GetText(),
+                            box == networkAddressInput ? box.MaxLength : ClipboardText.MaxPasteLength);
                         if (string.IsNullOrEmpty(paste)) return false;
                         box.PasteAtCursor(paste);
                         break;
@@ -1141,12 +1145,12 @@ namespace EtgMultiplayer
             networkContinueHostButton.Text = MenuText("CONTINUE LAST RUN (SLOT ", "继续上一局（槽 ")
                 + SaveManager.CurrentSaveSlot + MenuText(")", "）");
             // 标签别再写 Ctrl+V 提示（太长会被 logo 压住，用户截图），提示移到下方状态行。
-            networkAddressLabel.Text = MenuText("STEAM LOBBY ID OR LAN IP[:PORT]", "输入 Steam 房间号或局域网 IP[:端口]");
+            networkAddressLabel.Text = MenuText("LOBBY ID OR IP / HOST[:PORT]", "Steam 房间号或 IP / 域名[:端口]");
             if (steam && !roomOpen)
             {
                 networkSteamHostButton.IsEnabled = networkSteamJoinButton.IsEnabled = true;
                 networkSteamHostButton.Text = MenuText("CREATE ROOM", "创建房间");
-                networkSteamJoinButton.Text = MenuText("JOIN BY ID / IP", "房间号 / IP 加入");
+                networkSteamJoinButton.Text = MenuText("ID / ADDRESS", "房间号 / 地址加入");
             }
             networkSteamBrowseButton.Text = steamBrowser
                 ? MenuText("REFRESH", "刷新")
@@ -1345,17 +1349,21 @@ namespace EtgMultiplayer
             ClearEnemies();
         }
 
-        private bool BeginClientConnection(string address)
+        private bool BeginClientConnection(UdpConnectTarget target)
         {
             if (listenFailed)
             {
                 connectionState.SetLinkError(MenuText("UDP port unavailable.", "UDP \u7aef\u53e3\u4e0d\u53ef\u7528\u3002"));
                 return false;
             }
-            IPEndPoint target;
-            if (!ParseConnectTarget(address, cfgRemotePort.Value, out target))
+            if (target == null)
             {
-                connectionState.SetLinkError(MenuText("Enter an IPv4 address or IPv4:port; IPv6 is not supported.", "\u8bf7\u8f93\u5165 IPv4 \u5730\u5740\u6216 IPv4:\u7aef\u53e3\uff1b\u4e0d\u652f\u6301 IPv6\u3002"));
+                connectionState.SetLinkError(MenuText("Enter an IPv4 address or hostname, optionally followed by :port (1-65535).", "请输入 IPv4 或域名，可附加 :端口（1–65535）。"));
+                return false;
+            }
+            if (target.Endpoint == null)
+            {
+                connectionState.SetLinkError(MenuText("Could not resolve the host to IPv4.", "域名未能解析到 IPv4 地址。"));
                 return false;
             }
             // R13.3：IP 入口开局 = 这一局用 UDP transport（句柄由 UDP adapter 分配），
@@ -1367,7 +1375,7 @@ namespace EtgMultiplayer
                     : MenuText("Leave the current session before using LAN/IP.", "请先离开当前会话，再使用局域网/IP 连接。"));
                 return false;
             }
-            PeerHandle handle = udpTransport == null ? default(PeerHandle) : udpTransport.HandleFor(target);
+            PeerHandle handle = udpTransport == null ? default(PeerHandle) : udpTransport.HandleFor(target.Endpoint);
             if (!handle.IsValid)
             {
                 connectionState.SetLinkError(MenuText("UDP port unavailable.", "UDP \u7aef\u53e3\u4e0d\u53ef\u7528\u3002"));
@@ -1387,7 +1395,7 @@ namespace EtgMultiplayer
             connectionState.SetLinkWithError(LinkState.Connecting, "");
             connectionState.SetSinceLastRx(999f);
             runIdentityHello.RequestImmediateHello();
-            lobbyPanelInput.RecordConnectionAddress(address);
+            lobbyPanelInput.SetAddress(target.Text);
             LogBoth("Connecting to " + ConnectionText(handle) + " over udp ...");
             return true;
         }
@@ -1430,11 +1438,49 @@ namespace EtgMultiplayer
                 SetNetworkMenuView(NetworkMenuView.Connecting);
                 return;
             }
+            StartCoroutine(JoinDirect(UdpConnectTarget.Parse(target, cfgRemotePort.Value), DirectJoinSource.Menu));
+        }
+
+        private System.Collections.IEnumerator JoinDirect(UdpConnectTarget target, DirectJoinSource source)
+        {
+            bool fromMenu = source == DirectJoinSource.Menu;
+            if (pendingLookup != null && lookupSource == source && target != null && pendingLookup.Text == target.Text) yield break;
+            pendingLookup = null;
+            if (target != null && target.Endpoint == null)
+            {
+                bool wasHosting = hosting;
+                pendingLookup = target;
+                lookupSource = source;
+                if (fromMenu) networkMenuStatus.Text = MenuText("RESOLVING HOST...", "正在解析域名…");
+                IAsyncResult lookup = target.BeginLookup();
+                do
+                {
+                    yield return null;
+                    if (pendingLookup != target) continue;
+                    bool cancelled;
+                    if (fromMenu)
+                        cancelled = networkMenuView != NetworkMenuView.Join || networkAddressInput.Text.Trim() != target.Text;
+                    else if (source == DirectJoinSource.Panel)
+                        cancelled = !panelOpen || hosting != wasHosting || ipField.Trim() != target.Text;
+                    else
+                        cancelled = hosting || HasManualPeer || ipField.Trim() != target.Text;
+                    if (cancelled)
+                    {
+                        pendingLookup = null;
+                        if (fromMenu && networkMenuView == NetworkMenuView.Join) networkMenuStatus.Text = "";
+                    }
+                } while (!lookup.IsCompleted);
+                target.FinishLookup(lookup);
+                if (pendingLookup != target) yield break;
+                pendingLookup = null;
+            }
             if (!BeginClientConnection(target))
             {
-                networkMenuStatus.Text = linkError;
-                return;
+                if (fromMenu) networkMenuStatus.Text = linkError;
+                if (source == DirectJoinSource.CommandLine) Log.LogWarning("-etgm-connect: " + linkError);
+                yield break;
             }
+            if (!fromMenu) yield break;
             networkMenuJoinView.DirectJoinAccepted();
             joinClock.BeginAttempt(Time.unscaledTime);
             SetNetworkMenuView(NetworkMenuView.Connecting);

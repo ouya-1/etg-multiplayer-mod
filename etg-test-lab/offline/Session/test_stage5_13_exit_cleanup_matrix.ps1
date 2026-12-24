@@ -73,6 +73,7 @@ $cores = @(
     CoreSlice FloorArrivalHandoffCore FloorArrivalHandoffCore 'hasPendingRoomSeal QueueRoomSeal DiscardRoomSeal TakeRoomSeal'
     CoreSlice GunslingerRelay GunslingerRelayPendingCore
     CoreSlice LobbyPanelInputSessionCore LobbyPanelInputSessionCore
+    CoreSlice UdpConnectTarget UdpConnectTarget
     CoreSlice LobbyRules FoyerLobbyRules 'RuleSameCharacter RuleFriendlyGoopDamage DefaultRules'
     CoreSlice FoyerLobby LobbyRuleSnapshotCore 'lobbyRules Rules ApplySnapshot'
     CoreSlice LobbyReadinessCore LobbyReadinessCore 'lobbyDifficultyKnown lobbyDifficulty Difficulty DifficultyKnown ApplyHostEdit ConfirmRestoredRules'
@@ -102,6 +103,7 @@ $fixture = @'
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
@@ -383,8 +385,6 @@ public sealed class Stage513 : IHostTransportBinding, FoyerRestartCoordinator.IP
     }
     class Adapter : ITransport { public PeerHandle HandleFor(IPEndPoint ep) { return new PeerHandle { id = ep.Port == 999 ? 0 : ep.Port }; } }
     Adapter udpTransport = new Adapter(); ITransport activeTransport;
-    class Port { public int Value = 7; }
-    Port cfgRemotePort = new Port();
     int boundPort;
     string TransportName(TransportKind k) { return k.ToString(); }
     string ConnectionText(PeerHandle h) { return h.ToString(); }
@@ -507,23 +507,26 @@ public sealed class Stage513 : IHostTransportBinding, FoyerRestartCoordinator.IP
         var p = new Stage513(false);
         Guid wire = p.wireSessionId;
         p.listenFailed = true;
-        Check(!p.BeginClientConnection("127.0.0.1:8"), "listener refusal");
+        var next = UdpConnectTarget.Parse("127.0.0.1:8", 7777);
+        var current = UdpConnectTarget.Parse("127.0.0.1", 7);
+        Check(!p.BeginClientConnection(next), "listener refusal");
         p.listenFailed = false;
-        Check(!p.BeginClientConnection("invalid") && !p.BeginClientConnection("127.0.0.1:999"), "invalid address/handle");
+        Check(!p.BeginClientConnection(UdpConnectTarget.Parse("bad host", 7777)) &&
+            !p.BeginClientConnection(UdpConnectTarget.Parse("127.0.0.1:999", 7777)), "invalid address/handle");
         p.steamLobby.Phase = SteamLobbyPhase.CreatingLobby;
-        Check(!p.BeginClientConnection("127.0.0.1:8") && p.wireSessionId == wire && p.manualPeer.id == 7, "pending Steam refusal");
+        Check(!p.BeginClientConnection(next) && p.wireSessionId == wire && p.manualPeer.id == 7, "pending Steam refusal");
         p.Expect("all entry validation precedes cleanup", "");
         p.steamLobby.Phase = SteamLobbyPhase.Idle;
-        Check(p.BeginClientConnection("127.0.0.1:7") && p.sessionStarted && p.wireSessionId == wire, "same room preserves run");
+        Check(p.BeginClientConnection(current) && p.sessionStarted && p.wireSessionId == wire, "same room preserves run");
         p.Expect("same target reconnect", "flush online-write reconnect");
         p.SeedSessionAuthority(started:false);
-        Check(p.BeginClientConnection("127.0.0.1:7") && p.wireSessionId == wire, "same target pre-run");
+        Check(p.BeginClientConnection(current) && p.wireSessionId == wire, "same target pre-run");
         p.Expect("pre-run retry", "peers enemies prepare7");
 
         foreach (bool host in new bool[] {false,true}) {
             p = new Stage513(host);
             p.networkMenuJoinView.SteamJoinAccepted("old");
-            Check(p.BeginClientConnection("127.0.0.1:8") && !p.hosting && !p.sessionStarted &&
+            Check(p.BeginClientConnection(next) && !p.hosting && !p.sessionStarted &&
                 p.manualPeer.id == 8 && p.link == LinkState.Connecting && p.wireSessionId == Guid.Empty &&
                 !p.steamJoining && p.steamJoinLobbyTarget == "" && p.steamNoticeCore.Text == "" &&
                 p.steamNoticeCore.Until == 0 && !p.reopenNetworkMenuAfterLeave, "replace host=" + host);

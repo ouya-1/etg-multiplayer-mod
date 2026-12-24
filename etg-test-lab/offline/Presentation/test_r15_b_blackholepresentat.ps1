@@ -51,6 +51,7 @@ $holes = @(
     Get-B09Wire403
     'public partial class EtgMultiplayerPlugin {'
     Member BigShotgun 'private Peer PlayerShotPeer('
+    Member BigShotgun 'private bool PlayerShotPeerOnFloor('
     Member Blanks 'private Peer FindPeerBySlot('
     Member PlayerShots 'private static ulong PlayerShotKey('
     'internal static class PacketInput {'

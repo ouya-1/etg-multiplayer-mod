@@ -7,6 +7,10 @@ param([switch]$ProjectPacketGates, [switch]$IncludeEnvironmentAck,
 $ErrorActionPreference = 'Stop'
 $repo = ([IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..')))
 $src = Join-Path $repo 'src'
+$blankSource = [IO.File]::ReadAllText((Join-Path $src 'Gameplay/ItemsAndOther/Weapons/EtgMultiplayerBlanks.cs'))
+if ($blankSource -match 'blankAdditionalEffects\s*\(') {
+    throw 'Remote blank replay still invokes user-bound additional effects.'
+}
 function Assert-PlainPath([string]$path) {
     for ($p = Get-Item -LiteralPath $path -Force; $null -ne $p;) {
         if ($p.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Reparse point: $($p.FullName)" }
@@ -348,7 +352,6 @@ namespace EtgMultiplayer
             SilencerInstance.centers.Clear();
             SilencerInstance.during = null;
             GameManager.Instance = new GameManager();
-            blankAdditionalEffects = delegate {};
             return Instance = new EtgMultiplayerPlugin { IsClient = slot != 0, hosting = slot == 0,
                 mySlot = slot, localOriginBinding = (uint)(100 + slot) };
         }
@@ -623,10 +626,10 @@ namespace EtgMultiplayer
                 "successor stalled after uncertain execution");
             byte[] mod = h.Packet(4,1,false);
             mod[32] = 1; WriteBlankBits(mod,36,5);
-            blankAdditionalEffects = delegate { throw new InvalidOperationException("modifier"); };
             h.HandleBlankUsed(mod,a.handle); h.TickDeferredBlanks();
-            Check(ledger.StateOfSequence(4) == TxnState.Indeterminate && h.blankRelays.Count == 1
-                && ledger.TerminalPrefix == 5 && h.LastStatus() == BlankAckRejected, "modifier failure swallowed");
+            Check(ledger.StateOfSequence(4) == TxnState.Executed && h.blankRelays.Count == 2
+                && ledger.TerminalPrefix == 5 && h.LastStatus() == BlankAckExecuted
+                && h.blankExecutions == 2, "user-bound modifier callback entered during remote replay");
             EtgMultiplayerPlugin c = Scene(2);
             c.Deliver(1,1); c.Deliver(2,1);
             SilencerInstance.ThrowAfterStart = true;

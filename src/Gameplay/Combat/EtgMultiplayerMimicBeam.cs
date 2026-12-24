@@ -749,20 +749,27 @@ namespace EtgMultiplayer
             if (!mimicBeamReplay.CanAcceptSequence(beamId, sequence))
             { mimicBeamState.mimicBeamRejected++; return; }
 
-            // Cease is already a complete frame and must not wait for geometry capacity.
-            if ((data[5] & MimicBeamWire.Visible) == 0)
+            int sv, vc, si, ic;
+            ulong key = MimicBeamPendingKey(beamId, sequence);
+            if (chunks == 1)
             {
-                if (mimicBeamPending.ContainsKey(MimicBeamPendingKey(beamId, sequence)))
+                if (mimicBeamPending.ContainsKey(key))
                 {
                     mimicBeamReplay.RejectThrough(beamId, sequence);
                     PruneMimicBeamPending(beamId);
                     mimicBeamState.mimicBeamRejected++;
                     return;
                 }
-                AcceptMimicBeamFrame(RentMimicBeamFrame(data, 0, 0), now);
+                MimicBeamPending complete = RentMimicBeamFrame(data, totalVertices, totalIndices);
+                if (!MimicBeamWire.ReadValidatedSlice(data, complete.frame, out sv, out vc, out si, out ic, false))
+                {
+                    RecycleMimicBeamFrame(complete);
+                    mimicBeamState.mimicBeamRejected++;
+                    return;
+                }
+                AcceptMimicBeamFrame(complete, now);
                 return;
             }
-            ulong key = MimicBeamPendingKey(beamId, sequence);
             MimicBeamPending pending;
             if (!mimicBeamPending.TryGetValue(key, out pending))
             {
@@ -792,7 +799,6 @@ namespace EtgMultiplayer
 
             // ValidFragment fixes the chunk count for the two totals. The slice
             // comparison checks both exact array lengths before any writes.
-            int sv, vc, si, ic;
             uint bit = 1u << chunk;
             bool duplicate = (pending.received & bit) != 0;
             if (!MimicBeamWire.ReadValidatedSlice(data, pending.frame, out sv, out vc, out si, out ic, duplicate))

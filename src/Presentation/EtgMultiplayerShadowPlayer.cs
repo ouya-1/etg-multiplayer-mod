@@ -1357,16 +1357,24 @@ namespace EtgMultiplayer
 
         public static bool ShadowPlayerOnDestroyPrefix(PlayerController __instance)
         {
-            if (IsShadowPlayer(__instance))
-            {
-                shadowPlayerSet.Remove(__instance);
-                if (PassiveItem.ActiveFlagItems != null)
-                    PassiveItem.ActiveFlagItems.Remove(__instance);
-                if (__instance.gameObject != null && __instance.gameObject.transform != null)
-                    shadowRootTransforms.Remove(__instance.gameObject.transform);
-                return false;
-            }
+            return !ReleaseShadowPlayer(__instance);
+        }
+
+        private static bool ReleaseShadowPlayer(PlayerController player)
+        {
+            if (!shadowPlayerSet.Remove(player)) return false;
+            if (PassiveItem.ActiveFlagItems != null)
+                PassiveItem.ActiveFlagItems.Remove(player);
+            if (player.gameObject != null && player.gameObject.transform != null)
+                shadowRootTransforms.Remove(player.gameObject.transform);
             return true;
+        }
+
+        private static void DestroyShadowRoot(GameObject root, PlayerController player)
+        {
+            if (root == null) return;
+            if (!root.activeInHierarchy && player != null) ReleaseShadowPlayer(player);
+            UnityEngine.Object.Destroy(root);
         }
 
         private static void CopyBaseStatsToShadow(PlayerStats stats)
@@ -1900,17 +1908,7 @@ namespace EtgMultiplayer
             }
             catch
             {
-                if (pc != null)
-                {
-                    shadowPlayerSet.Remove(pc);
-                    if (PassiveItem.ActiveFlagItems != null)
-                        PassiveItem.ActiveFlagItems.Remove(pc);
-                }
-                if (go != null)
-                {
-                    if (go.transform != null) shadowRootTransforms.Remove(go.transform);
-                    UnityEngine.Object.Destroy(go);
-                }
+                DestroyShadowRoot(go, pc);
                 throw;
             }
             finally
@@ -2358,19 +2356,9 @@ namespace EtgMultiplayer
                     try { rig.secondaryGun.CeaseAttack(false, null); } catch (Exception) { }
                     UnityEngine.Object.Destroy(rig.secondaryGun.gameObject);
                 }
-                if (rig.pc != null)
-                {
-                    if (rig.pc.specRigidbody != null)
-                        rig.pc.specRigidbody.OnPostRigidbodyMovement = null;
-                    shadowPlayerSet.Remove(rig.pc);
-                    if (PassiveItem.ActiveFlagItems != null)
-                        PassiveItem.ActiveFlagItems.Remove(rig.pc);
-                }
-                if (rig.root != null)
-                {
-                    if (rig.root.transform != null) shadowRootTransforms.Remove(rig.root.transform);
-                    UnityEngine.Object.Destroy(rig.root);
-                }
+                if (rig.pc != null && rig.pc.specRigidbody != null)
+                    rig.pc.specRigidbody.OnPostRigidbodyMovement = null;
+                DestroyShadowRoot(rig.root, rig.pc);
             }
             finally { shadowActionDepth--; }
         }
@@ -2398,7 +2386,6 @@ namespace EtgMultiplayer
                 return;
             List<int> slots = new List<int>(shadowPeers.Keys);
             for (int i = 0; i < slots.Count; i++) DestroyShadowPeer(slots[i]);
-            shadowPlayerSet.Clear();
             if (shadowBeams.Count > 0)
             {
                 shadowDestroyBeamScratch.Clear();
@@ -2420,7 +2407,6 @@ namespace EtgMultiplayer
             shadowSplitLeases.Clear();
             shadowBeams.Clear();
             shadowBeamSourceGunIds.Clear();
-            shadowRootTransforms.Clear();
             shadowEntityTransforms.Clear();
             shadowEffectFrames.Clear();
             shadowEffectDepth = 0;

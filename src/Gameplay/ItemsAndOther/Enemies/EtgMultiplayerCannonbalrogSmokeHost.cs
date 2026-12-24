@@ -108,9 +108,18 @@ namespace EtgMultiplayer
 
         private static void Pump(IHost port, EtgMultiplayerPlugin.CannonbalrogSmokeHostState state, float now)
         {
+            const int datagrams = 8;
+            double estimate, start;
+            if (!state.cannonbalrogSmokeSender.HasPending || !port.Reserve(out estimate, out start)) return;
+            state.cannonbalrogSmokeBatchStart = start;
+            state.cannonbalrogSmokeFirstPacket = true;
             if (state.cannonbalrogSmokeSend == null) state.cannonbalrogSmokeSend = port.Send;
-            state.cannonbalrogSmokeSender.Pump(now, port.Revision, CannonbalrogSmokeSender.MaxDatagramsPerPump,
-                CannonbalrogSmokeSender.MaxDatagramsPerPump * WireProtocol.MaxInnerPayload, state.cannonbalrogSmokeSend);
+            try
+            {
+                state.cannonbalrogSmokeSender.Pump(now, port.Revision, datagrams,
+                    datagrams * WireProtocol.MaxInnerPayload, state.cannonbalrogSmokeSend);
+            }
+            finally { port.Settle(estimate, start); }
         }
 
         internal static void Log(IHost port, EtgMultiplayerPlugin.CannonbalrogSmokeHostState state, float now)

@@ -168,6 +168,8 @@ namespace EtgMultiplayer
             public bool cannonbalrogSmokeHostBound, cannonbalrogSmokePumped;
             public float cannonbalrogSmokeHostClock;
             public float cannonbalrogSmokeHostDiagAt;
+            public double cannonbalrogSmokeBatchStart;
+            public bool cannonbalrogSmokeFirstPacket;
             public Func<PeerHandle, byte[], SendResult> cannonbalrogSmokeSend;
         }
 
@@ -219,10 +221,21 @@ namespace EtgMultiplayer
 
         private SendResult SendCannonbalrogSmokePacket(PeerHandle peer, byte[] packet)
         {
-            double estimate, start;
-            if (!ReserveCannonbalrogSmokeWork(out estimate, out start)) return SendResult.WouldBlock;
-            try { return TrySendWorldPacketToPeer(packet, peer); }
-            finally { SettleCannonbalrogSmokeWork(estimate, start); }
+            const double batchMs = 0.30;
+            if (cannonbalrogSmokeHostState.cannonbalrogSmokeFirstPacket)
+                cannonbalrogSmokeHostState.cannonbalrogSmokeFirstPacket = false;
+            else
+            {
+                double now = (System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency);
+                if (now - cannonbalrogSmokeHostState.cannonbalrogSmokeBatchStart >= batchMs
+                    || workGovernor.RemainingMsAt(now) - workGovernor.RemainingControlReserveMs
+                        < workGovernor.WorkEstimateMs(FrameWorkGovernor.WorkClassBulk))
+                {
+                    workGovernor.NoteWorkDeferred(FrameWorkGovernor.WorkClassBulk);
+                    return SendResult.WouldBlock;
+                }
+            }
+            return TrySendWorldPacketToPeer(packet, peer);
         }
     }
 }

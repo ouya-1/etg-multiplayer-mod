@@ -91,7 +91,8 @@ namespace EtgMultiplayer
                     if (now - view.At >= PlayerCardboardLeaseSeconds
                         || view.Session != wireSessionId || view.Epoch != sessionEpoch
                         || view.Floor != (IsClient ? myFloor : hostFloorCounter)
-                        || !ReferenceEquals(view.Owner, PlayerShotPeer(slot)) || view.Owner.originBinding != view.Binding)
+                        || !ReferenceEquals(view.Owner, PlayerShotPeer(slot)) || view.Owner.originBinding != view.Binding
+                        || !PlayerShotPeerOnFloor(view.Owner))
                         RetirePlayerCardboardGhost(slot);
                     else ApplyPlayerCardboard(view);
                 }
@@ -193,7 +194,7 @@ namespace EtgMultiplayer
         private void ApplyPlayerCardboard(CardboardView view)
         {
             GameObject ghost;
-            if (!ghosts.TryGetValue(view.Frame.Slot, out ghost) || ghost == null || view.Owner.floor != view.Floor) return;
+            if (!ghosts.TryGetValue(view.Frame.Slot, out ghost) || ghost == null) return;
             tk2dBaseSprite body = BodySpriteFor(view.Frame.Slot, ghost);
             if (body == null) return;
             if (playerCardboardDisplayState.cardboardTemplate == null)

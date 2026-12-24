@@ -403,16 +403,28 @@ namespace EtgMultiplayer
             HasManualPeer = false;
         }
 
-        // `-etgm-connect` 的目标：解析发生在 adapter 绑定之前，所以先存 endpoint，
-        // 绑定成功后（`StartListen`）再换成句柄。少了这一步客户端会静默不发包。
-        private IPEndPoint pendingConnectEndpoint;
+        private string pendingConnectAddress;
 
         private void ApplyPendingConnectTarget()
         {
-            if (pendingConnectEndpoint == null || udpTransport == null) return;
-            PeerHandle handle = udpTransport.HandleFor(pendingConnectEndpoint);
+            if (pendingConnectAddress == null || udpTransport == null) return;
+            UdpConnectTarget target = UdpConnectTarget.Parse(pendingConnectAddress, cfgRemotePort.Value);
+            pendingConnectAddress = null;
+            if (target == null)
+            {
+                Log.LogWarning("-etgm-connect requires an IPv4 address or hostname with optional :port (1-65535); ignoring target.");
+                return;
+            }
+            lobbyPanelInput.SetAddress(target.Text);
+            if (target.Endpoint == null)
+            {
+                StartCoroutine(JoinDirect(target, DirectJoinSource.CommandLine));
+                return;
+            }
+            PeerHandle handle = udpTransport.HandleFor(target.Endpoint);
             if (!handle.IsValid) return;
             SetManualPeer(handle);
+            connectionState.SetLink(LinkState.Connecting);
             LogBoth("Client target set from the command line: " + ConnectionText(handle) + " (udp).");
         }
 
@@ -508,34 +520,6 @@ namespace EtgMultiplayer
             listenFailed = true;
             connectionState.SetLinkWithError(LinkState.Idle, "UDP bind failed at " + basePort + " (" + lastError + ")");
             LogCritical("UDP listen failed: " + linkError);
-        }
-
-        // Accepts an IPv4 address (default port) or "IPv4:port".
-        private static bool ParseConnectTarget(string text, int defaultPort, out IPEndPoint target)
-        {
-            target = null;
-            if (string.IsNullOrEmpty(text)) return false;
-            string value = text.Trim();
-            if (value.Length == 0) return false;
-            int port = defaultPort;
-            int colon = value.LastIndexOf(':');
-            if (colon > 0)
-            {
-                string host = value.Substring(0, colon);
-                string tail = value.Substring(colon + 1);
-                int parsed;
-                if (tail.Length > 0 && tail.Length <= 5 && int.TryParse(tail, out parsed)
-                    && parsed > 0 && parsed <= 65535)
-                {
-                    IPAddress probe;
-                    if (IPAddress.TryParse(host, out probe)) { value = host; port = parsed; }
-                }
-            }
-            IPAddress address;
-            if (!IPAddress.TryParse(value, out address) || address.AddressFamily != AddressFamily.InterNetwork) return false;
-            if (port <= 0 || port > 65535) return false;
-            target = new IPEndPoint(address, port);
-            return true;
         }
 
         // 计划 6.6：主机 Listening 不等于每个 peer 都 Connected。发送前必须查明目标连接状态，

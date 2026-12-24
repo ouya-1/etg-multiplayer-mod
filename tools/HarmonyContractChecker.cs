@@ -207,7 +207,6 @@ internal static class HarmonyContractChecker
             {"InstallShadowPlayerHooks","56F2DBB32FF1A70FE3BDB851D4E91BD80C34A62004633125C1E931E31CDA5CA3"},
             {"CollectConcreteBeamControllerTypes","59BF544CDA4A9A12174FED1009DE51802254752E0300D7B8DF846C8ED4A83B08"},
             {"InstallNpcMuncherCycleHooks","01731B6F057B10962C23506CB6904DD97A8956CF973F2D13F9788BACBB0CD4B8"},
-            {"InstallNpcPersonalRewardHooks","7823B4DAB0B50A0EC2BD1298E2D2337C5A23B10EF86E936D2CE2A8838183E6CD"},
             {"InstallNpcMuncherPersonalRewardHook","9490E2C60EF5B17DADA13F7697BA57ADDB30E25AA66F78E090CA8C44AB4B5FCE"}
         };
         private static string At(string name,string il,string args=H) {return V+P+"::"+name+"("+args+") IL_"+il;}
@@ -276,13 +275,208 @@ internal static class HarmonyContractChecker
             State(V+"BasicBeamController::FrameUpdate()",new[]{dev+" prefix "+V+P+"::DevolverBeamPrefix(BasicBeamController,System.Object&)",
                 dev+" finalizer "+V+P+"::DevolverScopeFinalizer(System.Object)",beam+" prefix "+B+P+"::ShadowBeamEffectEnter(BeamController,System.Boolean&)",
                 beam+" finalizer "+V+P+"::ShadowBeamEffectExit(System.Boolean)"},new[]{obj,obj,boolean,boolean},"InstallDevolverHooks",shadow,collect);
-            string cycle="InstallNpcMuncherCycleHooks",personal="InstallNpcMuncherPersonalRewardHook",reward="InstallNpcPersonalRewardHooks";
-            string cy=At(cycle,"01D5"),pr=At(personal,"0108",H+",System.Type")+" <- "+At(reward,"048A"),scope=P+"/NpcMuncherPersonalScope",
+        }
+        private void PinMuncher(TypeDefinition plugin,List<Issue> issues)
+        {
+            const string cycle="InstallNpcMuncherCycleHooks",personal="InstallNpcMuncherPersonalRewardHook",reward="InstallNpcPersonalRewardHooks";
+            var outer=Unique(plugin,V+P+"::"+reward+"("+H+")");
+            var inner=Unique(plugin,V+P+"::"+personal+"("+H+",System.Type)");
+            var edge=MuncherEdge(plugin,outer,inner);
+            if(edge==null)
+            {
+                issues.Add(new Issue{Severity="ERROR",Category="AuditedBaselineMismatch",Location=reward,
+                    Message="expected unique Muncher edge with installer Harmony and an unrebound plugin Type"});
+                return;
+            }
+            const string obj="System.Object@mscorlib, Version=2.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089";
+            string cy=At(cycle,"01D5"),pr=At(personal,"0108",H+",System.Type")+" <- "+At(reward,edge.Offset.ToString("X4")),scope=P+"/NpcMuncherPersonalScope",
                 owned=scope+"@EtgMultiplayerMod, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null";
             State(B+"GunberMuncherController/<DoReward>c__Iterator0::MoveNext()",new[]{cy+" prefix "+V+P+"::NpcMuncherCycleMovePrefix(System.Object,System.Object&)",
                 cy+" finalizer "+E+P+"::NpcMuncherCycleMoveFinalizer(System.Object,System.Boolean,System.Exception)",pr+" prefix "+V+P+"::NpcMuncherPersonalRewardPrefix(System.Object,"+scope+"&)",
-                pr+" finalizer "+E+P+"::NpcMuncherPersonalRewardFinalizer(System.Exception,"+scope+")"},new[]{obj,obj,owned,owned},cycle,personal,reward);
+                pr+" finalizer "+E+P+"::NpcMuncherPersonalRewardFinalizer(System.Exception,"+scope+")"},new[]{obj,obj,owned,owned},cycle,personal);
         }
+        private const string TypeHandle="System.Type System.Type::GetTypeFromHandle(System.RuntimeTypeHandle)";
+        private static MethodDefinition Unique(TypeDefinition plugin,string signature)
+        {
+            var found=plugin.Methods.Where(m=>m.FullName==signature && m.HasBody && !m.HasGenericParameters).ToArray();
+            return found.Length==1?found[0]:null;
+        }
+        private static Instruction MuncherEdge(TypeDefinition plugin,MethodDefinition outer,MethodDefinition inner)
+        {
+            if(outer==null || inner==null || outer.IsStatic || !inner.IsStatic || outer.Body.ExceptionHandlers.Count!=0)
+                return null;
+            var il=outer.Body.Instructions;
+            if(il.Count<7 || il[0].OpCode!=OpCodes.Ldtoken || il[0].Operand!=plugin ||
+                !Calls(il[1],TypeHandle) || TryGetStlocIndex(il[2])!=0 ||
+                outer.Body.Variables.Count==0 || outer.Body.Variables[0].VariableType.FullName!="System.Type") return null;
+            int tail=il.Count-4;
+            if(ArgIndex(il[tail],outer)!=0 || TryGetLdlocIndex(il[tail+1])!=0 ||
+                il[tail+2].OpCode!=OpCodes.Call || il[tail+2].Operand!=inner || il[tail+3].OpCode!=OpCodes.Ret) return null;
+            // Bind both reaching operands. No alternative writer, escape, or branch into
+            // the middle of the tail. The two inner implementations remain sealed.
+            if(il.Skip(3).Take(tail-3).Any(o=>TryGetStlocIndex(o)==0 || o.OpCode==OpCodes.Ret || o.OpCode==OpCodes.Jmp ||
+                o.OpCode==OpCodes.Calli ||
+                (o.Operand is VariableDefinition && ((VariableDefinition)o.Operand).Index==0 && (o.OpCode==OpCodes.Ldloca || o.OpCode==OpCodes.Ldloca_S)) ||
+                (o.Operand is ParameterDefinition && (o.OpCode==OpCodes.Starg || o.OpCode==OpCodes.Starg_S || o.OpCode==OpCodes.Ldarga || o.OpCode==OpCodes.Ldarga_S))) ||
+                il.Any(o=>(o.Operand is Instruction && (((Instruction)o.Operand).Offset<=il[2].Offset || ((Instruction)o.Operand).Offset>il[tail].Offset)) ||
+                    (o.Operand is Instruction[] && ((Instruction[])o.Operand).Any(target=>target.Offset<=il[2].Offset || target.Offset>il[tail].Offset))))
+                return null;
+            var types=new List<TypeDefinition>();
+            foreach(var type in plugin.Module.Types) CollectTypes(type,types);
+            int inbound=types.SelectMany(t=>t.Methods).Where(m=>m.HasBody)
+                .Sum(m=>m.Body.Instructions.Count(o=>o.Operand is MethodReference && ((MethodReference)o.Operand).FullName==inner.FullName));
+            return inbound==1?il[tail+2]:null;
+        }
+
+        private const string WheelFunc="System.Func`4<GameUIRoot,PlayerController,System.Int32,System.Collections.IEnumerator>";
+        private const string WheelPrefix=B+P+"::WeaponWheelFactoryPrefix("+WheelFunc+",GameUIRoot,PlayerController,System.Int32,System.Collections.IEnumerator&)";
+        private const string WheelGuard=B+P+"::TryInstallWeaponWheelGuard("+H+")";
+        private const string WheelHelper="System.Reflection.MethodInfo "+P+"::UniqueWeaponWheelFactory(System.Reflection.MethodInfo[])";
+        private const string WheelParam=B+P+"::ExactWheelParameter(System.Reflection.ParameterInfo,System.Type)";
+
+        // These source-reviewed instruction witnesses bind every branch and its
+        // target, including duplicate-factory rejection. They are not binary hashes.
+        private static bool WheelIL(MethodDefinition m,string policy)
+        {
+            if(m==null || !m.IsStatic || !m.IsPrivate || m.Body.ExceptionHandlers.Count!=0) return false;
+            var labels=new Dictionary<string,int>(StringComparer.Ordinal);
+            var steps=new List<string>();
+            foreach(string raw in policy.Split('|'))
+            {
+                string step=raw.Trim();
+                if(step.StartsWith("#",StringComparison.Ordinal)) labels.Add(step.Substring(1),steps.Count);
+                else if(step.Length!=0) steps.Add(step);
+            }
+            var il=m.Body.Instructions;
+            if(il.Count!=steps.Count) return false;
+            for(int i=0;i<il.Count;++i)
+            {
+                Instruction o=il[i]; string actual=o.OpCode.Name, expected=steps[i];
+                int? k=ArgIndex(o,m);
+                if(k.HasValue) actual="a"+k.Value;
+                else if((k=TryGetLdlocIndex(o)).HasValue) actual="l"+k.Value;
+                else if((k=TryGetStlocIndex(o)).HasValue) actual="s"+k.Value;
+                else if((k=Number(o)).HasValue) actual="i"+k.Value;
+                else if(o.OpCode==OpCodes.Ldloca || o.OpCode==OpCodes.Ldloca_S) actual="addr"+((VariableDefinition)o.Operand).Index;
+                else if(o.Operand is Instruction)
+                {
+                    int at=expected.LastIndexOf(' '), index;
+                    if(at<0 || !labels.TryGetValue(expected.Substring(at+1),out index) || index>=il.Count || il[index]!=o.Operand)
+                        return false;
+                    if(actual.EndsWith(".s",StringComparison.Ordinal)) actual=actual.Substring(0,actual.Length-2);
+                    actual+=" "+expected.Substring(at+1);
+                }
+                else if(o.Operand is MethodReference)
+                {
+                    var call=(MethodReference)o.Operand;
+                    string owner=call.DeclaringType.FullName;
+                    actual+=" "+(owner==P?"P":owner)+"::"+call.Name+"/"+call.Parameters.Count;
+                }
+                else if(o.Operand is FieldReference)
+                {
+                    var field=(FieldReference)o.Operand;
+                    actual+=" "+(field.DeclaringType.FullName==P?"P":field.DeclaringType.FullName)+"::"+field.Name;
+                }
+                else if(o.Operand is TypeReference)
+                {
+                    var t=(TypeReference)o.Operand;
+                    actual+=" "+(t.FullName==P?"P":t.FullName);
+                    if((t.FullName=="GameUIRoot" || t.FullName=="PlayerController") && t.Scope.Name!="Assembly-CSharp") return false;
+                }
+                else if(o.Operand is string) actual+=" "+(string)o.Operand;
+                else if(o.Operand!=null) return false;
+                if(actual!=expected) return false;
+            }
+            return true;
+        }
+        private static bool WheelProvider(TypeDefinition plugin,MethodDefinition guard,MethodDefinition prefix)
+        {
+            if(!WheelIL(guard,@"
+                call BepInEx.Bootstrap.Chainloader::get_PluginInfos/0 | ldstr morphious86.etg.radialgunselect | addr0 |
+                callvirt System.Collections.Generic.Dictionary`2<System.String,BepInEx.PluginInfo>::TryGetValue/2 |
+                brfalse absent | l0 | brfalse absent | l0 | callvirt BepInEx.PluginInfo::get_Instance/0 |
+                ldnull | call UnityEngine.Object::op_Equality/2 | brfalse metadata | #absent | i0 | ret |
+                #metadata | l0 | callvirt BepInEx.PluginInfo::get_Metadata/0 | brfalse mdReject |
+                l0 | callvirt BepInEx.PluginInfo::get_Metadata/0 | callvirt BepInEx.BepInPlugin::get_GUID/0 |
+                ldstr morphious86.etg.radialgunselect | call System.String::op_Inequality/2 | brtrue mdReject |
+                l0 | callvirt BepInEx.PluginInfo::get_Metadata/0 | callvirt BepInEx.BepInPlugin::get_Version/0 |
+                i1 | i1 | i0 | newobj System.Version::.ctor/3 | call System.Version::op_Inequality/2 |
+                brfalse assembly | #mdReject | i1 | ret |
+                #assembly | l0 | callvirt BepInEx.PluginInfo::get_Instance/0 | callvirt System.Object::GetType/0 |
+                callvirt System.Type::get_Assembly/0 | s1 | l1 | callvirt System.Reflection.Assembly::GetName/0 |
+                s2 | l2 | callvirt System.Reflection.AssemblyName::get_Name/0 | ldstr RadialGunSelect |
+                call System.String::op_Inequality/2 | brtrue assemblyReject |
+                l2 | callvirt System.Reflection.AssemblyName::get_Version/0 |
+                i1 | i0 | i0 | i0 | newobj System.Version::.ctor/4 | call System.Version::op_Inequality/2 |
+                brfalse owner | #assemblyReject | i1 | ret |
+                #owner | l1 | ldstr RadialGunSelect.HooksManager | i0 | i0 |
+                callvirt System.Reflection.Assembly::GetType/3 | s3 | l3 | brfalse ownerReject |
+                l3 | callvirt System.Type::get_Assembly/0 | l1 | beq select | #ownerReject | i1 | ret |
+                #select | l3 | i42 | callvirt System.Type::GetMethods/1 | call P::UniqueWeaponWheelFactory/1 |
+                s4 | l4 | brfalse done | a0 | l4 | ldtoken P |
+                call System.Type::GetTypeFromHandle/1 | ldstr WeaponWheelFactoryPrefix | ldnull |
+                newobj HarmonyLib.HarmonyMethod::.ctor/3 | ldnull | ldnull | ldnull | ldnull |
+                callvirt HarmonyLib.Harmony::Patch/6 | pop | #done | i1 | ret")) return false;
+            var refs=guard.Body.Instructions.Select(o=>o.Operand as MethodReference).Where(o=>o!=null).ToArray();
+            if(!refs.Any(o=>o.FullName=="System.Type System.Reflection.Assembly::GetType(System.String,System.Boolean,System.Boolean)") ||
+                !refs.Any(o=>o.FullName=="System.Reflection.MethodInfo[] System.Type::GetMethods(System.Reflection.BindingFlags)") ||
+                !refs.Any(o=>o.FullName==WheelHelper && o.DeclaringType.Resolve()==plugin) ||
+                !refs.Any(o=>o.FullName=="System.Void HarmonyLib.HarmonyMethod::.ctor(System.Type,System.String,System.Type[])")) return false;
+            var parameterRule=Unique(plugin,WheelParam);
+            if(!WheelIL(parameterRule,@"
+                a0 | callvirt System.Reflection.ParameterInfo::get_ParameterType/0 | a1 | bne.un reject |
+                a0 | callvirt System.Reflection.ParameterInfo::get_IsIn/0 | brtrue reject |
+                a0 | callvirt System.Reflection.ParameterInfo::get_IsOut/0 | brtrue reject |
+                a0 | callvirt System.Reflection.ParameterInfo::get_IsOptional/0 | brtrue reject |
+                a0 | callvirt System.Reflection.ParameterInfo::GetRequiredCustomModifiers/0 | ldlen | conv.i4 | brtrue reject |
+                a0 | callvirt System.Reflection.ParameterInfo::GetOptionalCustomModifiers/0 | ldlen | conv.i4 | i0 | ceq | ret |
+                #reject | i0 | ret")) return false;
+            string array="ldnull | s0 | i4 | newarr System.Type | s5 |";
+            var types=new[]{WheelFunc,"GameUIRoot","PlayerController","System.Int32"};
+            for(int k=0;k<types.Length;++k)
+                array+=" l5 | i"+k+" | ldtoken "+types[k]+" | call System.Type::GetTypeFromHandle/1 | stelem.ref |";
+            string slots="";
+            for(int k=0;k<types.Length;++k)
+                slots+=" l3 | i"+k+" | ldelem.ref | l1 | i"+k+" | ldelem.ref | call P::ExactWheelParameter/2 | brfalse next |";
+            var factory=Unique(plugin,WheelHelper);
+            if(!WheelIL(factory,array+@"
+                l5 | s1 | a0 | s6 | i0 | s7 | br test |
+                #each | l6 | l7 | ldelem.ref | s2 |
+                l2 | callvirt System.Reflection.MemberInfo::get_Name/0 | ldstr HandleMetalGearGunSelect |
+                call System.String::op_Inequality/2 | brtrue next |
+                l2 | callvirt System.Reflection.MethodBase::get_IsStatic/0 | brfalse next |
+                l2 | callvirt System.Reflection.MethodBase::get_IsPrivate/0 | brfalse next |
+                l2 | callvirt System.Reflection.MethodBase::get_IsGenericMethod/0 | brtrue next |
+                l2 | callvirt System.Reflection.MethodBase::get_ContainsGenericParameters/0 | brtrue next |
+                l2 | callvirt System.Reflection.MethodBase::get_CallingConvention/0 | i1 | bne.un next |
+                l2 | callvirt System.Reflection.MethodInfo::get_ReturnParameter/0 | ldtoken System.Collections.IEnumerator |
+                call System.Type::GetTypeFromHandle/1 | call P::ExactWheelParameter/2 | brfalse next |
+                l2 | callvirt System.Reflection.MethodBase::GetParameters/0 | s3 |
+                l3 | ldlen | conv.i4 | l1 | ldlen | conv.i4 | bne.un next |"+slots+@"
+                l0 | brfalse accept | ldnull | s4 | leave duplicate |
+                #accept | l2 | s0 | #next | l7 | i1 | add | s7 |
+                #test | l7 | l6 | ldlen | conv.i4 | blt each | l0 | ret | #duplicate | l4 | ret")) return false;
+            if(factory.Body.Instructions.Count(o=>Calls(o,WheelParam) && ((MethodReference)o.Operand).Resolve()==parameterRule)!=5)
+                return false;
+            return prefix!=null && prefix.Parameters.Select(p=>p.Name).SequenceEqual(new[]{"__0","__1","__2","__3","__result"}) &&
+                prefix.Parameters.All(p=>p.Attributes==ParameterAttributes.None) &&
+                prefix.Parameters[1].ParameterType.Scope.Name=="Assembly-CSharp" &&
+                prefix.Parameters[2].ParameterType.Scope.Name=="Assembly-CSharp" &&
+                WheelIL(prefix,@"ldsfld P::Instance | s0 | l0 | ldnull | call UnityEngine.Object::op_Equality/2 |
+                brtrue stock | l0 | callvirt P::get_sessionStarted/0 | brtrue forward | #stock | i1 | ret |
+                #forward | a4 | a0 | a1 | a2 | a3 | callvirt "+WheelFunc+"::Invoke/3 | stind.ref | i0 | ret");
+        }
+        private static void AuditWheel(TypeDefinition plugin,List<Issue> issues)
+        {
+            const string issueText="original: array element: GetMethods(unsupported call System.Type System.Reflection.Assembly::GetType(System.String,System.Boolean,System.Boolean); 42)"+
+                " | roles: prefix "+WheelPrefix+"[__0:0,__1:0,__2:0,__3:0,__result:0]";
+            var guard=Unique(plugin,WheelGuard);
+            var hits=issues.Where(i=>i.Severity=="ERROR" && i.Category==Unresolved && i.Message==issueText &&
+                i.Registration!=null && i.Registration.M==guard && i.Location==i.Registration.Label &&
+                i.Registration.M.Body.Instructions[i.Registration.I].Offset==0xEE).ToArray();
+            if(hits.Length==1 && WheelProvider(plugin,guard,Unique(plugin,WheelPrefix))) hits[0].Severity="BASELINE";
+        }
+
         private static bool PickupSelector(Site site)
         {
             var families=new HashSet<string>(StringComparer.Ordinal) {
@@ -347,6 +541,8 @@ internal static class HarmonyContractChecker
         internal void Apply(TypeDefinition plugin,List<Issue> issues)
         {
             AuditPickup(issues);
+            AuditWheel(plugin,issues);
+            PinMuncher(plugin,issues);
             var valid=new Dictionary<string,bool>();
             foreach(var seal in seals)
             {

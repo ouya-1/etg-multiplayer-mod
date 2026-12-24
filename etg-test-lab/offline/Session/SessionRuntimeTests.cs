@@ -253,33 +253,6 @@ public sealed partial class RuntimeSmokeTests
         }
     }
 
-    private void TestConnectTargetParsing()
-    {
-        MethodInfo parse = typeof(EtgMultiplayer.EtgMultiplayerPlugin).GetMethod("ParseConnectTarget",
-            BindingFlags.Static | BindingFlags.NonPublic);
-        Check(parse != null, "panel connect target parser exists");
-        if (parse == null) return;
-        object[] call = new object[] { "127.0.0.1", 7777, null };
-        Check((bool)parse.Invoke(null, call)
-            && ((IPEndPoint)call[2]).Port == 7777
-            && ((IPEndPoint)call[2]).Address.ToString() == "127.0.0.1",
-            "connect targets default to the configured port");
-        call = new object[] { " 127.0.0.1:7780 ", 7777, null };
-        Check((bool)parse.Invoke(null, call) && ((IPEndPoint)call[2]).Port == 7780,
-            "connect targets accept an explicit ip:port");
-        call = new object[] { "::1", 7777, null };
-        Check((bool)parse.Invoke(null, call) && ((IPEndPoint)call[2]).Port == 7777,
-            "bare IPv6 literals keep their colons");
-        call = new object[] { "127.0.0.1:0", 7777, null };
-        Check(!(bool)parse.Invoke(null, call), "port zero is rejected");
-        call = new object[] { "127.0.0.1:99999", 7777, null };
-        Check(!(bool)parse.Invoke(null, call), "out-of-range ports are rejected");
-        call = new object[] { "not-an-ip", 7777, null };
-        Check(!(bool)parse.Invoke(null, call), "invalid hosts are rejected");
-        call = new object[] { "", 7777, null };
-        Check(!(bool)parse.Invoke(null, call), "empty targets are rejected");
-    }
-
     private void TestSessionControlReplay()
     {
         if (GameManager.Instance == null || GameManager.Instance.PrimaryPlayer == null)

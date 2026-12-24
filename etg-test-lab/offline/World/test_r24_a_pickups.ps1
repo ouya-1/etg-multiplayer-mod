@@ -81,7 +81,7 @@ namespace EtgMultiplayer {
         public static AKRESULT SetObjectPosition(GameObject go,float x,float y,float z,float a,float b,float c,float d,float e,float f){return AKRESULT.AK_Success;}
         public static AKRESULT GetPlayingIDsFromGameObject(GameObject go,ref uint n,object ids){return AKRESULT.AK_Success;}
     }
-    class PickupObject : Component {public bool enabled,CanBeSold;}
+    class PickupObject : Component {public bool enabled,CanBeSold,IgnoredByRat,ClearIgnoredByRatFlagOnPickup;}
     class HealthPickup : PickupObject {}
     class Gun : PickupObject {public int PickupObjectId=15; public PlayerController CurrentOwner; public void GetRidOfMinimapIcon(){}}
     class MetronomeItem : PickupObject {public void MidGameSerialize(List<object> list){} public void MidGameDeserialize(List<object> list){}}
@@ -177,6 +177,8 @@ $r24Transport = @(foreach($member in $r24TransportFirst.Parent.Members){
 $cs += Get-T3Members PlayerMeshes 'PlayerMeshIdCursorCore playerMeshIdCursor'
 $cs += Get-T3Members Session 'hostMeshLegacyWire'
 $cs += $r24Receipts
+$cs += Get-T3Members Pickups PickupWait
+$cs += Get-T3Members WorldLoot 'CompanionClearDrop PassiveClearDrop OwnerRoomClearDrop pendingRoomClearDrops'
 $cs += $r24Transport
 # This pickup fixture never constructs a Site7 borrow. Project the real retirement
 # path (also reached by ordinary transport resets), fail loudly on any Site7 ingress.
@@ -312,6 +314,7 @@ $cs += @'
         bool RemoteIdentityAdmitted(int slot,uint binding,Peer p){return p.originBinding==binding && binding!=0;}
         void SendHeartReceipt(byte slot,uint txn,uint binding,PeerHandle peer){} void SendHeartStorageSlot(byte slot){}
         bool PersistClientRecovery(){return true;} void MarkClientRecoveryDirty(){}
+        void DetachPickupInteraction(PickupObject item){throw new Exception("restored escrow already detached");}
         bool LocalGameReclaimed(PickupObject item){return false;} void SendPickupRetract(int id,int op){}
         void DestroyGroundPickup(PickupObject item,string reason){DestroyGroundPickup(item,reason,null);}
         void DestroyGroundPickup(PickupObject item,string reason,DebrisObject debris){destroyed++;}
@@ -319,6 +322,9 @@ $cs += @'
         bool CanCreateEnemyDummies(){return true;} bool HasHostPickupCapacity(){return true;}
         static bool IsFinite(float v){return !float.IsNaN(v)&&!float.IsInfinity(v);}
         static byte EquipmentKind(PickupObject o){return (byte)(o is HealthPickup?4:1);}
+        bool ResolveOwnerRoomClearDrop(Peer peer,int source,PickupObject reward,Vector2 position,out PickupState state,out Guid owner){
+            throw new Exception("ordinary drop entered room-clear authorization");
+        }
         int published,destroyed,dropAckKeptLocal,sends;
         NetPickup CreateOwnedSharedPickup(int id,PickupState state,Vector2 position,Guid owner){
             var item=new NetPickup{netId=id,owner=owner,state=state,pickup=PickupObjectDatabase.GetById(state.pickupId)};

@@ -56,7 +56,7 @@ $modType = Read-Type (Join-Path $SourceDirectory 'EtgMultiplayerModSessionFloorB
 $environmentNames = @(
     'EnvironmentState', 'ComputeEnvironmentId', 'PublishEnvironmentState', 'BuildEnvironmentStatePacket', 'HandleEnvironmentState',
     'TryReplayEnvironmentState', 'EnvironmentReplayAllowed', 'DeferEnvironmentReplay',
-    'EnvironmentReplayEpisodeExhausted', 'EnvironmentReplayEpisodeClear', 'ClearPendingEnvironmentReplay',
+    'EnvironmentReplayEpisodeExhausted', 'EnvironmentReplayEpisodeClear', 'ClearPendingEnvironmentReplay', 'DiscardExpiredTrapReplay',
     'DrainEnvironmentReplays', 'ChestOpenPrefix', 'ChestOpenPostfix', 'OpenChestForClient',
     'TryReplayChestOpen', 'EnvironmentRequestAnswersWithoutWork', 'ReplyEnvironmentTerminalState',
     'ApplyEnvironmentRequest', 'MajorBreakPrefix', 'MajorBreakPostfix', 'ClampMajorBreakDirection',

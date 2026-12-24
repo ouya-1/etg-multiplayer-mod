@@ -751,10 +751,9 @@
       "capabilities": [
         "offline",
         "source",
-        "compiler",
-        "scratch"
+        "compiler"
       ],
-      "review": "Restored high-priority P1 gameplay/world test verified passing offline."
+      "review": "Runs the smoke host and replay with synthetic peers, batch and control budget mutations, floor and draw controls."
     },
     {
       "path": "offline/Gameplay/test_3328_robotech_range.ps1",
@@ -2642,7 +2641,7 @@
         "source",
         "compiler"
       ],
-      "review": "Validates enemy smoke capture and historical ownership against the production state bindings."
+      "review": "Checks per-instance isolation, trap deduplication, camera release and the smoke host, transport and replay."
     },
     {
       "path": "offline/Gameplay/test_track_n3_state.ps1",
@@ -2716,6 +2715,25 @@
         "compiler"
       ],
       "review": "Checks Mimic beam packet capacity and envelope validation."
+    },
+    {
+      "path": "offline/Gameplay/test_hunt_accepted_delta.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks changes accepted by the native Hunt path, reentrancy and exact in-memory event and ACK bytes."
+    },
+    {
+      "path": "offline/Gameplay/test_compat_weapon_wheel_guard.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Checks optional wheel factory identity, forwarding, and bounded retry with self-authored fixtures; no framework copy is passed by the neutral runner."
     },
     {
       "path": "offline/Gameplay/test_wf6_enemy_hit_pool.ps1",
@@ -4326,6 +4344,15 @@
       "review": "Compares authored-audio packet bytes, coordinate boundaries and allocation against the prior encoder."
     },
     {
+      "path": "offline/Presentation/test_bashellisk_death_sampling.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Exercises death sampling, registered effects, pooled foreign impacts and rejected owned resources."
+    },
+    {
       "path": "offline/Presentation/test_p3_mineflayer_visuals.ps1",
       "capabilities": [
         "offline",
@@ -4492,6 +4519,15 @@
       "review": "Checks audio capture FIFO ordering, emitter leases, replay and uplink expiry."
     },
     {
+      "path": "offline/Presentation/test_shadow_player_retirement.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "In-memory shadow retirement, same-slot replacement, cached AllPlayers filtering, root and passive flag ownership through deferred destroy."
+    },
+    {
       "path": "offline/Presentation/test_sync_2395_door_relock.ps1",
       "capabilities": [
         "offline",
@@ -4603,6 +4639,16 @@
         "scratch"
       ],
       "review": "Verified offline pass during #3158 Batch 6 closeout."
+    },
+    {
+      "path": "offline/Presentation/test_death_page_ownership.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Checks right-page original ownership, independent left-page counters and absence of inventory and save writes in a managed fixture."
     },
     {
       "path": "offline/Presentation/test_track_h3_pose_regressions.ps1",
@@ -4863,6 +4909,15 @@
         "compiler"
       ],
       "review": "Checks wait and grace choices for missing participants after a disconnect."
+    },
+    {
+      "path": "offline/Session/test_recovery_mod_equipment.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "In-memory recovery capture and mount with synthetic mod items; checks one-shot consumption and exact ownership of transient zone bonuses."
     },
     {
       "path": "offline/Session/test_recovery_save_slot_framing.ps1",
@@ -6503,6 +6558,15 @@
       "review": "The default executes a source-backed fixture or contract with no detected game-launch or live-network dependency."
     },
     {
+      "path": "offline/World/test_trap_replay_window.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Exercises deferred trap expiry, snapshot retries, persistent switch matching and floor/session isolation."
+    },
+    {
       "path": "offline/World/test_v8_c1_environment_attribution.ps1",
       "capabilities": [
         "offline",
@@ -6555,6 +6619,41 @@
         "compiler"
       ],
       "review": "In-memory room page batch, callback exception, stale and duplicate pages, music, doors and warm allocations."
+    },
+    {
+      "path": "offline/Gameplay/test_ggv_goop_warning.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Checks the one-frame-delayed GGV Optimize Goop Updates warning, exact static-field ABI, disabled and unrelated-assembly controls, and no per-frame hook."
+    },
+    {
+      "path": "offline/Gameplay/test_duel_blank_destruction.ps1",
+      "capabilities": ["offline", "source", "compiler", "scratch"],
+      "review": "Framework dictionary removal on synchronous duel projectile destruction, immunity, range and owner exclusions."
+    },
+    {
+      "path": "offline/World/test_jail_reward_ownership.ps1",
+      "capabilities": ["offline", "source", "compiler"],
+      "review": "Baby Dragun feeder identity, one direct reward, public fallback, floor and duplicate controls."
+    },
+    {
+      "path": "offline/World/test_gunsling_challenge.ps1",
+      "capabilities": ["offline", "source", "compiler", "scratch"],
+      "review": "Gunsling target admission, challenge completion and retirement with stale, pending and confirmed room evidence."
+    },
+    {
+      "path": "offline/Gameplay/test_mourning_star.ps1",
+      "capabilities": ["offline", "source", "compiler", "scratch"],
+      "review": "Mourning Star local charge, column ownership and damage, ordinary bleed and shadow controls."
+    },
+    {
+      "path": "offline/World/test_owner_room_clear_drops.ps1",
+      "capabilities": ["offline", "source", "compiler", "scratch"],
+      "review": "Owner-triggered room loot, host validation, key collision, shared credit and duplicate transaction controls."
     }
   ]
 }

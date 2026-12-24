@@ -873,6 +873,57 @@ namespace EtgMultiplayer
         }
 #endif
 
+        private static void CheckJournalWireMap()
+        {
+            string prefix = new string('x', 1020);
+            var first = new Gun(900);
+            var second = new Gun(901);
+            var items = new List<PickupObject>(new PickupObject[902]);
+            items[900] = first;
+            items[901] = second;
+            first.encounterTrackable.EncounterGuid = prefix + "A";
+            second.encounterTrackable.EncounterGuid = prefix + "B";
+            var registrations = new CompatPickupCatalog();
+            var catalog = CompatPickupDiscovery.Build(items, registrations);
+            var host = CompatPickupWireMap.Build(items, catalog);
+            host.BindShadowGuns(items, null, catalog, new HashSet<int> { 900 });
+            int firstWire = host.ToWirePickupId(900, true);
+            int secondWire = host.ToWirePickupId(901, true);
+            Check("journal/distinct-long-guns", !host.HasUnnamedExternal && firstWire >= 824 && secondWire >= 824 && firstWire != secondWire);
+            Check("journal/not-shadow-permission", host.ShadowGun(900) == null && host.ShadowGun(901) == null);
+
+            first.encounterTrackable.EncounterGuid = prefix + "B";
+            second.encounterTrackable.EncounterGuid = prefix + "A";
+            catalog = CompatPickupDiscovery.Build(items, registrations);
+            var peer = CompatPickupWireMap.Build(items, catalog);
+            peer.BindShadowGuns(items, null, catalog, new HashSet<int>());
+            Check("journal/swapped-slots", peer.CatalogStamp == host.CatalogStamp && peer.LayoutStamp == host.LayoutStamp
+                && peer.FromWirePickupId(firstWire, true) == 901
+                && peer.FromWirePickupId(secondWire, true) == 900);
+            second.encounterTrackable.EncounterGuid = prefix + "C";
+            Check("journal/different-tail", CompatPickupWireMap.Build(items, CompatPickupDiscovery.Build(items, registrations)).CatalogStamp != host.CatalogStamp);
+
+            first.encounterTrackable.EncounterGuid = new string('x', 90);
+            second.encounterTrackable.EncounterGuid = new string('界', 31);
+            catalog = CompatPickupDiscovery.Build(items, registrations);
+            string key;
+            int resolved;
+            Check("journal/old-field", catalog.TryGetKey(900, out key) && key.Length == 128
+                && catalog.TryResolveField(System.Text.Encoding.ASCII.GetBytes(key), 0, key.Length, out resolved) && resolved == 900);
+            Check("journal/local-only", catalog.TryGetKey(901, out key) && key.Length > 128
+                && !catalog.TryResolveField(System.Text.Encoding.ASCII.GetBytes(key), 0, key.Length, out resolved));
+            Check("journal/explicit-limit", !registrations.Register("m:" + new string('x', 127), 900));
+            first.encounterTrackable.EncounterGuid = second.encounterTrackable.EncounterGuid;
+            catalog = CompatPickupDiscovery.Build(items, registrations);
+            Check("journal/duplicate-refused", !catalog.TryGetKey(900, out key) && !catalog.TryGetKey(901, out key)
+                && CompatPickupWireMap.Build(items, catalog).HasUnnamedExternal);
+            registrations.Register("mod:explicit", 900);
+            catalog = CompatPickupDiscovery.Build(items, registrations);
+            Check("journal/explicit-does-not-hide-duplicate", catalog.TryGetKey(900, out key) && key == "mod:explicit" && !catalog.TryGetKey(901, out key));
+            second.encounterTrackable.EncounterGuid = prefix + "\ud800";
+            Check("journal/malformed-refused", !CompatPickupDiscovery.Build(items, registrations).TryGetKey(901, out key));
+        }
+
         public static int Main(string[] args)
         {
             string slots = args[0];
@@ -888,6 +939,7 @@ namespace EtgMultiplayer
             try { return mod.RunR2Stress(); }
             catch (Exception error) { Console.Error.WriteLine("FAIL " + error.Message); return 1; }
 #else
+            CheckJournalWireMap();
             int undeclaredWire = mod.pickupWireMap.ToWirePickupId(900, true);
             int declaredWire = mod.pickupWireMap.ToWirePickupId(901, true);
             int passiveWire = mod.pickupWireMap.ToWirePickupId(902, false);

@@ -876,6 +876,13 @@ namespace EtgMultiplayer
             return false;
         }
 
+        private static bool IsLocalDawnSource(HammerOfDawnController column, PlayerController owner)
+        {
+            if (owner == null || !GameManager.HasInstance || owner != GameManager.Instance.PrimaryPlayer) return false;
+            Projectile source = HammerProjectileField != null ? HammerProjectileField.GetValue(column) as Projectile : null;
+            return source != null && !IsShadowProjectile(source);
+        }
+
         private static void ClientHammerOfDawnStartPostfix(HammerOfDawnController __instance)
         {
             EtgMultiplayerPlugin plugin = Instance;
@@ -883,8 +890,7 @@ namespace EtgMultiplayer
             if (__instance.FireGoop != null && cachedHammerFireGoop == null) cachedHammerFireGoop = __instance.FireGoop;
             PlayerController owner = HammerOwnerField != null
                 ? HammerOwnerField.GetValue(__instance) as PlayerController : null;
-            PlayerController primary = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
-            bool isLocal = owner != null && owner == primary;
+            bool isLocal = IsLocalDawnSource(__instance, owner);
             bool disposed = HammerHasDisposedField != null && (bool)HammerHasDisposedField.GetValue(__instance);
             float scale = HammerInputScaleField != null ? (float)HammerInputScaleField.GetValue(__instance) : 1f;
             float radius = __instance.DamageRadius * scale;
@@ -909,10 +915,7 @@ namespace EtgMultiplayer
             if (__instance.FireGoop != null && cachedHammerFireGoop == null) cachedHammerFireGoop = __instance.FireGoop;
             PlayerController owner = HammerOwnerField != null
                 ? HammerOwnerField.GetValue(__instance) as PlayerController : null;
-            Projectile proj = HammerProjectileField != null
-                ? HammerProjectileField.GetValue(__instance) as Projectile : null;
-            PlayerController primary = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
-            bool isLocal = owner != null && owner == primary && proj != null;
+            bool isLocal = IsLocalDawnSource(__instance, owner);
             bool disposed = HammerHasDisposedField != null && (bool)HammerHasDisposedField.GetValue(__instance);
             float scale = HammerInputScaleField != null ? (float)HammerInputScaleField.GetValue(__instance) : 1f;
             float radius = __instance.DamageRadius * scale;

@@ -6,7 +6,7 @@ namespace EtgMultiplayer
     {
         private int remoteYellowChamberFloor = int.MinValue;
         private readonly Dictionary<int, int> yellowChamberAttempts = new Dictionary<int, int>();
-        private readonly Dictionary<int, HashSet<int>> yellowChamberFirstWaves = new Dictionary<int, HashSet<int>>();
+        private readonly Dictionary<int, YellowChamberWave> yellowChamberFirstWaves = new Dictionary<int, YellowChamberWave>();
         private int clientAuraFloor = int.MinValue;
 
         internal bool EnterYellowChamberFloor(int hostFloorCounter)
@@ -27,18 +27,43 @@ namespace EtgMultiplayer
             return true;
         }
 
-        internal HashSet<int> BeginYellowChamberWave(int room)
+        internal sealed class YellowChamberWave
         {
-            if (yellowChamberFirstWaves.ContainsKey(room)) return null;
-            var actors = new HashSet<int>();
-            yellowChamberFirstWaves.Add(room, actors);
-            return actors;
+            internal readonly HashSet<int> Members = new HashSet<int>();
+            private HashSet<int> reinforcements;
+            internal bool Ready;
+            internal bool Ended;
+            internal bool Registering { get { return !Ready && !Ended; } }
+
+            internal bool Observe(int actor, bool reinforcement)
+            {
+                if (reinforcement)
+                {
+                    if (reinforcements == null) reinforcements = new HashSet<int>();
+                    reinforcements.Add(actor);
+                    return false;
+                }
+                if (reinforcements != null && reinforcements.Contains(actor)) return false;
+                Members.Add(actor);
+                return true;
+            }
         }
 
-        internal bool InYellowChamberWave(int room, int actor)
+        internal YellowChamberWave YellowChamberWaveFor(int room)
         {
-            HashSet<int> actors;
-            return yellowChamberFirstWaves.TryGetValue(room, out actors) && actors.Contains(actor);
+            YellowChamberWave wave;
+            if (!yellowChamberFirstWaves.TryGetValue(room, out wave))
+            {
+                wave = new YellowChamberWave();
+                yellowChamberFirstWaves.Add(room, wave);
+            }
+            return wave;
+        }
+
+        internal void NoteYellowChamberRoomEmpty(int room)
+        {
+            YellowChamberWave wave;
+            if (yellowChamberFirstWaves.TryGetValue(room, out wave) && wave.Members.Count != 0) wave.Ended = true;
         }
 
         internal bool EnterClientAuraFloor(int myFloor)

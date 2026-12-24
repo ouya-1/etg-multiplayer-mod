@@ -339,6 +339,17 @@ namespace EtgMultiplayer
             environmentState.pendingEnvironmentReplayFirstAt.Remove(id);
         }
 
+        private bool DiscardExpiredTrapReplay(int id)
+        {
+            float first;
+            if (!environmentState.pendingEnvironmentReplayFirstAt.TryGetValue(id, out first)) return false;
+            if (Time.unscaledTime - first < EnvironmentReplayAttemptWindowSeconds
+                && environmentState.environmentStates[id].snapshotReplayCycles == 0) return false;
+            environmentState.environmentReplaysStale++;
+            EnvironmentReplayEpisodeClear(id);
+            return true;
+        }
+
         private void ClearPendingEnvironmentReplay(int id)
         {
             environmentState.pendingEnvironmentReplays.Remove(id);
@@ -404,7 +415,7 @@ namespace EtgMultiplayer
                 if (done) ConfirmEnvironmentApplied(packet);
                 // Still not resolvable: park it again unless it is a plain
                 // "alive" state, which needs no replay at all.
-                if (!done)
+                if (!done && (kind != EnvironmentTrap || environmentState.pendingEnvironmentReplayFirstAt.ContainsKey(id)))
                 {
                     int attempts;
                     if ((IsColumnTerminalStatus(kind, status)
@@ -444,7 +455,7 @@ namespace EtgMultiplayer
                     }
                     else DeferEnvironmentReplay(id, packet);
                 }
-                else EnvironmentReplayEpisodeClear(id);
+                else if (done) EnvironmentReplayEpisodeClear(id);
                 PerfDeferredWork(ProfileSeconds(profileClock.ElapsedTicks - replayStart) * 1000.0,
                     "env-replay");
             }
@@ -851,11 +862,10 @@ namespace EtgMultiplayer
             }
             try
             {
-                GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
                 tableFlipOrigins[id] = packet[28] != 0
                     ? new TableFlipOrigin { slot = (byte)slot, binding = remote.originBinding }
                     : new TableFlipOrigin { slot = 255 };
-                table.ForceSetFlipper(gm != null ? gm.PrimaryPlayer : null);
+                table.ForceSetFlipper(null);
                 if (packet[27] != 0) table.ForceBlank(2f);
                 table.Flip((DungeonData.Direction)direction);
                 environmentState.environmentFlipsApplied++;
@@ -1739,12 +1749,15 @@ namespace EtgMultiplayer
             return true;
         }
 
-        private void ClearPendingEnvironmentRequestsForObject(int id, byte status = 0)
+        private void ClearPendingEnvironmentRequestsForObject(int id, byte status = 0, byte trapAction = 0)
         {
+            bool alternate;
+            bool switchState = TryDecodeMineCartSwitchDirection(trapAction, out alternate);
             List<uint> answered = environmentState.environmentAnsweredScratch;
             answered.Clear();
             foreach (KeyValuePair<uint, ClientEnvironmentRequest> request in environmentState.pendingEnvironmentRequests)
                 if (request.Value.id == id && !IsNpcPersonalVariantPacket(request.Value.packet)
+                    && !(switchState && request.Value.packet[24] == EnvironmentTrapRequest && request.Value.packet[25] == EnvironmentTrap)
                     && request.Value.packet[25] != BigShotgunEnvironmentKind
                     && !HasChestKeyEscrow(request.Key)
                     && (status == 0 || request.Value.packet[24] == status))

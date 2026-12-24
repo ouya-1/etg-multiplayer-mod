@@ -81,6 +81,8 @@ namespace EtgMultiplayer
                 postfix: new HarmonyMethod(hooks, "NpcMinimapRevealPostfix"));
             harmony.Patch(AccessTools.Method(typeof(CheckTargetRoomComplete), "CheckRoom", new Type[] { typeof(bool) }),
                 prefix: new HarmonyMethod(hooks, "NpcGunslingCheckRoomPrefix"));
+            harmony.Patch(AccessTools.DeclaredMethod(typeof(CheckGunslingChallengeComplete), "OnLateUpdate"),
+                prefix: new HarmonyMethod(hooks, "NpcGunslingLateUpdatePrefix"));
             harmony.Patch(AccessTools.Method(typeof(TalkDoerLite), "PlayerEnteredRoom", new Type[] { typeof(PlayerController) }),
                 prefix: new HarmonyMethod(hooks, "NpcSyntheticRoomEventPrefix"));
             harmony.Patch(AccessTools.Method(typeof(TalkDoerLite), "PlayerExitedRoom", Type.EmptyTypes),

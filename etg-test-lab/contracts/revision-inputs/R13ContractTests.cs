@@ -389,6 +389,9 @@ public static class R13ContractTests
         recovered.BeginReconnect(50.0, out d1);
         Check(!recovered.ReconnectDue(50.2) && recovered.ReconnectDue(50.5),
             "reconnect: the next attempt is due only after its own delay elapsed");
+        recovered.NoteBaselineInstalled();
+        Check(recovered.Phase == SteamLobbyPhase.Reconnecting && recovered.ReconnectAttempts == 1,
+            "reconnect: a baseline from the old link cannot confirm a new transport");
         recovered.NoteReconnectEstablished();
         Check(recovered.Phase == SteamLobbyPhase.BaselineSync,
             "reconnect: a reconnected peer re-enters the baseline instead of jumping to Playing");
@@ -462,6 +465,13 @@ public static class R13ContractTests
         Check(SteamJoinTargets.Classify("12345") == SteamJoinTarget.IpAddress
             && SteamJoinTargets.Classify("live.host.name") == SteamJoinTarget.IpAddress,
             "join: short digit strings and hostnames are left to the existing IP parser, not guessed");
+        string longAddress = new string('a', 52) + "." + new string('b', 52) + ".example.org:65535";
+        Check(ClipboardText.Clean(longAddress + "\r\n", 260) == longAddress
+            && ClipboardText.Clean(longAddress).Length == ClipboardText.MaxPasteLength,
+            "join: pasting a long host preserves the port without increasing other input limits");
+        Check(SteamJoinTargets.Classify(longAddress) == SteamJoinTarget.IpAddress
+            && SteamJoinTargets.Classify("steam:76561198000000001") == SteamJoinTarget.SteamPeerAddress,
+            "join: host:port and saved Steam identities stay on separate paths");
 
         // ---- S-14：Steam 传输策略（1200B 起步、超限不截断、四通道映射）----
         // 旧形态反例：把超限包**截断**到上限再发（`LegacyTruncatingSender`），

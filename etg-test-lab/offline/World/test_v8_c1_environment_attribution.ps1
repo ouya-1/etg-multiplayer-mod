@@ -17,8 +17,28 @@ function Add-C1FloorTrapInputs([string[]]$Texts, [string]$SourceRoot) {
             'private sealed class EnvironmentState { public bool destroyed; public uint revision; }')
     }
     $requests = [IO.File]::ReadAllText((Get-C1Source $SourceRoot 'EtgMultiplayerEnvironmentRequests.cs'))
-    $rules = Get-C1Members $requests @('ModuleBlankInRange','ModuleRequestIsCurrent')
-    'using System; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {' + ($rules -join [Environment]::NewLine) + '} }'
+    $hooks = [IO.File]::ReadAllText((Get-C1Source $SourceRoot 'EtgMultiplayerEnvironmentNativeHooks.cs'))
+    $environment = [IO.File]::ReadAllText((Get-C1Source $SourceRoot 'EtgMultiplayerEnvironment.cs'))
+    $views = [IO.File]::ReadAllText((Get-C1Source $SourceRoot 'EtgMultiplayerEnvironmentReplayViews.cs'))
+    $receive = Get-C1Members $views 'HandleEnvironmentState'
+    $cleanup = @([Microsoft.CodeAnalysis.CSharp.SyntaxFactory]::ParseMemberDeclaration($receive).Body.Statements |
+        Where-Object { $_.ToString().Contains('ClearPendingEnvironmentRequestsForObject') -and $_.Condition.ToString().Contains('EnvironmentAlive') })
+    if ($cleanup.Count -ne 1) { throw 'Missing environment state receipt handling' }
+    $rules = @(
+        Get-C1Members $requests @('ModuleBlankInRange','ModuleRequestIsCurrent','SendEnvironmentTrapRequest','BuildEnvironmentTrapRequestPacket',
+            'DispatchEnvironmentRequest','RefillEnvironmentSendTokens','RegisterEnvironmentRequest','ClearPendingEnvironmentRequestsForObject',
+            'TickEnvironmentRequests','TickEnvironmentSends','ClassifyEnvironmentRequest','HandleEnvironmentAck','TryDecodeMineCartSwitchDirection')
+        Get-C1Members $hooks 'MineCartSwitchCollisionPrefix'
+        Get-C1Members $environment @('MsgEnvironmentState','EnvironmentTrapRequest','ResolveEnvironmentTransaction','EnvironmentAlive',
+            'EnvironmentChest','EnvironmentTriggered','ClientEnvironmentRequest','EnvironmentSendBurst','EnvironmentSendRatePerSecond',
+            'PendingEnvironmentSendsCapacity','EnvironmentRequestRetryInterval','EnvironmentRequestWait','EnvironmentRequestResend',
+            'EnvironmentRequestExpire','ChestRejectReason')
+        'private void ReceiveState(int id, byte kind, byte status, byte[] packet) {' + $cleanup[0].ToString() + '}'
+    )
+    foreach ($file in 'EtgMultiplayerEnvTransactionCursor.cs','EtgMultiplayerEnvironmentRefactorRules.cs','EtgMultiplayerTrapAndFuseRules.cs','EnvironmentWire.cs') {
+        [IO.File]::ReadAllText((Get-C1Source $SourceRoot $file))
+    }
+    'using System; using System.Collections.Generic; using UnityEngine; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {' + ($rules -join [Environment]::NewLine) + '} }'
 }
 function New-C1Assembly([string[]]$Texts, [string[]]$Defines = @(), [string]$Main = '') {
     if ($Main -ceq 'EtgMultiplayer.ChestCarrySessionResetEntry') {

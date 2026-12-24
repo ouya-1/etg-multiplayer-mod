@@ -300,7 +300,7 @@ namespace EtgMultiplayer
                 {
                     Peer owner = PlayerShotPeer(view.Frame.Slot);
                     if (Time.unscaledTime - view.LastReceived > BlackHoleLeaseSeconds
-                        || owner == null || owner.originBinding != view.Binding || !BlackHoleOwnerOnFloor(owner)) continue;
+                        || owner == null || owner.originBinding != view.Binding || !PlayerShotPeerOnFloor(owner)) continue;
                     if (view.Planets > 0 && Time.unscaledTime >= view.NextPlanetReport) ReportBlackHolePlanets(view);
                     if (view.Frame.CoreActive) blackHoleGrid.Add(view);
                 }

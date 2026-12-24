@@ -12,7 +12,7 @@
 //   [20] frame [21] sprite anchor [22..23] floor (ushort, 0 = foyer)
 // Command line:
 //   -etgm-listen N          bind UDP port N (auto-retries N+1..N+8 if busy)
-//   -etgm-connect ip:port   client mode: send to peer
+//   -etgm-connect host[:port]   client mode: send to peer
 //   -etgm-autohost          host session opens automatically on start
 //   -etgm-showui            open the multiplayer panel on start
 //   -etgm-tag NAME          log/UI label (handy when dual-boxing)
@@ -143,7 +143,7 @@ namespace EtgMultiplayer
         // 0.392.13 = #2244（PR #2245 彻底关闭联机复活宝箱，队友倒地后统一由长按救援、击杀 Boss 复活与切层复活承担，不再把普通宝箱变成复活宝箱），兼容代 392 / wire 255 不变，已完成全量编译、Harmony 契约 0 错、核心离线套件与 test_version_badge 验证。
         // 0.392.14 = 三轮静态+实机对抗审查确认的 25 项深层缺陷修复（11 项 P1 + 14 项 P2：闪烁消弹/吊灯机关/主机幽灵态切层门控/未握手包静默丢弃/Steam 主机离房与重连守卫/拾取回退清理/复活协程恢复/钻头房断连释放/诅咒版本单调递增/英雄献祭暂停守卫/迷你锁与原版锁同步/老鼠光束多目标与怪物穿墙视线/盾徽传送幽灵拦截/影分身与幽灵清理/高频热路径零分配与缓存加固），兼容代 392 / wire 255 不变，已完成全量编译、Harmony 契约 0 错、离线套件与隔离实机 EtG.exe 12/12 PASS 验证。
         // 0.392.15 = #2246（PR #2247 恢复房主权威资源鼠偷取、资源鼠戒指团队每层 1 次换货与客机动画/纸条同步）+ #2248（PR #2249 客机同步累加被老鼠偷取次数以支持前 5 张老鼠纸条解锁）+ #2250（PR #2251 修复客机嘲讽纸条预制体提取导致纸条不落地），兼容代 392 / wire 255 不变，已完成全量编译、Harmony 契约 0 错、离线线协议与版本徽章单测、以及双端隔离实机验证（S1+S2+S3 100% PASS）。
-        public const string PluginVersion = "0.412.0";
+        public const string PluginVersion = "0.412.1";
         private const byte MsgBlankBossCap = WireProtocol.MsgBlankBossCap;
         private const byte MsgFoyerShortcutSync = 0xC5;
 
@@ -445,6 +445,7 @@ namespace EtgMultiplayer
             Application.runInBackground = true;
 
             BindStartupConfig();
+            StartThirdPartyCompatibilityDiagnostics();
 
             InitRoomVisibilityDiagnostics();
             ParseArgs();
@@ -937,8 +938,8 @@ namespace EtgMultiplayer
 
         private void InstallStartupProgressAndLifecycleHooks(Harmony h)
         {
-            TryInstallStartupHook("HuntProgressPostfix", () => h.Patch(AccessTools.Method(typeof(MonsterHuntProgress), "ProcessKill"),
-                postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "HuntProgressPostfix")));
+            TryInstallStartupHook("HuntKillTranspiler", () => h.Patch(AccessTools.Method(typeof(MonsterHuntProgress), "ProcessKill"),
+                transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "HuntKillTranspiler")));
             TryInstallStartupHook("StatueHuntProgressPostfix", () => h.Patch(AccessTools.Method(typeof(MonsterHuntProgress), "ProcessStatuesKill"),
                 postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "StatueHuntProgressPostfix")));
             TryInstallStartupHook("EnemyKillStatTranspiler", () => h.Patch(AccessTools.Method(typeof(GameStatsManager), "RegisterStatChange"),
@@ -1049,16 +1050,7 @@ namespace EtgMultiplayer
                     }
                     else if (string.Compare(a, "-etgm-connect", true) == 0 && i + 1 < args.Length)
                     {
-                        IPEndPoint target;
-                        if (ParseConnectTarget(args[i + 1], cfgRemotePort.Value, out target))
-                        {
-                            // 句柄要等 UDP adapter 绑定之后才能分配（`StartListen` 在 `ParseArgs` 之后），
-                            // 所以这里只记下目标；绑定成功后再由 `ApplyPendingConnectTarget` 变成对端。
-                            pendingConnectEndpoint = target;
-                            lobbyPanelInput.UseCommandLineTarget(target);
-                            connectionState.SetLink(LinkState.Connecting);
-                        }
-                        else Log.LogWarning("-etgm-connect requires an IPv4 address or IPv4:port; ignoring invalid target.");
+                        pendingConnectAddress = args[i + 1];
                     }
                     else if (string.Compare(a, "-etgm-autohost", true) == 0)
                     {

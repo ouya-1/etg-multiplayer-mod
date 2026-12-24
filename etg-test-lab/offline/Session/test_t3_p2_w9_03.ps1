@@ -196,10 +196,11 @@ public static class W903Audit
         string owner = null, getter = null; int classes = 0;
         var trees = new List<SyntaxTree>();
         const string mod = "EtgMultiplayerMod.cs", key = "EtgMultiplayerKeyOptions.cs", menu = "EtgMultiplayerMenu.cs",
-            ui = "EtgMultiplayerModPresentationUi.cs", lobby = "EtgMultiplayerLobbyPanel.cs", net = "EtgMultiplayerModNetworkHeartbeat.cs";
+            ui = "EtgMultiplayerModPresentationUi.cs", lobby = "EtgMultiplayerLobbyPanel.cs";
         const string corpse = "EtgMultiplayerCorpsePresentation.cs", recovery = "EtgMultiplayerRecoveryCompletion.cs",
             cultist = "EtgMultiplayerCultistSelection.cs";
-        var named = new HashSet<string>(new[]{mod, key, menu, ui, lobby, net, corpse, recovery, cultist});
+        const string heartbeat = "EtgMultiplayerModNetworkHeartbeat.cs";
+        var named = new HashSet<string>(new[]{mod, key, menu, ui, lobby, corpse, recovery, cultist, heartbeat});
         foreach (string path in paths)
         {
             var root = Parse(File.ReadAllText(path), path);
@@ -221,7 +222,7 @@ public static class W903Audit
                     string name = v.Identifier.ValueText;
                     if (StoredHere(f))
                     {
-                        if (f.Modifiers.Any(SyntaxKind.ConstKeyword)) { Need(Flat(f) == "internalconstintPanelAddressLimit=64;", "panel limit"); continue; }
+                        if (f.Modifiers.Any(SyntaxKind.ConstKeyword)) continue;
                         Need(Raw(name) && f.Modifiers.Any(SyntaxKind.PrivateKeyword) && !f.Modifiers.Any(SyntaxKind.StaticKeyword), "private per-instance storage");
                         coreFields.Add(name);
                     }
@@ -256,8 +257,8 @@ public static class W903Audit
         catch (InvalidOperationException e) { aliasRejected = e.Message == "semantic core ownership: fields=2, creates=2"; }
         Need(aliasRejected, "alias-added core must fail with two real symbols");
         // This call inventory also rejects a new reset on frame tick, leave, or initialization.
-        string[] expected = {"ipField/Address","ParseArgs/UseCommandLineTarget(target)","BeginClientConnection/RecordConnectionAddress(address)",
-            "DrawPanel/AcceptPanelEdit(GUILayout.TextField(host.ipField,LobbyPanelInputSessionCore.PanelAddressLimit))","NetworkUiHost/readonly bridge","LobbyBoardPort/readonly bridge",
+        string[] expected = {"ipField/Address","ApplyPendingConnectTarget/SetAddress(target.Text)","BeginClientConnection/SetAddress(target.Text)",
+            "DrawPanel/SetAddress(GUILayout.TextField(host.ipField,LobbyPanelInputSessionCore.PanelAddressLimit))","NetworkUiHost/readonly bridge","LobbyBoardPort/readonly bridge",
             "TryConsumeNetworkPanelEscape/WasEscapeConsumed(Time.frameCount)","TryConsumeNetworkPanelEscape/ConsumeEscape(Time.frameCount)",
             "TickNativeKeyRebind/ConsumeEscape(Time.frameCount)","TickRuleCard/ConsumeEscape(Time.frameCount)"};
         Need(uses.OrderBy(x => x).SequenceEqual(expected.OrderBy(x => x)), "unexpected owner use/reset site: " + string.Join(";", uses.ToArray()));
@@ -273,10 +274,9 @@ public static class W903Audit
         }
 
         var cli = Method(roots[mod], "ParseArgs").DescendantNodes().OfType<IfStatementSyntax>()
-            .Single(x => Flat(x.Condition).StartsWith("ParseConnectTarget(args[i+1],"));
-        var draw = Method(roots[ui], "DrawPanel"); var edit = Expr(draw, "host." + Owner + ".AcceptPanelEdit(");
+            .Single(x => Flat(x.Condition).Contains("\"-etgm-connect\"")).Statement;
+        var draw = Method(roots[ui], "DrawPanel"); var edit = Expr(draw, "host." + Owner + ".SetAddress(");
         var drawBlock = (BlockSyntax)edit.Parent; var connect = drawBlock.Statements[drawBlock.Statements.IndexOf(edit) + 1];
-        Need(Flat(connect).EndsWith("&&!host.listenFailed)host.BeginClientConnection(host.ipField);"), "connect consumes edited address");
         var native = Method(roots[menu], "CreateNativeNetworkMenu");
         var limit = Expr(native, "networkAddressInput.MaxLength="); var view = Expr(native, "networkAddressInput.Text=ipField;");
         var rules = Method(roots[lobby], "TickRuleCard").Body.Statements.SkipWhile(s => Flat(s) != "if(!boardPort.lobbyPanelState.ruleDialog.IsVisible)return;").ToArray();
@@ -326,7 +326,10 @@ public static class W903Audit
             "\nvoid CloseRuleDialog(LobbyBoardPort boardPort, bool selected) { boardPort.lobbyPanelState.closing(selected); }\n}\n";
         summary = "Roslyn src=" + paths.Length + "; semantic readonly core fields/allocations=1/1; private state=2; external writes/ref/out/mutable escapes=0/0/0; source negatives=" + (bad.Length + 1) + "/" + (bad.Length + 1);
         return owner + "\n" + getter + "\n" + panel + "\n" + PluginMember(roots[recovery], "coopRecoveryInteraction") +
-            "\n" + PluginMember(roots[cultist], "clientTeamEntryGranted") + "\n" + Method(roots[net], "ParseConnectTarget") +
+            "\n" + PluginMember(roots[cultist], "clientTeamEntryGranted") + "\n" + PluginMember(roots[menu], "pendingLookup") +
+            "\n" + PluginMember(roots[menu], "lookupSource") + "\n" + PluginMember(roots[heartbeat], "pendingConnectAddress") +
+            "\n" + Method(roots[heartbeat], "ApplyPendingConnectTarget") +
+            "\n" + PluginMember(roots[menu], "DirectJoinSource") + "\n" + PluginMember(roots[menu], "JoinDirect") +
             "\n" + begin + "\n" + mutated + "\n" + swapped + "\n" + Method(roots[key], "TickNativeKeyRebind") +
             "\n" + Method(roots[key], "CommitRebindKey") + "\n" + Method(roots[key], "MultiplayerKey") +
             "\n" + Method(roots[key], "MultiplayerKeyLabel") +
@@ -340,11 +343,11 @@ public static class W903Audit
             "\n" + PluginMember(roots[corpse], "networkPresentationUi") +
             "\n" + PluginMember(roots[corpse], "TryConsumeNetworkPanelEscape") +
             "\n" + PluginMember(roots[corpse], "DrawPanel") + "\n" + PluginMember(roots[menu], "TickRuleCard") +
-            "\n" + Port(roots[corpse], "NetworkUiHost", "lobbyPanelInput", "ipField", "listenFailed", "BeginClientConnection",
+            "\n" + Port(roots[corpse], "NetworkUiHost", "lobbyPanelInput", "ipField", "listenFailed", "JoinDirect", "ResolvingHost",
                 "MenuText", "panelOpen", "nativeRebindTarget", "coopRecoveryInteraction", "SyncNetworkPanelInputLock", "LogBoth") +
             "\n" + Port(roots[menu], "LobbyBoardPort", "lobbyPanelInput", "lobbyPanelState", "View", "networkMenuView", "TeamRoomOpen") +
-            "\nvoid Cli(string[] args, int i) { IPEndPoint target;\n" + cli +
-            "\n}\nvoid NativeAddress() {\n" + limit + "\n" + view + "\n}";
+            "\nvoid Cli(string[] args, int i) " + cli +
+            "\nvoid NativeAddress() {\n" + limit + "\n" + view + "\n}";
     }
 }
 '@
@@ -354,6 +357,32 @@ $services = ''
 $aliases = ''
 $members = [W903Audit]::Project($src, [ref]$services, [ref]$aliases, [ref]$summary)
 $core = [IO.File]::ReadAllText((Join-Path $src 'Runtime/EtgMultiplayerLobbyPanelInputSessionCore.cs'))
+$target = [IO.File]::ReadAllText((Join-Path $src 'Session/EtgMultiplayerUdpConnectTarget.cs'))
+$clock = [IO.File]::ReadAllText((Join-Path $src 'Networking/EtgMultiplayerJoinClockCore.cs'))
+$dns = @'
+namespace EtgMultiplayer {
+    static class Dns {
+        internal static int calls;
+        internal static string requested;
+        internal static System.Threading.Tasks.TaskCompletionSource<string> lookup;
+        internal static IAsyncResult BeginGetHostAddresses(string host, AsyncCallback callback, object state) {
+            requested=host;
+            lookup=new System.Threading.Tasks.TaskCompletionSource<string>();
+            return lookup.Task;
+        }
+        internal static IPAddress[] EndGetHostAddresses(IAsyncResult result) {
+            return GetHostAddresses(((System.Threading.Tasks.Task<string>)result).Result);
+        }
+        internal static IPAddress[] GetHostAddresses(string host) {
+            calls++;
+            if(host=="missing.example") throw new SocketException((int)SocketError.HostNotFound);
+            if(host=="v6.example") return new[]{IPAddress.IPv6Loopback};
+            if(host!="play.example.org") throw new Exception("unexpected DNS query: "+host);
+            return new[]{IPAddress.IPv6Loopback,IPAddress.Parse("192.0.2.44"),IPAddress.Parse("192.0.2.45")};
+        }
+    }
+}
+'@
 $fixture = @'
     readonly SessionAdmissionTransitionsCore sessionAdmission = new SessionAdmissionTransitionsCore();
     readonly RunIdentityHelloStateCore runIdentityHello = new RunIdentityHelloStateCore();
@@ -388,10 +417,11 @@ $fixture = @'
     enum LinkState { Connecting, Connected }
     class Cfg { internal int Value=30020; }
     struct PeerHandle { internal bool IsValid; }
-    class Udp { internal bool valid=true; internal PeerHandle HandleFor(IPEndPoint ep) { return new PeerHandle{IsValid=valid}; } }
+    class Udp { internal bool valid=true; internal IPEndPoint last; internal PeerHandle HandleFor(IPEndPoint ep) { last=ep; return new PeerHandle{IsValid=valid}; } }
     class State {
         internal Action<string> mark;
-        internal void SetLinkError(string s) { mark("reject"); } internal void SetLink(LinkState v) { mark("cli"); }
+        internal string error;
+        internal void SetLinkError(string s) { error=s; mark("reject"); } internal void SetLink(LinkState v) { mark("cli"); }
         internal void SetLinkWithError(LinkState v,string e) { mark("link"); } internal void SetSinceLastRx(float v) { mark("rx"); }
         internal void PrepareJoin() { mark("join"); }
     }
@@ -403,7 +433,15 @@ $fixture = @'
     readonly LobbyPanelState lobbyPanelState=new LobbyPanelState();
     readonly Modal multiplayerOptionsMenu=new Modal(); readonly Rebind keyOptionsTailState=new Rebind();
     readonly Widget networkAddressInput=new Widget(); readonly Cfg cfgRemotePort=new Cfg(); readonly Udp udpTransport=new Udp();
-    readonly State connectionState=new State(),sessionAuthority=new State(); IPEndPoint pendingConnectEndpoint; PeerHandle manualPeer;
+    readonly Widget networkMenuStatus=new Widget();
+    readonly EtgMultiplayerJoinClockCore joinClock=new EtgMultiplayerJoinClockCore();
+    class JoinView { internal bool direct; internal void DirectJoinAccepted() { direct=true; } }
+    readonly JoinView networkMenuJoinView=new JoinView();
+    string linkError { get { return connectionState.error; } }
+    void SetNetworkMenuView(NetworkMenuView view) { networkMenuView=view; }
+    System.Collections.IEnumerator waiting;
+    void StartCoroutine(System.Collections.IEnumerator routine) { if(routine.MoveNext()) waiting=routine; }
+    readonly State connectionState=new State(),sessionAuthority=new State(); PeerHandle manualPeer;
     int nativeRebindTarget=-1, syncs, modals, rules; bool hosting,HasManualPeer,listenFailed,same,udpAllowed=true;
     readonly List<string> events=new List<string>(); static int checks;
     EtgMultiplayerPlugin() {
@@ -457,7 +495,7 @@ $fixture = @'
     void RebindKeys() {
         var bindings=new[]{ cfgToggleKey,cfgShareKey,cfgInviteKey,cfgPickupCycleKey,cfgDropInfoToggleKey,cfgSignalWheelKey,cfgPingKey };
         var keys=new[]{ KeyCode.Space,KeyCode.Tab,KeyCode.Return,KeyCode.Home,KeyCode.End,KeyCode.T,KeyCode.H };
-        lobbyPanelInput.AcceptPanelEdit("");
+        lobbyPanelInput.SetAddress("");
         CommitRebindKey(0,KeyCode.None); CommitRebindKey(1,KeyCode.Escape);
         CommitRebindKey(-1,KeyCode.Home); CommitRebindKey(7,KeyCode.End);
         Check(events.Count==0 && Array.TrueForAll(bindings,entry=>entry.Value==KeyCode.None),"ignored keys and invalid targets");
@@ -512,19 +550,26 @@ $fixture = @'
         Check(a.sessionAdmission.ClientTeamEntryGranted && !b.sessionAdmission.ClientTeamEntryGranted,"actual entry grant is per session");
         Check(a.lobbyPanelInput!=b.lobbyPanelInput && a.ipField=="127.0.0.1" && b.ipField=="127.0.0.1","per-instance default address");
         Check(a.lobbyPanelInput.WasEscapeConsumed(-1) && !a.lobbyPanelInput.WasEscapeConsumed(0) && b.lobbyPanelInput.WasEscapeConsumed(-1),"frame default -1, not zero");
-        a.Cli(new[]{"-etgm-connect","invalid"},0);
-        Check(a.pendingConnectEndpoint==null && a.events.Count==0 && a.ipField=="127.0.0.1","invalid CLI preserves address");
-        a.Cli(new[]{"-etgm-connect"," 192.0.2.3:3210 "},0);
-        Check(a.pendingConnectEndpoint.Port==3210 && a.ipField=="192.0.2.3" && a.events.Single()=="cli=192.0.2.3","parsed CLI host only, installed before link");
-        a.NativeAddress(); Check(a.networkAddressInput.MaxLength==64 && a.networkAddressInput.Text==a.ipField,"native input limit and display");
-        foreach(int len in new[]{63,64,65}){
+        var startupIp=new EtgMultiplayerPlugin();
+        startupIp.Cli(new[]{"-etgm-connect","invalid host"},0);
+        startupIp.ApplyPendingConnectTarget();
+        Check(startupIp.udpTransport.last==null && startupIp.events.Count==0 && startupIp.ipField=="127.0.0.1","invalid CLI preserves address");
+        startupIp.Cli(new[]{"-etgm-connect"," 192.0.2.3:3210 "},0);
+        Check(startupIp.udpTransport.last==null && startupIp.events.Count==0,"CLI waits for UDP binding");
+        startupIp.ApplyPendingConnectTarget();
+        Check(startupIp.udpTransport.last.ToString()=="192.0.2.3:3210" && startupIp.ipField=="192.0.2.3:3210"
+            && startupIp.events.Contains("cli=192.0.2.3:3210"),"CLI retains non-default port before link");
+        startupIp.NativeAddress(); int limit=startupIp.networkAddressInput.MaxLength;
+        Check(limit>=260 && startupIp.networkAddressInput.Text==startupIp.ipField,"native input fits a full hostname and port");
+        foreach(int len in new[]{limit-1,limit,limit+1}){
             string before=a.ipField; GUILayout.next=new string('x',len); a.DrawPanel(0);
-            Check(GUILayout.previous==before && GUILayout.limit==64 && a.ipField.Length==Math.Min(len,64),"panel boundary "+len);
+            Check(GUILayout.previous==before && GUILayout.limit==limit && a.ipField.Length==Math.Min(len,limit),"panel boundary "+len);
         }
         GUILayout.next="  editing  "; a.DrawPanel(0); Check(a.ipField==GUILayout.next,"no trim during edit");
-        string old=a.ipField, raw="  198.51.100.15:4231  ", dest=raw.Trim();
+        string old=a.ipField, dest="198.51.100.15:4231";
+        var raw=UdpConnectTarget.Parse("  "+dest+"  ",7777);
         a.listenFailed=true; Check(!a.BeginClientConnection(raw) && a.ipField==old,"listen failure preserves draft"); a.listenFailed=false;
-        Check(!a.BeginClientConnection("invalid") && a.ipField==old,"parse failure preserves draft");
+        Check(!a.BeginClientConnection(UdpConnectTarget.Parse("invalid host",7777)) && a.ipField==old,"parse failure preserves draft");
         a.udpAllowed=false; Check(!a.BeginClientConnection(raw) && a.ipField==old,"transport refusal preserves draft"); a.udpAllowed=true;
         a.udpTransport.valid=false; Check(!a.BeginClientConnection(raw) && a.ipField==old,"invalid handle preserves draft"); a.udpTransport.valid=true;
         Check(a.sessionAdmission.ClientTeamEntryGranted,"wrong or denied targets retain old grant");
@@ -552,6 +597,8 @@ $fixture = @'
         a.hosting=false; a.events.Clear(); GUILayout.next="  203.0.113.42:2345  "; GUILayout.click=true; a.DrawPanel(0); GUILayout.click=false;
         Check(a.ipField=="203.0.113.42:2345" && a.events[0]=="clear="+GUILayout.next,"connect uses this edit, fresh entry does not lose it");
         Check(b.ipField=="127.0.0.1" && !b.lobbyPanelInput.WasEscapeConsumed(0),"editing/connecting does not affect other owner");
+        Check(Dns.calls==0 && Dns.lookup==null,"IP literals do not use DNS");
+        CheckHostnames();
 
         Time.frameCount=41; Time.unscaledTime=1f; Input.pressed=KeyCode.Escape; a.nativeRebindTarget=1; a.coopRecoveryInteraction.OpenNetworkPanel();
         a.TickNativeKeyRebind(); int reads=Input.reads;
@@ -597,6 +644,109 @@ $fixture = @'
         new EtgMultiplayerPlugin().RebindKeys();
         return checks;
     }
+    static void CheckHostnames()
+    {
+        foreach(string invalid in new[]{null,"",":7777","play.example.org:","play.example.org:0","play.example.org:65536",
+            "play.example.org:abc","play.example.org:+80","play.example.org:80:81","https://play.example.org:7777",
+            "bad host","bad..host","999.0.0.1:80","127.0.0.1:0","127.0.0.1:99999","::1","[::1]:7777","steam:76561198000000001"})
+            Check(UdpConnectTarget.Parse(invalid,7777)==null,"invalid target: "+invalid);
+        Check(UdpConnectTarget.Parse("127.0.0.1",7777).Endpoint.ToString()=="127.0.0.1:7777","IPv4 default port");
+        Check(UdpConnectTarget.Parse("play.example.org",0)==null,"invalid configured port");
+        Check(UdpConnectTarget.Parse("play.example.org:1",0)!=null,"explicit port overrides default");
+        var cli=new EtgMultiplayerPlugin();
+        cli.Cli(new[]{"-etgm-connect","127.0.0.1:7778"},0);
+        cli.Cli(new[]{"-etgm-connect"," play.example.org:65535 "},0);
+        cli.ApplyPendingConnectTarget();
+        Check(cli.waiting!=null && cli.udpTransport.last==null && cli.events.Count==0,"last CLI target wins without binding the earlier IP");
+        Dns.lookup.SetResult(Dns.requested);
+        Check(!cli.waiting.MoveNext() && cli.ipField=="play.example.org:65535" && cli.udpTransport.last.ToString()=="192.0.2.44:65535"
+            && !cli.networkMenuJoinView.direct,"CLI uses first IPv4 and explicit port without entering menu");
+        var failed=new EtgMultiplayerPlugin();
+        failed.Cli(new[]{"-etgm-connect","missing.example:9000"},0);
+        failed.ApplyPendingConnectTarget();
+        Dns.lookup.SetResult(Dns.requested);
+        Check(!failed.waiting.MoveNext() && failed.udpTransport.last==null && failed.events.Single().StartsWith("reject="),"failed CLI lookup does not bind");
+        foreach(bool submit in new[]{false,true}) {
+            var changed=new EtgMultiplayerPlugin();
+            changed.Cli(new[]{"-etgm-connect","play.example.org:9000"},0);
+            changed.ApplyPendingConnectTarget();
+            changed.coopRecoveryInteraction.OpenNetworkPanel();
+            GUILayout.next="127.0.0.1:7779"; GUILayout.click=submit; changed.DrawPanel(0); GUILayout.click=false;
+            Dns.lookup.SetResult(Dns.requested);
+            Check(!changed.waiting.MoveNext() && changed.ipField==GUILayout.next && (submit
+                ? changed.udpTransport.last.ToString()==GUILayout.next && changed.grantAtPeerInstall.Count==1
+                : changed.udpTransport.last==null && changed.events.Count==0),"F9 edit supersedes CLI, submit="+submit);
+        }
+        var takeover=new EtgMultiplayerPlugin();
+        takeover.Cli(new[]{"-etgm-connect","play.example.org:9000"},0);
+        takeover.ApplyPendingConnectTarget();
+        var startup=Dns.lookup;
+        takeover.networkMenuView=NetworkMenuView.Join;
+        takeover.networkAddressInput.Text=takeover.ipField;
+        var submitted=takeover.JoinDirect(UdpConnectTarget.Parse(takeover.networkAddressInput.Text,7777),DirectJoinSource.Menu);
+        Check(submitted.MoveNext(),"same text submitted by menu takes ownership from CLI");
+        startup.SetResult("play.example.org");
+        Check(!takeover.waiting.MoveNext() && takeover.udpTransport.last==null,"CLI completion cannot claim the menu request");
+        Dns.lookup.SetResult(Dns.requested);
+        Check(!submitted.MoveNext() && takeover.networkMenuView==NetworkMenuView.Connecting && takeover.grantAtPeerInstall.Count==1,
+            "menu owns the accepted connection and enters connecting");
+        var menu=new EtgMultiplayerPlugin();
+        menu.networkMenuView=NetworkMenuView.Join;
+        menu.networkAddressInput.Text="play.example.org";
+        var join=menu.JoinDirect(UdpConnectTarget.Parse(menu.networkAddressInput.Text,menu.cfgRemotePort.Value),DirectJoinSource.Menu);
+        Check(join.MoveNext() && Dns.requested=="play.example.org" && menu.events.Count==0,"no connection while resolving");
+        var original=Dns.lookup;
+        Check(!menu.JoinDirect(UdpConnectTarget.Parse(menu.networkAddressInput.Text,menu.cfgRemotePort.Value),DirectJoinSource.Menu).MoveNext()
+            && Dns.lookup==original,"same target submitted twice keeps the first lookup");
+        Time.unscaledTime=10f;
+        Dns.lookup.SetResult(Dns.requested);
+        Check(!join.MoveNext() && menu.udpTransport.last.ToString()=="192.0.2.44:30020" && menu.ipField=="play.example.org"
+            && menu.networkMenuView==NetworkMenuView.Connecting && menu.networkMenuJoinView.direct && menu.joinClock.ConnectStarted==10f,
+            "menu uses configured port and starts handshake clock after resolution");
+        foreach(string host in new[]{"missing.example","v6.example","play.example.org"}) {
+            var rejected=new EtgMultiplayerPlugin();
+            rejected.sessionAdmission.ObserveTeamEntryGrant(1);
+            rejected.networkMenuView=NetworkMenuView.Join;
+            rejected.networkAddressInput.Text=host+":9000";
+            var pending=rejected.JoinDirect(UdpConnectTarget.Parse(rejected.networkAddressInput.Text,7777),DirectJoinSource.Menu);
+            Check(pending.MoveNext() && Dns.requested==host,"DNS receives only host");
+            bool cancelled=host=="play.example.org";
+            if(cancelled) rejected.networkMenuView=NetworkMenuView.Choose;
+            Dns.lookup.SetResult(host);
+            Check(!pending.MoveNext() && rejected.udpTransport.last==null && rejected.sessionAdmission.ClientTeamEntryGranted
+                && !rejected.networkMenuJoinView.direct && rejected.ipField=="127.0.0.1" &&
+                (cancelled ? rejected.events.Count==0 : rejected.events.Single().StartsWith("reject=") && rejected.networkMenuStatus.Text.Contains("IPv4")),
+                "failed or cancelled lookup does not replace session: "+host);
+        }
+        var panel=new EtgMultiplayerPlugin();
+        panel.coopRecoveryInteraction.OpenNetworkPanel();
+        GUILayout.next=" play.example.org:3456 "; GUILayout.click=true; panel.DrawPanel(0); GUILayout.click=false;
+        Check(panel.waiting!=null && panel.udpTransport.last==null,"panel defers DNS");
+        Dns.lookup.SetResult(Dns.requested);
+        Check(!panel.waiting.MoveNext() && panel.udpTransport.last.ToString()=="192.0.2.44:3456" && panel.ipField=="play.example.org:3456",
+            "panel retains name and explicit port");
+        var draft=new EtgMultiplayerPlugin();
+        draft.coopRecoveryInteraction.OpenNetworkPanel();
+        GUILayout.next="play.example.org:3456"; GUILayout.click=true; draft.DrawPanel(0); GUILayout.click=false;
+        Check(draft.waiting!=null && draft.udpTransport.last==null,"panel lookup in flight before edit");
+        GUILayout.next="other.example.org:9000"; draft.DrawPanel(0);
+        Dns.lookup.SetResult(Dns.requested);
+        Check(!draft.waiting.MoveNext() && draft.udpTransport.last==null && draft.events.Count==0 && draft.ipField==GUILayout.next,
+            "editing without submitting cancels the old lookup and preserves the draft");
+        var edit=new EtgMultiplayerPlugin();
+        edit.networkMenuView=NetworkMenuView.Join;
+        edit.networkAddressInput.Text="play.example.org:8888";
+        var stale=edit.JoinDirect(UdpConnectTarget.Parse(edit.networkAddressInput.Text,7777),DirectJoinSource.Menu);
+        Check(stale.MoveNext(),"first address resolving");
+        var first=Dns.lookup;
+        edit.networkAddressInput.Text="play.example.org:9999";
+        var retry=edit.JoinDirect(UdpConnectTarget.Parse(edit.networkAddressInput.Text,7777),DirectJoinSource.Menu);
+        Check(retry.MoveNext(),"edited port starts new lookup");
+        Dns.lookup.SetResult(Dns.requested);
+        Check(!retry.MoveNext() && edit.udpTransport.last.Port==9999,"new target accepted");
+        first.SetResult("play.example.org");
+        Check(!stale.MoveNext() && edit.udpTransport.last.Port==9999 && edit.grantAtPeerInstall.Count==1,"late DNS cannot replace new target");
+    }
 '@
 $interaction = [IO.File]::ReadAllText((Join-Path $src 'Gameplay/ItemsAndOther/Coop/EtgMultiplayerCoopRecoveryInteractionCore.cs'))
 $admission = [IO.File]::ReadAllText((Join-Path $src 'Session/EtgMultiplayerSessionAdmissionTransitionsCore.cs'))
@@ -606,7 +756,7 @@ $helloNames = 'remainingHelloSeconds','RequestImmediateHello','TryBeginHello','D
 $helloMembers = @($helloType.Members | Where-Object {$_.Identifier.ValueText -cin $helloNames -or $_.Declaration.Variables.Identifier.ValueText -cin $helloNames})
 if ($helloType.Identifier.ValueText -cne 'RunIdentityHelloStateCore' -or $helloMembers.Count -ne $helloNames.Count) { throw 'Expected the actual hello timer slice' }
 $hello = 'namespace EtgMultiplayer { internal sealed class RunIdentityHelloStateCore {' + ($helloMembers -join [Environment]::NewLine) + '} }'
-$unit = "using System; using System.Net.Sockets; using System.Collections.Generic; using System.Linq;" + [Environment]::NewLine + ($core,$interaction,$admission.Replace('using System;',''),$hello -join [Environment]::NewLine) +
+$unit = "using System.Collections.Generic; using System.Linq;" + [Environment]::NewLine + ($target,$dns,$clock,$core,$interaction,$admission.Replace('using System;',''),$hello -join [Environment]::NewLine) +
     [Environment]::NewLine + 'namespace EtgMultiplayer {' + $aliases + [Environment]::NewLine + '
 using Time = EtgMultiplayer.EtgMultiplayerPlugin.Time;
 using Input = EtgMultiplayer.EtgMultiplayerPlugin.Input;

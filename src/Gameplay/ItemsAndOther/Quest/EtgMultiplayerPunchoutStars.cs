@@ -82,64 +82,212 @@ namespace EtgMultiplayer
                 if (ReferenceEquals(pending.punchoutController, __instance)) pending.punchoutController = null;
         }
 
-        public static IEnumerable<CodeInstruction> PunchoutDamageTranspiler(IEnumerable<CodeInstruction> instructions)
+        public static IEnumerable<CodeInstruction> PunchoutDamageTranspiler(IEnumerable<CodeInstruction> instructions, ILGenerator generator)
         {
-            MethodInfo damage = AccessTools.Method(typeof(HealthHaver), "ApplyDamage", new Type[] {
-                typeof(float), typeof(Vector2), typeof(string), typeof(CoreDamageTypes),
-                typeof(DamageCategory), typeof(bool), typeof(PixelCollider), typeof(bool) });
-            foreach (CodeInstruction instruction in instructions)
-            {
-                if (!instruction.Calls(damage))
+            Type[] signature = { typeof(float), typeof(Vector2), typeof(string), typeof(CoreDamageTypes),
+                typeof(DamageCategory), typeof(bool), typeof(PixelCollider), typeof(bool) };
+            MethodInfo damage = AccessTools.Method(typeof(HealthHaver), "ApplyDamage", signature);
+            List<CodeInstruction> code = new List<CodeInstruction>(instructions);
+            int anchor = -1;
+            for (int i = 0; i < code.Count; i++)
+                if (damage != null && code[i].opcode == OpCodes.Callvirt && Equals(code[i].operand, damage))
                 {
-                    yield return instruction;
-                    continue;
+                    if (anchor != -1) return code; // changed method: never widen the damage scope
+                    anchor = i;
                 }
-                CodeInstruction source = new CodeInstruction(OpCodes.Ldarg_0);
-                source.labels.AddRange(instruction.labels);
-                source.blocks.AddRange(instruction.blocks);
-                yield return source;
-                yield return new CodeInstruction(OpCodes.Call,
-                    AccessTools.Method(typeof(EtgMultiplayerPlugin), "ApplyPunchoutProjectileDamage"));
+            if (anchor < 0 || damage.ReturnType != typeof(void) || !PunchoutNineAtCall(code, anchor)) return code;
+
+            // Vanilla leaves the receiver on the stack while computing the eight arguments.
+            // Spill only evaluated values; exception regions must start with an empty stack.
+            LocalBuilder[] slots = new LocalBuilder[9];
+            slots[0] = generator.DeclareLocal(typeof(HealthHaver));
+            for (int i = 0; i < signature.Length; i++) slots[i + 1] = generator.DeclareLocal(signature[i]);
+            LocalBuilder scope = generator.DeclareLocal(typeof(PunchoutDamageScope));
+            List<CodeInstruction> pre = new List<CodeInstruction>();
+            for (int i = slots.Length - 1; i >= 0; i--) pre.Add(new CodeInstruction(OpCodes.Stloc, slots[i]));
+            pre[0].labels.AddRange(code[anchor].labels);
+            code[anchor].labels.Clear();
+            pre.Add(new CodeInstruction(OpCodes.Ldarg_0));
+            pre.Add(new CodeInstruction(OpCodes.Call, AccessTools.Method(typeof(EtgMultiplayerPlugin), "EnterPunchoutDamage")));
+            pre.Add(new CodeInstruction(OpCodes.Stloc, scope));
+            for (int i = 0; i < slots.Length; i++)
+            {
+                CodeInstruction load = new CodeInstruction(OpCodes.Ldloc, slots[i]);
+                if (i == 0) load.blocks.Add(new ExceptionBlock(ExceptionBlockType.BeginExceptionBlock));
+                pre.Add(load);
             }
+            code.InsertRange(anchor, pre);
+            // Preserve the original callvirt and its signature for GC's two single-instruction
+            // MatchCallvirt<HealthHaver>("ApplyDamage") probes (before/after the same call).
+            int after = anchor + pre.Count + 1;
+            CodeInstruction restore = new CodeInstruction(OpCodes.Ldloc, scope);
+            restore.blocks.Add(new ExceptionBlock(ExceptionBlockType.BeginFinallyBlock));
+            CodeInstruction finish = new CodeInstruction(OpCodes.Call, AccessTools.Method(typeof(EtgMultiplayerPlugin), "ExitPunchoutDamage"));
+            finish.blocks.Add(new ExceptionBlock(ExceptionBlockType.EndExceptionBlock));
+            code.Insert(after, restore);
+            code.Insert(after + 1, finish);
+            return code;
         }
 
-        public static void ApplyPunchoutProjectileDamage(HealthHaver health, float damage, Vector2 direction,
-            string sourceName, CoreDamageTypes damageTypes, DamageCategory category,
-            bool ignoreFrames, PixelCollider collider, bool ignoreCaps, Projectile projectile)
+        // A live evaluation-stack prefix cannot survive a leave/finally. Reject before
+        // declaring locals or moving labels. Unknown flow, EH and incompatible joins fail closed.
+        private static bool PunchoutNineAtCall(List<CodeInstruction> code, int anchor)
         {
-            EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || !plugin.IsClient || !plugin.sessionStarted)
+            Dictionary<Label, int> labels = new Dictionary<Label, int>();
+            int[] depths = new int[code.Count];
+            for (int i = 0; i < code.Count; i++)
             {
-                health.ApplyDamage(damage, direction, sourceName, damageTypes, category, ignoreFrames, collider, ignoreCaps);
-                return;
-            }
-            PunchoutGunController previous = plugin.punchoutDamageController;
-            plugin.punchoutDamageController = null;
-            if (projectile.OnHitEnemy != null)
-            {
-                Action<Projectile, SpeculativeRigidbody, bool> onHit = projectile.OnHitEnemy;
-                if (onHit.Target is PunchoutGunController)
+                depths[i] = -1;
+                if (code[i].blocks.Count != 0 || !PunchoutOperandKnown(code[i])) return false;
+                foreach (Label l in code[i].labels)
                 {
-                    if (onHit.Method == plugin.punchoutHandleEnemyHit)
-                        plugin.punchoutDamageController = (PunchoutGunController)onHit.Target;
+                    if (labels.ContainsKey(l)) return false;
+                    labels.Add(l, i);
+                }
+            }
+            Queue<int> todo = new Queue<int>();
+            depths[0] = 0; todo.Enqueue(0);
+            while (todo.Count != 0)
+            {
+                int i = todo.Dequeue(), d = depths[i];
+                CodeInstruction ins = code[i]; OpCode op = ins.opcode;
+                if (op == OpCodes.Jmp || op.OpCodeType == OpCodeType.Prefix) return false;
+                if (op == OpCodes.Ret || op == OpCodes.Throw || op == OpCodes.Rethrow) continue;
+                if (op == OpCodes.Endfinally || op == OpCodes.Endfilter) return false;
+                int pop, push;
+                if (op == OpCodes.Call || op == OpCodes.Callvirt || op == OpCodes.Newobj)
+                {
+                    MethodBase m = ins.operand as MethodBase;
+                    if (m == null || (m.CallingConvention & CallingConventions.VarArgs) != 0) return false;
+                    pop = m.GetParameters().Length + (op != OpCodes.Newobj && !m.IsStatic ? 1 : 0);
+                    MethodInfo mi = m as MethodInfo;
+                    push = op == OpCodes.Newobj || (mi != null && mi.ReturnType != typeof(void)) ? 1 : 0;
                 }
                 else
                 {
-                    foreach (Delegate callback in onHit.GetInvocationList())
+                    pop = PunchoutStackCount(op.StackBehaviourPop); push = PunchoutStackCount(op.StackBehaviourPush);
+                    if (pop < 0 || push < 0) return false;
+                }
+                if (d < pop) return false;
+                d = op == OpCodes.Leave || op == OpCodes.Leave_S ? 0 : d - pop + push;
+                if (op.FlowControl == FlowControl.Branch || op.FlowControl == FlowControl.Cond_Branch)
+                {
+                    Label[] jumps = op == OpCodes.Switch ? (Label[])ins.operand : new Label[] { (Label)ins.operand };
+                    foreach (Label l in jumps)
                     {
+                        int dest;
+                        if (!labels.TryGetValue(l, out dest) || !PunchoutMergeDepth(depths,todo,dest,d)) return false;
+                    }
+                    if (op.FlowControl == FlowControl.Branch) continue;
+                }
+                if (i + 1 >= code.Count || !PunchoutMergeDepth(depths,todo,i+1,d)) return false;
+            }
+            return depths[anchor] == 9;
+        }
+
+        // CodeInstruction exposes object operands. Do not infer control flow from their runtime
+        // shape until it agrees with the encoded operand kind; reserved prefix bytes have
+        // fixed-looking stack behaviour, but are not executable IL.
+        private static bool PunchoutOperandKnown(CodeInstruction ins)
+        {
+            OpCode op = ins.opcode;
+            object v = ins.operand;
+            if (op.Size == 0 || (op.OpCodeType != OpCodeType.Macro && op.OpCodeType != OpCodeType.Primitive
+                && op.OpCodeType != OpCodeType.Objmodel) || op == OpCodes.Jmp) return false;
+            switch (op.OperandType)
+            {
+                case OperandType.InlineNone: return v == null;
+                case OperandType.ShortInlineBrTarget: case OperandType.InlineBrTarget: return v is Label;
+                case OperandType.InlineSwitch: return v is Label[];
+                case OperandType.InlineMethod:
+                    if (op == OpCodes.Newobj) return v is ConstructorInfo && !((ConstructorInfo)v).IsStatic;
+                    if (op == OpCodes.Callvirt || op == OpCodes.Ldvirtftn) return v is MethodInfo && !((MethodInfo)v).IsStatic;
+                    return v is MethodBase;
+                case OperandType.InlineField: return v is FieldInfo;
+                case OperandType.InlineType: return v is Type;
+                case OperandType.InlineTok: return v is Type || v is FieldInfo || v is MethodBase;
+                case OperandType.InlineString: return v is string;
+                case OperandType.InlineI: return v is int;
+                case OperandType.InlineI8: return v is long;
+                case OperandType.ShortInlineI: return v is sbyte || v is byte || (v is int && (int)v >= -128 && (int)v <= 127);
+                case OperandType.InlineR: return v is double;
+                case OperandType.ShortInlineR: return v is float;
+                case OperandType.InlineVar: case OperandType.ShortInlineVar:
+                    bool local = op == OpCodes.Ldloc || op == OpCodes.Ldloc_S || op == OpCodes.Stloc
+                        || op == OpCodes.Stloc_S || op == OpCodes.Ldloca || op == OpCodes.Ldloca_S;
+                    int index;
+                    if (v is LocalBuilder && local) index = ((LocalBuilder)v).LocalIndex;
+                    else if (v is byte) index = (byte)v;
+                    else if (v is ushort) index = (ushort)v;
+                    else if (v is short) index = (short)v;
+                    else if (v is int) index = (int)v;
+                    else return false;
+                    return index >= 0 && index <= (op.OperandType == OperandType.ShortInlineVar ? 255 : 65535);
+                default: return false; // InlineSig/calli, obsolete or unknown operand categories
+            }
+        }
+
+        private static bool PunchoutMergeDepth(int[] depths, Queue<int> todo, int index, int depth)
+        {
+            if (depths[index] >= 0) return depths[index] == depth;
+            depths[index] = depth; todo.Enqueue(index); return true;
+        }
+
+        private static int PunchoutStackCount(StackBehaviour s)
+        {
+            switch (s)
+            {
+                case StackBehaviour.Pop0: case StackBehaviour.Push0: return 0;
+                case StackBehaviour.Pop1: case StackBehaviour.Popi: case StackBehaviour.Popref:
+                case StackBehaviour.Push1: case StackBehaviour.Pushi: case StackBehaviour.Pushi8:
+                case StackBehaviour.Pushr4: case StackBehaviour.Pushr8: case StackBehaviour.Pushref: return 1;
+                case StackBehaviour.Pop1_pop1: case StackBehaviour.Popi_pop1: case StackBehaviour.Popi_popi:
+                case StackBehaviour.Popi_popi8: case StackBehaviour.Popi_popr4: case StackBehaviour.Popi_popr8:
+                case StackBehaviour.Popref_pop1: case StackBehaviour.Popref_popi: case StackBehaviour.Push1_push1: return 2;
+                case StackBehaviour.Popi_popi_popi: case StackBehaviour.Popref_popi_pop1:
+                case StackBehaviour.Popref_popi_popi: case StackBehaviour.Popref_popi_popi8:
+                case StackBehaviour.Popref_popi_popr4: case StackBehaviour.Popref_popi_popr8:
+                case StackBehaviour.Popref_popi_popref: return 3;
+                default: return -1;
+            }
+        }
+
+        public struct PunchoutDamageScope
+        {
+            internal EtgMultiplayerPlugin plugin;
+            internal PunchoutGunController previous;
+        }
+
+        public static PunchoutDamageScope EnterPunchoutDamage(Projectile projectile)
+        {
+            PunchoutDamageScope scope = new PunchoutDamageScope();
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.IsClient || !plugin.sessionStarted) return scope;
+            PunchoutGunController current = null;
+            Action<Projectile, SpeculativeRigidbody, bool> onHit = projectile.OnHitEnemy;
+            if (onHit != null)
+            {
+                if (onHit.Target is PunchoutGunController && onHit.Method == plugin.punchoutHandleEnemyHit)
+                    current = (PunchoutGunController)onHit.Target;
+                else
+                {
+                    foreach (Delegate callback in onHit.GetInvocationList())
                         if (callback.Target is PunchoutGunController && callback.Method == plugin.punchoutHandleEnemyHit)
                         {
-                            plugin.punchoutDamageController = (PunchoutGunController)callback.Target;
+                            current = (PunchoutGunController)callback.Target;
                             break;
                         }
-                    }
                 }
             }
-            try
-            {
-                health.ApplyDamage(damage, direction, sourceName, damageTypes, category, ignoreFrames, collider, ignoreCaps);
-            }
-            finally { plugin.punchoutDamageController = previous; }
+            scope.plugin = plugin;
+            scope.previous = plugin.punchoutDamageController;
+            plugin.punchoutDamageController = current;
+            return scope;
+        }
+
+        public static void ExitPunchoutDamage(PunchoutDamageScope scope)
+        {
+            if (!ReferenceEquals(scope.plugin, null)) scope.plugin.punchoutDamageController = scope.previous;
         }
 
         // Single ACKs enter through Harmony only. Batches invoke the same observer

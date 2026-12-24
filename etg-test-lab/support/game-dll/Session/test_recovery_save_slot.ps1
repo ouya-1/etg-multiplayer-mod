@@ -352,7 +352,7 @@ try {
         'EtgMultiplayerRecoveryPickupState.cs','EtgMultiplayerRecoveryRecordRefs.cs',
         'EtgMultiplayerVitalsEquipmentWire.cs','EtgMultiplayerMeterWire.cs','EtgMultiplayerProjectileWire.cs','EtgMultiplayerNpcRewardReceipt.cs',
         'EtgMultiplayerRunIdentityHelloStateCore.cs','EtgMultiplayerConnectionStateCore.cs',
-        'EtgMultiplayerCoopRecoveryInteractionCore.cs','EtgMultiplayerLobbyRules.cs'
+        'EtgMultiplayerCoopRecoveryInteractionCore.cs','EtgMultiplayerLobbyRules.cs','EtgMultiplayerUdpConnectTarget.cs'
     )
     if ($CompileOnly) {
         $units += @('EtgMultiplayerTransport.cs','EtgMultiplayerTransportPolicy.cs','EtgMultiplayerSteamTransport.cs',

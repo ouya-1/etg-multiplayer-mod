@@ -428,7 +428,7 @@ try {
         "/main:EtgMultiplayer.$($suiteName)Tests",
         "/reference:$(Join-Path (Split-Path -Parent $compiler) 'System.dll')",
         "/reference:$(Join-Path (Split-Path -Parent $compiler) 'System.Core.dll')", "/out:$executable", $generatedPath,
-        (Source-File 'EtgMultiplayerConnectionStateCore.cs'), (Source-File 'EtgMultiplayerClientRecoveryGateCore.cs'),
+        (Source-File 'EtgMultiplayerConnectionStateCore.cs'), (Source-File 'EtgMultiplayerClientRecoveryGateCore.cs'), (Source-File 'EtgMultiplayerUdpConnectTarget.cs'),
         (Source-File 'PoseBufferSlot.cs'), (Source-File 'EtgMultiplayerLobbyRules.cs'), (Source-File 'EtgMultiplayerTeamEntryWire.cs'),
         (Source-File 'EtgMultiplayerProjectileWire.cs'), (Source-File 'EtgMultiplayerCompatCatalogHello.cs'), (Source-File 'EtgMultiplayerDifficultyRules.cs'),
         (Join-Path $PSScriptRoot '../../support/StockPickupWireMapStub.cs')) + $suiteSources

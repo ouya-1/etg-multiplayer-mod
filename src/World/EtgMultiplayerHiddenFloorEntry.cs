@@ -362,6 +362,24 @@ namespace EtgMultiplayer
                 __result = new ScopedNativeIterator<ClientSpecialPit>(__result, scope,
                     delegate { return clientSpecialPitScope; },
                     delegate(ClientSpecialPit current) { clientSpecialPitScope = current; }, null);
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin != null && plugin.sessionStarted && plugin.IsClient)
+                __result = plugin.FollowClientPitRespawn(__instance, __result);
+        }
+
+        private IEnumerator FollowClientPitRespawn(PlayerController player, IEnumerator native)
+        {
+            floorsState.clientPitRespawn = player;
+            try
+            {
+                while (native.MoveNext()) yield return native.Current;
+            }
+            finally
+            {
+                floorsState.clientPitRespawn = null;
+                IDisposable disposable = native as IDisposable;
+                if (disposable != null) disposable.Dispose();
+            }
         }
 
         public static IEnumerable<CodeInstruction> ClientSpecialPitImmunityTranspiler(

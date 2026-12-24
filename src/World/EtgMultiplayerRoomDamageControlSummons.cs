@@ -392,29 +392,38 @@ namespace EtgMultiplayer
             Peer remote;
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
             if (__instance.IsCoopDown(slot) || !__instance.remotePlayers.TryGetValue(slot, out remote) || remote == null
-                || !remote.hasPos || remote.floor != __instance.hostFloorCounter
+                || remote.floor != __instance.hostFloorCounter
                 || gm == null || gm.Dungeon == null || gm.Dungeon.data == null)
             {
                 __instance.SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
                 return false;
             }
-            RoomHandler room = RemoteRoomAt(remote, gm.Dungeon);
-            if (room == null || position.GetAbsoluteRoom() != room)
+            RoomHandler room = position.GetAbsoluteRoom();
+            PendingEnvironmentRequest request = __instance.environmentState.resolvingEnvironmentTrap;
+            bool expired = request != null && Time.unscaledTime >= request.receivedAt + EnvironmentRequestTotalTimeout;
+            if (room == null || !remote.hasPos || RemoteRoomAt(remote, gm.Dungeon) != room)
             {
-                __instance.SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
+                bool awaitingPose = room != null && request != null && !expired && remote.poseUpdatedAt <= request.receivedAt;
+                __instance.SendEnvironmentAck(source, awaitingPose ? EnvironmentAckBusy : EnvironmentAckUnknown, txn, id, 0f);
                 return false;
             }
-            if (__instance.roomItemFloors.EnterYellowChamberFloor(__instance.hostFloorCounter))
+            RoomItemFloorSentinelsCore.YellowChamberWave wave = __instance.HostYellowChamberWave(room);
+            if (wave.Registering && !expired)
             {
-                __instance.remoteYellowChamberCharmed.Clear();
+                __instance.LiveRoomClearEnemies(room);
+                if (wave.Registering)
+                {
+                    __instance.SendEnvironmentAck(source, EnvironmentAckBusy, txn, id, 0f);
+                    return false;
+                }
             }
             AIActor existing;
             int roomKey = NetworkRoomKey(room.area.basePosition);
-            if (!__instance.roomItemFloors.TryYellowChamberRoom(roomKey, slot)
+            if (!__instance.roomItemFloors.TryYellowChamberRoom(roomKey, slot) || wave.Ended || expired
                 || (__instance.remoteYellowChamberCharmed.TryGetValue(slot, out existing)
                     && existing != null && existing.healthHaver != null && existing.healthHaver.IsAlive))
             {
-                __instance.SendEnvironmentAck(source, EnvironmentAckApplied, txn, id, 0f);
+                __instance.SendEnvironmentAck(source, expired ? EnvironmentAckUnknown : EnvironmentAckApplied, txn, id, 0f);
                 return false;
             }
             YellowChamberItem prefab = ResolveYellowChamberPrefab();
@@ -424,13 +433,13 @@ namespace EtgMultiplayer
                 if (enemies != null)
                 {
                     List<AIActor> candidates = new List<AIActor>();
-                    for (int i = 0; i < enemies.Count; i++)
+                    for (int index = 0; index < enemies.Count; index++)
                     {
-                        AIActor actor = enemies[i];
+                        AIActor actor = enemies[index];
                         if (actor == null || !actor.IsNormalEnemy || actor.healthHaver == null
                             || actor.healthHaver.IsBoss || actor.IsHarmlessEnemy || actor.IgnoreForRoomClear
-                            || actor.IsGone || actor.healthHaver.IsDead
-                            || !__instance.roomItemFloors.InYellowChamberWave(roomKey, actor.GetInstanceID()))
+                            || actor.IsGone || actor.healthHaver.IsDead || actor.IsInReinforcementLayer
+                            || !wave.Members.Contains(actor.GetInstanceID()))
                         {
                             continue;
                         }
