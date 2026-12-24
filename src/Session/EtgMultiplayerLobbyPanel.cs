@@ -27,6 +27,33 @@ namespace EtgMultiplayer
 
     internal sealed class LobbyBoardPresentation
     {
+        private RuleSlider[] ruleSliders;
+
+        private sealed class RuleSlider
+        {
+            internal readonly dfSlider Control;
+            private RuleStep target;
+
+            internal RuleSlider(dfSlider control)
+            {
+                Control = control;
+                control.StepSize = control.ScrollSize = 1;
+                control.ValueChanged += delegate(dfControl sender, float index)
+                {
+                    if (target != null && sender.IsVisible) target.Write(target.Min + (int)index * target.Step);
+                };
+            }
+
+            internal void Bind(RuleStep item, int value, bool editable)
+            {
+                target = null;
+                Control.MaxValue = (item.Max - item.Min) / item.Step;
+                Control.Value = (value - item.Min) / item.Step;
+                Control.IsEnabled = editable;
+                if (editable) target = item;
+            }
+        }
+
         internal bool SteamBoardActive(LobbyBoardPort boardPort)
         {
             return Foyer.DoMainMenu && boardPort.networkMenuView == NetworkMenuView.Steam
@@ -211,6 +238,18 @@ namespace EtgMultiplayer
             return label;
         }
 
+        private static dfSprite SliderPart(dfSlider slider, dfPivotPoint pivot, Color32 color, Color32 disabled)
+        {
+            dfSprite part = slider.AddControl<dfSprite>();
+            part.Atlas = slider.Atlas;
+            part.SpriteName = slider.BackgroundSprite;
+            part.IsInteractive = part.CanFocus = false;
+            part.Pivot = pivot;
+            part.Color = color;
+            part.DisabledColor = disabled;
+            return part;
+        }
+
         internal void EnsureRuleDialog(LobbyBoardPort boardPort)
         {
             boardPort.lobbyPanelState.rulePages = new RuleStep[][]
@@ -291,6 +330,7 @@ namespace EtgMultiplayer
                 boardPort.lobbyPanelState.ruleTabs[i] = RuleDialogButton(boardPort, "Tab" + i, delegate { boardPort.lobbyPanelState.rulePage = tab; });
                 order.Add(boardPort.lobbyPanelState.ruleTabs[i]);
             }
+            ruleSliders = new RuleSlider[boardPort.ruleNames.Length];
             for (int i = 0; i < boardPort.ruleNames.Length; i++)
             {
                 int row = i;
@@ -299,9 +339,21 @@ namespace EtgMultiplayer
                 boardPort.ruleValues[i].TextAlignment = TextAlignment.Center;
                 boardPort.lobbyPanelState.ruleMinus[i] = RuleDialogButton(boardPort, "Minus" + i, delegate { StepRule(boardPort, row, -1); });
                 boardPort.lobbyPanelState.rulePlus[i] = RuleDialogButton(boardPort, "Plus" + i, delegate { StepRule(boardPort, row, 1); });
-                boardPort.lobbyPanelState.ruleMinus[i].Text = "-";
-                boardPort.lobbyPanelState.rulePlus[i].Text = "+";
+                boardPort.lobbyPanelState.ruleMinus[i].Text = "<";
+                boardPort.lobbyPanelState.rulePlus[i].Text = ">";
+                dfSlider slider = boardPort.lobbyPanelState.ruleDialog.AddControl<dfSlider>();
+                slider.name = "EtgmRuleSlider" + i;
+                slider.Atlas = boardPort.networkAddressInput.Atlas;
+                slider.BackgroundSprite = "input-fill";
+                slider.Color = slider.DisabledColor = UiTheme.Line;
+                slider.Orientation = dfControlOrientation.Horizontal;
+                slider.Pivot = dfPivotPoint.MiddleLeft;
+                slider.HotZoneScale = new Vector2(1.0625f, 4f);
+                slider.Progress = SliderPart(slider, dfPivotPoint.TopLeft, UiTheme.Brass, UiTheme.Faint);
+                slider.Thumb = SliderPart(slider, dfPivotPoint.MiddleCenter, UiTheme.BrassBright, UiTheme.Muted);
+                ruleSliders[i] = new RuleSlider(slider);
                 order.Add(boardPort.lobbyPanelState.ruleMinus[i]);
+                order.Add(slider);
                 order.Add(boardPort.lobbyPanelState.rulePlus[i]);
             }
             boardPort.lobbyPanelState.ruleAttackHint = RuleDialogLabel(boardPort, "AttackHint");
@@ -359,15 +411,22 @@ namespace EtgMultiplayer
             for (int i = 0; i < boardPort.ruleNames.Length; i++)
             {
                 bool visible = i < page.Length;
+                dfSlider slider = ruleSliders[i].Control;
+                slider.IsVisible = visible && ready;
                 boardPort.ruleNames[i].IsVisible = boardPort.ruleValues[i].IsVisible = boardPort.lobbyPanelState.ruleMinus[i].IsVisible = boardPort.lobbyPanelState.rulePlus[i].IsVisible = visible;
                 if (!visible) continue;
                 RuleStep item = page[i];
                 int v = item.Value();
                 float y = 80 + 50 * i;
-                LobbyBoardPort.LobbyPlace(boardPort.ruleNames[i], 36, y, 528, 42, s);
-                LobbyBoardPort.LobbyPlace(boardPort.lobbyPanelState.ruleMinus[i], 580, y, 68, 42, s);
-                LobbyBoardPort.LobbyPlace(boardPort.ruleValues[i], 648, y, 208, 42, s);
-                LobbyBoardPort.LobbyPlace(boardPort.lobbyPanelState.rulePlus[i], 856, y, 68, 42, s);
+                LobbyBoardPort.LobbyPlace(boardPort.ruleNames[i], 36, y, 368, 42, s);
+                LobbyBoardPort.LobbyPlace(boardPort.ruleValues[i], 404, y, 112, 42, s);
+                LobbyBoardPort.LobbyPlace(boardPort.lobbyPanelState.ruleMinus[i], 528, y, 52, 42, s);
+                slider.Size = new Vector2(256 * s, 10 * s);
+                slider.RelativePosition = new Vector3(598 * s, (y + 16) * s, 0f);
+                slider.Thumb.Size = new Vector2(16 * s, 30 * s);
+                slider.Thumb.Color = slider.HasFocus || slider.ContainsMouse ? UiTheme.Ink : UiTheme.BrassBright;
+                ruleSliders[i].Bind(item, v, ready && edit);
+                LobbyBoardPort.LobbyPlace(boardPort.lobbyPanelState.rulePlus[i], 872, y, 52, 42, s);
                 boardPort.ruleNames[i].Text = LobbyBoardPort.MenuText(item.English, item.Chinese);
                 boardPort.ruleValues[i].Text = ready ? item.Format(v) : "...";
                 bool focusPlus = edit && v == item.Min && boardPort.lobbyPanelState.ruleMinus[i].HasFocus;

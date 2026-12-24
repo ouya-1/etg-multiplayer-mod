@@ -44,7 +44,8 @@ Steam 与 IP 直连已通过 `EtgMultiplayerTeamEntry.ShowTeamRoom` 共用同一
     - `y=352`：快捷复选框 `[✓] 人数动态平衡`、`[✓] 强化 Boss`、`[✓] 精英敌人`
     - `y=408`：复用现有「友方火毒伤害」按钮（移除原右下 `y=h-122` 定位）+ 原版挑战模式状态/控件
     - `y=464`：两行实时倍率预览（如 `本队预计：普通小怪生命 ×1.725，未黑化 Boss 生命 ×1.80`）
-  - **自定义弹窗**：居中 `960×540` `dfPanel`，经 `dfGUIManager.PushModal / PopModal`（`decompiled/dfGUIManager.cs:766-797`）管理焦点，Esc 优先关窗并归还焦点（`src/EtgMultiplayerLobbyNavigation.cs:17-61`）。顶部 4 页签（人数与生命 / 移动与攻击 / 黑化与精英 / 倒地与救援），每页最多 6 行步进器；底部固定当前人数倍率预览、`载入预设`、`恢复预设`、`取消`、`应用`（客机只读可见、禁用修改）。
+  - **自定义弹窗**：居中 `960×540`，顶部 4 页签（人数与生命 / 移动与攻击 / 黑化与精英 / 倒地与救援），每页最多 6 行。房主点击轨道或拖动滑块选档，也可点两侧的 `<`、`>` 或在滑块聚焦时按左右键逐档微调。开关只有两档，战后复活最左端为「原样」。下方显示人数倍率预览，可载入或恢复预设。只有「应用」提交草稿，「取消」或 Esc 丢弃修改并归还焦点；客机只读。
+  - **#3442 离线验证**：[大厅规则测试](../../etg-test-lab/offline/Session/test_plan_2367_lobby.ps1)以控件替身触发实际规则绑定和步进逻辑，覆盖跨页重用、换预设不回写、心甲联动与只读刷新。未验实机拖动、焦点或画面，未部署，未用 WINDOW。
 - **两阶段锁定与回页修改状态机**：
   - 组队页点「开始」仅提交选角授权进入前厅（`teamEntryCommitted`，`src/EtgMultiplayerMenu.cs:804-813,1410-1424`）；前厅站齐门前触发 `RequestLobbyStart`（`src/EtgMultiplayerFoyerGate.cs:14-21,95-129`），经历 `stage 0 → 1（等 ACK，超时 5s）→ 2（3s 倒计时）→ CanCommit → StartSession`（`src/EtgMultiplayerFoyerLobby.cs:654-727,849-887`）。
   - **编辑权限**：仅在主菜单组队页、本机为房主、`!teamEntryCommitted`、`stage == 0` 且非 `returning`/运行中/续局时允许提交修改。进入前厅即预锁，`stage >= 1` 冻结；前厅不挂第二套设置面板。
@@ -77,7 +78,7 @@ Steam 与 IP 直连已通过 `EtgMultiplayerTeamEntry.ShowTeamRoom` 共用同一
 > 注：表中 `BossShotSpeedBps` 固定为 `10000`（UI 不暴露控件）；`ShellBudgetBps` 由档位/达标收益档自动派生（普通 `10000`、困难 `11000`、地狱 `12000`），不单独开放滑块以免刷钱。
 
 - **预设等价判定**：对上述全部核心整型/布尔项做逐项精确相等比较（不比较浮点、模板来源、人数、火毒开关或特殊模式）；全等普通/困难/地狱即自动归为对应预设，任一项偏离即标记为「自定义」，手动改回全等则自动恢复预设标签。
-- **入口单次校验**：UI 步进器到端点即停；网络包在解码入口校验 `schema`、`length`、枚举、reserved bits、范围及步长，非法包直接整包拒绝不静默修复；本地配置损坏整组回退普通档。
+- **入口单次校验**：滑块与左右按钮共用原步长，到端点即停；网络包在解码入口校验 `schema`、`length`、枚举、reserved bits、范围及步长，非法包直接整包拒绝不静默修复；本地配置损坏整组回退普通档。
 - **持久化隔离**：复用 `src/EtgMultiplayerMod.cs:1491-1557` 的 `BepInEx Config.Bind`，新增单键 `Gameplay.HostDifficultyV1`（定序十进制字符串）。仅本机房主新建房间初始化读一次、点击「应用」时写一次；**客机、重连、热加入、续局绝不读取或写入该本地偏好**。严格分离 5 份状态：`LocalHostPreference` / `ModalDraft` / `LobbyAuthoritativeRules` / `LockedRunRules` / `ActiveFloorPlayerCount`。
 
 ---

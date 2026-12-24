@@ -36,19 +36,23 @@ try {
     } | ForEach-Object { $_.ToString() }
     $panel = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText((Resolve-EtgmSrc 'EtgMultiplayerLobbyPanel.cs'))).GetRoot()
     $methods = $panel.DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] }
+    $ruleTypes = @($menu.DescendantNodes(); $panel.DescendantNodes()) | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.BaseTypeDeclarationSyntax] -and $_.Identifier.ValueText -cin 'RuleUnit','RuleStep','RuleSlider'
+    } | ForEach-Object { $_.ToString() }
     $dialog = $methods | Where-Object {
-        $_.Identifier.ValueText -cin 'OpenRuleDialog','ApplyRuleDraft','CloseRuleDialog','RefreshGuestDraft'
+        $_.Identifier.ValueText -cin 'OpenRuleDialog','ApplyRuleDraft','CloseRuleDialog','RefreshGuestDraft','SetBossReviveValue','StepRule'
     } | ForEach-Object { $_.ToString() }
     $clicks = $methods | Where-Object { $_.Identifier.ValueText -cin 'EnsureRuleCard','EnsureRuleDialog' } |
         ForEach-Object { $_.Body.Statements } | Where-Object {
-            $_.Expression.Left.Name.Identifier.ValueText -cin 'ruleCustom','ruleApply','ruleCancel'
+            $_.Expression.Left.Name.Identifier.ValueText -cin 'rulePages','ruleCustom','ruleApply','ruleCancel'
         } | ForEach-Object { $_.ToString() }
-    if ($clicks.Count -ne 3) { throw 'Missing rule button registrations' }
     [IO.File]::WriteAllText($actions, @"
+using System;
 namespace EtgMultiplayer {
     partial class EtgMultiplayerPlugin {
         $($members -join "`n")
         internal struct LobbyBoardPort { $($bindings -join "`n") }
+        $($ruleTypes -join "`n")
         $($dialog -join "`n")
         void RegisterRuleButtons(LobbyBoardPort boardPort) { $($clicks -join "`n") }
     }

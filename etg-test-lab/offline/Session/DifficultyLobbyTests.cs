@@ -39,6 +39,33 @@ namespace EtgMultiplayer
             internal MouseEventHandler Click;
             internal Action Focus;
         }
+        class dfControl { internal bool IsEnabled, IsVisible = true; }
+        class dfSlider : dfControl
+        {
+            internal float StepSize, ScrollSize;
+            internal event Action<dfControl, float> ValueChanged;
+            float maximum = 100, current = 10;
+            internal float MaxValue
+            {
+                get { return maximum; }
+                set { maximum = value; if (current > maximum) Value = maximum; }
+            }
+            internal float Value
+            {
+                get { return current; }
+                set
+                {
+                    if (current == value) return;
+                    current = value;
+                    ValueChanged(this, value);
+                }
+            }
+        }
+        static class Mathf
+        {
+            internal static int Clamp(int value, int min, int max) { return Math.Min(max, Math.Max(min, value)); }
+        }
+        static string MenuText(string english, string chinese) { return chinese; }
         internal class Dialog
         {
             internal bool IsVisible;
@@ -49,6 +76,7 @@ namespace EtgMultiplayer
             internal RunDifficultyRules ruleDraft;
             internal DifficultyPresetId ruleTemplate;
             internal int rulePage;
+            internal RuleStep[][] rulePages;
             internal readonly Dialog ruleDialog = new Dialog();
             internal dfButton ruleCustom, ruleApply, ruleCancel;
             internal readonly dfButton[] ruleTabs = { new dfButton() };
@@ -66,6 +94,66 @@ namespace EtgMultiplayer
         dfButton CreateNetworkMenuButton(string name, MouseEventHandler click) { return new dfButton { Click = click }; }
         dfButton RuleDialogButton(LobbyBoardPort port, string name, MouseEventHandler click) { return new dfButton { Click = click }; }
         void LayoutMenuPresentation() { trace += "layout "; }
+
+        internal void ExerciseSliders(Action<bool,string> check)
+        {
+            var port = new LobbyBoardPort(this);
+            var panel = lobbyPanelState;
+            RegisterRuleButtons(port);
+            var normal = RunDifficultyRules.CreateNormal();
+            lobbyReadiness.AcceptDifficulty(normal);
+            var control = new dfSlider();
+            var slider = new RuleSlider(control);
+            check(control.StepSize == 1 && control.ScrollSize == 1, "drag and keyboard use single ticks");
+            for (int page = 0; page < panel.rulePages.Length; page++)
+            {
+                panel.rulePage = page;
+                for (int row = 0; row < panel.rulePages[page].Length; row++)
+                {
+                    RuleStep item = panel.rulePages[page][row];
+                    panel.ruleDraft = normal;
+                    int initial = item.Value();
+                    slider.Bind(item, initial, port.Difficulty.Editable);
+                    check(control.IsEnabled && control.Value * item.Step + item.Min == initial && panel.ruleDraft.Equals(normal),
+                        item.English + " page refresh does not write back");
+                    control.Value = control.MaxValue;
+                    check(item.Value() == item.Max, item.English + " right endpoint");
+                    StepRule(port, row, -1);
+                    slider.Bind(item, item.Value(), true);
+                    check(control.Value == control.MaxValue - 1 && item.Value() == item.Max - item.Step, item.English + " left button");
+                    control.Value = 0;
+                    check(item.Value() == item.Min, item.English + " left endpoint");
+                    StepRule(port, row, 1);
+                    check(item.Value() == item.Min + item.Step, item.English + " right button");
+                }
+            }
+            panel.ruleDraft = normal;
+            RuleStep armor = panel.rulePages[3][5];
+            slider.Bind(armor, armor.Value(), true);
+            control.Value = 3;
+            check(panel.ruleDraft.BossReviveHalfHearts == 1 && panel.ruleDraft.BossReviveArmor == 3, "drag away from paired vanilla");
+            control.Value = 0;
+            check(armor.Format(armor.Value()) == "原样" && panel.ruleDraft.Equals(normal), "drag back restores both sentinels");
+            control.IsVisible = false;
+            control.Value = 4;
+            check(panel.ruleDraft.Equals(normal), "hidden row ignores the previous page's mouse target");
+            control.IsVisible = true;
+            RuleStep jam = panel.rulePages[2][0];
+            slider.Bind(jam, jam.Value(), true);
+            control.Value = 73;
+            check(panel.ruleDraft.MobJamPp == 73 && lobbyDifficulty.Equals(normal) && trace == "", "drag edits only the draft");
+            panel.ruleDraft = normal.WithLobbyPreset(DifficultyPresetId.Hard);
+            RuleStep health = panel.rulePages[0][1];
+            slider.Bind(health, health.Value(), true);
+            check(panel.ruleDraft.Equals(RunDifficultyRules.CreateHard()) && control.Value == 13 && health.Format(health.Value()) == "115%",
+                "shrinking the range on preset refresh cannot overwrite either field");
+            IsClient = true;
+            RefreshGuestDraft(port, port.Difficulty);
+            slider.Bind(health, health.Value(), port.Difficulty.Editable);
+            check(!control.IsEnabled && control.Value == 10, "guest follows the host");
+            control.Value = 20;
+            check(panel.ruleDraft.Equals(normal) && trace == "", "read-only slider ignores change notifications");
+        }
 
         internal void ExerciseDialog(Action<bool,string> check)
         {
@@ -410,6 +498,7 @@ namespace EtgMultiplayer
             Wire();
             new EtgMultiplayerPlugin().Exercise(Check);
             new EtgMultiplayerPlugin().ExerciseDialog(Check);
+            new EtgMultiplayerPlugin().ExerciseSliders(Check);
             Console.WriteLine("DIFFICULTY_LOBBY checks={0} passed={1} failed={2}", checks, checks - failures, failures);
             return failures == 0 ? 0 : 1;
         }
