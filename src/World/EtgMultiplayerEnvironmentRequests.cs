@@ -862,11 +862,10 @@ namespace EtgMultiplayer
             }
             try
             {
-                GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
                 tableFlipOrigins[id] = packet[28] != 0
                     ? new TableFlipOrigin { slot = (byte)slot, binding = remote.originBinding }
                     : new TableFlipOrigin { slot = 255 };
-                table.ForceSetFlipper(gm != null ? gm.PrimaryPlayer : null);
+                table.ForceSetFlipper(null);
                 if (packet[27] != 0) table.ForceBlank(2f);
                 table.Flip((DungeonData.Direction)direction);
                 environmentState.environmentFlipsApplied++;
@@ -1750,12 +1749,15 @@ namespace EtgMultiplayer
             return true;
         }
 
-        private void ClearPendingEnvironmentRequestsForObject(int id, byte status = 0)
+        private void ClearPendingEnvironmentRequestsForObject(int id, byte status = 0, byte trapAction = 0)
         {
+            bool alternate;
+            bool switchState = TryDecodeMineCartSwitchDirection(trapAction, out alternate);
             List<uint> answered = environmentState.environmentAnsweredScratch;
             answered.Clear();
             foreach (KeyValuePair<uint, ClientEnvironmentRequest> request in environmentState.pendingEnvironmentRequests)
                 if (request.Value.id == id && !IsNpcPersonalVariantPacket(request.Value.packet)
+                    && !(switchState && request.Value.packet[24] == EnvironmentTrapRequest && request.Value.packet[25] == EnvironmentTrap)
                     && request.Value.packet[25] != BigShotgunEnvironmentKind
                     && !HasChestKeyEscrow(request.Key)
                     && (status == 0 || request.Value.packet[24] == status))

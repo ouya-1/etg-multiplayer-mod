@@ -68,7 +68,12 @@ $cs += Slice $shots 'private static ulong PlayerShotKey(' 'private static tk2dBa
 $cs += Slice $shots 'private bool HandlePlayerShotEnds(' 'private void TickPlayerShots('
 $cs += @'
     const byte ProtocolRevision = Revision;
-    internal class Peer { public uint originBinding = 11; public bool recoveryRequired, transportRecoveryPending; }
+    internal class Peer {
+        public uint originBinding = 11;
+        public ushort floor;
+        public int loadedFloor;
+        public bool recoveryRequired, transportRecoveryPending;
+    }
     readonly Peer sender = new Peer();
     readonly Guid wireSessionId = Guid.NewGuid();
     readonly Dictionary<int, Peer> remotePlayers = new Dictionary<int, Peer>();

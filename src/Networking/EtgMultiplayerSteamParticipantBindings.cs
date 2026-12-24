@@ -10,6 +10,13 @@ namespace EtgMultiplayer
         private readonly Dictionary<string, Guid> identities = new Dictionary<string, Guid>();
         public int Count { get { return identities.Count; } }
         public bool Contains(string sender) { return sender != null && identities.ContainsKey(sender); }
+        internal bool HasAbsentMember(List<string> members)
+        {
+            foreach (string id in identities.Keys)
+                if (!members.Contains(id)) return true;
+            return false;
+        }
+
         public string RecoveryMembers
         {
             get

@@ -40,7 +40,8 @@ namespace EtgMultiplayer
         public static bool CanJoin(bool joinable, string phase, string members, string ownId,
             bool allowMidRunJoin, int memberCount, int capacity)
         {
-            if (joinable && phase == "lobby") return true;
+            if (joinable && phase == "lobby")
+                return capacity <= 0 || memberCount < capacity || Contains(members, ownId);
             if (IsRecoveryPhase(phase) && Contains(members, ownId)) return true;
             if (phase == "in_run" && allowMidRunJoin && capacity > 0 && memberCount < capacity) return true;
             return false;

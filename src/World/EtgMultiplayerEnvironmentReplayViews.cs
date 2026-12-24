@@ -223,8 +223,9 @@ namespace EtgMultiplayer
                     // The host also echoes our own authorized flip. Only other
                     // origins are replays: capture the actual cover before Flip
                     // can schedule the Table Tech coroutine or move the table.
-                    worldReplayOrigin.EnterTableReplay(IsRemoteBlankTable(target) ? target : null);
-                    target.ForceSetFlipper(GameManager.Instance.PrimaryPlayer);
+                    bool remote = IsRemoteBlankTable(target);
+                    worldReplayOrigin.EnterTableReplay(remote ? target : null);
+                    target.ForceSetFlipper(remote ? null : GameManager.Instance.PrimaryPlayer);
                     target.Flip((DungeonData.Direction)direction);
                 }
                 if (!target.IsFlipped || (byte)target.DirectionFlipped != direction
@@ -1062,9 +1063,9 @@ namespace EtgMultiplayer
                 return;
             }
             // Alive synchronizes HP, not unacknowledged damage transactions.
-            // Preserve object-wide cleanup for the existing non-Alive states.
             if (status != EnvironmentAlive)
-                ClearPendingEnvironmentRequestsForObject(id, status == EnvironmentTruthChestUnsealed ? status : (byte)0);
+                ClearPendingEnvironmentRequestsForObject(id, status == EnvironmentTruthChestUnsealed ? status : (byte)0,
+                    kind == EnvironmentTrap && status == EnvironmentTriggered ? packet[EnvironmentFlipDirectionOffset] : (byte)0);
             if (status == EnvironmentAlive && kind != EnvironmentMajor) return;
             if (!EnvironmentReplayAllowed())
             {

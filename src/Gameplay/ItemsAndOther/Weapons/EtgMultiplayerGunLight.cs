@@ -15,7 +15,7 @@ namespace EtgMultiplayer
             float Now { get; }
             uint SourceTick { get; }
             byte LocalSlot { get; }
-            int LocalFloor { get; }
+            bool OwnerOnFloor(Peer owner);
             ushort EquipmentRevision { get; }
             uint EnvelopeBinding { get; }
             ushort WireGunId(int localId);
@@ -171,7 +171,7 @@ namespace EtgMultiplayer
                 {
                     GunLightView view = state.gunLightViews[slot, hand];
                     if (view == null) continue;
-                    if (owner == null || owner.originBinding != view.Binding || owner.floor != port.LocalFloor)
+                    if (owner == null || owner.originBinding != view.Binding || !port.OwnerOnFloor(owner))
                     {
                         ClearSlot(state, slot);
                         break;

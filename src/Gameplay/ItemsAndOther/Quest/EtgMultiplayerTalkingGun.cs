@@ -124,7 +124,7 @@ namespace EtgMultiplayer
                     TalkingGunView view = talkingGunTailState.talkingGunViews[slot, hand];
                     if (view == null) continue;
                     Peer peer = PlayerShotPeer(slot);
-                    if (peer == null || peer.originBinding != view.Binding || peer.floor != (IsClient ? myFloor : hostFloorCounter))
+                    if (peer == null || peer.originBinding != view.Binding || !PlayerShotPeerOnFloor(peer))
                     {
                         ClearTalkingGunSlot(slot);
                         break;

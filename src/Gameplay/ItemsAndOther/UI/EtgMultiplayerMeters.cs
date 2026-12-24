@@ -222,7 +222,7 @@ namespace EtgMultiplayer
             catch (Exception) { fire = null; }
             if (fire == null) { vfxMissing++; return; }
             int perSecond = Mathf.RoundToInt((float)fire.flameNumPerSquareUnit * 0.5f
-                * Mathf.Min(30f, Mathf.Min(hitbox.size.x * hitbox.size.y)));
+                * Mathf.Min(30f, hitbox.size.x * hitbox.size.y));
             state.flames += dt * (float)perSecond;
             if (state.flames <= 1f) return;
             int flames = Mathf.FloorToInt(state.flames);

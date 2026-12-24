@@ -68,8 +68,8 @@ namespace EtgMultiplayer
                 DeathStreamWire.PayloadHash(data), Time.unscaledTime);
             if (result.Outcome == ReceiveOutcome.Duplicate)
             {
-                // 补发重投已消费的包 / 同一包重复到达：静默去重（计数可见）。
                 deathStreamState.deathStreamDuplicates++;
+                if (result.State == TxnState.Executed) deathStreamState.deathAckDirty = true;
                 return;
             }
             if (result.Outcome == ReceiveOutcome.AcceptedInOrder
@@ -150,30 +150,15 @@ namespace EtgMultiplayer
                 deathStreamState.deathStreamMinObservedSeq = 0UL;
                 if (!covered) OfferDeathPacketToStream(port, packet);
             }
-            bool hole = stream.TrackedCount > 0
-                && stream.StateOfSequence(stream.TerminalPrefix) == TxnState.Unknown;
-            if (!hole)
+            while (stream.TrackedCount > 0 && stream.StateOfSequence(stream.TerminalPrefix) == TxnState.Unknown)
             {
-                deathStreamState.deathStreamGapSince = -1f;
-                return;
-            }
-            if (deathStreamState.deathStreamGapSince < 0f)
-            {
-                deathStreamState.deathStreamGapSince = Time.unscaledTime;
-                return;
-            }
-            if (Time.unscaledTime - deathStreamState.deathStreamGapSince <= DeathStreamGapGrace) return;
-            int remaining = ReliableTransactionReceiver.GapWindow;
-            while (remaining-- > 0 && stream.TrackedCount > 0
-                && stream.StateOfSequence(stream.TerminalPrefix) == TxnState.Unknown
-                && stream.AbandonMissingHead(stream.TerminalPrefix, 1u))
-            {
-                deathStreamState.deathStreamAbandons++;
-                // 游标与 Receiver 对齐（abandon 后 prefix = 旧 seq + 1），挂起表里越过的包继续按序消费。
+                if (deathStreamState.deathStreamGapSince < 0f) deathStreamState.deathStreamGapSince = stream.OldestTrackedAt;
+                if (Time.unscaledTime - deathStreamState.deathStreamGapSince <= DeathStreamGapGrace) return;
+                deathStreamState.deathStreamAbandons += stream.RecoverMissingHeads(Time.unscaledTime, DeathStreamGapGrace, 1u);
                 deathStreamState.nextDeathConsume = stream.TerminalPrefix;
                 deathStreamState.deathAckDirty = true;
+                ConsumeDeathHoldInOrder(port, stream);
             }
-            ConsumeDeathHoldInOrder(port, stream);
             deathStreamState.deathStreamGapSince = -1f;
         }
 

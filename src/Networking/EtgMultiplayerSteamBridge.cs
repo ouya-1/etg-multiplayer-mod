@@ -113,7 +113,7 @@ namespace EtgMultiplayer
         }
 
         private void CancelSteamMembershipRecovery() { steamBridgeState.membershipRecovery.Cancel(); }
-        private void TickSteamMembershipRecovery() { steamBridgeState.membershipRecovery.Tick(SteamMembershipRecoveryPort); }
+        private void TickSteamMembershipRecovery() { steamBridgeState.membershipRecovery.ExpireIfDue(SteamMembershipRecoveryPort); }
         private void BeginSteamMembershipRecovery() { steamBridgeState.membershipRecovery.Begin(SteamMembershipRecoveryPort); }
 
         private sealed class SteamMembershipRecoveryPortAdapter : ISteamMembershipRecoveryPort<SteamLobbyCalls<LobbyEnter_t>.Slot>
@@ -129,9 +129,19 @@ namespace EtgMultiplayer
 
             public bool Retained(CSteamID target, SteamLobbySession session, bool requestData)
             {
-                if (requestData) SteamMatchmaking.RequestLobbyData(target);
+                if (requestData)
+                {
+                    SteamMatchmaking.RequestLobbyData(target);
+                    SteamLobbyMetadata meta;
+                    string error;
+                    return SteamLobbyMetadata.TryParse(SteamMatchmaking.GetLobbyData(target, SteamLobbyMetadata.Key), out meta, out error)
+                        && meta.HostSteamId == session.HostSteamId
+                        && SteamRejoinRules.CanJoin(meta.Joinable, SteamMatchmaking.GetLobbyData(target, "etgm_phase"),
+                            SteamMatchmaking.GetLobbyData(target, SteamRejoinRules.MetadataKey), OwnSteamId());
+                }
                 bool recovering;
                 return plugin.ValidateSteamRoomAuthority(target, SteamMatchmaking.GetLobbyData(target, SteamLobbyMetadata.Key), out recovering)
+                    && (recovering || SteamMatchmaking.GetLobbyData(target, "etgm_phase") == "lobby")
                     && SteamMatchmaking.GetLobbyOwner(target).m_SteamID.ToString(CultureInfo.InvariantCulture) == session.HostSteamId;
             }
             public bool Member(CSteamID target) { return IsActualSteamMember(target, OwnSteamId()); }
@@ -140,6 +150,7 @@ namespace EtgMultiplayer
             public void CancelSlot(SteamLobbyCalls<LobbyEnter_t>.Slot call) { call.Cancel(); }
             public void Note(bool stale) { plugin.NoteSteamCallback("membership-recovery", stale); }
             public void Release(ulong lobby) { plugin.ReleaseStaleSteamLobby(lobby); }
+            public void LeaveUnverified(CSteamID target) { SteamMatchmaking.LeaveLobby(target); }
             public string Text(string english, string chinese) { return MenuText(english, chinese); }
             public void Report(string reason) { plugin.steamRoomDisposition.RecordError(reason); }
             public void LeaveExhausted() { plugin.LeaveSteamLobby("membership-recovery-exhausted"); }
@@ -1688,6 +1699,8 @@ namespace EtgMultiplayer
                 if (left) RefreshSteamMembership(update.m_ulSteamIDUserChanged);
                 RefreshSteamRoster();
                 if (left && steamLobby != null) steamLobby.ForgetPeer(changed);
+                if (left && !sessionStarted && !lobbyReturning && lobbyStage == 0
+                    && SteamIsHostSide() && changed != OwnSteamId()) SetSteamRoomJoinable(true, "lobby");
                 // 计划 7.3（c）：被移除（Kicked/Banned）要撤销准入并整局退出，**绝不**自动重连把
                 // 自己加回去；只有普通的 Left/Disconnected（掉线）才走 §7.1 的有限退避重连。
                 if (left && changed == OwnSteamId()
@@ -1720,7 +1733,10 @@ namespace EtgMultiplayer
                     return;
                 }
                 if (left && IsClient && changed == OwnSteamId())
+                {
+                    CancelPendingSteamConnection();
                     steamLobby.NoteSessionFailure("own-lobby-membership-lost");
+                }
                 // 房主离开当前 lobby：玩法连不上了，按计划 16.3 进 Suspended（有限的退避重连），
                 // 而不是假装还在一局里。权威本身**不**因为 owner 变化而转移（第 7 条）。
                 if (left && steamLobby != null && steamLobby.HostSteamId.Length > 0
@@ -2325,6 +2341,14 @@ namespace EtgMultiplayer
             }
         }
 
+        private void CancelPendingSteamConnection()
+        {
+            PeerHandle pending;
+            if (steamSocketsFlow == null || !steamSocketsFlow.TryGetPeer(steamSocketsAttempt, out pending)) return;
+            steamSocketsFlow.Fail(steamSocketsAttempt, "membership-lost");
+            steamSocketsTransport.Close(pending, DisconnectReason.LocalClose);
+        }
+
         private void TickSteamReconnect(float dt)
         {
             if (steamLobby.Phase != SteamLobbyPhase.Suspended && steamLobby.Phase != SteamLobbyPhase.Reconnecting) return;
@@ -2347,19 +2371,18 @@ namespace EtgMultiplayer
                 return;
             }
             if (!steamLobby.ReconnectDue(now)) return;
-            if (SteamIsHostSide()) return;
+            if (steamBridgeState.membershipRecovery.RequiresConfirmation || !IsActualSteamMember(OwnSteamId()))
+            {
+                CancelPendingSteamConnection();
+                BeginSteamMembershipRecovery();
+                return;
+            }
             if (!IsActualSteamMember(steamLobby.HostSteamId))
             {
                 steamRoomDisposition.RecordError(MenuText("Waiting for the original room host.",
                     "正在等待原房主恢复连接。"));
                 double next;
                 if (!steamLobby.BeginReconnect(now, out next)) LeaveSteamLobby("reconnect-exhausted");
-                return;
-            }
-            RefreshSteamMembership();
-            if (!IsActualSteamMember(OwnSteamId()))
-            {
-                BeginSteamMembershipRecovery();
                 return;
             }
             // 计划 7.1：Sockets 路径下"发起"与"建立"是分开的；真正的 NoteReconnectEstablished

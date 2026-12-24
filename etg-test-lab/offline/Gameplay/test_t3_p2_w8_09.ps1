@@ -73,10 +73,17 @@ public static class W809Audit {
     public static string[] Project(string src){
         var names=new[]{"Gameplay/ItemsAndOther/Items/EtgMultiplayerTableRage.cs","World/EtgMultiplayerEnvMechanisms.cs","World/EtgMultiplayerEnvironment.cs"};
         var full=names.Select(n=>Path.GetFullPath(Path.Combine(src,n))).ToArray();
-        string table=null,trap=null,clear=null;int writes=0,fileCount=0;bool environmentResetSeen=false;
+        string table=null,trap=null,clear=null,flips="";int writes=0,fileCount=0;bool environmentResetSeen=false;
         foreach(var path in Directory.EnumerateFiles(src,"*.cs",SearchOption.AllDirectories)){
             fileCount++;var code=File.ReadAllText(path);var tree=CSharpSyntaxTree.ParseText(code,Options,path);var root=tree.GetRoot();
             ClassDeclarationSyntax core=null;FieldDeclarationSyntax owner=null;
+            if(code.Contains("FlippableCover"))
+                foreach(var method in root.DescendantNodes().OfType<MethodDeclarationSyntax>()){
+                    switch(method.Identifier.ValueText){
+                        case "ApplyEnvironmentFlipRequest":case "IsRemoteBlankTable":case "TryApplyTableFlip":
+                            flips+=method.ToString()+"\n";break;
+                    }
+                }
             int index=Array.IndexOf(full,path);
             if(index>=0){
                 var error=tree.GetDiagnostics().FirstOrDefault(d=>d.Severity==DiagnosticSeverity.Error);Need(error==null,"target syntax: "+error);
@@ -119,7 +126,7 @@ public static class W809Audit {
         Reject("class Bad {void M(){p.tableEffectSources.ItemSource=null;}}","observation write/ref");
         Reject("class Bad {void M(){F(out p.tableEffectSources.ChainOrigin);}}","observation write/ref");
         Console.WriteLine("Roslyn src={0}, ownerRefs=1, privateFields=2, coreWrites={1}, externalWrites=0, refOut=0, mutableCollectionEscapes=0, negatives=8/8",fileCount,writes);
-        return new[]{table,trap,clear};
+        return new[]{table,trap,clear,flips};
     }
 }
 '@
@@ -149,22 +156,36 @@ namespace Dungeonator {
         public ReadOnlyCollection<IPlayerInteractable> GetRoomInteractables(){return tables.AsReadOnly();}
         public bool IsRegistered(IPlayerInteractable x){return tables.Contains(x);}
     }
-    public class DungeonData {public enum Direction {NORTH,SOUTH,EAST,WEST}}
+    public class DungeonData {public enum Direction {NORTH=0,EAST=2,SOUTH=4,WEST=6}}
 }
 namespace UnityEngine {
-    public struct Vector2 {public RoomHandler room;public RoomHandler GetAbsoluteRoom(){return room;}public static Vector2 zero {get{return new Vector2();}}}
+    public struct Vector2 {
+        public RoomHandler room;public float x,y;
+        public Vector2(float horizontal,float vertical){x=horizontal;y=vertical;room=null;}
+        public static Vector2 operator -(Vector2 left,Vector2 right){return new Vector2(left.x-right.x,left.y-right.y);}
+        public float sqrMagnitude {get{return x*x+y*y;}}
+        public RoomHandler GetAbsoluteRoom(){return room;}public static Vector2 zero {get{return new Vector2();}}
+    }
     public static class Random {public static float value {get{return 0.5f;}}}
 }
 public class TestTransform {public Vector2 position;}
 public class Projectile {}
-public class TestBody {public T GetComponent<T>() where T:class{return null;}}
-public class PlayerController {}
+public class TestBody {public Vector2 UnitBottomLeft,UnitDimensions;public T GetComponent<T>() where T:class{return null;}}
+public class PlayerController {public int started,completed;}
 public class GameManager {public static GameManager Instance=new GameManager();public static bool HasInstance {get{return Instance!=null;}}public PlayerController PrimaryPlayer=new PlayerController();}
 public class FlippableCover : IPlayerInteractable {
     public enum FlipStyle {ANY,NO_FLIPS,ONLY_FLIPS_LEFT_RIGHT,ONLY_FLIPS_UP_DOWN}
     public int id;public bool IsFlipped,IsBroken,IsGilded; public FlipStyle flipStyle;public DungeonData.Direction DirectionFlipped;
     public PlayerController m_flipperPlayer;public TestTransform transform=new TestTransform();public TestBody specRigidbody;
-    public Action onFlip;public void Flip(DungeonData.Direction dir){if(onFlip!=null)onFlip();}
+    public int blanks,flips;public Action onFlip;
+    public void ForceSetFlipper(PlayerController player){m_flipperPlayer=player;}
+    public void ForceBlank(float radius){if(radius!=2f)throw new Exception("micro blank radius");blanks++;}
+    public void Flip(DungeonData.Direction dir){
+        if(onFlip!=null)onFlip();
+        IsFlipped=true;DirectionFlipped=dir;flips++;
+        if(m_flipperPlayer!=null)m_flipperPlayer.started++;
+    }
+    public void Complete(){if(m_flipperPlayer!=null)m_flipperPlayer.completed++;}
 }
 public class TableFlipItem {public bool TableFlocking;public PlayerController m_owner;public PlayerController Owner {get{return m_owner;}}public void HandleProjectileEffect(FlippableCover table){}}
 namespace EtgMultiplayer {
@@ -174,7 +195,7 @@ public partial class EtgMultiplayerPlugin {
     static int TableId(FlippableCover c){return c==null?0:c.id;}
     const byte ClientTableFlockingTrapAction=0xB7,ClientTableRocketTrapAction=0xB6;
     const byte EnvironmentAckUnknown=0,EnvironmentAckApplied=1,EnvironmentTableSpawn=2,EnvironmentSourceHostRequest=3;
-    struct PeerHandle {} sealed class Peer {public int floor;}
+    struct PeerHandle {} sealed class Peer {public int floor;public bool hasPos;public Vector2 netPos;public uint originBinding;}
     readonly Dictionary<int,Peer> remotePlayers=new Dictionary<int,Peer>();
     FlippableCover requestTarget;int requests,acks;byte lastAck;
     void SendCustomEnvironmentTrapRequest(int id,Vector2 pos,byte action){requests++;}
@@ -182,6 +203,19 @@ public partial class EtgMultiplayerPlugin {
     bool IsCoopDown(int slot){return false;}
     object FindEnvironmentObject(int id,byte kind,Vector2 pos,byte source){return requestTarget!=null&&requestTarget.id==id?requestTarget:null;}
     static TableFlipItem ResolveTableRocketItem(){return null;}
+    const int EnvironmentFlipDirectionOffset=26;
+    class Replay {
+        public int environmentFlipsApplied,environmentFlipRejects;public bool replayingTableFlip;
+        public Replay replayQueue {get{return this;}}public FlippableCover ReplayTable;
+        public void BeginTableReplay(){replayingTableFlip=true;}public void EndTableReplay(bool previous){replayingTableFlip=previous;}
+        public void EnterTableReplay(FlippableCover table){ReplayTable=table;}public void RestoreTableReplay(FlippableCover previous){ReplayTable=previous;}
+    }
+    readonly Replay environmentState=new Replay(),worldReplayOrigin=new Replay();
+    FlippableCover FindTable(int id,Vector2 position,byte source){return (FlippableCover)FindEnvironmentObject(id,EnvironmentTableSpawn,position,source);}
+    byte ReplyEnvironmentTerminalState(int id,uint txn,PeerHandle source){throw new Exception("missing table");}
+    void LogBoth(string text){}void EnvironmentLogThrottled(string key,string text){throw new Exception(text);}
+    void MoveTableToWorldPosition(FlippableCover table,Vector2 position){table.transform.position=position;}
+    void ReindexTableAfterMove(FlippableCover table){}
     /*TRAP*/
     class ResetObserver {
         string order="";
@@ -193,6 +227,37 @@ public partial class EtgMultiplayerPlugin {
     sealed class ProbeStop : Exception {}
     static int checks;static void Check(bool ok,string label){if(!ok)throw new Exception(label);checks++;}
     static bool Origin(TableFlipOrigin? value,int slot,uint b){return value.HasValue&&value.Value.slot==slot&&value.Value.binding==b;}
+    public static void VerifyFlipper(){
+        var primary=GameManager.Instance.PrimaryPlayer;
+        var host=new EtgMultiplayerPlugin{sessionStarted=true,hosting=true};
+        host.remotePlayers[1]=new Peer{hasPos=true,originBinding=111};
+        host.remotePlayers[2]=new Peer{hasPos=true,originBinding=222};
+        const byte direction=(byte)DungeonData.Direction.SOUTH;
+        for(byte flags=0;flags<4;flags++){
+            int id=51+flags;
+            var table=host.requestTarget=new FlippableCover{id=id,m_flipperPlayer=primary,specRigidbody=new TestBody()};
+            var packet=new byte[40];packet[26]=direction;packet[27]=(byte)(flags&1);packet[28]=(byte)(flags>>1);
+            int before=host.acks;
+            Check(host.ApplyEnvironmentFlipRequest(packet,id,1,17,new PeerHandle())==EnvironmentAckApplied,"accepted remote request");
+            Check(host.ApplyEnvironmentFlipRequest(packet,id,2,18,new PeerHandle())==EnvironmentAckApplied,"second player reached flipped table");
+            table.Complete();
+            Check(host.acks==before+2&&host.lastAck==EnvironmentAckApplied&&table.flips==1&&table.blanks==(flags&1),"idempotent flip, blank and replies");
+            Check(Origin(host.tableFlipOrigins[id],flags<2?255:1,flags<2?0u:111u)&&table.DirectionFlipped==DungeonData.Direction.SOUTH,"remote source and direction");
+        }
+        Check(primary.started==0&&primary.completed==0,"remote flip credited the host");
+        var client=new EtgMultiplayerPlugin{sessionStarted=true,IsClient=true,mySlot=1,binding=111};
+        foreach(var origin in new[]{host.tableFlipOrigins[54],new TableFlipOrigin{slot=2,binding=111},
+            new TableFlipOrigin{slot=1,binding=222},host.tableFlipOrigins[51]}){
+            bool own=origin.slot==1&&origin.binding==111;
+            int expected=primary.started+(own?1:0);
+            var replica=new FlippableCover{id=51,m_flipperPlayer=own?null:primary,specRigidbody=new TestBody()};
+            client.tableFlipOrigins[51]=origin;
+            Check(client.TryApplyTableFlip(replica,Vector2.zero,direction)&&client.TryApplyTableFlip(replica,Vector2.zero,direction),"replay and position refresh");
+            replica.Complete();
+            Check(replica.flips==1&&replica.blanks==0&&primary.started==expected&&primary.completed==expected,
+                "wrong replay recipient: slot="+origin.slot+" binding="+origin.binding);
+        }
+    }
     public static int VerifyScope(){
         var a=new EtgMultiplayerPlugin();var b=new EtgMultiplayerPlugin();var x=a.tableEffectSources;var y=b.tableEffectSources;
         Check(!ReferenceEquals(x,y)&&x.ChainOrigin==null&&x.ItemSource==null&&y.ChainOrigin==null&&y.ItemSource==null,"distinct owners with null defaults");
@@ -223,6 +288,7 @@ public partial class EtgMultiplayerPlugin {
         var other=new FlippableCover{id=31};room.tables.Add(trapTable);room.tables.Add(other);a.requestTarget=trapTable;
         a.remotePlayers[1]=new Peer{floor=a.hostFloorCounter};a.tableFlipOrigins[trapTable.id]=new TableFlipOrigin{slot=1,binding=111};
         for(int i=0;i<2;i++){
+            other.IsFlipped=false;
             bool fail=i==1,visited=false,caught=false,returned=true;int before=a.acks;
             other.onFlip=delegate{
                 visited=true;Check(Origin(x.ChainOrigin,1,111),"remote origin installed during native flip");
@@ -261,7 +327,9 @@ public partial class EtgMultiplayerPlugin {
     }
 }}
 '@
-$harness = $harness.Replace('/*TRAP*/',$parts[1]).Replace('/*CLEAR*/',$parts[2])
+$harness = $harness.Replace('/*TRAP*/',$parts[1]+$parts[3]).Replace('/*CLEAR*/',$parts[2])
 $product = Compile-InMemory -Sources @($parts[0],$harness)
 $checks = $product.GetType('EtgMultiplayer.EtgMultiplayerPlugin')::VerifyScope()
+$product.GetType('EtgMultiplayer.EtgMultiplayerPlugin')::VerifyFlipper()
+"PASS native flip ownership: remote request, retry, bystander, rebound slot, no player, own echo"
 "PASS T3-P2-W8-09 #2721 | C#5 in-memory behavioral checks=$checks | flocking, client trap success/throw, item active/inactive, two instances, reset chain>item"

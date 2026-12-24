@@ -136,6 +136,7 @@ $world = @(
     R18Member SessionAuthorityAccess EtgMultiplayerPlugin ReadParticipantId
     Method Session 'private void ApplyRoster('
     Method BigShotgun 'private Peer PlayerShotPeer('
+    Method BigShotgun 'private bool PlayerShotPeerOnFloor('
     Method PlayerShots 'private static ulong PlayerShotKey('
     Method Blanks 'private Peer FindPeerBySlot('
     'internal static class PacketInput {'

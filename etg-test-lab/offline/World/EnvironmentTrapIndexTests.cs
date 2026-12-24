@@ -20,6 +20,16 @@ namespace EtgMultiplayer
         public bool Equals(PeerHandle other) { return Value == other.Value; }
     }
     public class PathMover { public bool IsUsingAlternateTargets; }
+    public class PlayerController { public bool Ghost; }
+    public class Projectile { public object Owner; }
+    public class CollisionData { public Body OtherRigidbody; }
+    public class Body { public Projectile projectile; }
+    public static class Mathf
+    {
+        public static float Min(float first, float second) { return Math.Min(first, second); }
+        public static float Max(float first, float second) { return Math.Max(first, second); }
+        public static float Pow(float value, float exponent) { return (float)Math.Pow(value, exponent); }
+    }
     public class SimpleSecretRoomTrigger : Component { public SecretRoom referencedSecretRoom; }
     public class SecretRoom { public bool IsOpen; }
     public class InteractableDoorController : Component { }
@@ -65,12 +75,62 @@ namespace EtgMultiplayer
             SendEnvironmentAck(source, answer, txn, id, 0f);
             return answer;
         }
-        private void SendWorldPacket(byte[] packet, PeerHandle source) { replies++; lastAck = packet[6]; }
+        private byte[] ack;
+        private void SendWorldPacket(byte[] packet, PeerHandle source)
+        {
+            if (!IsClient) { replies++; lastAck = packet[6]; ack = packet; return; }
+            Check(packet[4] == MsgEnvironmentState && packet[24] == EnvironmentTrapRequest && packet[25] == EnvironmentTrap
+                && BitConverter.ToInt32(packet, 8) == 501, "trap request payload");
+            dispatched.Add(new PendingEnvironmentRequest { packet = packet, slot = packet[5], txn = BitConverter.ToUInt32(packet, 12),
+                receivedAt = Time.unscaledTime, source = new PeerHandle { Value = packet[5] } });
+        }
         private void LogBoth(string text) { }
         private static bool TryStartCrushDoor(ForgeCrushDoorController target) { throw new NotSupportedException(); }
         private void PublishTrapTriggered(BraveBehaviour target) { throw new NotSupportedException(); }
         private MineCartSwitch publishedMineSwitch;
-        private void PublishMineCartSwitchState(MineCartSwitch target, bool alternate) { publishedMineSwitch = target; }
+        private readonly EtgMultiplayerEnvTransactionCursor environmentRequestCursor = new EtgMultiplayerEnvTransactionCursor();
+        private readonly Dictionary<Projectile, int> remoteProjectileIds = new Dictionary<Projectile, int>();
+        private EtgMultiplayerPlugin projectilesState { get { return this; } }
+        private const byte mySlot = 2;
+        private bool TransportReady = true, HasManualPeer = true;
+        private static bool IsNetworkGhost(PlayerController owner) { return owner.Ghost; }
+        private static bool IsFinite(float value) { return !float.IsNaN(value) && !float.IsInfinity(value); }
+        private readonly List<PendingEnvironmentRequest> dispatched = new List<PendingEnvironmentRequest>();
+        private const byte EnvironmentTruthChestUnsealed = 8, BigShotgunEnvironmentKind = 18;
+        private readonly PeerHandle manualPeer = new PeerHandle { Value = 1 };
+        private readonly Dictionary<uint, ClientEnvironmentRequest> pendingEnvironmentRequests = new Dictionary<uint, ClientEnvironmentRequest>();
+        private readonly List<byte[]> pendingEnvironmentSends = new List<byte[]>();
+        private readonly List<uint> environmentAnsweredScratch = new List<uint>();
+        private readonly HashSet<int> pendingUnlockedChestOpens = new HashSet<int>();
+        private readonly Dictionary<int, int> chestIdAliases = new Dictionary<int, int>();
+        private float environmentSendTokens = EnvironmentSendBurst, environmentSendTokenAt;
+        private int environmentRequestAcks, environmentRequestUnknown, environmentRequestExpired, environmentRequestRetries;
+        private EtgMultiplayerPlugin replayQueue { get { return this; } }
+        private void RecordPacedSend() { }
+        private void ProfileRetry() { }
+        private bool TrySendQueuedEnvironmentRequest(byte[] packet) { SendWorldPacket(packet, manualPeer); return true; }
+        private bool IsTerminalEnvironmentRequest(byte[] packet) { return false; }
+        private bool IsKnownUnknownBreakableRequest(byte[] packet) { return false; }
+        private bool HasChestKeyEscrow(uint txn) { return false; }
+        private bool IsNpcPersonalVariantPacket(byte[] packet) { return false; }
+        private void CancelUnsentChestKeys(float now) { }
+        private void SettleChestKey(uint txn, byte status) { }
+        private void LogChestDiagThrottled(string key, string message) { throw new NotSupportedException(); }
+        private void CompleteBigShotgun(uint txn, byte status) { throw new NotSupportedException(); }
+        private void CompleteNpcPersonalVariant(uint txn, byte status) { throw new NotSupportedException(); }
+        private void ApplyModuleRevisionAck(ClientEnvironmentRequest request, byte[] packet) { }
+        private void ClearPredictedCheeseEat(byte[] packet, int id) { }
+        private void RecordKnownUnknownBreakable(byte[] packet, int id) { throw new NotSupportedException(); }
+        private void ReplayRejectedModuleTrigger(ClientEnvironmentRequest request) { throw new NotSupportedException(); }
+        private void EnvironmentLogThrottled(string key, string message) { }
+        private int switchPublications;
+        private bool publishedAlternate;
+        private void PublishMineCartSwitchState(MineCartSwitch target, bool alternate)
+        {
+            publishedMineSwitch = target;
+            publishedAlternate = alternate;
+            switchPublications++;
+        }
         private static bool TryBurstFlamePipe(ForgeFlamePipeController target) { throw new NotSupportedException(); }
         private void PublishFlamePipeBurst(ForgeFlamePipeController target) { throw new NotSupportedException(); }
         private static bool TryDecodeBrazierAction(byte action, out bool broken, out float dx, out float dy) { throw new NotSupportedException(); }
@@ -147,6 +207,86 @@ namespace EtgMultiplayer
             Time.unscaledTime += EnvironmentRequestTotalTimeout;
             Check(host.ApplyAdmittedTrapRequest(expired) && host.lastAck == EnvironmentAckUnknown
                 && host.testLedger.StatusOf(expired.txn) == EnvironmentAckUnknown, "expired miss leaves no permanent busy ledger row");
+        }
+
+        private static void TestMineCartVolley()
+        {
+            Scene scene = NewTrapFloor();
+            var root = new GameObject { scene = scene };
+            scene.Roots.Add(root);
+            var target = SpawnTrap<MineCartSwitch>(root, 501, 40f);
+            var mover = new PathMover();
+            target.room = new RoomHandler { components = new List<PathMover> { mover } };
+            var host = new EtgMultiplayerPlugin();
+            host.remotePlayers[2] = new Peer { hasPos = true, netPos = new Vector3(40f, 0f, 0f) };
+            var player = new PlayerController();
+            var collision = new CollisionData { OtherRigidbody = new Body { projectile = new Projectile { Owner = player } } };
+            var saved = Instance;
+            Instance = host;
+            Check(MineCartSwitchCollisionPrefix(target, collision), "host keeps native collision");
+            host.remoteProjectileIds.Add(collision.OtherRigidbody.projectile, 1);
+            Check(!MineCartSwitchCollisionPrefix(target, collision), "host ignores replica collision");
+            Check(MineCartSwitchCollisionPrefix(target, new CollisionData { OtherRigidbody = new Body() }), "non-projectile uses native path");
+            var client = Instance = new EtgMultiplayerPlugin { IsClient = true, hosting = false, sessionStarted = false };
+            Check(MineCartSwitchCollisionPrefix(target, collision), "offline keeps native collision");
+            client.sessionStarted = true;
+            client.remoteProjectileIds.Add(collision.OtherRigidbody.projectile, 1);
+            Check(!MineCartSwitchCollisionPrefix(target, collision), "replica does not toggle locally");
+            collision.OtherRigidbody.projectile = new Projectile { Owner = new PlayerController { Ghost = true } };
+            Check(!MineCartSwitchCollisionPrefix(target, collision), "ghost suppressed");
+            collision.OtherRigidbody.projectile = new Projectile { Owner = new object() };
+            Check(!MineCartSwitchCollisionPrefix(target, collision) && client.dispatched.Count == 0, "no unowned or replica uplink");
+            var seen = new HashSet<uint>();
+            foreach (float now in new[] { 22f, 22f, 22.05f, 22.1f })
+            {
+                Time.unscaledTime = now;
+                collision.OtherRigidbody.projectile = new Projectile { Owner = player };
+                Check(!MineCartSwitchCollisionPrefix(target, collision), "client waits for authoritative state");
+                Check(client.dispatched.Count == seen.Count + 1, "one uplink per real collision");
+                if (client.dispatched.Count <= seen.Count) continue;
+                PendingEnvironmentRequest request = client.dispatched[seen.Count];
+                Check(request.txn != 0 && seen.Add(request.txn), "different shots have different transaction IDs");
+                Check(host.ApplyAdmittedTrapRequest(request) && host.publishedMineSwitch == target
+                    && host.switchPublications == seen.Count && host.publishedAlternate == mover.IsUsingAlternateTargets
+                    && mover.IsUsingAlternateTargets == (seen.Count % 2 != 0), "host flips and publishes once per admitted hit");
+            }
+            Check(seen.Count == 4 && !mover.IsUsingAlternateTargets, "four rapid hits return to the original branch");
+            client = Instance = new EtgMultiplayerPlugin { IsClient = true, hosting = false };
+            for (int shot = 0; shot < 5; shot++) MineCartSwitchCollisionPrefix(target, collision);
+            Check(client.dispatched.Count == 4 && client.pendingEnvironmentSends.Count == 1, "fifth same-tick hit waits for budget");
+            Time.unscaledTime += 0.1f;
+            client.TickEnvironmentRequests();
+            Check(client.dispatched.Count == 5 && client.pendingEnvironmentSends.Count == 0, "queued hit is sent after refill");
+            var state = new byte[EnvironmentPacketSize];
+            foreach (bool alternate in new[] { true, false })
+            {
+                state[EnvironmentFlipDirectionOffset] = TrapAndFuseRules.EncodeMineCartSwitchDirection(alternate);
+                client.ReceiveState(501, EnvironmentTrap, EnvironmentTriggered, state);
+                Check(client.pendingEnvironmentRequests.Count == 5, "switch state is not a transaction receipt");
+            }
+            for (int index = 0; index < client.dispatched.Count; index++)
+            {
+                if (index == 1) continue;
+                host.SendEnvironmentAck(client.dispatched[index].source, EnvironmentAckApplied, client.dispatched[index].txn, 501, 0f);
+                client.HandleEnvironmentAck(host.ack);
+            }
+            Time.unscaledTime += 0.4f;
+            client.TickEnvironmentRequests();
+            Check(client.dispatched.Count == 6 && client.dispatched[5].txn == client.dispatched[1].txn,
+                "only the lost second hit retries, with its original transaction");
+            host.SendEnvironmentAck(client.dispatched[1].source, EnvironmentAckApplied, client.dispatched[1].txn, 501, 0f);
+            client.HandleEnvironmentAck(host.ack);
+            Check(client.pendingEnvironmentRequests.Count == 0 && client.environmentRequestAcks == 5, "exact receipts retire all five hits");
+            byte[] hanging = client.BuildEnvironmentTrapRequestPacket(501, new Vector2(), 6);
+            hanging[24] = 9;
+            client.RegisterEnvironmentRequest(hanging, 501, 6, Time.unscaledTime);
+            client.ReceiveState(501, EnvironmentTrap, EnvironmentTriggered, state);
+            Check(client.pendingEnvironmentRequests.Count == 0, "hanging object with the same action byte still completes");
+            client.RegisterEnvironmentRequest(client.dispatched[0].packet, 501, client.dispatched[0].txn, Time.unscaledTime);
+            state[EnvironmentFlipDirectionOffset] = 0;
+            client.ReceiveState(501, EnvironmentTrap, EnvironmentTriggered, state);
+            Check(client.pendingEnvironmentRequests.Count == 0, "ordinary trigger still clears the object");
+            Instance = saved;
         }
 
         private static void TestNewMineCartSwitchNearCachedSwitch()
@@ -318,6 +458,7 @@ namespace EtgMultiplayer
                 "same ID still resolves to a surviving active candidate");
             TestHostTrapRefresh();
             TestNewMineCartSwitchNearCachedSwitch();
+            TestMineCartVolley();
 #endif
         }
 
