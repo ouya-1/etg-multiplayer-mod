@@ -85,7 +85,7 @@ namespace Steamworks
 }
 namespace EtgMultiplayer
 {
-    internal static class Time { internal const double realtimeSinceStartup = 5; internal const float unscaledTime = 5; internal static int frameCount; }
+    internal static class Time { internal const double realtimeSinceStartup = 5; internal static float unscaledTime = 5; internal static int frameCount; }
     internal static class Foyer { internal const bool DoMainMenu = true; }
     internal static class DrawSmoothing { internal static void Tick() { } }
     // Stand-ins unrelated to network policy: UI labels, text sanitization, local content, Unity ticks.
@@ -323,12 +323,49 @@ namespace EtgMultiplayer
                 Require(host.steamParticipantBindings.TryBind(host.steamLobby, GuestId, Guid.NewGuid(), 1), "bind original Steam guest");
                 Require(host.SetSteamRoomJoinable(true, "lobby") && !SteamMatchmaking.Joinable,
                     "present Steam member cannot open a LAN seat");
+                int writes = SteamMatchmaking.JoinableWrites;
+                host.TickSteamRoomPublication();
+                Require(SteamMatchmaking.JoinableWrites == writes, "unchanged held seat republished the lobby");
+                host.occupiedSeats = 3;
+                host.TickSteamRoomPublication();
+                Require(SteamMatchmaking.Joinable && SteamMatchmaking.Data["etgm_members"] == "3"
+                    && SteamMatchmaking.Data[SteamRejoinRules.MetadataKey] == GuestId,
+                    "released LAN seat did not reopen the mixed lobby");
+                host.occupiedSeats = 4;
+                host.TickSteamRoomPublication();
+                Require(!SteamMatchmaking.Joinable && SteamMatchmaking.Data["etgm_members"] == "4",
+                    "replacement LAN seat left the mixed lobby open");
                 SteamMatchmaking.Members.Remove(Guest);
                 host.steamDirectoryVisibility.InvalidateMembership();
                 Require(host.SetSteamRoomJoinable(true, "lobby") && SteamMatchmaking.Joinable
                     && SteamMatchmaking.Data["etgm_members"] == "4", "absent Steam guest must be able to reach held seat");
                 Require(host.SetSteamRoomJoinable(false, "starting") && !SteamMatchmaking.Joinable,
                     "held seat cannot reopen departure countdown");
+                writes = SteamMatchmaking.JoinableWrites;
+                host.lobbyStage = 1;
+                host.occupiedSeats = 3;
+                host.TickSteamRoomPublication();
+                Require(SteamMatchmaking.JoinableWrites == writes, "LAN seat change interrupted departure");
+                host.lobbyStage = 0;
+                host.lobbyReturning = true;
+                host.TickSteamRoomPublication();
+                host.lobbyReturning = false;
+                host.sessionStarted = true;
+                host.TickSteamRoomPublication();
+                Require(SteamMatchmaking.JoinableWrites == writes, "lobby seat refresh ran outside the lobby");
+                host.sessionStarted = false;
+                SteamMatchmaking.Data.Remove(SteamLobbyMetadata.Key);
+                host.TickSteamRoomPublication();
+                Require(SteamMatchmaking.JoinableWrites == writes + 1 && !SteamMatchmaking.Joinable,
+                    "missing metadata must leave the lobby closed");
+                SteamMatchmaking.Data[SteamLobbyMetadata.Key] = Metadata("sns2");
+                Time.unscaledTime += 0.5f;
+                host.TickSteamRoomPublication();
+                Require(SteamMatchmaking.JoinableWrites == writes + 1, "seat mismatch bypassed publication backoff");
+                Time.unscaledTime += 0.5f;
+                host.TickSteamRoomPublication();
+                Require(SteamMatchmaking.Joinable && SteamMatchmaking.Data["etgm_members"] == "3",
+                    "seat update failed to retry at one second");
             }
         }
         private static void AuthorityAndInvite()
