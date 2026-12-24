@@ -170,7 +170,7 @@ using UnityEngine;
 namespace EtgMultiplayer {
     public partial class EtgMultiplayerPlugin {
         __CONSTANTS__
-        internal sealed class Peer { public int assignedSlot; public ushort floor; public uint originBinding; }
+        internal sealed class Peer { public int assignedSlot; public ushort floor,loadedFloor; public uint originBinding; }
         private sealed class RemoteWeaponDescriptor { public ushort equipmentRevision,gunId,secondaryGunId; public byte secondaryFlags; }
         private struct RemoteGunVisual { public GameObject go; public tk2dBaseSprite sprite; public bool drawReady; public ushort gunId; }
         private sealed class Weapons {
@@ -263,19 +263,19 @@ namespace EtgMultiplayer {
             Light found=null;foreach(Light l in GameObject.Live)if(l.transform.parent==anchor) {if(found!=null)throw new Exception("duplicate light at anchor");found=l;}
             return found;
         }
-        private void RemoteCases() {
+        private void RemoteCases(bool split) {
             sessionStarted=true;
             var main=Visual(2,false,10);var d=new RemoteWeaponDescriptor {gunId=10,secondaryGunId=20,secondaryFlags=1,equipmentRevision=7};
             descriptors[2]=d;
-            var connection=new Peer {assignedSlot=2,originBinding=41,floor=5};
+            var connection=new Peer {assignedSlot=2,originBinding=41,loadedFloor=5,floor=(ushort)(split?0:5)};
             var a=Packet(2,3,300,1010,7);var b=Packet(2,7,2,1020,7);
-            var owner=new Peer {assignedSlot=2,originBinding=41,floor=5};owners[2]=owner;
+            var owner=connection;owners[2]=owner;
             HandleGunLightUplink(a,new Peer {assignedSlot=3,originBinding=41});Reject(relayed.Count==0,"wrong assigned slot despite valid mapped owner");
             HandleGunLightUplink(a,new Peer {assignedSlot=2,originBinding=40});Reject(relayed.Count==0,"wrong connection binding despite valid mapped owner");
             owners.Remove(2);HandleGunLightUplink(a,connection);Reject(relayed.Count==0,"no owner for slot");
-            owner.originBinding=40;owners[2]=owner;
+            owners[2]=new Peer {assignedSlot=2,originBinding=40,loadedFloor=5};
             HandleGunLightUplink(a,connection);Reject(relayed.Count==0,"slot reowned, envelope mismatch");
-            owner.originBinding=41;IsClient=true;Reject(!ReceiveGunLight(a),"client's own slot");IsClient=false;
+            owners[2]=owner;IsClient=true;Reject(!ReceiveGunLight(a),"client's own slot");IsClient=false;
             Reject(!ReceiveGunLight(Packet(2,3,300,5000,7)),"unknown gun map");
             HandleGunLightUplink(a,connection);
             Check(relayed.Count==1 && ReferenceEquals(a,relayed[0]) && ReferenceEquals(connection,relayedOwner) && relayedFloor==5 &&
@@ -314,21 +314,24 @@ namespace EtgMultiplayer {
             Check(ReceiveGunLight(Packet(2,3,uint.MaxValue,1020,8)) && !oldOwnerLight.enabled && GameObject.Live.Count==0,"binding change retires previous frame before tick");
             Check(ReceiveGunLight(Packet(2,3,0,1020,8)),"sequence wrap");Reject(!ReceiveGunLight(Packet(2,3,uint.MaxValue,1020,8)),"stale pre-wrap frame");
             TickGunLight();Check(GameObject.Live.Count==1,"new binding visual");
+            owner=new Peer {assignedSlot=2,originBinding=42,floor=5,loadedFloor=9};owners[2]=owner;
             IsClient=true;mySlot=1;TickGunLight();Check(GameObject.Live.Count==0,"client floor checked, not host floor");
+            owner.loadedFloor=0;
             owner.floor=(ushort)myFloor;Check(ReceiveGunLight(Packet(2,3,1,1020,8)),"new site after floor retirement");TickGunLight();
             var other=new EtgMultiplayerPlugin();other.ClearGunLight();Check(GameObject.Live.Count==1,"two plugin instances do not share state");
             ClientRecoveryBlocked=true;TickGunLight();Check(GameObject.Live.Count==0 && GameObject.Created==GameObject.Destroyed,"recovery clears all views");
         }
-        public static int[] RunGunLightCases() {
+        public static int[] RunGunLightCases(bool split) {
             Check(MsgGunLightState==0x2B && ProtocolRevision==255 && WireProtocol.CompatibilityRevision==412,"message and compatibility");
             new EtgMultiplayerPlugin().CaptureCases();int capture=checks;
-            new EtgMultiplayerPlugin().RemoteCases();
+            new EtgMultiplayerPlugin().RemoteCases(split);
             return new int[] {capture,checks-capture,negatives,GameObject.Created,GameObject.Destroyed};
         }
     }
 }
 '@
-$harness = $harness.Replace('__CONSTANTS__',$pluginConstants)
+$floorCheck = (Tree (Source ($weapons+'EtgMultiplayerBigShotgun.cs'))).GetRoot().DescendantNodes() | Where-Object { $_.Identifier.ValueText -ceq 'PlayerShotPeerOnFloor' }
+$harness = $harness.Replace('__CONSTANTS__',$pluginConstants + [Environment]::NewLine + $floorCheck.ToString())
 $refs = [Microsoft.CodeAnalysis.MetadataReference[]]@(foreach ($dll in Get-ChildItem (Join-Path $PSHOME 'ref') -Filter '*.dll' -File) {
     [Microsoft.CodeAnalysis.MetadataReference]::CreateFromFile($dll.FullName)
 })
@@ -343,11 +346,13 @@ function Run-Probe([string]$name,[string]$domain,[string]$caller) {
         $result = $comp.Emit($ms)
         if (!$result.Success) { throw ("$name C#5: " + (($result.Diagnostics | Where-Object Severity -eq Error) -join [Environment]::NewLine)) }
         $type = [Reflection.Assembly]::Load($ms.ToArray()).GetType('EtgMultiplayer.EtgMultiplayerPlugin',$true)
-        $type.GetMethod('RunGunLightCases').Invoke($null,$null)
+        $type.GetMethod('RunGunLightCases').Invoke($null,@($name -eq 'split'))
     } finally { $ms.Dispose() }
 }
+$split = @(Run-Probe 'split' $newLight $newAdapter)
 $baseline = @(Run-Probe 'baseline' $oldLight $oldAdapter)
 $current = @(Run-Probe 'extracted' $newLight $newAdapter)
+if (($split -join ',') -cne ($current -join ',')) { throw 'Connection and pose floor observations differ' }
 if (($current -join ',') -cne ($baseline -join ',')) { throw "Baseline/candidate observations differ: $baseline vs $current" }
 Write-Host (("PASS #3036 W18-01 C#5 in-memory baseline and candidate each {0} checks (capture {1}, receive/tick {2}; {3} negative controls), " +
     "test light objects created/destroyed {4}/{5}, 0x2B absent/present 20/104 B, wire255 compat412.") -f

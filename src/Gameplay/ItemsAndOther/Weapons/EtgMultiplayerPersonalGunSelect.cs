@@ -39,7 +39,7 @@ namespace EtgMultiplayer
         float GunLightReplication.IPort.Now { get { return Time.unscaledTime; } }
         uint GunLightReplication.IPort.SourceTick { get { return unchecked((uint)Environment.TickCount); } }
         byte GunLightReplication.IPort.LocalSlot { get { return IsClient ? mySlot : (byte)0; } }
-        int GunLightReplication.IPort.LocalFloor { get { return IsClient ? myFloor : hostFloorCounter; } }
+        bool GunLightReplication.IPort.OwnerOnFloor(Peer owner) { return PlayerShotPeerOnFloor(owner); }
         ushort GunLightReplication.IPort.EquipmentRevision { get { return weaponsState.localEquipmentRevision; } }
         uint GunLightReplication.IPort.EnvelopeBinding { get { return currentEnvelopeBinding; } }
         ushort GunLightReplication.IPort.WireGunId(int localId) { return ToWireGunId(localId); }

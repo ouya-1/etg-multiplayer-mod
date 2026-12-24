@@ -528,6 +528,7 @@ namespace EtgMultiplayer {
     }
 }
 '@
-$code = $fixture.Replace('__BOSS_KEY__',$key) + [Environment]::NewLine + ($parts -join [Environment]::NewLine)
+$floorCheck = [regex]::Match((ReadSource EtgMultiplayerBigShotgun),'(?ms)private bool PlayerShotPeerOnFloor\(Peer owner\).*?^        }').Value
+$code = $fixture.Replace('__BOSS_KEY__',$key).Replace('Peer PlayerShotPeer(', $floorCheck + ' Peer PlayerShotPeer(') + [Environment]::NewLine + ($parts -join [Environment]::NewLine)
 Add-Type -TypeDefinition $code -CompilerOptions '/langversion:5','/optimize+','/warn:0'
 [EtgMultiplayer.EtgMultiplayerPlugin]::Run()

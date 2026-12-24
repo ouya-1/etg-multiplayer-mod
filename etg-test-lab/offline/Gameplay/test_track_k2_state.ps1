@@ -280,20 +280,14 @@ foreach ($name in $keep.Keys) {
     Same ($b | Where-Object Name -CEQ $owner | ForEach-Object Sig) "private readonly $class $owner = new $class()" "$name owner"
     Same ($nested.Sig -creplace '^internal ','private ') $transfer.Sig "$name type/init/readonly"
     Same ([array]::IndexOf(@($a.Name),$transfer[0].Name)) ([array]::IndexOf(@($b.Name),$owner)) "$name owner position"
-    $original = $old.Members | Where-Object { $_ -notin $a.Node -and $_.Identifier.ValueText -cne 'AcquireTeammateShotVisual' -and ($name -cne 'BelloReaction' -or $_.Identifier.ValueText -cin $selected) } | ForEach-Object { $_.ToString() }
+    $behavioral = 'AcquireTeammateShotVisual','TickTalkingGun'
+    $original = $old.Members | Where-Object { $_ -notin $a.Node -and $_.Identifier.ValueText -cnotin $behavioral -and ($name -cne 'BelloReaction' -or $_.Identifier.ValueText -cin $selected) } | ForEach-Object { $_.ToString() }
     $rocketRewrites = if ($name -ceq 'RocketSync') {
         Get-RocketK2Rewrites $old $new
     }
-    $restored = $new.Members | Where-Object { $_ -notin $physical.Node -and $_ -ne $tail -and $_ -notin $extra -and $_.Identifier.ValueText -cne 'AcquireTeammateShotVisual' -and ($name -cne 'BelloReaction' -or $_.Identifier.ValueText -cin $selected) } | ForEach-Object {
+    $restored = $new.Members | Where-Object { $_ -notin $physical.Node -and $_ -ne $tail -and $_ -notin $extra -and $_.Identifier.ValueText -cnotin $behavioral -and ($name -cne 'BelloReaction' -or $_.Identifier.ValueText -cin $selected) } | ForEach-Object {
         $body = $_.ToString().Replace("$owner.",'').Replace("`r",'')
         if ($rocketRewrites -and $rocketRewrites.ContainsKey($body)) { $body = $rocketRewrites[$body] }
-        # W4 #2867-2878 renamed the anchor service. Pin the exact current call; only
-        # its spelling changes in the historical K2 projection (no argument or branch changes).
-        if ($name -ceq 'TalkingGun' -and $_.Identifier.ValueText -ceq 'TickTalkingGun') {
-            $call = 'bool ready = TryResolveRemoteGunEffectAnchor(slot, hand != 0, TalkingGunWire.GunId,'
-            if (!$body.Contains($call)) { throw 'TalkingGun W4 anchor call' }
-            $body = $body.Replace($call, $call.Replace('TryResolveRemoteGunEffectAnchor','TryGetRemoteGunEffectAnchor'))
-        }
         if ($name -cin 'GuideDeathReplay','ConvictDeathReplay') {
             $body = $body.Replace("$ref.AbortIfCurrent(lease);","if ($key == lease) $key = null;").Replace(
                 "$ref.ReleaseCurrent();", "$key = null;").Replace('terminalReplaySettlement.AbortReplay();',

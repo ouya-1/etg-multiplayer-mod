@@ -179,7 +179,8 @@ foreach($file in $owners.Keys){
         $retained=@($retained | Where-Object Name -cne 'meduziEventSequenceCore')+@([pscustomobject]@{Shape='private uint meduziSequence'})
     }
     if(Compare-Object $prior.Shape ($inside.Shape+@($retained | ForEach-Object Shape)) -CaseSensitive){throw "field mismatch $file"}
-    $a=@($old.Members|Where-Object {$_ -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax]}|ForEach-Object ToString)
+    $equipmentTicks = 'TickPlayerJetpack','TickPlayerBattleStandard'
+    $a=@($old.Members|Where-Object {$_ -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and $_.Identifier.Text -cnotin $equipmentTicks}|ForEach-Object ToString)
     $methodOwner=$new
     if ($split) {
         $rel=[IO.Path]::GetRelativePath($root,$currentPath).Replace('\','/')
@@ -192,7 +193,7 @@ foreach($file in $owners.Keys){
             if ($LASTEXITCODE) {throw "Current $type differential: $gate"}
         }
     }
-    $b=@($methodOwner.Members|Where-Object {$_ -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and $_ -ne $state -and $_ -ne $seqCore -and $_ -ne $seqView}|ForEach-Object ToString)
+    $b=@($methodOwner.Members|Where-Object {$_ -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and $_ -ne $state -and $_ -ne $seqCore -and $_ -ne $seqView -and $_.Identifier.Text -cnotin $equipmentTicks}|ForEach-Object ToString)
     if ($type -ceq 'GunLightState') {
         # The W18 adapter check preserves the complete shared anchor method, and W4
         # executes both real consumers and its rejection/visibility mutants.
@@ -208,7 +209,7 @@ foreach($file in $owners.Keys){
     $before+=$prior.Count;$after+=$now.Count;$moved+=$inside.Count
 }
 if($before -ne 62 -or $after -ne 17 -or $moved -ne 54){throw 'field count'}
-"PASS N1 $before -> $after, $moved fields in 9 containers; C#5 method equivalence"
+"PASS N1 $before -> $after, $moved fields in 9 containers; equipment ticks covered separately by R14A"
 foreach($name in 'test_r14_a_companions','test_dagger_reticles_alloc','test_r11_c_blackholepresentat','test_plan_916_meduzi_audio'){
     & pwsh -NoProfile -File (Join-Path $PSScriptRoot $(switch -Exact ($name) { 'test_dagger_reticles_alloc' {'../Diagnostics/test_dagger_reticles_alloc.ps1';break} 'test_plan_916_meduzi_audio' {'../Presentation/test_plan_916_meduzi_audio.ps1';break} 'test_r11_c_blackholepresentat' {'../Networking/test_r11_c_blackholepresentat.ps1';break} 'test_r14_a_companions' {'../Networking/test_r14_a_companions.ps1';break} default {"$name.ps1"} }))
     if($LASTEXITCODE){throw $name}
