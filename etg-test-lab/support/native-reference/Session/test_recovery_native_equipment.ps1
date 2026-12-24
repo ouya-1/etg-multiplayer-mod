@@ -112,7 +112,9 @@ class PlatinumBulletsItem : PassiveItem {
     void HandleEnemyKilled(PlayerController owner,HealthHaver enemy) { Kills++; }
     void HandleGunChanged(Gun previous,Gun current,bool changed) {}
 }
+public class ProjectileVolleyData {}
 public class PlayerStats {
+    public Action<ProjectileVolleyData> AdditionalVolleyModifiers;
     $($stats.Members | Where-Object { $_.Identifier.ValueText -eq 'StatType' })
     internal float Value(PlayerController owner, StatType stat) {
         float num=0; float[] array=new float[256],array2=Enumerable.Repeat(1f,256).ToArray();

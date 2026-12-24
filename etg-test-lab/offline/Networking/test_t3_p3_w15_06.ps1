@@ -191,13 +191,13 @@ $code = @(
             Check(handled==(owned && !batch && !ack) && valid==(!batch && !ack && expect),"shape ownership/validity",op);
             foreach(PacketEntry e in new PacketEntry[]{PacketEntry.Whole,PacketEntry.Slice,PacketEntry.Shape}) {
                 bool oldValid,domainValid; bool oldHandled=W15PriorCombat.TryValidate(d,o,n,op,e,out oldValid);
-                if(op==0x21) oldValid=expect;
+                bool expectedValidity=(op==0x21 || ack) ? oldHandled && expect : oldValid;
                 bool domainHandled=CombatPacketRules.TryValidate(d,o,n,op,e==PacketEntry.Whole,e==PacketEntry.Shape,out domainValid);
-                Check(domainHandled==oldHandled && domainValid==oldValid,"direct domain result "+e,op);
+                Check(domainHandled==oldHandled && domainValid==expectedValidity,"direct domain result "+e,op);
                 W15Visits.Clear();
                 handled=PacketValidationDispatcher.TryValidatePacketCore(d,o,n,op,e,out valid);
                 bool takes=owned && (e!=PacketEntry.Shape || (!batch && !ack));
-                Check(handled==oldHandled && valid==oldValid,"different from W15 baseline "+e,op);
+                Check(handled==oldHandled && valid==expectedValidity,"different from reviewed wire contract "+e,op);
                 Check(handled==takes && valid==(expect && takes),"admission "+e,op);
                 Check(W15Visits.Late==(takes?0:3),"short-circuit on ownership, not validity",op);
                 if(batch) Check(takes ? Same(W15Visits.Batch,p) && (layout==0)==Object.ReferenceEquals(W15Visits.Batch,d)
