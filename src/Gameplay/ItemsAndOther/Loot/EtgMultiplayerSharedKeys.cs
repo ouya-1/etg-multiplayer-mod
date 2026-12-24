@@ -77,11 +77,17 @@ namespace EtgMultiplayer
 
         internal void Retire(long source) { held.Remove(source); }
 
+        internal static bool Returnable(int contents)
+        {
+            return contents == 1 || contents == 2 || contents == 3 || contents == 6;
+        }
+
         internal SharedKeyPacket[] Inventory()
         {
             List<SharedKeyPacket> bottles = new List<SharedKeyPacket>();
             foreach (SharedKeyPacket receipt in held.Values)
-                if (receipt.Category == SharedKeyCategory.Direct && receipt.PlayerId != Guid.Empty) bottles.Add(receipt);
+                if (receipt.PlayerId != Guid.Empty && (receipt.Category == SharedKeyCategory.Direct || Returnable(receipt.Flags)))
+                    bottles.Add(receipt);
             return bottles.ToArray();
         }
 
@@ -95,7 +101,7 @@ namespace EtgMultiplayer
         {
             SharedKeyPacket receipt;
             if (owner == Guid.Empty || !held.TryGetValue(source, out receipt) || receipt.PlayerId != owner
-                || receipt.Category != SharedKeyCategory.Direct || receipt.Flags != 0 || receipt.TxId != transaction) return false;
+                || receipt.TxId != transaction || (receipt.Category == SharedKeyCategory.Direct && receipt.Flags != 0)) return false;
             receipt.PlayerId = Guid.Empty;
             receipt.TxId = next;
             held[source] = receipt;
@@ -452,7 +458,7 @@ namespace EtgMultiplayer
                 || (entry.owner != Guid.Empty && entry.owner != p.participantId)
                 || p.ClientRecoveryBlocked || p.CheckpointLocalBlocked || p.localDowned || p.settlementPending
                 || p.settlementFinalized || __0.IsGhost || !__0.activeItems.Contains(__instance)) return false;
-            if (!p.IsClient && !key)
+            if (!p.IsClient && contents == BottleContents.BLANK)
             {
                 p.CommitHostPickup(entry, byte.MaxValue);
                 if (entry.claimed) __instance.Contents = contents;
@@ -504,7 +510,7 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin plugin = Instance;
             EmptyBottleItem original = __0 as EmptyBottleItem;
             SharedKeyPacket receipt;
-            if (plugin == null || original == null || __instance.Contents != BottleContents.KEY
+            if (plugin == null || original == null || __instance.Contents != original.Contents
                 || !plugin.sharedKeysLocalState.sharedKeyBottles.TryGetValue(original, out receipt)) return;
             plugin.sharedKeysLocalState.sharedKeyBottles.Remove(original);
             plugin.sharedKeysLocalState.sharedKeyBottles[__instance] = receipt;
@@ -1093,7 +1099,7 @@ namespace EtgMultiplayer
             {
                 if (bottle.Contents != BottleContents.NONE) return;
                 bottle.Contents = (BottleContents)order.packet.Flags;
-                if (CanReturnBottleContents(bottle.Contents)) sharedKeysLocalState.sharedKeyBottles[bottle] = order.packet;
+                if (SharedKeyBottleBook.Returnable(order.packet.Flags)) sharedKeysLocalState.sharedKeyBottles[bottle] = order.packet;
             }
             else if (order.packet.Flags != SharedKeyBottleBook.Drink)
             {

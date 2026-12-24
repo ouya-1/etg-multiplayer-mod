@@ -407,6 +407,7 @@ namespace EtgMultiplayer
                 writer.Write(bottle.PlayerId.ToByteArray());
                 writer.Write(bottle.TargetId);
                 writer.Write(bottle.TxId);
+                writer.Write((byte)bottle.Category);
                 writer.Write(bottle.Flags);
             }
         }
@@ -458,15 +459,17 @@ namespace EtgMultiplayer
                 else
                 {
                     int count = reader.ReadInt32();
-                    RequireRecovery(count > 0 && count * 34L <= optionalEnd - reader.BaseStream.Position, "Invalid bottle count.");
+                    RequireRecovery(count > 0 && count * 35L <= optionalEnd - reader.BaseStream.Position, "Invalid bottle count.");
                     keys.Bottles = new SharedKeyPacket[count];
                     HashSet<long> sources = new HashSet<long>();
                     for (int index = 0; index < count; index++)
                     {
-                        SharedKeyPacket receipt = new SharedKeyPacket { Category = SharedKeyCategory.Direct,
+                        SharedKeyPacket receipt = new SharedKeyPacket {
                             PlayerId = new Guid(ReadCheckpointBytes(reader, 16)), TargetId = reader.ReadInt64(),
-                            TxId = reader.ReadInt64(), Flags = reader.ReadUInt16() };
-                        RequireRecovery(receipt.PlayerId != Guid.Empty && receipt.TxId > 0 && receipt.Flags <= SharedKeyBottleBook.Drink
+                            TxId = reader.ReadInt64(), Category = (SharedKeyCategory)reader.ReadByte(), Flags = reader.ReadUInt16() };
+                        bool validContent = receipt.Category == SharedKeyCategory.Direct ? receipt.Flags <= SharedKeyBottleBook.Drink
+                            : receipt.Category == SharedKeyCategory.Pickup && SharedKeyBottleBook.Returnable(receipt.Flags);
+                        RequireRecovery(receipt.PlayerId != Guid.Empty && receipt.TxId > 0 && validContent
                             && receipt.TargetId >> 32 > 0 && receipt.TargetId >> 32 <= keys.FloorGeneration
                             && (int)receipt.TargetId > 0 && sources.Add(receipt.TargetId), "Invalid bottle receipt.");
                         keys.Bottles[index] = receipt;

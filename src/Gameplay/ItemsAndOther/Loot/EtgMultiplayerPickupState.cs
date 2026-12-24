@@ -175,7 +175,7 @@ namespace EtgMultiplayer
             pickup.MidGameSerialize(state.extra);
             EmptyBottleItem bottle = pickup as EmptyBottleItem;
             SharedKeyPacket receipt;
-            if (bottle != null && bottle.Contents == EmptyBottleItem.EmptyBottleContents.KEY && Instance != null
+            if (bottle != null && bottle.Contents != EmptyBottleItem.EmptyBottleContents.NONE && Instance != null
                 && Instance.sharedKeysLocalState.sharedKeyBottles.TryGetValue(bottle, out receipt))
             {
                 state.bottleSource = receipt.TargetId;
@@ -433,8 +433,9 @@ namespace EtgMultiplayer
                     long tail = stream.Length - stream.Position;
                     if (tail == 16 || tail == 21)
                     {
-                        if (state.kind != 3 || state.pickupId != 558 || count != 1 || !(state.extra[0] is int)
-                            || (int)state.extra[0] != 8) return null;
+                        if (state.kind != 3 || state.pickupId != 558 || count != 1 || !(state.extra[0] is int)) return null;
+                        int contents = (int)state.extra[0];
+                        if (contents != 1 && contents != 2 && contents != 3 && contents != 6 && contents != 8) return null;
                         state.bottleSource = reader.ReadInt64();
                         state.bottleTx = reader.ReadInt64();
                         if (state.bottleSource <= 0 || state.bottleTx <= 0) return null;
@@ -551,7 +552,7 @@ namespace EtgMultiplayer
                 try { pickup.MidGameDeserialize(new List<object>(state.extra)); }
                 finally { pickupStateReplay.RestoreReplay(previous); }
             }
-            if (inventory && state.bottleSource != 0 && pickup is EmptyBottleItem)
+            if (state.bottleSource != 0 && pickup is EmptyBottleItem && (inventory || ((EmptyBottleItem)pickup).ForceAsExtant))
                 sharedKeysLocalState.sharedKeyBottles[(EmptyBottleItem)pickup] = new SharedKeyPacket {
                     TargetId = state.bottleSource, TxId = state.bottleTx };
             if (inventory && acquired && pickup is ChestTeleporterItem)

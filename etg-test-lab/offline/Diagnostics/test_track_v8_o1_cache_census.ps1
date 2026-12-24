@@ -187,7 +187,7 @@ foreach ($removedName in 'clientOnKillSynergyGunByEnemy','clientOnKillSynergyAtB
 }
 $killRing = (Get-TestMember -Index $live -Id "F:$plugin.StatusMorphKillSynergiesTailState.kills").Node
 Check ($killRing.Modifiers.Text -ccontains 'readonly' -and $killRing.Declaration.Type.ToString() -ceq 'KillSynergyCollision[]' -and $killRing.Declaration.Variables[0].Initializer.Value.ToString() -ceq 'new KillSynergyCollision[HitCapacity]') 'B2 bounded HitCapacity kill ring'
-foreach ($group in 'meduziVisualsState','mineFlayerTrailHostState','environmentState') {
+foreach ($group in 'meduziVisualsState','mineFlayerTrailHostState','environmentState','statusMorphKillSynergiesTailState','sharedKeysLocalState') {
     foreach ($leaf in $before.Leaves.Keys -clike "$group.*") { $coverage.Remove($leaf) }
     foreach ($leaf in $after.Leaves.Keys -clike "$group.*") { $coverage.Add($leaf, $after.Leaves[$leaf]) }
 }

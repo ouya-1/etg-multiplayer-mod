@@ -229,7 +229,7 @@ $source += Get-T3Members WorldLoot 'WorldLootSpawnPostfix OwnerRoomClear recentO
     OwnerRoomClearDrop pendingRoomClearDrops SpawnOwnerRoomClearDrop RetryOwnerRoomClearDrops ResolveOwnerRoomClearDrop
     MatchesRoomClearReward IsNetworkGroundPickup WorldConsumableCollisionPrefix'
 $source += Get-T3Members WorldLoot 'ShovelDrop BottleReturn DispenserReturn diggingGun throwingBottle dispenserBottles DigBudget digBudgets
-    OwnerDigPostfix ObserveDig BottleThrowPrefix BottleThrowFinalizer RegisterGeneratedLoot CanReturnBottleContents ResolveGeneratedLoot QueueOwnerLootDrop'
+    OwnerDigPostfix ObserveDig BottleThrowPrefix BottleThrowFinalizer RegisterGeneratedLoot ResolveGeneratedLoot QueueOwnerLootDrop'
 $source += Get-T3Members SharedKeys DispenserBottlePostfix
 $source += Get-T3Members Rooms 'NetworkRoom NetworkRoomKey observedPlayerRooms networkRooms remoteEntryDoorRevisions'
 $source += Get-T3Members Pickups 'MsgPickupDrop MsgPickupDropAck MsgPickupSpawn MsgPickupRemove MsgPickupClaim MsgPickupReject

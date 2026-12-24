@@ -1,5 +1,4 @@
 using System;
-using System.Collections;
 using System.Collections.Generic;
 using System.Reflection;
 using Dungeonator;
@@ -150,7 +149,7 @@ namespace EtgMultiplayer
             return false;
         }
 
-        private IEnumerator FinishSilentDragunAfterSwap(GenericIntroDoer intro, RoomHandler room,
+        private System.Collections.IEnumerator FinishSilentDragunAfterSwap(GenericIntroDoer intro, RoomHandler room,
             PlayerController enterer, SpecificIntroDoer phase)
         {
             yield return null;

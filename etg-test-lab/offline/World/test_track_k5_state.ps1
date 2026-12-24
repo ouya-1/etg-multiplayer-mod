@@ -596,7 +596,7 @@ Include-Members ShrineTransactions 'ShrineLease CaptureShrineLease ShrineNativeC
 Include-Members ShrineTransactions 'ShrineReplayEntry PendingShrineInteraction RollbackLocalShrine ReleaseShrineConversationLock ShrineHeldStateCurrent'
 Include-Members ShrineTransactions 'RetireShrineWork RefillShrineReplays QueueShrineReplay ShrineReplayDue'
 Include-Members WorldLoot 'WorldLootTailState worldLootTail bossRewardRooms adoptedSecretRooms SecretRoomSpawnRecord clientSecretRoomSpawns clientSweptSecretRooms convertedBossPedestals personalRewardRolls pendingRatChests ratChestDrops personalLootCounters personalLootTemplates'
-Include-Members WorldLoot 'groundLootSweeps groundLootTracePath groundLootTraceLines groundLootTracePickups DebrisTriggerPostfix NoteCoinSource TickGroundLootSweep ClearWorldLootState pendingRoomClearDrops recentOwnerClears'
+Include-Members WorldLoot 'groundLootSweeps groundLootTracePath groundLootTraceLines groundLootTracePickups DebrisTriggerPostfix NoteCoinSource TickGroundLootSweep ClearWorldLootState pendingRoomClearDrops recentOwnerClears dispenserBottles DigBudget digBudgets'
 Include-Members ModLoggingShutdown 'TickLog DescribeDatagramLoss DescribePeerLinks'
 
 # Rebind only known namespace-qualified type names, never string/comment contents or other members.
@@ -1157,7 +1157,7 @@ $fixture += @'
         }
 
         struct Vector2 {} class Chest {} class PersonalLootTemplate {}
-        class OwnerRoomClearDrop {} class OwnerRoomClear {}
+        class OwnerRoomClearDrop {} class OwnerRoomClear {} class EmptyBottleItem {}
         internal class PickupObject {
             public int PickupObjectId;
             public string name;

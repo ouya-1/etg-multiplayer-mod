@@ -567,16 +567,17 @@ namespace EtgMultiplayer
             if (throwingBottle != null)
             {
                 EmptyBottleItem.EmptyBottleContents contents = GroundBottleContents(pickup);
-                if (contents != throwingBottle.Contents || !CanReturnBottleContents(contents)) return false;
+                if (contents != throwingBottle.Contents || !SharedKeyBottleBook.Returnable((int)contents)) return false;
+                SharedKeyPacket receipt;
+                bool tracked = sharedKeysLocalState.sharedKeyBottles.TryGetValue(throwingBottle, out receipt);
                 if (!IsClient)
                 {
+                    if (tracked) sharedKeysLocalState.sharedKeyBottleBook.Retire(receipt.TargetId);
                     RegisterOwnedHostPickup(request.pickupId, pickup, participantId);
                     return true;
                 }
-                SharedKeyPacket receipt;
                 uint transaction;
-                if (sharedKeysLocalState.sharedKeyBottles.TryGetValue(throwingBottle, out receipt)
-                    && receipt.Category == SharedKeyCategory.Pickup)
+                if (tracked)
                 {
                     request.extra.Add(BottleReturn);
                     request.extra.Add((int)(receipt.TargetId >> 32));
@@ -599,12 +600,6 @@ namespace EtgMultiplayer
             QueueOwnerLootDrop(request, pickup.transform.position);
             DestroyGroundPickup(pickup, "owner-generated", debris);
             return true;
-        }
-
-        private static bool CanReturnBottleContents(EmptyBottleItem.EmptyBottleContents contents)
-        {
-            return contents == EmptyBottleItem.EmptyBottleContents.HALF_HEART || contents == EmptyBottleItem.EmptyBottleContents.FULL_HEART
-                || contents == EmptyBottleItem.EmptyBottleContents.AMMO || contents == EmptyBottleItem.EmptyBottleContents.SPREAD_AMMO;
         }
 
         private bool ResolveGeneratedLoot(Peer peer, PickupState request, int source, PickupObject reward, Vector2 position,
@@ -655,7 +650,7 @@ namespace EtgMultiplayer
             else
             {
                 EmptyBottleItem.EmptyBottleContents contents = GroundBottleContents(reward);
-                if (!CanReturnBottleContents(contents)) return true;
+                if (!SharedKeyBottleBook.Returnable((int)contents)) return true;
                 if (string.IsNullOrEmpty(vitals.equipText) || Array.IndexOf(vitals.equipText.Split(','), "558") < 0) return false;
                 if (source == BottleReturn)
                 {

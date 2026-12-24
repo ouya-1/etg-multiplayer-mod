@@ -2439,6 +2439,48 @@ namespace EtgMultiplayer {
             "ClientEnemyStatusEffectPrefix(GameActor __instance, ref GameActorEffect __0,",status+".actor-effect"));
     }
 
+    static void IncludeReviewedMechanismHooks(Dictionary<string,CompilationUnitSyntax> reference)
+    {
+        const string status="Gameplay/Combat/EtgMultiplayerStatusMorphKillSynergies.cs",
+            keys="Gameplay/ItemsAndOther/Loot/EtgMultiplayerSharedKeys.cs", loot="World/EtgMultiplayerWorldLoot.cs";
+        reference[status]=Parse(status,ReplaceOnce(reference[status].ToFullString(),
+            "ClientBeamTransmogrifyPrefix(AIActor __instance)",
+            "ClientBeamTransmogrifyPrefix(AIActor __instance, AIActor __0)",status+".beam"));
+        const string shop="Type shopHooks = typeof(SharedKeyShopHooks);";
+        var bottle=ReplaceOnce(reference[keys].ToFullString(),"using SharedKeyPolicy =",
+            "using BottleContents = EmptyBottleItem.EmptyBottleContents;\nusing SharedKeyPolicy =",keys+".contents");
+        bottle=ReplaceOnce(bottle,shop,shop+@"
+            harmony.Patch(AccessTools.Method(typeof(GrappleModule), ""ImpactedRigidbody"", new Type[] { typeof(CollisionData) }),
+                postfix: new HarmonyMethod(shopHooks, ""GrappleImpactPostfix""));",keys+".hook");
+        const string shopClass="private static class SharedKeyShopHooks\n        {";
+        bottle=ReplaceOnce(bottle,shopClass,shopClass+@"
+            public static void GrappleImpactPostfix(GrappleModule __instance, CollisionData __0,
+                ShopItemController ___m_impactedShopItem, PlayerController ___m_lastUser) {}",keys+".hit");
+        bottle=ReplaceOnce(bottle,@"prefix: new HarmonyMethod(hooks, ""SharedKeyBottleFillPrefix""),
+                postfix: new HarmonyMethod(hooks, ""SharedKeyBottleFillPostfix""));",@"prefix: new HarmonyMethod(hooks, ""SharedKeyBottleFillPrefix"") { priority = Priority.Last },
+                postfix: new HarmonyMethod(hooks, ""DispenserBottlePostfix""));",keys+".fill");
+        const string drink="prefix: new HarmonyMethod(hooks, \"SharedKeyBottleDrinkPrefix\"));";
+        bottle=ReplaceOnce(bottle,drink,drink+@"
+            harmony.Patch(AccessTools.Method(typeof(EmptyBottleItem), ""CopyStateFrom"", new Type[] { typeof(PlayerItem) }),
+                postfix: new HarmonyMethod(hooks, ""SharedKeyBottleCopyPostfix""));",keys+".copy");
+        reference[keys]=Parse(keys,ReplaceOnce(bottle,"public static void SharedKeyBottleFillPrefix(EmptyBottleItem __instance, PlayerController __0, out object __state)",@"
+        public static void SharedKeyBottleCopyPostfix(EmptyBottleItem __instance, PlayerItem __0) {}
+        private static void DispenserBottlePostfix(EmptyBottleItem __instance, bool __runOriginal) {}
+        public static bool SharedKeyBottleFillPrefix(EmptyBottleItem __instance, PlayerController __0)",keys+".handlers"));
+        const string cleared=@"harmony.Patch(AccessTools.Method(typeof(SpawnItemOnRoomClearItem), ""RoomCleared""),
+                transpiler: new HarmonyMethod(hooks, ""OwnerRoomClearDropTranspiler""));";
+        var drops=ReplaceOnce(reference[loot].ToFullString(),cleared,cleared+@"
+            harmony.Patch(AccessTools.Method(typeof(ShovelGunModifier), ""HandleDig""),
+                postfix: new HarmonyMethod(hooks, ""OwnerDigPostfix""));
+            harmony.Patch(AccessTools.Method(typeof(EmptyBottleItem), ""ThrowContainedItem""),
+                prefix: new HarmonyMethod(hooks, ""BottleThrowPrefix""), finalizer: new HarmonyMethod(hooks, ""BottleThrowFinalizer""));",loot+".generated");
+        reference[loot]=Parse(loot,ReplaceOnce("using System.Collections;\n"+drops,"private static IEnumerable<CodeInstruction> OwnerRoomClearDropTranspiler(",@"
+        private static void OwnerDigPostfix(Gun __0, ref IEnumerator __result) {}
+        private static void BottleThrowPrefix(EmptyBottleItem __instance, PlayerController __0) {}
+        private static void BottleThrowFinalizer(EmptyBottleItem __instance) {}
+        private static IEnumerable<CodeInstruction> OwnerRoomClearDropTranspiler(",loot+".generated-handlers"));
+    }
+
     static void IncludeReviewedCompatibilityHooks(Dictionary<string,CompilationUnitSyntax> reference)
     {
         const string npc="World/EtgMultiplayerNpcPersonalRewards.cs",
@@ -2531,6 +2573,7 @@ namespace Fixture { class H {
         IncludeReviewedProjectileHooks(referenceRoots);
         IncludeReviewedCompatibilityHooks(referenceRoots);
         IncludeReviewedCombatAndRewardHooks(referenceRoots);
+        IncludeReviewedMechanismHooks(referenceRoots);
         ReviewedRoleFiveControls();
         var expected=new Wiring(referenceRoots,Gates);
         SwapProductionFinders(referenceRoots,expected);
@@ -2556,7 +2599,7 @@ namespace Fixture { class H {
         bool audit=AuditPair(ReviewedReflection,ReviewedUncalled,expected.ReflectionRecords,expected.UncalledRecords,actual.ReflectionRecords,actual.UncalledRecords,true) && FourRoles(actual.Rows);
         foreach(string row in actual.Errors)Console.WriteLine("WIRING-DIAGNOSTIC "+row);
         foreach(string row in actual.HardErrors)Console.WriteLine("WIRING-ERROR "+row);
-        Console.WriteLine("PINNED {0} + reviewed #3281/#3285/#3296-#3309/#3340/#3342/#3459 rows={1} anomalies={2}; candidate rows={3}; missing={4} extra={5} orderedMultisetEqual={6}",
+        Console.WriteLine("PINNED {0} + reviewed #3281/#3285/#3296-#3309/#3340/#3342/#3459/#3470 rows={1} anomalies={2}; candidate rows={3}; missing={4} extra={5} orderedMultisetEqual={6}",
             commit,expected.Rows.Count,expected.Errors.Count,actual.Rows.Count,missing.Length,extra.Length,same);
         Console.WriteLine("SOURCE INVENTORY reached={0}, expandedPatchCalls={1}, roleRows={2} [prefix/postfix/transpiler/finalizer/ilmanipulator={3}]; unresolvedPhysicalSites={4}, distinctDiagnostics={5}, externalNameOnlySelectors={6}, negativesRejected={7}",
             actual.Reach,actual.Instances,actual.Rows.Count,string.Join("/",actual.RoleCounts.Skip(1)),actual.OpenSites,actual.Errors.Count,actual.ExternalNameOnly,negatives);

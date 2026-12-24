@@ -194,6 +194,7 @@ $($p['methods'])
     readonly Book sharedKeyShrines=new Book();
     sealed class TraceClear { public Action observed; public void Clear(){if(observed!=null)observed();} }
     sealed class Local { internal TraceClear sharedKeyAvailability=new TraceClear(); internal int sharedKeyProbe,sharedKeyProbePending;
+        internal object grappleOrder; internal Dictionary<int,long> grappleHits = new Dictionary<int,long>();
         internal float sharedKeyNextSnapshot; }
     readonly TraceClear sharedKeyOrders=new TraceClear(),sharedKeyLeases=new TraceClear();
     readonly Local sharedKeysLocalState=new Local(); object sharedKeyReplaying;
@@ -326,8 +327,10 @@ $($p['methods'])
         sharedKeysLocalState.sharedKeyAvailability.observed=delegate{order.Add("availability");Check(sharedKeyShrines.Count==0 &&
             shrineRollContext.CurrentLimit==null,"availability clears after context");};
         sharedKeysLocalState.sharedKeyProbe=9;sharedKeysLocalState.sharedKeyProbePending=10;
+        sharedKeysLocalState.grappleOrder=new object(); sharedKeysLocalState.grappleHits[2]=4;
         sharedKeyReplaying=new object();sharedKeysLocalState.sharedKeyNextSnapshot=13f;
         ClearSharedKeyFloorState();
+        Check(sharedKeysLocalState.grappleOrder==null && sharedKeysLocalState.grappleHits.Count==0,"floor must retire pending grapple delivery");
         Check(string.Join(",",order)=="orders,leases,shrines,availability" && sharedKeysLocalState.sharedKeyProbe==0 &&
             sharedKeysLocalState.sharedKeyProbePending==0 && sharedKeyReplaying==null && sharedKeysLocalState.sharedKeyNextSnapshot==0f,
             "remaining original floor reset state and order");

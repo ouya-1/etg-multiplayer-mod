@@ -171,6 +171,14 @@ namespace EtgMultiplayer
             Check(!SharedKeyBottleFillPrefix(bottle, player), "request ground ammo");
             client.Confirm(host.ProcessRequest(client.claim, true));
             host.holderPosition = origin;
+            var storage = new System.IO.MemoryStream();
+            WriteSharedKeyCheckpoint(new System.IO.BinaryWriter(storage), host.ExportSharedKeyCheckpoint());
+            storage.Position = 0;
+            host.ImportSharedKeyCheckpoint(ReadSharedKeyCheckpoint(new System.IO.BinaryReader(storage), storage.Length, 1));
+            bottle = RestoreBottle(client, bottle);
+            Check(bottle.Contents == Contents.AMMO && client.sharedKeysLocalState.sharedKeyBottles.ContainsKey(bottle)
+                && host.sharedKeysLocalState.sharedKeyBottleBook.CanReturn(SharedKeyBottleBook.Source(1, 99), client.participantId,
+                    (ushort)Contents.AMMO), "confirmed return right must survive checkpoint and remount");
             client.Throw(bottle, 78);
             host.Receive(client.sent);
             Check(host.publications == 4 && !host.sharedKeysLocalState.sharedKeyBottleBook.CanReturn(

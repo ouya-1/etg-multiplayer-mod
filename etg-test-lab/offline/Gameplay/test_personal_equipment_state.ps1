@@ -73,7 +73,7 @@ public class EtgMultiplayerPlugin {
         public int CurrentRoomCooldown,numberOfUses;
     }
     class MetronomeItem:PassiveItem {}
-    class EmptyBottleItem:PlayerItem {public enum EmptyBottleContents {NONE,KEY=8} public EmptyBottleContents Contents;}
+    class EmptyBottleItem:PlayerItem {public enum EmptyBottleContents {NONE,KEY=8} public EmptyBottleContents Contents; public bool ForceAsExtant;}
     struct SharedKeyPacket {public long TargetId,TxId;}
     class BottleState {public readonly Dictionary<EmptyBottleItem,SharedKeyPacket> sharedKeyBottles=new Dictionary<EmptyBottleItem,SharedKeyPacket>();}
     readonly BottleState sharedKeysLocalState=new BottleState();

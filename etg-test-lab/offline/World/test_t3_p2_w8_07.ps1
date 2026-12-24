@@ -242,7 +242,7 @@ $production = foreach ($path in $members.Keys) {
 $loadout = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'SequentialPastLoadoutTests.cs')
 if ($DecompiledRoot) {
     $bottle = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText((Join-Path $DecompiledRoot 'EmptyBottleItem.cs'))).GetRoot().Members[0]
-    $contract = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($loadout).GetRoot().Members[0].Members | Where-Object {$_.Identifier.ValueText -eq 'BottleContract'}
+    $contract = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($loadout).GetRoot().Members[0].Members | Where-Object {$_.Identifier.ValueText -eq 'EmptyBottleItem'}
     foreach ($name in 'EmptyBottleContents','MidGameSerialize','MidGameDeserialize') {
         $source = $bottle.Members | Where-Object {$_.Identifier.ValueText -eq $name}
         $target = $contract.Members | Where-Object {$_.Identifier.ValueText -eq $name}

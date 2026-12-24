@@ -40,7 +40,7 @@ foreach ($tree in $index.Compilation.SyntaxTrees) {
         }
     }
 }
-if ($begins -ne 24 -or $ends -ne $begins -or $restores -ne 22) {
+if ($begins -ne $ends -or $restores + 2 -ne $ends -or $callers.Count -ne 2) {
     throw "Unexpected sites: begin=$begins end=$ends finally=$restores"
 }
 

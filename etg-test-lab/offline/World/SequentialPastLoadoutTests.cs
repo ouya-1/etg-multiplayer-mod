@@ -8,6 +8,12 @@ using Mathf = System.Math;
 public partial class PastLoadoutFixture
 {
     static PastLoadoutFixture Instance;
+    struct SharedKeyPacket { public long TargetId, TxId; }
+    class BottleState
+    {
+        public readonly Dictionary<EmptyBottleItem, SharedKeyPacket> sharedKeyBottles = new Dictionary<EmptyBottleItem, SharedKeyPacket>();
+    }
+    readonly BottleState sharedKeysLocalState = new BottleState();
     bool IsClient, hosting = true, sessionStarted = true;
     const int MaxPeers = 3;
     int myFloor, hostFloorCounter;
@@ -228,9 +234,9 @@ public partial class PastLoadoutFixture
             if (deferred != null) deferred.MoveNext();
         }
     }
-    class BottleContract : PlayerItem
+    class EmptyBottleItem : PlayerItem
     {
-        public enum EmptyBottleContents { NONE, BLANK = 7 }
+        public enum EmptyBottleContents { NONE, BLANK = 7, KEY = 8 }
         public EmptyBottleContents Contents;
         public override void MidGameSerialize(List<object> fields)
         {
@@ -288,12 +294,12 @@ public partial class PastLoadoutFixture
         else
             Check(!settled && clears == 3 && ArkReset == 2 && GameManager.Instance.loaded == "tt_bullethell", "gunslinger handoff missing");
     }
-    static void Exercise(bool direct, bool filled, bool client)
+    static void Exercise(bool direct, EmptyBottleItem.EmptyBottleContents wanted, bool client)
     {
         Instance = new PastLoadoutFixture { IsClient = client, hosting = !client };
         var player = GameManager.Instance.PrimaryPlayer = new PlayerController { Blanks = 2 };
         var charge = new PlayerItem { PickupObjectId = 71, UsesNumberOfUsesBeforeCooldown = true, numberOfUses = 3 };
-        var flask = new BottleContract { PickupObjectId = 558 };
+        var flask = new EmptyBottleItem { PickupObjectId = 558 };
         var kept = new PlayerItem { PickupObjectId = 300, PersistsOnDeath = true };
         foreach (var item in new PlayerItem[] { flask, kept, charge })
         {
@@ -303,8 +309,9 @@ public partial class PastLoadoutFixture
             item.HasBeenStatProcessed = item.HasProcessedStatMods = true;
             item.StartFrame();
         }
-        var wanted = filled ? BottleContract.EmptyBottleContents.BLANK : BottleContract.EmptyBottleContents.NONE;
         flask.Contents = wanted;
+        bool key = wanted == EmptyBottleItem.EmptyBottleContents.KEY;
+        if (key) Instance.sharedKeysLocalState.sharedKeyBottles[flask] = new SharedKeyPacket { TargetId = 123, TxId = 17 };
         charge.numberOfUses = 1;
         charge.CurrentRoomCooldown = 2;
         charge.CurrentTimeCooldown = 1.75f;
@@ -316,7 +323,8 @@ public partial class PastLoadoutFixture
         {
             ResetArkPlayer(player, 1);
             Check(player.activeItems.Count == 1 && player.activeItems[0] == kept, "ordinary past did not clear");
-            flask.Contents = BottleContract.EmptyBottleContents.NONE;
+            flask.Contents = EmptyBottleItem.EmptyBottleContents.NONE;
+            Instance.sharedKeysLocalState.sharedKeyBottles.Clear();
             charge.numberOfUses = 99;
             player.activeItems.Add(new PlayerItem { PickupObjectId = 558 });
             Instance.CapturePreArkLoadoutSnapshot();
@@ -325,7 +333,7 @@ public partial class PastLoadoutFixture
         player.carriedConsumables.KeyBullets = 13;
         if (!direct && !client) Instance.QueueGunslinger(false);
         else ResetArkPlayer(player, 2);
-        var restored = (BottleContract)player.activeItems.Find(item => item.PickupObjectId == 558);
+        var restored = (EmptyBottleItem)player.activeItems.Find(item => item.PickupObjectId == 558);
         var charges = player.activeItems.Find(item => item.PickupObjectId == charge.PickupObjectId);
         ResetArkPlayer(player, 2);
         Console.WriteLine("{0} {1} wanted={2} got={3} reads={4} uses={5} cd={6}/{7}/{8} first={9}",
@@ -340,17 +348,20 @@ public partial class PastLoadoutFixture
         Check(charges.numberOfUses == 1 && charges.CurrentRoomCooldown == 2 && charges.CurrentTimeCooldown == 1.75f && charges.CurrentDamageCooldown == 36.5f, "uses/cooldowns lost");
         if (!direct) charges.StartFrame();
         Check(charges.m_cachedNumberOfUses == 3, "partial uses became future recharge capacity");
-        restored.Drink(); restored.Drink();
-        Check(player.Blanks == (filled ? 3 : 2), "wrong number of blanks");
-        Check(((BottleContract)PickupObjectDatabase.GetById(558)).Contents == BottleContract.EmptyBottleContents.NONE, "prefab mutated");
+        SharedKeyPacket receipt;
+        Check(Instance.sharedKeysLocalState.sharedKeyBottles.TryGetValue(restored, out receipt) == key
+            && (!key || (receipt.TargetId == 123 && receipt.TxId == 17)), "past bottle lost or minted receipt");
+        if (!key) { restored.Drink(); restored.Drink(); }
+        Check(player.Blanks == (wanted == EmptyBottleItem.EmptyBottleContents.BLANK ? 3 : 2), "wrong number of blanks");
+        Check(((EmptyBottleItem)PickupObjectDatabase.GetById(558)).Contents == EmptyBottleItem.EmptyBottleContents.NONE, "prefab mutated");
     }
     public static void Run()
     {
         int failures = 0;
         foreach (bool direct in new[] { true, false })
-            foreach (bool filled in new[] { true, false })
+            foreach (var contents in new[] { EmptyBottleItem.EmptyBottleContents.BLANK, EmptyBottleItem.EmptyBottleContents.NONE, EmptyBottleItem.EmptyBottleContents.KEY })
                 foreach (bool client in new[] { false, true })
-                    try { Exercise(direct, filled, client); }
+                    try { Exercise(direct, contents, client); }
                     catch (Exception error) { failures++; Console.WriteLine("FAIL " + error.Message); }
         Instance = new PastLoadoutFixture();
         var queue = Instance.seqPastState.hostSequentialPastQueue;
@@ -362,7 +373,7 @@ public partial class PastLoadoutFixture
         Check(!Instance.HasEligibleQueuedSequentialPast(), "disconnected past still eligible");
         Instance = new PastLoadoutFixture();
         var player = GameManager.Instance.PrimaryPlayer = new PlayerController();
-        player.activeItems.Add(new BottleContract { PickupObjectId = 558, Contents = BottleContract.EmptyBottleContents.BLANK });
+        player.activeItems.Add(new EmptyBottleItem { PickupObjectId = 558, Contents = EmptyBottleItem.EmptyBottleContents.BLANK });
         Instance.CapturePreArkLoadoutSnapshot();
         ResetArkPlayer(player, 1);
         Instance.QueueGunslinger(true);
