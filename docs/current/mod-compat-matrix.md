@@ -1,6 +1,6 @@
 # 第三方 Mod 兼容性矩阵 · #3418
 
-**开房前：主机和所有客机都应关闭 Gungeon Go Vroom 的 `Optimize Goop Updates`。** 固定键补弹、额外奖励和自定义交易仍有限制。第三批修复拾取目录、恢复和影子退役；[运行时限制](mod-compat-runtime-limits.md)列出配置与实机复验步骤。
+**开房前：主机和所有客机都应关闭 Gungeon Go Vroom 的 `Optimize Goop Updates`。** [第二批新样本](#第二批新样本24-包)另有轮盘、限伤、奖励和恢复限制。配置建议及待验场景见[运行时限制](mod-compat-runtime-limits.md)。
 
 样本索引基线 `582f39672`，首批集成基线 `e1a92ddeb`（中间仅文档变化）。版本标识仍为 **v0.412.0 / compat412 / wire255**。这里的修复指本批源码，不追记到已发行的同版本包。未部署、未启动游戏、未执行样本插件入口，未用 WINDOW。**最高 E4，不表示任何一包已实机兼容。**
 
@@ -105,6 +105,55 @@
 |TeamPlanetside-Planetside_Of_Gunymede_PreRelease-1.3.208.zip|M1.5.1↓、A0.5.10↓、AM1.0.1↓|75|个人箱组合与 Whistler 长键局部 E4；清房彩虹箱、Malice 先写陷阱、Boss 奖励 E3。另有随机 GUID 房间和敌人出生订阅。P0。|
 |UnstableStrafe-ChildrenOfKaliber-4.0.15.zip|M1.9.2↓、A0.4.24↓|12|插件标 4.0.11；InfiniteAK 长键和 SprenOrbital 空响边界 E4。`MemeticKill` 订 AIActor.OnPreStart 可直接伤害，SaveAPI 旗标可先写，HuntDelta 不撤销。E3，P1。|
 |www_Day_Dream-CessilCellsCeaChells-0.3.6.zip|无|0|双 DLL，一个预加载器；37 个程序集未提出匹配合并请求，本样本无字段或方法改写（A），不外推其它插件与旧缓存。E2，P2。|
+
+## 第二批新样本：24 包
+
+2026-12-24，审计起点 `7a6bd4c17`，方法体复核 `a41b7e842`。这里的批次指样本集合，前文三批修复均属于原来的 31 包。取 [Thunderstore 社区目录](https://thunderstore.io/c/enter-the-gungeon/api/v1/package/) 476 项，按不区分大小写的 `owner-name` 排除原 31 包的所有版本，去弃用包，按全版本累计下载量与机制选样，非连续排名。逐包核 ZIP 根清单、版本、托管入口和依赖；新增 **24 包 / 26 个托管 DLL 条目**，其中 Bleaker 另带两个库。两批合计 55 包 / 63 条目，不能把修复数换算成兼容率。
+
+六组使用 Cecil 扫描方法、补丁声明、运行时挂钩、物品和世界写入，再以 ILSpy 11.2 追实际方法体、迭代器及注册条件。**A** 只排除指定推断，**B/E2** 是尚缺触发或结果的风险，**C/E3** 是满足表内前提的冲突；**E4** 仅限下列四个离线修复。表中下载量为目录快照，不表示活跃安装。没有执行第三方代码，未把静态模型当作实际加载顺序。
+
+|包与版本|下载|分级|核实的机制与边界|
+|---|---:|---|---|
+|KLEIROF-Coop_View 1.1.4|20925|P1 C/E3|多屏启用批量补丁后，`InitializeCallbacks` 可失去原生坑边限制，非原生双人也受影响。双装弹栏调用不等于两次原生成功事件（A）。|
+|KLEIROF-Jolly_Coop 1.3.7|18372|P1 C/E3|`HandleBossClearReward` 按第 7/12 个长 `brfalse` 定位；布尔前缀插入分支后可改命中楼层或死亡判据。`SpewLoot` 另有顺序依赖，不是跳转标签损坏。|
+|KLEIROF-Coop_KBnM 1.0.8|15828|P2 C/E3|`FoyerCharacterSelectFlag.Update` 序号漂移可改命中 `IsCoopCharacter`，不可能靠改原体重开已被取消的原体（A）；全局鼠标替换另验。|
+|CaptainPretzel-WeaponWheel2 2.1.0|14977|P0 C/E3|`pretzel.etg.weaponwheel` 的 `HandleMetalGearGunSelect` 前缀换掉协程，绕过原生 `MoveNext` 的慢动作和个人暂停适配。不是首批 Morphious86 的工厂（A）。|
+|TeamExpandedBosses-Expanded_Bossfights 1.0.5|20278|P1 C/E3|`Grunt_exb`、`Gunslinger`、`BurntSniperGoon` 可走变长出生键，但不能建立 32 位 GUID 的 `ExplodeOnDeath` 捕获作用域。部位血量、换房和钥匙仍 B。|
+|TeamPlanetside-Punchout_Anywhere 1.0.0|9200|P1 C/E3|`playpunchout` 先建六房、鼠箱及八个台座再调用原生 Init，预置物不在并行拳赛开场或终局奖池里。|
+|Nevernamed-Your_Reward 1.0.0|8030|P0 C/E3|按所核 Alexandria 事件链，`AnyHealthHaverKilled → SpawnAdvDragunRewards` 自行增发三箱，不经过原生 Boss 出生登记。未证双发。|
+|CaptainPretzel-TheGrinReaper 0.0.5|5857|P0 C/E3|`FakeShopItem.Interact → StrikeADealScript → Purchased` 不等标准成交回执。内置 58 个 Hook 构造点中仅 9 个有直接启动链，不按 58 个实装计（A）。|
+|SpecialAPIAndEffDoes-The_Crewmate 1.0.9|20733|P1 C/E3|`HandleSwing` 延后刀伤若没有攻击来源，客机取消后未入队；远客摸宠不经定制偏移后缀。非刀丢弃不受该限制。|
+|Lynceus-The_Captain_Custom_Character 2.0.2|17549|P1 C/E3|`WhiteWhaleStatus.OnEnteredCombat` 命中受管敌人时，效果被拒不撤销后续属性写入和死亡订阅。四秒加成不在 ownerless 列表（A）。|
+|SpecialAPIAndEffDoes-The_Tenebrose 1.0.11|14145|P1 C/E3|`DragonBreath.Update` 无弹体火息未转发；只有火焰表现时 `GetEffect("fire")` 不保证满足 ×1.5。两处原版 IL 锚点存在（A）。|
+|SpecialAPI_and_Lynceus-The_Banker_Custom_Character 1.2.6|12597|P0/P2 局部 E4|#3450 起始币、#3452 金心引用。`BankerGun.DamageUp` 另有拾币未决或被拒仍加伤的风险：依赖的 `GunBehaviour` 有可继承的补丁标注，不能只查派生类。|
+|HellfireJune-Oddments 0.2.2|17491|P0 C/E3|`KeyOfLoveItem.Pickup` 直接加钥匙被共享账本拒绝；`DaisukesGift` 空列表重抽；`AbsorptionPlayerItem` 把 `List<int>` 本身写入扩展，不是支持的标量。|
+|KyleTheScientist-CustomItems 3.2.2|16561|P1 C/E3|`Leveler.MidGameDeserialize` 的十个原语合规，但普通新克隆首次回调在 `Pickup` 前就要 Owner 和 GUI；不是稳定的双倍升级。|
+|BleakBubbles-A_Bleaker_Item_Pack 1.0.5|15297|P1 C/E3|`BleakMod.dll` 所需 `CreateDelegate<T>` 返回 T；随包旧 Utils 有泛型但返回 `Delegate`。绑定结果未证。`HornOfTheDragun` 限时三项只留在迭代器。|
+|PRISMATISMSWEEP-Prismatism 2.7.9|12290|P0 C/E3|`katmod.dll` 中 `GoldenBox.OnPostOpenBullshit` 不转发原生开箱掉落；`ActiveStabiliser` 的初始生命/护甲上限不随已拾取位恢复。|
+|Qaday-BlammCo_Catalogue 2.2.3|15286|P1 局部 E4|#3454 限两件主动的六个引用。`DoCustomGoopEffects` 先调原委托，特定条件额外 `ForceFall`，非整体替代 Goop（A）。|
+|TeamGNC-Project_GNC__Gungeon_n_Celeste 1.1.0|11455|P1 C/E3|若 `ThreatCassette` 临时被动被保存，克隆失去期限。`GetRandomHook` 另有手选流程；`GlassHeart` 查询翻滚深度只选音效（A）。|
+|Ricky2148-League_of_Legends_Items 3.2.1|9119|P0 局部 E4|#3451 仅 `GuardianAngel.hasRevived`，不含协同首次治疗、在途复活及死亡网络顺序。|
+|TeamPlanetside-Ralsei 1.0.4|8031|P0 C/E3|`Cake.MidGameDeserialize` 完整恢复两遍可启动 2n 次 `DoSpawn`，不是已生成 2n 只，也不是心数 +6。`FakeInteract` 另有共享钥匙结算缺口。|
+|TeamPlanetside-Equillibrium 1.0.2|13854|P2 B/E2|改奖励池初始权重与进阶重算，非本仓个人 `GetItemForPlayer` 的同目标替代（A）。关闭进阶重算不撤初始权重。|
+|SpecialAPI-Modded_Bug_Fix 1.6.3|13685|P2 B/E2|六组按插件版本选择，继承和注销待验。按英文名查物不在恢复 `GetById` 路径，空 owner 拦截方向一致（A）。|
+|Bassforte-PushingTheLimits 1.0.7|12021|P1 C/E3|`HealthHaver.Start` 覆写 Boss 限伤；彩虹 getter 能把客机权威结果改回本地判据。未证两组 IL 必然互毁。|
+|Bassforte-MetaLimits 2.1.5|12018|P1 C/E3|同写限伤；主机跳过拟态原体可绕过 `More Mimics`，`Battle Boast` 不能消除个人受伤记录。静态次数与恢复另 B。|
+
+### 新样本的恢复契约
+
+[捕获与挂载](../../src/Session/EtgMultiplayerRecoveryState.cs)只在已核实的完整类型、已加载插件 GUID、实例程序集、插件版本及声明字段匹配后复用两条规则。**没有通用地猜测任意 `hasRevived`、币数或增益值。**
+
+- **消费事实**：原生 `extra` 为空且已用时，沿用 #3434 的单个布尔真值，在 `Pickup` 前写回。[Banker](https://github.com/november-23/BankerItems/tree/1ce3e35c71680d0b3bdaae34b478f08f1c75edf3) 的 `LateUpdate` 不再因克隆丢 `gaveMoney` 而再次尝试 +120；[GuardianAngel](https://github.com/Ricky2148/ETG-Mod-League-of-Legends-Items/tree/6ef7bab7b652ee87797ec8d73373f8f4c4002f95) 仍照常订阅 `OnPreDeath`，已用实例在 `Rebirth` 退出。不倒推旧记录。
+- **引用归属**：持有人的金心 `mod` 由 `Pickup` 重新加入，不能另存一份；默认 Health 加成 0，缺陷是移除后残留，不是生命翻倍。`TF2Items.dll` 的 `Bonk_Soda`、`Buffalo_Steak` 生效时按本人实例引用排除 2+4 项；同值永久项仍保存。不删除实时列表或复原剩余秒数。
+- **对照**：[装备夹具](../../etg-test-lab/offline/Session/test_recovery_mod_equipment.ps1)在旧宿主上分别观察到已领 80→200、已用仍有复活资格、移除后 2 项而非 1 项、六个短效均被保存。新宿主四组与旧 COTL、巫妖书两组通过；[编解码](../../etg-test-lab/offline/Gameplay/test_t3_p3_w6_03.ps1)另核布尔往返。使用生产成员与自编行为替身，不是实机副作用。
+
+只适用于这些版本的正常可保存实例。已核金心、守护天使原生扩展为空；非空扩展不覆盖，但若另有生产者恰好写入单个 `[true]`，读取时无法与消费标志区分。不可保存的主动件不参与引用排除。协程局部对象、过期来源和旧档不做数值推断。
+
+集成验证：BuildOnly 通过（编译告警保留）；Harmony 1,583 站 / 2,666 对，错误/警告 0/0，31 条既有审核例外。Core 11/11（含 Stage1.6 和 Stage6.16），兼容定向 22/22，其中装备入口包含四项新反例，未重复计数。未跑全套 Affected/Full；历史失败不改写。仅离线，未部署、未用 WINDOW，#3418 仍待 E5/E6。
+
+### 来源差异
+
+以下载版为准。例如 [WeaponWheel2](https://github.com/pcrain/WeaponWheelSelect/tree/2240b9d9b1223ffa893c164e5ce4dd542c59f2c4)、[MetaLimits](https://github.com/bassforte123/MetaLimits/tree/07b6e9cd14f96ad578c7b7aa383079e24feea639) 可逐点对照。BlammCo 公开源码 2.2.1、PushingTheLimits 公开源码 1.0.5、CustomItems 旧 `ETGModule` 只作旁证。Captain、Project GNC 等未找到可靠同版源码处保留缺证。静态交点不是安装数；没有把 24 包增量混进原 31 包的 183 条历史查询。
 
 ## 证据与复核边界
 

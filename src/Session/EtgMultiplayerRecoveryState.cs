@@ -170,37 +170,84 @@ namespace EtgMultiplayer
                 && plugin.Metadata.Version == version;
         }
 
-        private static FieldInfo CultOneShotField(PassiveItem item)
+        private static FieldInfo RecoveryItemField(Type type, string name, Type expected,
+            BindingFlags visibility = BindingFlags.NonPublic)
         {
-            Type type = item.GetType();
-            string name;
-            switch (type.FullName)
-            {
-                case "GungeonCOTL.passive_items.DoctrineOfSin": name = "ChestSpawned"; break;
-                case "GungeonCOTL.passive_items.CrownUpgradeResurrection": name = "hasRevived"; break;
-                default: return null;
-            }
-            if (!MatchesRecoveryPlugin(type, "Ricky2148.etg.GungeonCOTL", new Version(1, 1, 1))) return null;
-            FieldInfo field = type.GetField(name, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly);
-            return field != null && field.FieldType == typeof(bool) ? field : null;
+            FieldInfo field = type.GetField(name, BindingFlags.Instance | BindingFlags.DeclaredOnly | visibility);
+            if (field == null || field.FieldType != expected || (visibility == BindingFlags.NonPublic && !field.IsPrivate)) return null;
+            return field;
         }
 
-        private static StatModifier LichBookZoneModifier(PlayerItem item, PlayerController player)
+        private static void ExcludeRecoveryModifier(PickupObject item, HashSet<StatModifier> excluded, string name,
+            BindingFlags visibility = BindingFlags.NonPublic)
+        {
+            FieldInfo field = RecoveryItemField(item.GetType(), name, typeof(StatModifier), visibility);
+            if (field == null) return;
+            StatModifier modifier = (StatModifier)field.GetValue(item);
+            if (modifier != null) excluded.Add(modifier);
+        }
+
+        private static FieldInfo ResolveRecoveryPassive(PassiveItem item, PlayerController player,
+            HashSet<StatModifier> excluded = null)
         {
             Type type = item.GetType();
+            FieldInfo field;
+            switch (type.FullName)
+            {
+                case "GungeonCOTL.passive_items.DoctrineOfSin":
+                case "GungeonCOTL.passive_items.CrownUpgradeResurrection":
+                    if (!MatchesRecoveryPlugin(type, "Ricky2148.etg.GungeonCOTL", new Version(1, 1, 1))) return null;
+                    string name = type.Name == "DoctrineOfSin" ? "ChestSpawned" : "hasRevived";
+                    field = RecoveryItemField(type, name, typeof(bool), BindingFlags.Public | BindingFlags.NonPublic);
+                    break;
+                case "BankerItems.BankerItem":
+                    if (!MatchesRecoveryPlugin(type, "spapi.etg.bankeritems", new Version(1, 2, 6))) return null;
+                    if (excluded != null && item.Owner == player)
+                        ExcludeRecoveryModifier(item, excluded, "mod", BindingFlags.Public);
+                    field = RecoveryItemField(type, "gaveMoney", typeof(bool), BindingFlags.Public);
+                    break;
+                case "LOLItems.passive_items.GuardianAngel":
+                    if (!MatchesRecoveryPlugin(type, "Ricky2148.etg.LOLItems", new Version(3, 2, 1))) return null;
+                    field = RecoveryItemField(type, "hasRevived", typeof(bool));
+                    break;
+                default: return null;
+            }
+            return field != null && !field.IsInitOnly ? field : null;
+        }
+
+        private static void ExcludeRecoveryActiveModifiers(PlayerItem item, PlayerController player, HashSet<StatModifier> excluded)
+        {
+            Type type = item.GetType();
+            bool soda = type.FullName == "TF2Stuff.Bonk_Soda";
+            if (soda || type.FullName == "TF2Stuff.Buffalo_Steak")
+            {
+                if (item.LastOwner != player || !MatchesRecoveryPlugin(type, "qaday.etg.blammcocatalogue", new Version(2, 2, 3))) return;
+                FieldInfo active = soda ? RecoveryItemField(type, "isCurrentlyActive", typeof(bool))
+                    : RecoveryItemField(type, "isActive", typeof(bool), BindingFlags.Public);
+                if (active == null || !(bool)active.GetValue(item)) return;
+                ExcludeRecoveryModifier(item, excluded, "speed");
+                if (soda) ExcludeRecoveryModifier(item, excluded, "rollDamage");
+                else
+                {
+                    ExcludeRecoveryModifier(item, excluded, "firerate");
+                    ExcludeRecoveryModifier(item, excluded, "damage");
+                    ExcludeRecoveryModifier(item, excluded, "reloadspeed");
+                }
+                return;
+            }
             if (type.FullName != "LichItems.LichsBookItem"
-                || !MatchesRecoveryPlugin(type, "spapi.etg.lichitems", new Version(1, 0, 11))) return null;
+                || !MatchesRecoveryPlugin(type, "spapi.etg.lichitems", new Version(1, 0, 11))) return;
             const BindingFlags fields = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
             FieldInfo instance = type.GetField("m_instanceBook", fields);
             GameObject root = instance == null ? null : instance.GetValue(item) as GameObject;
-            if (root == null) return null;
+            if (root == null) return;
             Type zoneType = type.Assembly.GetType("LichItems.LichsBook");
             FieldInfo bonuses = zoneType == null ? null : zoneType.GetField("statModifiers", fields);
-            if (bonuses == null) return null;
+            if (bonuses == null) return;
             var zone = root.GetComponent(zoneType);
             var byPlayer = zone == null ? null : bonuses.GetValue(zone) as Dictionary<PlayerController, StatModifier>;
             StatModifier modifier;
-            return byPlayer != null && byPlayer.TryGetValue(player, out modifier) ? modifier : null;
+            if (byPlayer != null && byPlayer.TryGetValue(player, out modifier) && modifier != null) excluded.Add(modifier);
         }
 
         private static RecoveryInventory CaptureRecoveryInventory(PlayerController player)
@@ -234,20 +281,21 @@ namespace EtgMultiplayer
                     result.guns.Add(CaptureRecoveryEquipment(gun));
                 }
             }
+            HashSet<StatModifier> excluded = player.ownerlessStatModifiers != null && player.ownerlessStatModifiers.Count > 0
+                ? new HashSet<StatModifier>() : null;
             if (player.passiveItems != null)
             {
                 foreach (PassiveItem item in player.passiveItems)
                 {
                     if (item == null || item.PreventSaveSerialization) continue;
                     RecoveryEquipment equipment = CaptureRecoveryEquipment(item);
-                    FieldInfo spent = CultOneShotField(item);
+                    FieldInfo spent = ResolveRecoveryPassive(item, player, excluded);
                     if (spent != null && equipment.state.extra.Count == 0 && (bool)spent.GetValue(item))
                         equipment.state.extra.Add(true);
                     result.passives.Add(equipment);
                 }
             }
             result.selectedItem = -1;
-            HashSet<StatModifier> zoneModifiers = null;
             if (player.activeItems != null)
             {
                 foreach (PlayerItem item in player.activeItems)
@@ -255,15 +303,12 @@ namespace EtgMultiplayer
                     if (item == null || item.PreventSaveSerialization) continue;
                     if (ReferenceEquals(item, player.CurrentItem)) result.selectedItem = result.actives.Count;
                     result.actives.Add(CaptureRecoveryEquipment(item));
-                    StatModifier temporary = LichBookZoneModifier(item, player);
-                    if (temporary == null) continue;
-                    if (zoneModifiers == null) zoneModifiers = new HashSet<StatModifier>();
-                    zoneModifiers.Add(temporary);
+                    if (excluded != null) ExcludeRecoveryActiveModifiers(item, player, excluded);
                 }
             }
             if (player.ownerlessStatModifiers != null)
                 foreach (StatModifier modifier in player.ownerlessStatModifiers)
-                    if (!modifier.ignoredForSaveData && (zoneModifiers == null || !zoneModifiers.Contains(modifier)))
+                    if (!modifier.ignoredForSaveData && (excluded == null || !excluded.Contains(modifier)))
                         result.modifiers.Add(new StatModifier {
                             statToBoost = modifier.statToBoost, modifyType = modifier.modifyType, amount = modifier.amount,
                             isMeatBunBuff = modifier.isMeatBunBuff });
@@ -527,7 +572,7 @@ namespace EtgMultiplayer
             {
                 if (prepared is PassiveItem && item.state.extra.Count == 1 && true.Equals(item.state.extra[0]))
                 {
-                    FieldInfo spent = CultOneShotField((PassiveItem)prepared);
+                    FieldInfo spent = ResolveRecoveryPassive((PassiveItem)prepared, player);
                     if (spent != null) spent.SetValue(prepared, true);
                 }
                 prepared.Pickup(player);
