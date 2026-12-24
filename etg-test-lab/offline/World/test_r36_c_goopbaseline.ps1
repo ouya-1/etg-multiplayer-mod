@@ -479,7 +479,7 @@ class EtgMultiplayerPlugin {
     }
     static int Main(){
         goopNativeAdapterReady=true;
-        Check(ProtocolRevision==255 && WireProtocol.CompatibilityRevision==414 && EnemyStatusRecordSize==17,"wire");
+        Check(ProtocolRevision==255 && WireProtocol.CompatibilityRevision==415 && EnemyStatusRecordSize==17,"wire");
         Terrain();
         int terrain=failures;
         new EtgMultiplayerPlugin().Visuals();

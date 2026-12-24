@@ -592,11 +592,11 @@ __CHARGE__
         Console.WriteLine("T3 P3 W6-07: checks={0} failures=0 nativeUnityExecution=false",checks);
     }
     public static void Run() {
-        Check(WireProtocol.Revision==255 && WireProtocol.CompatibilityRevision==414
+        Check(WireProtocol.Revision==255 && WireProtocol.CompatibilityRevision==415
             && WireProtocol.MaxInnerPayload==1164 && W.MaxPages==11,"limits");
         Check(CompatApi.RegisterPersistentVisualAsset(Key,Asset),"registry");
         Incarnations(); Paging(); Codec(); Charge();
-        Console.WriteLine("R19C checks={0} failures=0 allocatedBytes=0 wire=255 compat=414 nativeUnityExecution=false transport=fixture",checks);
+        Console.WriteLine("R19C checks={0} failures=0 allocatedBytes=0 wire=255 compat=415 nativeUnityExecution=false transport=fixture",checks);
     }
 }}
 '@

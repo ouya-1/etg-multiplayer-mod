@@ -11,8 +11,8 @@ function Resolve-EtgmSrc([string]$Root, [string]$FileName) {
 $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../../..'))
 $wire = Resolve-EtgmSrc $root 'EtgMultiplayerGoopWire.cs'
 $protocol = Get-Content (Resolve-EtgmSrc $root 'EtgMultiplayerProtocol.cs') -Raw
-if ($protocol -notmatch 'const byte Revision\s*=\s*255;' -or $protocol -notmatch 'const int CompatibilityRevision\s*=\s*414;') {
-    throw 'Expected wire=255 compat=414'
+if ($protocol -notmatch 'const byte Revision\s*=\s*255;' -or $protocol -notmatch 'const int CompatibilityRevision\s*=\s*415;') {
+    throw 'Expected wire=255 compat=415'
 }
 $probe = @'
 using System;
@@ -215,7 +215,7 @@ public static class R8BGoopWire
     public static int Run()
     {
         Definitions(); Baseline(); Ops();
-        Console.WriteLine("R8B checks={0} failures={1} iterations={2} warmBytes={3} wire=255 compat=414 CLR={4}",
+        Console.WriteLine("R8B checks={0} failures={1} iterations={2} warmBytes={3} wire=255 compat=415 CLR={4}",
             checks, failures, N, warmBytes, Environment.Version);
         return failures;
     }

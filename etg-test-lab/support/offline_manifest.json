@@ -2,6 +2,31 @@
   "schemaVersion": 1,
   "tests": [
     {
+      "path": "offline/Session/test_roster_loading.ps1",
+      "capabilities": ["offline", "source", "compiler"],
+      "review": "Checks roster publication, binding retirement and pose admission across loading deadlines."
+    },
+    {
+      "path": "offline/World/test_shrine_transactions.ps1",
+      "capabilities": ["offline", "source", "compiler", "scratch"],
+      "review": "Checks donation settlement, item effects and independent Blank rolls under delayed or repeated requests."
+    },
+    {
+      "path": "offline/World/test_room_reward_curse.ps1",
+      "capabilities": ["offline", "source", "compiler", "scratch"],
+      "review": "Exercises signed room reward Curse across vitals reports without changing integer consumers."
+    },
+    {
+      "path": "offline/Gameplay/test_grip_master_input.ps1",
+      "capabilities": ["offline", "source", "compiler", "scratch"],
+      "review": "Checks input ownership across grip rejection, cancellation and respawn."
+    },
+    {
+      "path": "offline/World/test_environment_rescue.ps1",
+      "capabilities": ["offline", "source", "compiler", "scratch"],
+      "review": "Exercises rescue anchors, trap cadence and hammer knockback with read-only original source projections."
+    },
+    {
       "path": "offline/Gameplay/test_duel_hit_batch.ps1",
       "capabilities": ["offline", "source", "compiler", "scratch"],
       "review": "Checks batch-start duel eligibility, mutual hits, deduplication, retirement and overtime."

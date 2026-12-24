@@ -116,7 +116,7 @@ namespace EtgMultiplayer
                 if (peer == null || peer.assignedSlot != slot || !peer.handle.IsValid) return;
                 owner.coinBaselineDeliveries[slot] = new CoinBaselineDelivery {
                     peer = peer, incarnation = peer.incarnationId, wire = owner.wireSessionId,
-                    epoch = owner.sessionEpoch, snapshot = snapshot
+                    epoch = owner.sessionEpoch, binding = peer.originBinding, snapshot = snapshot
                 };
             }
         }

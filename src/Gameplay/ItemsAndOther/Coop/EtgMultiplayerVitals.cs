@@ -168,7 +168,7 @@ namespace EtgMultiplayer
             public byte statusBits;
             public byte minorBlankCount;
             public bool hasFiniteAmmoGun; // 0x34 only: the reporting owner's runtime gun eligibility.
-            public byte curseHundredths; // 0x34 packet[7] bits 1..7: fractional Curse (0..99).
+            public float roomRewardCurse;
             public float lastPacket;
         }
 
@@ -406,14 +406,12 @@ namespace EtgMultiplayer
                 // P5-1：本端玩家自己的 Curse（原生 stat；本机拓扑下 GetTotalCurse() 即本地玩家）。
                 // 钳到 255：255 表示"≥255"（游戏内极难达到）。0 是缺省，也是旧格式读出的值。
                 byte curse = 0;
-                byte curseHundredths = 0;
+                float roomRewardCurse = 0f;
                 try
                 {
                     int total = PlayerStats.GetTotalCurse();
                     curse = total <= 0 ? (byte)0 : total >= 255 ? (byte)255 : (byte)total;
-                    float rawCurse = player.stats != null ? player.stats.GetStatValue(PlayerStats.StatType.Curse) : 0f;
-                    if (rawCurse > 0f && IsFinite(rawCurse))
-                        curseHundredths = (byte)Mathf.Clamp(Mathf.RoundToInt((rawCurse - Mathf.Floor(rawCurse)) * 100f), 0, 99);
+                    if (player.stats != null) roomRewardCurse = player.stats.GetStatValue(PlayerStats.StatType.Curse);
                 }
                 catch (Exception) { }
                 // P5-25②：5 个 meter 状态位（燃烧/中毒/诅咒罐/石化/愤怒）与生命/Curse 走同一次
@@ -425,7 +423,7 @@ namespace EtgMultiplayer
                     || localVitals.maximum != health.GetMaxHealth() || localVitals.armor != health.Armor
                     || localVitals.flags != flags || localVitals.hitboxOffset != offset
                     || localVitals.hitboxSize != size || localVitals.curse != curse
-                    || localVitals.curseHundredths != curseHundredths
+                    || localVitals.roomRewardCurse != roomRewardCurse
                     || localVitals.statusBits != statusBits || localVitals.minorBlankCount != minorBlankCount)
                 {
                     localVitals.health = health.GetCurrentHealth();
@@ -435,7 +433,7 @@ namespace EtgMultiplayer
                     localVitals.hitboxOffset = offset;
                     localVitals.hitboxSize = size;
                     localVitals.curse = curse;
-                    localVitals.curseHundredths = curseHundredths;
+                    localVitals.roomRewardCurse = roomRewardCurse;
                     // P5-25②：5 个 meter 位与生命/Curse 一起进同一份变更检测 ⇒ 状态一变就把
                     // 上报提前，不需要为表现层再开一条周期通道。
                     localVitals.statusBits = statusBits;
@@ -471,12 +469,9 @@ namespace EtgMultiplayer
         // 生命/Curse 上报包（本机槽位）的**唯一**组包点：`TickPlayerVitals` 每 0.2s 发的那一条，
         // 与离线自检（`VitalsReportForTest`，见 `build/probe-curse-*`）走的是同一段代码 ——
         // 探针逐字节读到的就是线上发出去的，布局不存在第二份拷贝。
-        // 包体：`0..3` magic | `4` = 0x34（MsgVitalsReport）| `5` = 槽位 | `6` = 易碎物空白弹协同数 | `7` bit0 = 持有有限弹药枪，bits1..7 = 诅咒小数百分位(0..99) |
-        //       `8..` 一条定长记录（`WriteVitalsRecord`，Curse 在记录内偏移 2 的线格式空洞里），
-        //       记录尾再携带本次倒地的固定 HitBox 中心 x/y（8 字节）及冻结幽灵速度（4 字节）。
         private byte[] BuildVitalsReportPacket(int slot)
         {
-            byte[] packet = new byte[20 + VitalsRecordSize];
+            byte[] packet = new byte[24 + VitalsRecordSize];
             ProjectileWire.WriteUInt32(packet, 0, Magic);
             packet[4] = MsgVitalsReport;
             packet[5] = (byte)slot;
@@ -489,7 +484,7 @@ namespace EtgMultiplayer
                 localVitals.hasFiniteAmmoGun = hasFiniteAmmoGun;
                 localVitals.sequence++; // An older inventory report must not revive the previous flag.
             }
-            packet[7] = (byte)((localVitals.hasFiniteAmmoGun ? 1 : 0) | ((localVitals.curseHundredths & 0x7f) << 1));
+            packet[7] = localVitals.hasFiniteAmmoGun ? (byte)1 : (byte)0;
             if (equipment != null && (localVitals.equipmentRevision == 0 || localVitals.equipText != equipment))
             {
                 localVitals.equipText = equipment;
@@ -500,6 +495,7 @@ namespace EtgMultiplayer
             ProjectileWire.WriteSingle(packet, 8 + VitalsRecordSize, localDownAnchor.x);
             ProjectileWire.WriteSingle(packet, 12 + VitalsRecordSize, localDownAnchor.y);
             ProjectileWire.WriteSingle(packet, 16 + VitalsRecordSize, localGhostSpeed);
+            ProjectileWire.WriteSingle(packet, 20 + VitalsRecordSize, localVitals.roomRewardCurse);
             return packet;
         }
 
@@ -508,14 +504,14 @@ namespace EtgMultiplayer
             Vector2 anchor = new Vector2(BitConverter.ToSingle(packet, 8 + VitalsRecordSize),
                 BitConverter.ToSingle(packet, 12 + VitalsRecordSize));
             float ghostSpeed = BitConverter.ToSingle(packet, 16 + VitalsRecordSize);
+            float roomRewardCurse = BitConverter.ToSingle(packet, 20 + VitalsRecordSize);
             if (!IsFinite(anchor.x) || !IsFinite(anchor.y) || anchor.sqrMagnitude > 10000000f) return;
-            if (!IsFinite(ghostSpeed) || ghostSpeed < 0f) return;
+            if (!IsFinite(ghostSpeed) || ghostSpeed < 0f || !IsFinite(roomRewardCurse)) return;
             PlayerVitals incoming = ReadVitalsNetworkRecord(packet, 8, slot);
             if (incoming == null) return;
             incoming.minorBlankCount = packet[6];
             incoming.hasFiniteAmmoGun = (packet[7] & 1) != 0;
-            int rawCurseFrac = (packet[7] >> 1) & 0x7f;
-            incoming.curseHundredths = rawCurseFrac <= 99 ? (byte)rawCurseFrac : (byte)0;
+            incoming.roomRewardCurse = roomRewardCurse;
             AssembleVitalsEquipment(slot, incoming);
             PlayerVitals previous;
             playerVitals.TryGetValue(slot, out previous);
@@ -533,6 +529,7 @@ namespace EtgMultiplayer
         {
             localVitalsCheckpoint.BeginFreshSnapshot();
             localVitals.curse = curse;
+            localVitals.roomRewardCurse = curse;
             localVitals.health = health;
             localVitals.maximum = maximum;
             localVitals.armor = armor;
@@ -552,6 +549,7 @@ namespace EtgMultiplayer
         {
             localVitalsCheckpoint.BeginFreshSnapshot();
             localVitals.curse = curse;
+            localVitals.roomRewardCurse = curse;
             localVitals.statusBits = statusBits;
             localVitals.health = health;
             localVitals.maximum = maximum;
@@ -876,7 +874,7 @@ namespace EtgMultiplayer
                         NotePlayerMeters(slot, incoming.statusBits);
                         previous.minorBlankCount = incoming.minorBlankCount;
                         previous.hasFiniteAmmoGun = incoming.hasFiniteAmmoGun;
-                        previous.curseHundredths = incoming.curseHundredths;
+                        previous.roomRewardCurse = incoming.roomRewardCurse;
                         previous.lastPacket = incoming.lastPacket;
                         if (incoming.equipmentComplete || !string.IsNullOrEmpty(incoming.equipText))
                         {

@@ -16,6 +16,8 @@ pwsh -NoProfile -File ./etg-test-lab/run_offline.ps1 -Suite Full -JsonOut "full-
 
 `Affected` 按变更路径扩到消费域（例如 Networking 消费 Gameplay 主动道具投影）；`-Domain` 只选指定域及 Core。`Full` 只执行已准入的纯离线用例，发现未准入、缺失、超时或明确未跑的项不算通过。报告写入 `runs/offline/`，运行时用仓外独占 TEMP/TMP。
 
+`World/test_environment_rescue.ps1` 需本机原版参考源码。将 `ETGM_DECOMPILED_ROOT` 指向含 `BasicTrapController.cs` 等文件的只读目录；单跑也可传 `-NativeSource`。夹具在独占临时目录投影原版更新和击退逻辑，不启动游戏，缺输入不算通过。
+
 安装程序集另跑 `pwsh -NoProfile -NonInteractive -File etg-test-lab/support/game-dll/run_game_dll_contracts.ps1 -GameRoot $game`，先在当前树 BuildOnly。存档槽分帧与释放属于纯离线；`installed-metadata` 的 `CompileOnly` 仅证明编译，不能替代完整夹具。弹丸视觉用实际探针源及安装版序列化程序集，不执行游戏。外部素材或原生包装器缺证保留 BLOCKED。
 
 `contracts/` 放构建、Harmony 和协议契约；`offline/` 按 Networking、Session、World、Gameplay、Presentation、Diagnostics 六域组织行为用例。`etg-test-lab/fixtures/` 放固定输入与模板，`support/` 放共享辅助代码，`etg-test-lab/probes/` 放探针。离线套件不启动游戏，也不部署。

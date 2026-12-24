@@ -242,7 +242,7 @@ public partial class EtgMultiplayerPlugin {
             && empty.sends==0,"failed build cannot clear dirty/send/count");
     }
     public static string Run() {
-        Check(WireProtocol.Revision==255 && WireProtocol.CompatibilityRevision==414,"protocol");
+        Check(WireProtocol.Revision==255 && WireProtocol.CompatibilityRevision==415,"protocol");
         Sequences(); Scopes(); Definitions(); return checks.ToString();
     }
 } }
@@ -255,4 +255,4 @@ $wire = Join-Path $repo 'src/Networking/EtgMultiplayerGoopWire.cs'
 $before = Invoke-H2Fixture W1512Before ($fixture.Replace('/*FIELD*/',$oldField).Replace('/*BRIDGE*/','') + [char]10 + $oldNamespace) @($wire) -Library
 $after = Invoke-H2Fixture W1512After ($fixture.Replace('/*FIELD*/',$field).Replace('/*BRIDGE*/',($bridge -join [char]10))) @($wire,(Join-Path $dir 'EtgMultiplayerGoopCaptureReplayCore.cs')) -Library
 if ($before -ne $after) { throw "Scenario count changed: $before => $after" }
-"W15-12 PASS before/current=$before/$after defPackets=0x4C:26,46B wire=255 compat=414 C#5/Framework-refs/CoreCLR nativeUnityExecution=false network=false"
+"W15-12 PASS before/current=$before/$after defPackets=0x4C:26,46B wire=255 compat=415 C#5/Framework-refs/CoreCLR nativeUnityExecution=false network=false"

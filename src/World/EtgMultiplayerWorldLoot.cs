@@ -978,11 +978,9 @@ namespace EtgMultiplayer
                 if (!plugin.CoopSlotConnected(slot)) continue;
                 if (stat == PlayerStats.StatType.Curse)
                 {
-                    byte curse;
-                    if (plugin.curseBySlot.TryGetValue(slot, out curse)) value += curse;
                     PlayerVitals vitals;
                     if (plugin.playerVitals.TryGetValue(slot, out vitals) && vitals != null)
-                        value += vitals.curseHundredths * 0.01f;
+                        value += vitals.roomRewardCurse;
                 }
                 else
                 {

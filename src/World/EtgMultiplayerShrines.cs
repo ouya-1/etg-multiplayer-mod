@@ -1136,11 +1136,14 @@ namespace EtgMultiplayer
             if (!IsClient || shrine == null || player == null || !ShrineLeaseCurrent(lease)) return false;
             int id = ShrineIdOf(shrine);
             if (id <= 0) return false;
-            foreach (PendingShrineInteraction existing in pendingShrineUses.Values)
-                if (ReferenceEquals(existing.shrine, shrine) && !existing.cancelled)
-                    return PendingShrineCurrent(existing) && !existing.failed;
-            foreach (PendingShrineInteraction retired in retiredShrineSettlements.Values)
-                if (ReferenceEquals(retired.shrine, shrine)) return false;
+            if (!hostRoll)
+            {
+                foreach (PendingShrineInteraction existing in pendingShrineUses.Values)
+                    if (ReferenceEquals(existing.shrine, shrine) && !existing.cancelled)
+                        return PendingShrineCurrent(existing) && !existing.failed;
+                foreach (PendingShrineInteraction retired in retiredShrineSettlements.Values)
+                    if (ReferenceEquals(retired.shrine, shrine)) return false;
+            }
             if (pendingShrineUses.Count + retiredShrineSettlements.Count >= PendingLocalShrineCapacity) return false;
             uint txn = NextShrineTxn();
             if (txn == 0) return false;
@@ -1148,7 +1151,7 @@ namespace EtgMultiplayer
                 shrine = shrine, player = player, kind = kind, lease = lease, admitting = true, hostRoll = hostRoll,
                 firstSentAt = Time.unscaledTime, nextRetryAt = Time.unscaledTime + ShrineRequestRetryInterval };
             pendingShrineUses.Add(txn, pending);
-            HoldShrineConversation(shrine, pending);
+            if (!hostRoll) HoldShrineConversation(shrine, pending);
             try
             {
                 pending.requiresPaymentGun = ShrineRequiresPaymentGun(shrine);
@@ -1322,6 +1325,23 @@ namespace EtgMultiplayer
             ShrineTransactionKey key = new ShrineTransactionKey(fields.shrineId, pending.slot, fields.requesterBinding, fields.txn);
             ShrineAuthorityTransaction transaction;
             bool exists = shrineTransactions.TryGetValue(key, out transaction);
+            if (!exists && kind != ShrineUseKind.Consumption && !shrineLedger.HasTransaction(key)
+                && pending.lease.ownerParticipant != Guid.Empty)
+            {
+                foreach (ShrineAuthorityTransaction candidate in shrineTransactions.Values)
+                {
+                    if (candidate.request.donationSlot == 0 || candidate.request.txn != fields.txn
+                        || candidate.request.shrineId != fields.shrineId || candidate.request.requesterSlot != pending.slot
+                        || candidate.lease.ownerParticipant != pending.lease.ownerParticipant) continue;
+                    if (transaction != null) return;
+                    transaction = candidate;
+                }
+                if (transaction != null)
+                {
+                    exists = true;
+                    key = ShrineUseLedger.KeyOf(transaction.request);
+                }
+            }
             if (exists && !RenewShrineAuthorityTransaction(transaction, pending.lease)) return;
             if (exists && transaction.nativeAttempted && transaction.failed)
             {
@@ -1335,7 +1355,7 @@ namespace EtgMultiplayer
             ShrineRule rule = ShrineRules.RuleOf(shrineKind);
             bool hostRoll = (fields.flags & ShrineRules.UseFlagHostRollRequested) != 0;
             ShrineUseRequest request = MakeShrineReservation(shrine, shrineKind, fields.shrineId, fields.txn,
-                pending.slot, fields.requesterBinding, hostRoll, ShrineRules.DonationSlotOf(fields.flags));
+                pending.slot, key.binding, hostRoll, ShrineRules.DonationSlotOf(fields.flags));
             request.kind = kind;
             bool inBlankRoom = hostRoll && shrine != null
                 && ShrineRequesterInSameRoom(pending.slot, shrine.transform.position);

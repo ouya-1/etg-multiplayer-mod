@@ -75,7 +75,7 @@ public static class Test {
     }
     public static int Run() {
         Check(Wire403.Revision==255 && Wire403.CompatibilityRevision==403, "ad05db88 protocol");
-        Check(WireProtocol.Revision==255 && WireProtocol.CompatibilityRevision==414
+        Check(WireProtocol.Revision==255 && WireProtocol.CompatibilityRevision==415
             && WireProtocol.MaxInnerPayload==1164, "wire constants");
         Case("Duplicate + delayed index + Gun Soul history", delegate { Drill.Client.Topology(DrillRoomOperation.Duplicate); });
         Case("Fallback + delayed index + Gun Soul history", delegate { Drill.Client.Topology(DrillRoomOperation.Fallback); });

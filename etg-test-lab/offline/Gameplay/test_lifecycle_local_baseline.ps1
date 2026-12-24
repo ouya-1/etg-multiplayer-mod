@@ -8,8 +8,11 @@ Add-Type -AssemblyName Microsoft.CodeAnalysis.CSharp
 $revivalProjection = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '../../support/t3/Life/Revival.ps1'))
 $oldLookup = "Take TerminalCoordination 'TerminalReplaySettlementCore terminalReplaySettlement terminalSettlementPhase'"
 $newLookup = @'
-Take-CoreSlice TerminalCoordination TerminalVictoryCoordinator 'Phase AcceptLifecyclePhase'
-    Take ResultRestart 'terminalReplaySettlement terminalSettlementPhase'
+Take-CoreSlice TerminalCoordination TerminalVictoryCoordinator 'Phase AcceptLifecyclePhase hostVictoryReceived clientEndingStartDeadline
+        ReplayAborted AbortReplay ReceiveHostVictoryOutcome TryCompleteClientVictory'
+    Take ResultRestart 'terminalReplaySettlement terminalSettlementPhase clientEndingReplayAborted TerminalVictoryRequested
+        HasTerminalEndingReplay ClientEndingReplayReady ClientEndingReplayRequired ReceiveHostVictoryOutcome TryCompleteClientVictory
+        TickTerminalCoordination TryOpenTerminalVictoryPage ReleaseSettledEndingReplays ApplyPendingTerminalSettlement'
 '@
 if ([regex]::Matches($revivalProjection,[regex]::Escape($oldLookup)).Count -ne 1) { throw 'Ambiguous terminal settlement projection' }
 $revivalProjection = $revivalProjection.Replace($oldLookup,$newLookup)
@@ -18,10 +21,7 @@ if ([regex]::Matches($revivalProjection,[regex]::Escape($oldGhostOwner)).Count -
 $revivalProjection = $revivalProjection.Replace($oldGhostOwner,"Take GhostDamage 'ghostShotReceiveSequence'")
 $oldScoreboard = "Take Scoreboard 'SettlementDisplayStateCore settlementDisplay settlementPending settlementFinalized'"
 $newScoreboard = @'
-'private sealed class SettlementScoreboard {'
-    Take Scoreboard 'pending packet' SettlementScoreboard
-    Take Scoreboard 'Pending Finalized HasPacket BeginDisplay RefreshPageVisibility' SettlementScoreboard
-    '}'
+Take Scoreboard $null SettlementScoreboard
     (Take DeathSummaryRegistry 'settlementDisplay').Replace('EtgMultiplayer.SettlementScoreboard', 'SettlementScoreboard')
     Take DeathSummaryRegistry 'settlementPending settlementFinalized'
 '@
@@ -44,15 +44,58 @@ Take CoopRecoveryInteractionCore $null CoopRecoveryInteractionCore
 if ([regex]::Matches($revivalProjection,[regex]::Escape($oldInteraction)).Count -ne 1) { throw 'Ambiguous interaction core projection' }
 $oldGhostWait = "Take MidRunJoin 'MidRunGhostWaitFlagCore midRunGhostWait localMidRunGhostWaiting'"
 $newGhostWait = @'
-'struct Port {'
-    Take GhostEquipment 'LifeReasonMidRunWait' MidRunJoinPort
+    (Take GhostEquipment 'MidRunLife') -replace 'UnityEngine\.|EtgMultiplayer\.', ''
+    'internal struct MidRunJoinPort {'
+    (Take GhostEquipment 'owner MidRunJoinPort LifeReasonMidRunWait LifePhaseDowned LifePhaseReviveCommitted LifePhaseRecovering LifePhaseAlive
+        IsClient SessionStarted SettlementFinalized SettlementPending LocalSlot LocalId LocalDowned Deaths LoadingClientFloor FollowedFloor LocalFloor
+        TryGetLife GetLife RecoverCoopPitFall AnchorDownedPlayerAt Explore SampleGhostSpeed ProtectCoopPlayer SetLocalDowned ApplyCoopDowningNative
+        ShowGhostRoom SetLocalLifePhase RestoreCoopPlayer SetLocalAliveAndClearRecoveryStart BroadcastCoopLife CommitCoopRevival LogBoth' MidRunJoinPort) -replace 'UnityEngine\.|EtgMultiplayer\.|Dungeonator\.', ''
     '}'
-    Take-CoreSlice MidRunJoin MidRunJoinFlow 'localMidRunGhostWaiting Waiting BeginHostDirectedWait EndWait PublishDownedRecovery ResetJoinState'
+    Take-CoreSlice MidRunJoinWarpIntentCore MidRunJoinWarpIntentCore 'clientHotJoinWarpPending Pending RetirePending'
+    'private sealed class MidRunJoinFlow {'
+    (Take MidRunJoin 'localMidRunGhostWaiting Waiting BeginHostDirectedWait EndWait PublishDownedRecovery ResetJoinState
+        midRunJoinWarpIntent ApplyHostDirectedGhostWait ReleaseMidRunGhostWait' MidRunJoinFlow) -creplace '\bPort\b','MidRunJoinPort' -creplace 'CoopLife life','MidRunLife life'
+    '}'
     (Take GhostEquipment 'MidRunGhostWaitFlagCore').Replace('EtgMultiplayer.MidRunJoinFlow', 'MidRunJoinFlow')
-    Take GhostEquipment 'midRunGhostWait localMidRunGhostWaiting'
+    (Take GhostEquipment 'midRunGhostWait localMidRunGhostWaiting MidRunJoin MidRunPort ApplyHostDirectedGhostWait ReleaseMidRunGhostWait') -replace 'EtgMultiplayer\.', ''
+    Take ReconnectWait $null ReconnectWait
 '@
 if ([regex]::Matches($revivalProjection,[regex]::Escape($oldGhostWait)).Count -ne 1) { throw 'Ambiguous ghost wait owner projection' }
+$revivalProjection = $revivalProjection.Replace('GhostSpeed ClearGhostSpeed', 'GhostSpeed SampleGhostSpeed ClearGhostSpeed')
 . ([scriptblock]::Create($revivalProjection.Replace($oldGhostWait,$newGhostWait).Replace($oldInteraction,$newInteraction)))
+$product += [Environment]::NewLine + (@(
+    Take Session 'PeerTimeout FloorLoadPeerTimeout EffectivePeerTimeout'
+    Take Lifecycle 'LifecycleTailState'
+    Take Lifecycle 'lifecycleTailState OwnsCoopPlayerDeath CoopSlotConnected HasLivingRecoveringPeer CoopTeamWiped
+        coopWipeReleases coopDeathVerdict coopWipeVerdictSnapshot WipeHoldSeconds TickTeamWipeRelease
+        CoopSlotSummary IsCoopDown RequestCoopGameOver'
+    (Take Lifecycle 'CoopPlayerDeathPrefix').Replace('public static', 'internal static')
+    Take HeroSacrifice 'heroSacrificePlayer'
+    Take DeathSummaryRegistry 'RosterAllDead'
+    Take Lifecycle 'OpenClientPastVictoryPage RequestVictorySettlement'
+    Take ResultExit 'ApplyClientCoopPastDuelSettlement'
+    'static class SettlementFlowRules {'
+    Take SettlementFlowRules 'ShouldApplyClientCoopPastDuelSettlement' SettlementFlowRules
+    '}'
+    Take DifficultyRules $null DifficultyPresetId
+    'static class DifficultySettlementFormat {'
+    Take Scoreboard 'ModeBitChallengeStandard ModeBitChallengeDouble' DifficultySettlementFormat
+    '}'
+    Take Combat 'StatsIdentityOffset StatsRecordSize StatsSharesSize StatsMaxShares StatsShareSize StatsCardSize StatsCardItemsSize
+        StatsCardItemsTextBytes StatsCardResourceBytes StatsMaxCardItems StatsParticipationOffset StatsSharesOffset StatsCardOffset
+        StatsFlagDeparted StatsFlagRetired PlayerRunStats RoomLedgerShare ReadCardText ReadRunStatsRecord CloneRunStats runStats'
+    Take-CoreSlice DeathSummaryRegistry ScoreboardState 'settlementChecksumRejected settlementCorrectionsApplied remoteRoomLedgerRevision'
+    Take DeathSummaryRegistry 'scoreboardState settlementStats settlementIdentities settlementReason settlementRevision settlementConnectedMask
+        settlementChecksum settlementFreezeTick settlementCommitCut settlementBossesKilled settlementDurationSeconds FrozenDifficultyPresetId
+        FrozenDifficultyModesMask settlementMembershipRevision settlementId settlementBranch settlementIntegrity settlementIncompleteBacklog
+        settlementUnconfirmedSlots settlementMissingSlots ScoreboardRowSize ScoreboardPeerLimit ScoreboardMagic ScoreboardProtocol
+        SettlementAckSize SettlementAckCutOffset SettlementAckIdOffset SettlementAckBranchOffset MsgSettlementAck SettlementIdentityOffset
+        SendSettlementAck BuildSettlementPacket ApplyReceivedSettlement'
+    (Take DeathSummaryRegistry 'SettlementWirePort SettlementRecordSize SettlementHeaderSize SettlementChecksumOffset SettlementProtocolOffset
+        SettlementIntegrityOffset SettlementFreezeTickOffset SettlementCommitCutOffset SettlementMembershipOffset SettlementIdOffset
+        SettlementBranchOffset SettlementBacklogOffset SettlementBossesOffset SettlementDurationOffset SettlementDifficultyPresetOffset
+        SettlementDifficultyModesOffset SettlementUnconfirmedOffset SettlementMissingOffset SettlementChecksum HandleSettlement') -replace 'EtgMultiplayer\.', ''
+) -join [Environment]::NewLine)
 
 # b3584e4d (Lifecycle blob 6657978a): only the storage and its accessors
 # differ between the two projections. Both run the same real lifecycle paths.
@@ -77,23 +120,30 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Reflection;
 using System.Runtime.InteropServices;
+using System.Text;
 using Mathf = System.Math;
 
 using PlayerController = LocalLifecycle2419.PlayerController;
 using Color = LocalLifecycle2419.Color;
 /* PROTECTION */
-public sealed class LocalLifecycle2419
+public sealed partial class LocalLifecycle2419
 {
     /* PRODUCT */
     /* STORAGE */
 
     // Observable native seams. The clock, HealthHaver and animator are independent inputs.
     internal static class Time { public static float unscaledTime; }
+    static LocalLifecycle2419 Instance;
+    static class Dungeonator { internal static class Dungeon { public static bool IsGenerating; } }
+    static class UnityEngine { internal static class Object { public static void DontDestroyOnLoad(object target) {} } }
     internal class GameManager {
         public static GameManager Instance;
         public static bool HasInstance { get { return Instance != null; } }
         public PlayerController PrimaryPlayer = new PlayerController();
         public bool IsPaused, IsLoadingLevel, IsFoyer;
+        public object gameObject;
+        public CameraController MainCameraController;
+        public void PauseRaw(bool paused) { IsPaused = paused; }
     }
     internal class HealthHaver {
         public bool IsDead = true, IsVulnerable = true, PreventAllDamage;
@@ -122,6 +172,7 @@ public sealed class LocalLifecycle2419
         public override int GetHashCode() { return x.GetHashCode() ^ y.GetHashCode(); }
     }
     internal struct Vector3 {
+        public static Vector3 zero;
         public float x, y;
         public static implicit operator Vector3(Vector2 v) { return new Vector3 { x=v.x, y=v.y }; }
         public static Vector3 operator +(Vector3 a, Vector3 b) { return new Vector3 { x=a.x+b.x, y=a.y+b.y }; }
@@ -172,7 +223,19 @@ public sealed class LocalLifecycle2419
     internal enum PlayerInputState { NoInput, AllInput }
     internal class Gun { public void CeaseAttack(bool b) {} }
     internal class Knockback { public void SetImmobile(bool b, string key) {} }
+    internal class PassiveItem {}
+    internal class CompanionItem : PassiveItem {
+        public CompanionItem ExtantCompanion;
+        public string DisplayName;
+        public Component GetComponent<Component>() where Component : class { return this as Component; }
+    }
+    internal class CompanionController { public string name; }
+    internal class SackKnightController {
+        public enum SackKnightPhase { HOLY_KNIGHT }
+        public SackKnightPhase CurrentForm;
+    }
     internal class PlayerController {
+        public PassiveItem[] passiveItems = new PassiveItem[0];
         public int id = 42, DeathsThisRun;
         public int GetInstanceID() { return id; }
         public HealthHaver healthHaver = new HealthHaver();
@@ -194,9 +257,17 @@ public sealed class LocalLifecycle2419
         public PlayableCharacters characterIdentity;
         public PlayerInputState CurrentInputState;
         public void ClearDeadFlags() { healthHaver.IsDead = false; }
-        public void ClearInputOverride(string key) {}
+        public int downClears, warps;
+        public bool waitLocked, gunHidden;
+        public Vector2 CenterPosition { get { return specRigidbody.GetUnitCenter(ColliderType.HitBox); } }
+        public void WarpToPoint(Vector2 target, bool poof, bool followers) { warps++; transform.position=target; specRigidbody.Reinitialize(); }
+        public void ForceChangeRoom(RoomHandler room) { m_currentRoom=room; }
+        public void ClearInputOverride(string key) {
+            if (key == CoopDownInput) downClears++;
+            if (key == ReconnectWait.InputKey) waitLocked=false;
+        }
         public void ForceStopDodgeRoll() {}
-        public void ToggleGunRenderers(bool on, string key) {}
+        public void ToggleGunRenderers(bool on, string key) { if (key == CoopDownInput) gunHidden = !on; }
         public void ToggleHandRenderers(bool on, string key) {}
         public void ChangeSpecialShaderFlag(int i, float f) {}
         public void ChangeFlatColorOverride(Color c) {}
@@ -207,17 +278,15 @@ public sealed class LocalLifecycle2419
 
     // Non-lifecycle collaborators. Use a non-default half-heart rescue to distinguish floor healing.
     internal class VitalsEquipmentWire { public class Page {} }
-    internal class PlayerRunStats { public int revives, revision; }
     internal class RunDifficultyRules { public int DuoRescueMs=3000, TeamRescueMs=3500, RescueHalfHearts=1, RescueArmor=1; }
     static RunDifficultyRules GetActiveFloorDifficultyRules() { return new RunDifficultyRules(); }
     static int GetActiveFloorPlayerCount() { return 3; }
     static readonly Guid owner = new Guid("10000000-0000-0000-0000-000000000001");
-    Guid participantId, seat = owner;
-    Guid ParticipantForSlot(int slot) { return slot == 1 ? seat : slot == 0 ? participantId : Guid.Empty; }
-    internal struct Wait { public int Slot; }
-    Wait reconnectWait;
+    Guid participantId, seat = owner, joiner;
+    Guid ParticipantForSlot(int slot) { return slot == 1 ? seat : slot == 0 ? participantId : slot == 3 ? joiner : Guid.Empty; }
+    readonly ReconnectWait reconnectWait = new ReconnectWait();
     bool IsClient, hosting = true, sessionStarted = true;
-    bool ClientEndingReplayRequired, personalPauseActive;
+    bool personalPauseActive;
     bool pendingStartSeen, recoveryRuntimeEnabled = true;
     bool clientRecoveryRequired, clientHostResumeRequired, gunSoulWorldRecovering, recoverySavedPreventDamage;
     byte mySlot;
@@ -226,13 +295,40 @@ public sealed class LocalLifecycle2419
     float sinceLastRx, followLoadTimer = -1f;
     object gunSoulReset;
     PlayerController recoveryProtectedPlayer;
-    List<int> coopSignals = new List<int>(), ghostExploredRooms = new List<int>();
+    List<int> coopSignals = new List<int>();
+    List<RoomHandler> ghostExploredRooms = new List<RoomHandler>();
     void BroadcastRunPacket(byte[] packet) { sent = packet; }
     void BeginRevivalTraversalTrace() { traces++; }
     void ReleaseGhostCorpse(int slot) { releases++; }
     void SetCoopChestMode(bool on) { chestRevivalContext.ChangeMode(on); }
     static bool IsPermanentSecretRoom(RoomHandler room) { return false; }
-    bool RosterAllDead() { return false; }
+    class Peer {
+        internal int assignedSlot, loadedFloor = 3;
+        internal float lastRx;
+        internal bool recoveryRequired;
+    }
+    Dictionary<int, Peer> peers = new Dictionary<int, Peer>(), remotePlayers = new Dictionary<int, Peer>();
+    Dictionary<int, PlayerVitals> playerVitals = new Dictionary<int, PlayerVitals>();
+    bool hostFloorLoading;
+    object clientLoadingFloor;
+    int teamCloneSlot, starts;
+    byte lastReason;
+    class Opening {
+        internal int victories, duels;
+        internal void GameOver() {}
+        internal void Victory(byte reason, bool native) { victories++; }
+        internal void ClientDuel() { duels++; }
+    }
+    Opening deathSummaryOpening = new Opening();
+    bool CoopPastDuelClaimsDeath(PlayerController player) { return false; }
+    bool CoopPastDuelActive() { return false; }
+    bool IsSequentialPastTransitionLocked() { return false; }
+    bool TryBeginHeroSacrifice() { return false; }
+    bool TryBeginTeamClone() { return false; }
+    bool TryBeginGunSoulReset() { return false; }
+    void AbortSequentialPastQueue(string reason) {}
+    void BeginSettlement(byte reason) { starts++; lastReason = reason; settlementDisplay.BeginDisplay(); }
+    void CaptureSettlementPortraits() {} void CaptureRuntimeWeaponIcons() {} void FreezeLocalRunControls() {}
     PlayerRunStats GetRunStats(int slot) { throw new Exception("Unexpected rescuer"); }
     IEnumerator RunHeroSacrifice(PlayerController p) { throw new Exception("Unexpected hero"); }
     IEnumerator RunCookieRevival(PlayerController p) { throw new Exception("Unexpected cookie"); }
@@ -255,10 +351,10 @@ public sealed class LocalLifecycle2419
     void ClearGhostShots(int slot = -1) {} void ClearGhostExploration(PlayerController p = null) {}
     void ClearGhostCorpses() {} void ReleaseMinimapMarkers() {} void ClearRevivalTraversalTrace() {}
     void ClearHeroSacrifice() {} void ClearGunSoulReset() {} void ClearGunSoulRecoveryWorld() {}
-    void UpdateCoopChestMode() {} void ApplyHeroSacrificePause() {} void ApplyHostDirectedGhostWait() {}
+    void UpdateCoopChestMode() {} void ApplyHeroSacrificePause() {}
     void EndPersonalBook() {} void HandoffPersonalPause() {} void TraceSettlementVisible() {}
     void TickCoopStrandedGunHide() {} void TickCoopDodgeEndGunHide() {} void TickRevivalTraversalTrace() {}
-    void TickLocalRescueInput(float dt) {} void TickTeamWipeRelease(float dt) {} void TickHostRescues(float dt) {}
+    void TickLocalRescueInput(float dt) {} void TickHostRescues(float dt) {}
 
     static PlayerController Player { get { return GameManager.Instance.PrimaryPlayer; } }
     static LocalLifecycle2419 Down(int prior = 0) {
@@ -289,6 +385,44 @@ public sealed class LocalLifecycle2419
         int before = checks;
         test();
         groups.Add(name + "=" + (checks-before));
+    }
+
+    static void TeamWipe() {
+        foreach (string scenario in new[] { "reattached", "swapped", "two returning", "ready", "reserved", "all down", "expired" })
+        foreach (bool edge in new[] { true, false }) {
+            GameManager.Instance = new GameManager();
+            var host = Instance = new LocalLifecycle2419();
+            int returning = scenario == "swapped" ? 1 : 2;
+            int fallen = 3 - returning;
+            host.peers[fallen] = new Peer { assignedSlot = fallen };
+            host.ObserveCoopVitals(fallen, 1, true, new Vector2(3f, 5f), 2f);
+            host.ObserveCoopVitals(returning, 0, false, null, 2f);
+            var seat = new Peer { assignedSlot = returning, recoveryRequired = scenario != "ready" };
+            if (scenario != "reserved") host.peers[returning] = seat;
+            if (scenario == "expired") seat.lastRx = 8f;
+            if (scenario == "two returning") {
+                host.peers[3] = new Peer { assignedSlot = 3, recoveryRequired = true };
+                host.ObserveCoopVitals(3, 0, false, null, 2f);
+            }
+            if (scenario == "all down" || scenario == "two returning")
+                host.ObserveCoopVitals(returning, 1, true, new Vector2(4f, 5f), 2f);
+            bool wipe = scenario == "all down" || scenario == "reserved" || scenario == "expired";
+            string label = scenario + (edge ? " lethal" : " sustained");
+            if (edge) Check(!CoopPlayerDeathPrefix(Player), label + " intercept");
+            else {
+                host.DownLocalPlayer(Player);
+                host.TickCoopLifecycle(0.25f);
+                Check(!host.gameOverRequested, label + " below hold");
+                host.TickCoopLifecycle(0.26f);
+            }
+            Check(Player.IsGhost && Player.DeathsThisRun == 1 && host.coopLives[0].downed, label + " real down");
+            Check(host.RosterAllDead() == wipe, label + " statistics");
+            Check(host.gameOverRequested == wipe && host.starts == (wipe ? 1 : 0)
+                && (!wipe || host.lastReason == 1) && GameManager.Instance.IsPaused == wipe, label + " settlement");
+            Check(host.lifecycleTailState.coopWipeStateReleases == (!edge && wipe ? 1 : 0), label + " timer");
+            host.TickCoopLifecycle(0.51f);
+            Check(host.starts == (wipe ? 1 : 0), label + " no delayed or duplicate request");
+        }
     }
 
     static void DuplicateDown() {
@@ -330,7 +464,7 @@ public sealed class LocalLifecycle2419
         }
         var client = Down();
         var host = Host();
-        client.reconnectWait.Slot = 2;
+        client.WaitFor(2);
         client.HandleCoopLife(host.sent);
         CoopLife life = host.GetCoopLife(1);
         SetLifePhase(life, LifePhaseRecovering, LifeReasonCommitted);
@@ -344,7 +478,7 @@ public sealed class LocalLifecycle2419
             && client.coopLives[1].phase == LifePhaseRecovering, "newer packet with older slot revision");
         client.TickCoopLifecycle(.1f);
         Check(client.localDowned && client.releases == 0 && Player.specRigidbody.resets == 1, "wait defers restore");
-        client.reconnectWait.Slot = 0;
+        client.WaitFor(0);
         client.TickCoopLifecycle(.1f);
         Check(!client.localDowned && client.releases == 1 && client.coopReviveCameraFeedback == 1,
             "release consumes cached recovering receipt");
@@ -567,6 +701,9 @@ public sealed class LocalLifecycle2419
     }
 
     public static void Run() {
+        Group("teamWipe", TeamWipe);
+        Group("terminal", TerminalOrders);
+        Group("ghostWait", GhostWaitRelease);
         Group("duplicateDown", DuplicateDown);
         Group("staleReceipt", StaleReceipts);
         Group("retry", Retry);
@@ -582,6 +719,8 @@ public sealed class LocalLifecycle2419
 }
 '@
 $common = $fixture.Replace('/* PROTECTION */', $protection).Replace('/* PRODUCT */', $product.Replace('EtgMultiplayerPlugin', 'LocalLifecycle2419').Replace('SpeculativeRigidbody', 'Body'))
+$common += [Environment]::NewLine + [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'LifecycleSettlementTests.cs'))
+$common += [Environment]::NewLine + [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'MidRunGhostWaitTests.cs'))
 $options = '/langversion:5','/nowarn:0649,0414'
 Add-Type -TypeDefinition ($common.Replace('/* STORAGE */', $prior).Replace('LocalLifecycle2419', 'PriorLifecycle2419').Replace('CoopProtectionManager', 'PriorCoopProtectionManager')) -CompilerOptions $options
 Add-Type -TypeDefinition ($common.Replace('/* STORAGE */', $current) + [Environment]::NewLine + $state) -CompilerOptions $options

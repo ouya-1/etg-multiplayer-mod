@@ -24,7 +24,20 @@ $transfer = foreach ($name in 'CoinBaselineDelivery','coinBaselineSnapshots','co
     if ($found.Count -ne 1) { throw "Expected one production coin transfer member $name; found $($found.Count)" }
     $found[0].ToString()
 }
-$fixture = $fixture.Replace('private sealed class Peer {', 'internal sealed class Peer {')
+$fixture = $fixture.Replace('private sealed class Peer {', 'internal sealed class Peer { internal uint originBinding = 10;').
+    Replace('return hosting && slot == peer.assignedSlot ? peer : null;', 'return hosting && slot == peer.assignedSlot ? peer : hosting && slot >= 2 && slot <= 3 ? seats[slot] : null;').
+    Replace('if (state == AckNeedBaseline) needBaselineRequests++;', 'if (state == AckNeedBaseline) needBaselineRequests++; CurrencyClaims.SendIncomeAck(new CurrencyClaimPort(this), sequence, state);').
+    Replace('private SendResult TrySendTo(byte[] packet, PeerHandle destination) { sent.Add(packet); return SendResult.Sent; }', @'
+private SendResult TrySendTo(byte[] packet, PeerHandle destination) {
+    if (!destination.IsValid) return SendResult.Failed;
+    if (hosting && routes != null) {
+        if (destination.id == blocked) return SendResult.WouldBlock;
+        routes[destination.id].Add(packet);
+    }
+    sent.Add(packet);
+    return SendResult.Sent;
+}
+'@)
 $units += Read-Product CoinWire
 $units += $projectionUnits
 $units += 'namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {' + ($transfer -join [char]10) + '}}'
@@ -71,7 +84,7 @@ $commitMath = FloorMembers CurrencyDurability IncomeJournalDurability @('CommitC
 $units += 'namespace EtgMultiplayer { internal static class IncomeJournalDurability {' + ($commitMath -join [char]10) + '}}'
 $words = FloorMembers RecoveryCompletion EtgMultiplayerPlugin @('PutIncomeWord32','PutIncomeWord64')
 $wireConstants = FloorMembers Currency EtgMultiplayerPlugin @('CoinPhaseExpired','CoinGrantAckPacketSize','MsgCoinGrantAck')
-$claims = @(FloorMembers CurrencyClaims CurrencyClaimCoordinator @('ApplyIncomeCommit','HoldCoinGrant','HandleCoinGrant','WalletAckState','SendIncomeAck'))
+$claims = @(FloorMembers CurrencyClaims CurrencyClaimCoordinator @('ApplyIncomeCommit','HoldCoinGrant','HandleCoinGrant','WalletAckState','SendIncomeAck','HandleCoinGrantAck','RetireFinishedDeliveries'))
 $view = @(FloorMembers CurrencyWorldView WorldCoinPresentation @('HandleCoinSpawn','FollowCoinWirePose','CreateCoinReplica','DestroyCoinReplica',
     'StartCoinFlight','RetireCoinView'))
 # Narrow each real struct to the members directly referenced by the selected
@@ -96,6 +109,8 @@ $claimPort = FloorPort CoinAttract CurrencyClaimPort $claims
 $viewPort = FloorPort PickupState WorldCoinViewPort $view
 $claimState = 'private sealed class CoinAttractLocalState {' + (FloorMembers CoinAttract CoinAttractLocalState @('Claims')) + '}'
 $claimOwner = FloorMembers CoinAttract EtgMultiplayerPlugin @('coinAttractLocalState','CurrencyClaims')
+$claimOwner += FloorMembers CoinAttract EtgMultiplayerPlugin @('HandleCoinGrantAck')
+$claimOwner += FloorMembers ShopStealable EtgMultiplayerPlugin @('SendIncomeBaseline')
 $handshake = FloorMembers RecoveryState EtgMultiplayerPlugin @('ForwardPendingRecoveryHandshake')
 $handshake += FloorMembers Reconnect EtgMultiplayerPlugin @('ProcessPendingRecoveryHandshake','ClientRecoveryHandshakeMatches','pendingRecoveryHandshakePeer','RecoveryHandshakeNonceOffset')
 # The real receive/forwarding chain is present, but this floor-only fixture
@@ -118,6 +133,176 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        private readonly Peer[] seats = new Peer[4];
+        private List<byte[]>[] routes;
+        private int blocked;
+
+        private static void CheckComplementaryLoss(int percent)
+        {
+            Time.unscaledTime = 0;
+            Guid branch = Guid.NewGuid();
+            var host = CreateHost(branch);
+            MakeGrantPacket(host, 1, 5, 1);
+            for (uint id = 2; id <= 500; id++) host.coinTerminals.MarkTerminal(id, CoinTerminalState.Expired, 0);
+            var clients = new EtgMultiplayerPlugin[4];
+            var games = new GameManager[4];
+            host.routes = new List<byte[]>[4];
+            byte[] initial = null;
+            for (int slot = 1; slot <= 3; slot++)
+            {
+                host.routes[slot] = new List<byte[]>();
+                host.seats[slot] = slot == 1 ? host.peer : new Peer { assignedSlot = slot, handle = new PeerHandle { id = slot } };
+                var client = clients[slot] = CreateClient();
+                games[slot] = GameManager.Instance;
+                client.sessionAuthority.AssignSlot((byte)slot);
+                client.runBranchId = branch;
+                client.wireAdmission.BeginHost(host.wireSessionId);
+                client.TickCoinBaselineRecovery(0);
+                byte[] ack = client.sent[client.sent.Count - 1];
+                if (slot == 1) initial = ack;
+                host.HandleCoinGrantAck(ack, host.seats[slot]);
+            }
+            int rounds = percent == 20 ? 10 : 4, lost = 0, firstInstall = -1;
+            var sequences = new HashSet<ulong>();
+            for (int round = 0; round < rounds; round++)
+            {
+                if (round > 0)
+                {
+                    GameManager.Instance = games[1];
+                    var impaired = clients[1];
+                    int before = impaired.sent.Count;
+                    impaired.TickCoinBaselineRecovery(Time.unscaledTime);
+                    if (!impaired.currencyState.incomeBaselineInstalled && impaired.sent.Count == before)
+                        throw new Exception("incomplete seat did not request repair");
+                    host.HandleCoinGrantAck(impaired.sent.Count > before ? impaired.sent[impaired.sent.Count - 1] : initial, host.peer);
+                }
+                for (int tick = 0; tick < 6; tick++)
+                {
+                    host.blocked = tick == 0 ? 1 : 0;
+                    host.TickCoinBaselineTransfers(Time.unscaledTime);
+                    Time.unscaledTime += 0.125f;
+                }
+                for (int slot = 1; slot <= 3; slot++)
+                {
+                    GameManager.Instance = games[slot];
+                    var client = clients[slot];
+                    var parts = host.routes[slot];
+                    if (parts.Count != (round == 0 || slot == 1 ? 5 : 0)) throw new Exception("unexpected seat pacing");
+                    for (int index = parts.Count - 1; index >= 0; index--)
+                    {
+                        byte[] part = parts[index];
+                        if (slot == 1)
+                        {
+                            sequences.Add(BitConverter.ToUInt64(part, 8));
+                            if ((index == (round % 2 == 0 ? 1 : 3) && (percent != 15 || round < 3))
+                                || (percent == 30 && round % 2 == 0 && index == 2)) { lost++; continue; }
+                        }
+                        client.HandleCoinBaselineChunk(part);
+                        client.HandleCoinBaselineChunk(part);
+                    }
+                    parts.Clear();
+                    if (slot == 1 && firstInstall < 0 && client.currencyState.incomeBaselineInstalled) firstInstall = round;
+                    if (round == 0 && slot != 1) Check(client.currencyState.incomeBaselineInstalled, "healthy seat " + slot);
+                }
+                Time.unscaledTime += 2.01f;
+            }
+            Console.WriteLine("loss={0}% missing={1}/{2} sequences={3} first-install-round={4}", percent, lost, rounds*5, sequences.Count, firstInstall+1);
+            Check(lost*100 == percent*rounds*5 && firstInstall == 1 && sequences.Count == 1, "same cut complementary loss " + percent);
+            for (int slot = 1; slot <= 3; slot++)
+                Check(clients[slot].currencyState.incomeBaselineInstalls == 1 && clients[slot].coinTerminals.Count == 500
+                    && clients[slot].LocalWallet().InMemoryAppliedEarned == 5 && games[slot].PrimaryPlayer.carriedConsumables.Currency == 5,
+                    "exactly one install at seat " + slot);
+        }
+
+        private static void CheckFailedInstallRetry()
+        {
+            Time.unscaledTime = 0;
+            Guid branch = Guid.NewGuid();
+            var host = CreateHost(branch);
+            var client = CreateClient();
+            client.runBranchId = branch;
+            client.wireAdmission.BeginHost(host.wireSessionId);
+            MakeGrantPacket(host, 1, 5, 1);
+            for (uint id = 2; id <= 150; id++) host.coinTerminals.MarkTerminal(id, CoinTerminalState.Expired, 0);
+            host.coinTerminals.MarkGrounded(151, 0);
+            host.currencyState.worldCoins[151] = new WorldCoin { coinId = 151, pickupObjectId = 68, amount = 1, floor = 1,
+                revision = host.coinTerminals.RevisionOf(151), phase = CoinPhaseGrounded, sourceEventId = 151, ordinal = 1 };
+            var template = PickupObjectDatabase.source;
+            PickupObjectDatabase.source = null;
+            byte[][] failed = host.SendSnapshot();
+            foreach (byte[] part in failed) client.HandleCoinBaselineChunk(part);
+            Check(!client.currencyState.incomeBaselineInstalled && !client.coinBaselineSnapshots.HasPending
+                && client.LocalWallet().InMemoryAppliedEarned == 0 && client.currencyState.worldCoins.Count == 0, "missing template leaves wallet uninstalled");
+            PickupObjectDatabase.source = template;
+            foreach (byte[] part in failed) client.HandleCoinBaselineChunk(part);
+            Check(!client.currencyState.incomeBaselineInstalled && client.currencyState.incomeBaselineInstalls == 0,
+                "duplicates do not bypass repair cadence");
+            Time.unscaledTime = 3;
+            client.TickCoinBaselineRecovery(Time.unscaledTime);
+            host.sent.Clear();
+            host.HandleCoinGrantAck(client.sent[client.sent.Count - 1], host.peer);
+            for (int tick = 0; tick <= failed.Length; tick++) host.TickCoinBaselineTransfers(3f + tick);
+            Check(host.sent.Count == failed.Length && BitConverter.ToUInt64(host.sent[0], 8) == BitConverter.ToUInt64(failed[0], 8),
+                "repair uses original sequence");
+            foreach (byte[] part in host.sent) client.HandleCoinBaselineChunk(part);
+            Check(client.currencyState.incomeBaselineInstalled && client.currencyState.liveCoinsInstalled
+                && client.currencyState.worldCoins.ContainsKey(151) && client.LocalWallet().InMemoryAppliedEarned == 5,
+                "failed install can retry same cut");
+            foreach (byte[] part in host.sent) client.HandleCoinBaselineChunk(part);
+            Check(!client.coinBaselineSnapshots.HasPending && client.currencyState.incomeBaselineInstalls == 1
+                && GameManager.Instance.PrimaryPlayer.carriedConsumables.Currency == 5, "installed replay is inert");
+        }
+
+        private static void CheckCutChanges()
+        {
+            Guid branch = Guid.NewGuid();
+            var host = CreateHost(branch);
+            var client = CreateClient();
+            client.runBranchId = branch;
+            client.wireAdmission.BeginHost(host.wireSessionId);
+            MakeGrantPacket(host, 1, 5, 1);
+            for (uint id = 2; id <= 500; id++) host.coinTerminals.MarkTerminal(id, CoinTerminalState.Expired, 0);
+            byte[][] old = host.SendSnapshot();
+            foreach (bool poll in new[] { true, false })
+            {
+                var rebound = CreateClient();
+                rebound.runBranchId = branch;
+                rebound.wireAdmission.BeginHost(host.wireSessionId);
+                for (int part = 1; part < old.Length; part++) rebound.HandleCoinBaselineChunk(old[part]);
+                rebound.localOriginBinding++;
+                if (poll) rebound.TickCoinBaselineRecovery(Time.unscaledTime);
+                rebound.HandleCoinBaselineChunk(old[0]);
+                Check(!rebound.currencyState.incomeBaselineInstalled && rebound.LocalWallet().InMemoryAppliedCommit == 0,
+                    "no fragments retained across binding change, poll=" + poll);
+            }
+            for (int part = 1; part < old.Length; part++) client.HandleCoinBaselineChunk(old[part]);
+            MakeGrantPacket(host, 501, 7, 501);
+            byte[][] current = host.SendSnapshot();
+            client.HandleCoinBaselineChunk(current[0]);
+            client.HandleCoinBaselineChunk(old[0]);
+            Check(!client.currencyState.incomeBaselineInstalled, "no mixing across commits");
+            for (int part = 1; part < current.Length; part++) client.HandleCoinBaselineChunk(current[part]);
+            Check(client.LocalWallet().InMemoryAppliedEarned == 12 && client.coinTerminals.Count == 501, "complete changed cut");
+            ulong previous = BitConverter.ToUInt64(current[0], 8);
+            foreach (string change in new[] { "terminal", "namespace", "branch", "binding", "incarnation", "epoch", "wire", "floor" })
+            {
+                switch (change)
+                {
+                    case "terminal": host.coinTerminals.MarkTerminal(502, CoinTerminalState.Expired, 0); break;
+                    case "namespace": host.coinNamespace++; break;
+                    case "branch": host.runBranchId = Guid.NewGuid(); host.incomeLedger.Reset(host.runBranchId); break;
+                    case "binding": host.peer.originBinding++; break;
+                    case "incarnation": host.peer.incarnationId = Guid.NewGuid(); break;
+                    case "epoch": host.sessionAuthority.InstallEpoch(host.sessionEpoch + 1); break;
+                    case "wire": host.wireAdmission.BeginHost(Guid.NewGuid()); break;
+                    case "floor": host.sessionAuthority.PublishHostFloor(2); break;
+                }
+                ulong next = BitConverter.ToUInt64(host.SendSnapshot()[0], 8);
+                Check(next > previous, "fresh snapshot after " + change);
+                previous = next;
+            }
+        }
+
         private byte[][] SendSnapshot()
         {
             sent.Clear();
@@ -176,6 +361,11 @@ namespace EtgMultiplayer
 
         public static void Floor710()
         {
+            GameManager original = GameManager.Instance;
+            foreach (int percent in new[] { 15, 20, 30 }) CheckComplementaryLoss(percent);
+            CheckFailedInstallRetry();
+            CheckCutChanges();
+            GameManager.Instance = original;
             CheckPacedSnapshot(2400, 22);
             CheckPacedSnapshot(2640, 24);
             Guid branch = Guid.NewGuid();
@@ -241,7 +431,7 @@ namespace EtgMultiplayer
             for (int i = retry.Length - 1; i >= 0; i--) client.HandleCoinBaselineChunk(retry[i]);
             client.HandleCoinBaselineChunk(dropped[1]);
             Check(client.coinNamespace == 2 && client.currencyState.incomeBaselineInstalled
-                && client.LocalWallet().InMemoryAppliedCommit == 3, "newer-sequence-reassembles-reversed");
+                && client.LocalWallet().InMemoryAppliedCommit == 3, "reverse-retry-completes-once");
             byte[] grant = MakeGrantPacket(host, 243, 4, 243);
             client.HandleCoinGrant(grant);
             client.HandleCoinGrant(grant);

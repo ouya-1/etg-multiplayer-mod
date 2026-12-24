@@ -446,9 +446,8 @@ namespace EtgMultiplayer
                     PlayerController player = overlap.gameActor as PlayerController;
                     if (player == null || !overlap.CollideWithOthers || (player.DodgeRollIsBlink && player.IsDodgeRolling))
                         continue;
-                    if (IsPointNearDownedTeammate(player.CenterPosition)) continue;
                     Vector2 direction = overlap.UnitCenter - body.UnitCenter;
-                    if (overlap.healthHaver != null)
+                    if (overlap.healthHaver != null && !IsPointNearDownedTeammate(player.CenterPosition))
                         overlap.healthHaver.ApplyDamage(0.5f, direction, StringTableManager.GetEnemiesString("#FORGE_HAMMER"));
                     if (overlap.knockbackDoer != null) overlap.knockbackDoer.ApplyKnockback(direction, hammer.KnockbackForcePlayers);
                 }

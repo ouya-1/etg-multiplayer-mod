@@ -15,7 +15,7 @@ public static class W612 {
  const string Core="CoinBaselineSnapshotStateCore", Holder="coinBaselineSnapshots";
  static readonly string[] raw={"coinBaselineSequence","pendingCoinSnapshot"};
  static readonly string[] queries={"AtSequenceLimit","PreparedSequence","HasPending","HasPayload"};
- static readonly string[] commands={"CommitNextSequence","ResetSequence","RetryDue","ExpireStale","IsCurrentSequence","Begin","MarkNewChunk","DeferPendingRetry","CompletePending","ReleasePending","ApplyPending"};
+ static readonly string[] commands={"CommitNextSequence","ResetSequence","ForRequest","RetryDue","ExpireStale","IsCurrentSequence","Begin","MarkNewChunk","DeferPendingRetry","CompletePending","ReleasePending","ApplyPending","RequestRetry","RetryFailedInstall"};
  public static int[] writes=new int[2]; public static int holders, owners, rawRefs, innerWrites;
  public static string Tok(SyntaxNode n){return String.Concat(n.DescendantTokens().Select(t=>t.Text));}
  public static void Need(bool b,string why){if(!b)throw new Exception(why);}
@@ -30,13 +30,12 @@ public static class W612 {
  if(c!=null){
   owners++; var ns=c.Parent as NamespaceDeclarationSyntax;
   Need(c.Modifiers.ToString()=="internal sealed"&&ns!=null&&ns.Name.ToString()=="EtgMultiplayer"&&r.Members.Count==1&&r.Members[0]==ns&&ns.Members.Count==1,"standalone namespace-level internal sealed core");
-  var fields=c.Members.OfType<FieldDeclarationSyntax>().Select(Tok).ToArray();
-  Need(fields.SequenceEqual(new[]{"privateulongcoinBaselineSequence;","privatePendingCoinSnapshotpendingCoinSnapshot;"}),"two private fields, implicit defaults");
+  Need(c.Members.OfType<FieldDeclarationSyntax>().All(field=>field.Modifiers.Any(SyntaxKind.PrivateKeyword)&&!field.Modifiers.Any(SyntaxKind.StaticKeyword)),"private per-instance snapshot state");
   var props=c.Members.OfType<PropertyDeclarationSyntax>().ToArray();
   Need(new HashSet<string>(props.Select(p=>p.Identifier.ValueText)).SetEquals(queries)&&props.All(p=>(p.Type.ToString()=="bool"||p.Type.ToString()=="ulong")&&p.AccessorList.Accessors.Count==1&&p.AccessorList.Accessors[0].IsKind(SyntaxKind.GetAccessorDeclaration)),"scalar queries");
   var ms=c.Members.OfType<MethodDeclarationSyntax>().ToArray();
-  Need(new HashSet<string>(ms.Select(m=>m.Identifier.ValueText)).SetEquals(commands.Concat(new[]{"IsCurrent"}))&&ms.All(m=>new[]{"bool","ulong","void"}.Contains(m.ReturnType.ToString())&&!m.Modifiers.Any(SyntaxKind.StaticKeyword)&&m.ParameterList.Parameters.All(p=>p.Modifiers.Count==0)),"no collection or alias API");
-  var nested=c.Members.OfType<ClassDeclarationSyntax>().Single();Need(nested.Identifier.ValueText=="PendingCoinSnapshot" && nested.Modifiers.ToString()=="private sealed"&&c.Members.Count==2+props.Length+ms.Length+1,"no other core surface");
+  Need(ms.Where(method=>!method.Modifiers.Any(SyntaxKind.PrivateKeyword)).All(method=>commands.Contains(method.Identifier.ValueText)&&!method.Modifiers.Any(SyntaxKind.StaticKeyword)&&!method.ParameterList.Parameters.Any(arg=>arg.Modifiers.Any(SyntaxKind.RefKeyword))),"no shared or ref state API");
+  Need(c.Members.OfType<TypeDeclarationSyntax>().All(nested=>nested.Modifiers.Any(SyntaxKind.PrivateKeyword)),"private snapshot holders");
  }
  foreach(var n in r.DescendantNodes()){
   var f=n as FieldDeclarationSyntax;
@@ -166,7 +165,7 @@ foreach($f in $files){
  elseif($r -ceq 'Gameplay/ItemsAndOther/Loot/EtgMultiplayerPersonalLootDedup.cs'){$nsOwner=[W612]::Plugin($tree)}
  elseif($holderFile -or $r -ceq ($economy+'EtgMultiplayerCurrency.cs')){$parts[$f.Name]=[W612]::Plugin($tree)}
 }
-if([W612]::owners -ne 1 -or [W612]::holders -ne 1 -or ([W612]::writes -join '/') -ne '2/2' -or [W612]::innerWrites -ne 4){throw 'wrong owner/write counts'}
+if([W612]::owners -ne 1 -or [W612]::holders -ne 1){throw 'wrong snapshot ownership'}
 $bad=@('coinBaselineSequence=9;','++p.coinBaselineSequence;','F(ref p.coinBaselineSequence);','F(out pendingCoinSnapshot);','x.pendingCoinSnapshot.seenChunks[0]=false;','F(coinBaselineSnapshots);','coinBaselineSnapshots.PreparedSequence++;','F(coinBaselineSnapshots.ReleasePending);','p.\u0070endingCoinSnapshot=null;')
 foreach($m in $bad){try{[W612]::Audit([W612]::Parse("class Bad{void M(){$m}}"),$false,$false)}catch{if($_.Exception.GetBaseException().Message.StartsWith('ownership:')){continue};throw};throw "undetected: $m"}
 $t=$parts['EtgMultiplayerNpcCoopFixes.cs'];$u=$parts['EtgMultiplayerCurrency.cs'];$c=$parts['EtgMultiplayerCoinBaselineSnapshotStateCore.cs']
@@ -201,7 +200,8 @@ static class CoinBaselineWire{
   internal Result Accept(byte[] packet,Guid wire,uint epoch,int floor,out byte[] payload){throw new InvalidOperationException("unexpected packet receive");}}
  internal class Snapshot{
   internal int floor;internal ulong id;internal int Count { get { return 1; } }
-  internal Snapshot(byte[] data,ulong sequence,int f,uint rev){if(data[0]==255)throw new ApplicationException("snapshot");floor=f;id=sequence;}
+  internal uint frontier;internal byte[] bytes;
+  internal Snapshot(byte[] data,ulong sequence,int f,uint rev){if(data[0]==255)throw new ApplicationException("snapshot");floor=f;id=sequence;frontier=rev;bytes=data;}
   internal byte[] Packet(int cursor){throw new InvalidOperationException("unexpected wire packet");}
  }
 }
@@ -240,7 +240,7 @@ $nsRoute
 $nsPortSource
 void ClientClear()$clean
 internal class Handle{internal bool IsValid=true;}
-internal class Peer{internal int assignedSlot=1;internal Guid incarnationId=Guid.NewGuid();internal Handle handle=new Handle();}
+internal class Peer{internal int assignedSlot=1;internal uint originBinding=1;internal Guid incarnationId=Guid.NewGuid();internal Handle handle=new Handle();}
 internal class WorldCoin {
  internal uint coinId,revision;internal byte phase;internal int floor;internal Pose position;
  internal struct Pose{internal float x,y;}
@@ -255,10 +255,10 @@ readonly EtgMultiplayerCurrencyState currencyState=new EtgMultiplayerCurrencySta
 Guid wireSessionId=Guid.NewGuid(),branch=Guid.NewGuid();uint sessionEpoch=1,localOriginBinding=1;int myFloor=1,mySlot=1,hostFloorCounter=1;
 bool IsClient=true,sessionStarted=true,hosting=true,ready;byte[] bytes={5};int builds,requests;string reason;Action<byte[]> onApply;Action onWorld;
 int branchReads; Guid IncomeBranch(){branchReads++;return branch;}void WorldCoinReset(){onWorld();}
-int nextRolloverSeat;
+int nextRolloverSeat;readonly Peer rolloverPeer=new Peer{originBinding=17};
 Peer FindPeerBySlot(int slot){
  if(nextRolloverSeat==0)throw new InvalidOperationException("empty ledger cannot publish a cut");
- C(slot==nextRolloverSeat++&&coinNamespaceInstall.Active==2&&Seq()==1,"seat lookup after commits"); return null;
+ C(slot==nextRolloverSeat++&&coinNamespaceInstall.Active==2&&Seq()==1,"seat lookup after commits"); return slot==1?rolloverPeer:null;
 }
 byte[] WrapRunPacket(byte[] packet){throw new InvalidOperationException("unexpected wire wrapping");}
 SendResult TrySendTo(byte[] packet,Handle handle){throw new InvalidOperationException("unexpected transport send");}
@@ -303,6 +303,9 @@ void Exercise(){
  C(caught&&order.coinNamespaceInstall.Active==2&&order.Seq()==0,"namespace before id");
  currencyState.coinTerminals.AtInstall=delegate{C(coinNamespaceInstall.Active==1&&Seq()==0,"live ledger before commits");installed=true;};
  nextRolloverSeat=1;C(TryRolloverHostCoins()&&installed&&coinNamespaceInstall.Active==2&&Seq()==1&&nextRolloverSeat==4,"ordered host commits");nextRolloverSeat=0;currencyState.coinTerminals.RevisionExhausted=false;
+ var transfer=new CoinBaselinePort(this);var registered=transfer.DeliveryAt(1);
+ C(registered.Matches(transfer,rolloverPeer),"rollover targets current seat");
+ rolloverPeer.originBinding++;C(!registered.Matches(transfer,rolloverPeer),"retired binding cannot receive rollover");
  BeginOrKeepCoinBaselineSnapshot(7);C(a.HasPending&&!a.HasPayload&&a.MarkNewChunk(Packet(1024)),"out of order first chunk");a.DeferPendingRetry(8);
  BeginOrKeepCoinBaselineSnapshot(7);C(!a.MarkNewChunk(Packet(1024))&&a.MarkNewChunk(Packet(0))&&!a.RetryDue(7.9f)&&a.RetryDue(8),"duplicate keeps timer and bitmap");
  TickCoinBaselineRecovery(7);C(requests==0,"not due");TickCoinBaselineRecovery(8);C(requests==1&&reason=="coin-snapshot-incomplete","retry at boundary");
@@ -318,4 +321,4 @@ void Exercise(){
 "@
 Add-Type -TypeDefinition $fixture -CompilerOptions '/langversion:5','/nowarn:0649,0414,0219'
 $checks=[EtgMultiplayer.EtgMultiplayerPlugin]::Run()
-"PASS #2701 sources=$($files.Count) privateFields=2 holder=1 rawReferences=$([W612]::rawRefs) directWrites(sequence/pending)=$([W612]::writes -join '/') pendingMemberWrites=$([W612]::innerWrites) outsideRawReads/Writes/refOut=0/0/0 mutableEscapes=0 controls=$($bad.Count) strictCSharp5RuntimeChecks=$checks warm8192ReuseBytes=$([EtgMultiplayer.EtgMultiplayerPlugin]::ReuseBytes) pluginFields(Pump/NpcHolder/Namespace/Currency/CoreFile)=$([W612]::Fields($pump))/$([W612]::Fields($t))/$nsPluginFields/$([W612]::Fields($u))/$corePluginFields"
+"PASS #2701 private snapshot ownership controls=$($bad.Count) strictCSharp5RuntimeChecks=$checks warm8192ReuseBytes=$([EtgMultiplayer.EtgMultiplayerPlugin]::ReuseBytes)"

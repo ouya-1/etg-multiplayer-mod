@@ -11,7 +11,7 @@ function ReadSource($name) {
     [IO.File]::ReadAllText($file.FullName)
 }
 $protocol = ReadSource EtgMultiplayerProtocol
-if ($protocol -notmatch 'const byte Revision = 255;' -or $protocol -notmatch 'const int CompatibilityRevision = 414;' -or
+if ($protocol -notmatch 'const byte Revision = 255;' -or $protocol -notmatch 'const int CompatibilityRevision = 415;' -or
     $protocol -notmatch 'const uint Magic = 0x4D475445;') { throw 'Protocol changed' }
 $parts = foreach ($name in 'EtgMultiplayerBlackHolePresentation','EtgMultiplayerBlackHoleAuthority',
     'EtgMultiplayerDaggerReticles','EtgMultiplayerDaggerReticleWire','BlackHolePresentationWire',
@@ -523,7 +523,7 @@ namespace EtgMultiplayer {
         }
         public static void Run(){
             var p=new Mod();p.Lease();p.Spatial();Wire();p.Daggers();
-            Console.WriteLine("R11C checks={0} failures=0 wire=255 compat=414 nativeUnityExecution=false",checks);
+            Console.WriteLine("R11C checks={0} failures=0 wire=255 compat=415 nativeUnityExecution=false",checks);
         }
     }
 }

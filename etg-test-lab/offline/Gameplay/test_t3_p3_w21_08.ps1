@@ -340,7 +340,7 @@ $code = @(
         Peer pa=h.Attach(a),pb=h.Attach(b);
         Check(!ReferenceEquals(h.CurrencyClaims,a.CurrencyClaims)&&!ReferenceEquals(a.CurrencyClaims,b.CurrencyClaims),"per-plugin service");
         Check(!ReferenceEquals(h.LocalWallet(),a.LocalWallet())&&!ReferenceEquals(h.currencyState.incomeLedger,a.currencyState.incomeLedger),"no shared authority");
-        Check(ProtocolRevision==255&&WireProtocol.CompatibilityRevision==414&&PluginVersion=="0.414.0","wire and compatibility");
+        Check(ProtocolRevision==255&&WireProtocol.CompatibilityRevision==415&&PluginVersion=="0.415.0","wire and compatibility");
         Harmony hooks=new Harmony();h.InstallCoinAttractHook(hooks);
         Check(hooks.Patches==1&&hooks.Target.DeclaringType==typeof(PickupMover)&&hooks.Target.Name=="Update","original attraction target");
         Check(hooks.Postfix.IsStatic&&hooks.Postfix.DeclaringType==typeof(EtgMultiplayerPlugin)&&hooks.Postfix.Name=="CoinAttractPostfix"
@@ -436,7 +436,7 @@ $code = @(
         Check(h.Last(MsgCoinResult,pb.handle.id)[14]==CoinClaimOutcome.Accepted&&h.Money==9&&!h.currencyState.coinTerminals.IsTerminal(4)
               &&h.currencyState.metaCoinClaimsServed==1,"meta receipt remains personal and nonterminal");
         PersonalReturnCases(run);
-        return checks+" checks ("+negative+" negative); 24/22/37/65/51/35-byte inner bodies; wire 255 / compat 414";
+        return checks+" checks ("+negative+" negative); 24/22/37/65/51/35-byte inner bodies; wire 255 / compat 415";
     }
 }
 internal sealed class RecoveryReadiness {internal bool GameplayAllowed;internal void CancelInstall(string reason){GameplayAllowed=false;}}

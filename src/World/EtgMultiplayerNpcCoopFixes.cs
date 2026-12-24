@@ -809,7 +809,7 @@ namespace EtgMultiplayer
         {
             internal Peer peer;
             internal Guid incarnation, wire;
-            internal uint epoch;
+            internal uint epoch, binding;
             internal CoinBaselineWire.Snapshot snapshot;
             internal int cursor;
             internal float nextAt;
@@ -843,11 +843,16 @@ namespace EtgMultiplayer
 
             internal void ClearDeliveries() { owner.coinBaselineDeliveries.Clear(); }
             internal void RemoveDelivery(int slot) { owner.coinBaselineDeliveries.Remove(slot); }
+            internal void QueueRequest(Peer peer, byte[] payload, uint frontier)
+            {
+                Enqueue(peer.assignedSlot, peer, owner.coinBaselineSnapshots.ForRequest(peer.assignedSlot,
+                    owner.wireSessionId, owner.sessionEpoch, peer.incarnationId, peer.originBinding, HostFloor, frontier, payload));
+            }
             internal void Enqueue(int slot, Peer peer, CoinBaselineWire.Snapshot snapshot)
             {
                 owner.coinBaselineDeliveries[slot] = new CoinBaselineDelivery {
                     peer = peer, incarnation = peer.incarnationId, wire = owner.wireSessionId,
-                    epoch = owner.sessionEpoch, snapshot = snapshot
+                    epoch = owner.sessionEpoch, binding = peer.originBinding, snapshot = snapshot
                 };
             }
 
@@ -864,6 +869,7 @@ namespace EtgMultiplayer
                 internal bool Matches(CoinBaselinePort port, Peer current)
                 {
                     return delivery != null && current != null && delivery.peer == current
+                        && delivery.binding == current.originBinding
                         && delivery.incarnation == current.incarnationId && delivery.epoch == port.owner.sessionEpoch
                         && delivery.wire == port.owner.wireSessionId && delivery.snapshot.floor == port.owner.hostFloorCounter;
                 }
@@ -884,10 +890,20 @@ namespace EtgMultiplayer
             internal bool HasLocalSeat { get { return owner.mySlot > 0; } }
             internal int LocalFloor { get { return owner.myFloor; } }
             internal CoinBaselineWire.Result Accept(byte[] packet, out byte[] payload)
-            { return owner.coinBaselineReceiver.Accept(packet, owner.wireSessionId, owner.sessionEpoch, owner.myFloor, out payload); }
+            {
+                ExpireStaleWindow();
+                CoinBaselineWire.Result result = owner.coinBaselineReceiver.Accept(packet, owner.wireSessionId, owner.sessionEpoch, owner.myFloor, out payload);
+                if (result == CoinBaselineWire.Result.Ignored && owner.coinBaselineSnapshots.RetryFailedInstall(owner, packet, out payload))
+                    return CoinBaselineWire.Result.Complete;
+                return result;
+            }
+            private void ExpireStaleWindow()
+            {
+                if (owner.coinBaselineSnapshots.ExpireStale(owner)) owner.coinBaselineReceiver = new CoinBaselineWire.Receiver();
+            }
             internal bool HasCurrentWindow()
             {
-                owner.coinBaselineSnapshots.ExpireStale(owner);
+                ExpireStaleWindow();
                 return owner.coinBaselineSnapshots.HasPending;
             }
             internal bool HasPayload { get { return owner.coinBaselineSnapshots.HasPayload; } }
@@ -906,10 +922,14 @@ namespace EtgMultiplayer
             {
                 if (owner.recoveryReadiness.GameplayAllowed) owner.recoveryReadiness.CancelInstall("coin-snapshot-pending");
             }
-            internal void Request(string reason) { owner.RequestIncomeBaseline(reason); }
+            internal void Request(string reason)
+            {
+                owner.coinBaselineSnapshots.RequestRetry();
+                owner.RequestIncomeBaseline(reason);
+            }
             internal void ApplyIfReady()
             {
-                if (owner.IncomeApplicationReady(true)) owner.coinBaselineSnapshots.ApplyPending(owner);
+                if (owner.IncomeApplicationReady(true)) owner.coinBaselineSnapshots.ApplyPending(owner, owner.currencyState);
             }
         }
 
