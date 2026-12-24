@@ -126,6 +126,8 @@ namespace EtgMultiplayer
                         {
                             KeyBindingSource keyboard = bindings[b] as KeyBindingSource;
                             if (keyboard == null || !MultiplayerKeyConflict.Overlaps(keyboard.Control, key)) continue;
+                            if (target == 1 && key == KeyCode.F && type == GungeonActions.GungeonActionType.DropGun
+                                && keyboard.Control.IncludeCount == 1 && keyboard.Control.ExcludeCount == 0) continue;
                             keyConflictScratchNames.Add(NativeKeyActionName(host, type, action));
                             break;
                         }
