@@ -17,13 +17,9 @@ $core = [regex]::Matches($capacity, '(?ms)^    internal sealed class PickupOutco
 if ($core.Count -ne 1) { throw 'Expected exactly one product pickup capacity gate' }
 $identities = Get-Content -LiteralPath (Resolve-EtgmSrc 'EtgMultiplayerPickupGrantAndIdentityCore.cs') -Raw
 $identities = $identities.Substring($identities.IndexOf('namespace EtgMultiplayer',[StringComparison]::Ordinal))
-$ground = Read-Method 'GroundedLocalDrop('
 $ack = Read-Method 'HandlePickupDropAck('
 $destroy = Read-Method 'DestroyGroundPickup(PickupObject pickup, string reason, DebrisObject debris)'
 $reset = Read-Method 'ResetPickupSession('
-if ($ground -cnotmatch '(?s)pending\.escrow = drop;.*?drop\.debris\.gameObject\.SetActive\(false\);.*?SendPendingDrop\(pending\);') {
-    throw 'Expected the original shell to be held inactive until ACK'
-}
 if (!$ack.Contains('DestroyGroundPickup(pending.escrow.pickup, "pending-cancel", pending.escrow.debris);')) {
     throw 'Positive ACK must pass its captured debris'
 }
@@ -157,4 +153,4 @@ public class SellPit2411 {
 '@
 Add-Type -TypeDefinition (($code,$capacity,$identities) -join [Environment]::NewLine) -Language CSharp -CompilerOptions '/langversion:5'
 [SellPit2411]::Run()
-'PASS: 3 source contracts; 6 ACK cases and 3 session-reset cases (inactive ancestor, moved, reclaimed)'
+'PASS: 2 source contracts; 6 ACK cases and 3 session-reset cases (inactive ancestor, moved, reclaimed)'

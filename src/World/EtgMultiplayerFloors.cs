@@ -112,6 +112,7 @@ namespace EtgMultiplayer
 
         private sealed class FloorsState
         {
+            internal PlayerController clientPitRespawn;
             internal float lobbyBeginBroadcastAt;
             internal float clientFloorWaitStartedAt;
             internal bool clientFloorNativeWaitStarted, clientFloorWaitFailed;
@@ -1327,6 +1328,11 @@ namespace EtgMultiplayer
             floorsState.pendingRecoveryFloorPeer = manualPeer;
         }
 
+        private bool ClientPitInProgress(PlayerController player)
+        {
+            return player != null && (player.IsFalling || player == floorsState.clientPitRespawn);
+        }
+
         private void TickRecoveryFloor()
         {
             if (pendingFoyerRestart) return;
@@ -1337,8 +1343,10 @@ namespace EtgMultiplayer
                 floorsState.pendingRecoveryFloor = null;
                 return;
             }
+            if (GameManager.HasInstance && ClientPitInProgress(GameManager.Instance.PrimaryPlayer)) return;
             bool captureClient = sessionStarted && currentFloorDescriptor != null && myFloor > 0
                 && lastFollowedFloor == myFloor && !clientRecoveryRequired && !clientHostResumeRequired;
+            if (captureClient && pendingLocalDrops.Count != 0) return;
             if (!FlushRecoveryWrites(captureClient)) return;
             floorsState.pendingRecoveryFloor = null;
             ApplyRecoveryFloor(floor);
@@ -2141,6 +2149,11 @@ namespace EtgMultiplayer
                 return;
             }
             bool playerInitReady = gm != null && gm.PrimaryPlayer != null;
+            if (playerInitReady && ClientPitInProgress(gm.PrimaryPlayer))
+            {
+                TraceFloorTransition("pit-respawn");
+                return;
+            }
             if (playerInitReady) CheckClientPlayerReadyForFloorLoad(gm.PrimaryPlayer, ref playerInitReady);
             if (gm == null || gm.PrimaryPlayer == null || !playerInitReady || gm.IsLoadingLevel)
             {
@@ -2445,6 +2458,7 @@ namespace EtgMultiplayer
         {
             ResetRunDifficultyState();
             recoveryReceiveQueue.Clear();
+            floorsState.clientPitRespawn = null;
             floorsState.pendingRecoveryFloor = null;
             ClearNativeGenerationTrace();
             TraceFloorTransition("reset", true);

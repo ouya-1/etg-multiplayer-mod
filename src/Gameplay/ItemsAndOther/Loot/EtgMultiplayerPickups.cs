@@ -664,7 +664,6 @@ namespace EtgMultiplayer
                     return;
                 }
                 if (!CanAdmitLocalPickupDrop()) return;
-                bool durableNow = !IsClient || IsHeartStorageDrop(state) || PersistClientRecovery();
                 int id = nextDropId;
                 if (id <= 0) throw new InvalidOperationException("Drop sequence exhausted.");
                 if (drop.heartStorageTransaction != 0)
@@ -675,7 +674,6 @@ namespace EtgMultiplayer
                 PendingDrop pending = new PendingDrop();
                 pending.state = state;
                 pending.escrow = drop;
-                pending.durable = durableNow;
                 byte[] request = BuildPickupMessage(MsgPickupDrop, id, state,
                     drop.pickup.transform.position, participantId, mySlot);
                 if (request == null) return;
@@ -683,8 +681,6 @@ namespace EtgMultiplayer
                 PickupWireBytes.Write(request, 5, (ushort)drop.floor);
                 pending.packet = WrapRunPacket(request);
                 pendingDrops[id] = pending;
-                DetachPickupInteraction(drop.pickup);
-                drop.debris.gameObject.SetActive(false);
                 SendPendingDrop(pending);
             }
             catch (Exception e) { LogBoth("Grounded equipment could not be shared: " + e); }
@@ -693,10 +689,23 @@ namespace EtgMultiplayer
         private void SendPendingDrop(PendingDrop drop)
         {
             drop.sentAt = Time.unscaledTime;
-            if (!drop.durable && !IsHeartStorageDrop(drop.state))
+            if (!drop.durable)
             {
-                if (!PersistClientRecovery()) return;
+                if (!IsHeartStorageDrop(drop.state) && !PersistClientRecovery())
+                {
+                    if (drop.escrow.pickup != null && !drop.escrow.pickup.IgnoredByRat)
+                    {
+                        drop.escrow.pickup.IgnoredByRat = true;
+                        drop.escrow.pickup.ClearIgnoredByRatFlagOnPickup = true;
+                    }
+                    return;
+                }
                 drop.durable = true;
+                if (drop.escrow.debris != null)
+                {
+                    DetachPickupInteraction(drop.escrow.pickup);
+                    drop.escrow.debris.gameObject.SetActive(false);
+                }
             }
             // 0x56 回显请求 binding；重连后的 escrow 换用新连接，保留原 floor、operation 和 txn。
             if (drop.packet[4] == WireProtocol.MsgWorldEnvelope)
@@ -911,6 +920,25 @@ namespace EtgMultiplayer
             LogBoth("PICKUP-BLOCK reason=unmapped-or-uncapturable id=" + pickup.PickupObjectId);
         }
 
+        private void ReclaimUnsentDrop(int operation, PendingDrop drop, PlayerController player)
+        {
+            if (drop.durable || player != GameManager.Instance.PrimaryPlayer) return;
+            CompleteClientRecoveryWrite(true);
+            if (clientRecoveryReloadRequired) return;
+            if (availableClientJournal != null && availableClientJournal.epoch == sessionEpoch)
+                foreach (RecoveryDrop saved in availableClientJournal.drops)
+                    if (saved.operation == operation) return;
+            if (!TryAcquireSharedPickup(drop.state, drop.escrow.pickup, player)) return;
+            pickupAcquisitions.Remove(drop.state);
+            pendingDrops.Remove(operation);
+            MarkClientRecoveryDirty();
+            if (clientRecoveryPath != null && failedClientRecoveryWrites.ContainsKey(clientRecoveryPath))
+            {
+                failedClientRecoveryWrites[clientRecoveryPath] = null;
+                PersistClientRecovery();
+            }
+        }
+
         private bool FilterEquipmentPickup(PickupObject pickup, PlayerController player)
         {
             if (pickup == null || pickup.IsBeingSold || ClientRecoveryBlocked || CheckpointLocalBlocked)
@@ -936,8 +964,12 @@ namespace EtgMultiplayer
             if (jailKey != null && jailKey.IsBeingDestroyed) return false;
             int instanceId = pickup.GetInstanceID();
             if (pendingLocalDrops.ContainsKey(instanceId) || retiredPickupObjects.Contains(instanceId)) return false;
-            foreach (PendingDrop drop in pendingDrops.Values)
-                if (drop.escrow.pickup == pickup) return false;
+            foreach (KeyValuePair<int, PendingDrop> pair in pendingDrops)
+                if (pair.Value.escrow.pickup == pickup)
+                {
+                    ReclaimUnsentDrop(pair.Key, pair.Value, player);
+                    return false;
+                }
             NetPickup entry;
             if (!netPickupsByObject.TryGetValue(instanceId, out entry))
             {
@@ -2090,7 +2122,11 @@ namespace EtgMultiplayer
             pickupsLocalState.scratchLocalDropSnapshot.Clear();
             foreach (KeyValuePair<int, LocalDrop> entry in pendingLocalDrops) pickupsLocalState.scratchLocalDropSnapshot.Add(entry);
             foreach (KeyValuePair<int, LocalDrop> pair in pickupsLocalState.scratchLocalDropSnapshot)
-                if (pair.Value.pickup == null || pair.Value.debris == null) pendingLocalDrops.Remove(pair.Key);
+            {
+                LocalDrop drop = pair.Value;
+                if (drop.pickup == null) pendingLocalDrops.Remove(pair.Key);
+                else if (drop.debris == null) FinishReplacedDrop(pair.Key, drop);
+            }
             if (IsClient)
             {
                 // V-3b 诊断：只在这张表非空时、每秒一行，回答"为什么个人定义没被物化"。
@@ -2154,6 +2190,24 @@ namespace EtgMultiplayer
                 }
                 pickupOutcomeCursor = end % count;
             }
+        }
+
+        private void FinishReplacedDrop(int instanceId, LocalDrop drop)
+        {
+            RobotUnlockTelevisionItem television = drop.pickup as RobotUnlockTelevisionItem;
+            if (television != null && !television.PickedUp)
+            {
+                if (television.GetComponent<SpeculativeRigidbody>() != null) return;
+                if (television.ForceAsExtant && television.GetComponent<DebrisObject>() == null
+                    && RoomHandler.unassignedInteractableObjects.Contains(television))
+                {
+                    drop.debris = television.gameObject.AddComponent<DebrisObject>();
+                    drop.debris.Priority = EphemeralObject.EphemeralPriority.Critical;
+                    GroundedLocalDrop(instanceId, drop);
+                    return;
+                }
+            }
+            pendingLocalDrops.Remove(instanceId);
         }
 
         private void TickPendingDrops()
