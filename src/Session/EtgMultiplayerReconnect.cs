@@ -349,6 +349,14 @@ namespace EtgMultiplayer
             recoveryError = error;
         }
 
+        private void ReportClientSaveFailure(string stage, Exception error)
+        {
+            string notice = "Cannot save client state: " + stage + " / " + error.GetType().Name;
+            if (!string.IsNullOrEmpty(error.Message)) notice += ": " + error.Message;
+            if (recoveryError != notice) LogBoth("Recovery: " + notice + " floor=" + myFloor + "\n" + error);
+            recoveryError = notice;
+        }
+
         private bool TryMatchCrossTransportClientJournal()
         {
             if (pendingClientJournal != null || availableClientJournal == null || availableClientJournal.ended)
@@ -698,7 +706,7 @@ namespace EtgMultiplayer
                 if (write.Path == clientRecoveryPath && (IsClient || !hosting))
                 {
                     clientRecoveryDirty = true;
-                    SetRecoveryError("Cannot save client state: " + write.Error.Message);
+                    ReportClientSaveFailure("write", write.Error);
                 }
                 else LogBoth("Retired client journal write failed: " + write.Path + ": " + write.Error.Message);
                 return false;
@@ -724,7 +732,7 @@ namespace EtgMultiplayer
         private void RetryFailedClientRecoveryWrite(string path)
         {
             byte[] payload;
-            if (!failedClientRecoveryWrites.TryGetValue(path, out payload)) return;
+            if (!failedClientRecoveryWrites.TryGetValue(path, out payload) || payload == null) return;
             reconnectTailState.writingClientJournal = null;
             reconnectTailState.writingClientJournalBytes = payload;
             reconnectTailState.clientRecoveryWrite = recoveryFileWriter.Enqueue(path, 2, payload);
@@ -746,39 +754,21 @@ namespace EtgMultiplayer
                 || lastFollowedFloor != myFloor || GameManager.Instance.PrimaryPlayer == null
                 || localVitals.sequence == 0 || ParticipantForSlot(0) == Guid.Empty)
                 return ClientRecoverySaveResult.Unavailable;
-            try
+            for (bool retried = false; ; retried = true)
             {
-                ClientRecoveryJournal journal = CaptureClientJournal();
-                byte[] payload = EncodeClientJournal(journal);
-                bool same = lastClientJournalBytes != null && lastClientJournalBytes.Length == payload.Length;
-                if (same)
-                    for (int i = 0; i < payload.Length; i++)
-                        if (payload[i] != lastClientJournalBytes[i]) { same = false; break; }
-                if (!same || failedClientRecoveryWrites.ContainsKey(clientRecoveryPath))
+                string stage = "capture";
+                try
                 {
-                    reconnectTailState.writingClientJournal = journal;
-                    reconnectTailState.writingClientJournalBytes = payload;
-                    reconnectTailState.clientRecoveryWrite = recoveryFileWriter.Enqueue(clientRecoveryPath, 2, payload);
-                    clientRecoveryDirty = false;
-                    clientRecoveryProgress.DeferPersistence();
-                    return CompleteClientRecoveryWrite(waitForWrite) ? ClientRecoverySaveResult.Durable
-                        : reconnectTailState.clientRecoveryWrite != null ? ClientRecoverySaveResult.Pending : ClientRecoverySaveResult.Failed;
-                }
-                availableClientJournal = journal.ended ? null : journal;
-                AcknowledgeDurablePickupGrants(journal);
-                clientRecoveryDirty = false;
-                clientRecoveryProgress.DeferPersistence();
-                recoveryError = "";
-                return ClientRecoverySaveResult.Durable;
-            }
-            catch (Exception error)
-            {
-                if (QuarantineInvalidEscrows())
-                {
-                    try
+                    ClientRecoveryJournal journal = CaptureClientJournal();
+                    stage = "encode";
+                    byte[] payload = EncodeClientJournal(journal);
+                    stage = "commit";
+                    bool same = lastClientJournalBytes != null && lastClientJournalBytes.Length == payload.Length;
+                    if (same)
+                        for (int index = 0; index < payload.Length; index++)
+                            if (payload[index] != lastClientJournalBytes[index]) { same = false; break; }
+                    if (!same || failedClientRecoveryWrites.ContainsKey(clientRecoveryPath))
                     {
-                        ClientRecoveryJournal journal = CaptureClientJournal();
-                        byte[] payload = EncodeClientJournal(journal);
                         reconnectTailState.writingClientJournal = journal;
                         reconnectTailState.writingClientJournalBytes = payload;
                         reconnectTailState.clientRecoveryWrite = recoveryFileWriter.Enqueue(clientRecoveryPath, 2, payload);
@@ -787,10 +777,19 @@ namespace EtgMultiplayer
                         return CompleteClientRecoveryWrite(waitForWrite) ? ClientRecoverySaveResult.Durable
                             : reconnectTailState.clientRecoveryWrite != null ? ClientRecoverySaveResult.Pending : ClientRecoverySaveResult.Failed;
                     }
-                    catch (Exception retryError) { error = retryError; }
+                    availableClientJournal = journal.ended ? null : journal;
+                    AcknowledgeDurablePickupGrants(journal);
+                    clientRecoveryDirty = false;
+                    clientRecoveryProgress.DeferPersistence();
+                    recoveryError = "";
+                    return ClientRecoverySaveResult.Durable;
                 }
-                SetRecoveryError("Cannot save client state: " + error.Message);
-                return ClientRecoverySaveResult.Failed;
+                catch (Exception error)
+                {
+                    if (!retried && QuarantineInvalidEscrows()) continue;
+                    ReportClientSaveFailure(stage, error);
+                    return ClientRecoverySaveResult.Failed;
+                }
             }
         }
 

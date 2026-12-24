@@ -205,7 +205,7 @@ $cs += @'
         static class HeartDispenser { public static int CurrentHalfHeartsStored; public static bool DispenserOnFloor=true; }
         class PlayerController { public PlayerController healthHaver; public float GetCurrentHealthPercentage(){return 1f;} }
         class PickupObject {
-            public bool enabled,CanBeSold;
+            public bool enabled,CanBeSold,IgnoredByRat,ClearIgnoredByRatFlagOnPickup;
             public int instanceId; public int GetInstanceID(){return instanceId;}
             public GameObject gameObject = new GameObject(); public Transform transform = new Transform();
         }

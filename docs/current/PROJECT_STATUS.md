@@ -6,11 +6,11 @@
 
 **[复验与门禁](architecture-v2-handoff.md)**：wire255/compat412。#3412/14/15 武器、Impact、长帧归因、Goop 已改，仅定向离线，未证全局根因。#3317 实发 374/379 非全绿。#3315–16 快照、桌面报错及 196 保留。#3290 墙炮、#3280–83 蝙蝠/魅惑、#3285 易碎物已修，双倍宝箱停用。#3288 互捡未增发，挂点报错保留。#3274 核七项；#3276 摇杆 12/12、#3277 末帧。#3271/72 无头过；#3278 桌面 FAIL、实体手柄待验，#3275 墙王 RED。未部署、未用 WINDOW、未验 Steam/异地。#3232 仍 7/10，#3242 缺新消息、资源、Boss。
 
-Core 待最终复跑；Affected 未准入；旧失败及 `test_p3b_07.ps1` 漂移不改写。[#3417](network-il-roi.md) · [#3421](online-coop-comparison.md)。
+Affected 未准入；旧失败及 `test_p3b_07.ps1` 漂移保留。[#3417](network-il-roi.md) · [#3421](online-coop-comparison.md)。
 
 ## 发行与现场记录
 
-仅排查：[#3422 双开](player-feedback-412.md) 0/9、[#3429 电视/换层](player-feedback-409.md) 0/3。
+[#3422 双开](player-feedback-412.md) 0/9；[#3429 捷径保存/电视/换层](player-feedback-409.md) 离线修复，实机 0/3。
 
 [401.0](RELEASE-v0.401.0.md) [四人 UDP](steam-stutter-audit-20261120.md) #2360–66 各 0/2，未复测。
 
