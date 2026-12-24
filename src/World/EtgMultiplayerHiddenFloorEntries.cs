@@ -336,6 +336,7 @@ namespace EtgMultiplayer
                     bool canTrigger = MasteryHiddenFloorRules.CanHostTriggerHiddenFloorTransition(
                         true, sessionStarted, false, gm.IsLoadingLevel || hostFloorLoading, hiddenFloorWitness.TransitionTriggered);
                     if (!canTrigger || !exploded || !grateBroken) continue;
+                    if (sell.CellTopSprite != null) PublishSellPitState(sell, 3);
 
                     int w = MasterySellWidthMethod != null ? (int)MasterySellWidthMethod.Invoke(sell, null) : 3;
                     int h = MasterySellHeightMethod != null ? (int)MasterySellHeightMethod.Invoke(sell, null) : 3;

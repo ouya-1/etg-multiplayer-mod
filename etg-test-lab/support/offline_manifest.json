@@ -6674,6 +6674,11 @@
       "path": "offline/World/test_owner_room_clear_drops.ps1",
       "capabilities": ["offline", "source", "compiler", "scratch"],
       "review": "Owner-triggered room loot, host validation, key collision, shared credit and duplicate transaction controls."
+    },
+    {
+      "path": "offline/World/test_minor_break_ack.ps1",
+      "capabilities": ["offline", "source", "compiler", "scratch"],
+      "review": "Host minor break result, ACK, publication and counters after veto, disablement, exception and prior break. The neutral runner uses only self-authored stand-ins."
     }
   ]
 }

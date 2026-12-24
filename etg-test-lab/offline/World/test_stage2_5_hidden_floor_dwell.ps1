@@ -33,6 +33,7 @@ $edges = @(
     Extract (Read-Unit BulletClearTargetScopes) '(?m)^        private static readonly HashSet<object> ownedClientBlinkIterators = [^;]+;'
     Extract $achievements '(?m)^        private readonly MasteryItemCreditLedger masteryItemCredits = new MasteryItemCreditLedger\(\);'
     Member $entries TickHiddenFloorForLivingRemotes
+    Member (Read-Unit SellPresentation) PublishSellPitState
     (Extract $entries '(?ms)^        private void TickRemoteHiddenFloorEntries\(.*?(?=^            for \(int i = 0; i < hiddenFloorCache\.HellDragZones\.Length)') + '        }'
     (Extract $mastery '(?ms)^        private void ClearMasteryAndHiddenFloorState\(.*?(?=^            MasteryWorldReset\.ClearMasteryWorldRequestsAndMimics\(this\);)') + '        }'
 ) -join [Environment]::NewLine
@@ -108,13 +109,14 @@ $edges
         public Obj gameObject=new Obj();
         public Transform transform=new Transform();
         public Body specRigidbody=null;
+        public bool exploded=true;
         public bool IsResourcefulRatPit=false;
         public Sprite CellTopSprite=null;
         public string targetLevelName="secret",ExplodedSellSpriteName="broken";
     }
     class FsmBool {public bool Value=false;}
     class Probe {
-        public object GetValue(Entry e){return true;}
+        public object GetValue(Entry e){return this!=MasterySellExplodedField || e.exploded;}
         public object Invoke(Entry e,object[] args){return true;}
         public void SetValue(Entry e,object value){}
     }
@@ -129,6 +131,31 @@ $edges
         public void Clear(){trace=0;}
     }
     readonly Cache hiddenFloorCache=new Cache();
+    const byte EnvironmentSellPit=16, EnvironmentTriggered=5;
+    const float PeerTimeout=10;
+    class EnvironmentState {
+        public int id; public byte kind; public Vector3 position;
+        public uint revision; public float hitPoints; public bool terminalTrigger;
+    }
+    class Journal {
+        public readonly Dictionary<int,EnvironmentState> environmentStates=new Dictionary<int,EnvironmentState>();
+        public readonly List<float> stages=new List<float>();
+        public void QueueSellPitStage(EnvironmentState state,float timeout){
+            Check(state.terminalTrigger && state.revision==stages.Count+1,"contiguous sell revisions");
+            stages.Add(state.hitPoints);
+        }
+    }
+    readonly Journal environmentState=new Journal();
+    Journal SellDelivery { get {return environmentState;} }
+    int publications;
+    int EnvironmentId(byte kind,Entry seller){
+        Check(kind==EnvironmentSellPit && seller==hiddenFloorCache.SellCells[0],"sell cell identity");
+        return 17;
+    }
+    void PublishEnvironmentState(EnvironmentState state,byte status){
+        Check(status==EnvironmentTriggered && state==environmentState.environmentStates[17],"published sell state");
+        publications++;
+    }
     void WakeOccupiedHiddenFloorRooms(Dungeon d){hiddenFloorCache.trace=hiddenFloorCache.trace*10+2;}
     class Peer {public Vector2 netPos;}
     class PlayerVitals {public int flags;}
@@ -205,6 +232,32 @@ $edges
         Stage25Dwell wrong=Setup(3,false);wrong.Prime();
         wrong.gm.Dungeon.tileIndices.tilesetId=GlobalDungeonData.ValidTilesets.CASTLE;wrong.Tick(3f);
         Check(wrong.gm.Loaded==null&&wrong.hiddenFloorEntryDwell.AddSellPit(3,0)==1f,"non-Catacomb pass skips SellPit entirely");
+
+        Stage25Dwell alternate=Setup(3,false);
+        Entry seller=alternate.hiddenFloorCache.SellCells[0];
+        alternate.Tick(0f);
+        seller.CellTopSprite=new Sprite();alternate.Tick(0f);
+        seller.CellTopSprite.CurrentSprite=new Sprite{name="intact"};alternate.Tick(0f);
+        seller.CellTopSprite.CurrentSprite.name="broken";seller.exploded=false;alternate.Tick(0f);
+        seller.exploded=true;alternate.gm.IsLoadingLevel=true;alternate.Tick(0f);
+        alternate.gm.IsLoadingLevel=false;alternate.hostCheckpointBarrier=new object();alternate.Tick(0f);
+        alternate.hostCheckpointBarrier=null;alternate.peers[1]=null;alternate.Tick(0f);
+        Check(alternate.publications==0 && alternate.SellDelivery.stages.Count==0,"no speculative sell terminal");
+        alternate.Put(1,false);alternate.peers[1].netPos.x=20f;
+        alternate.Tick(.1f);alternate.Tick(.1f);
+        Check(alternate.publications==1 && alternate.SellDelivery.stages.Count==1 && alternate.SellDelivery.stages[0]==3f
+            && alternate.gm.Loaded==null,"alternate opener publishes only the observed end without forcing travel");
+        alternate.PublishSellPitState(seller,3);
+        Check(alternate.publications==1,"late native completion does not duplicate the observed end");
+
+        Stage25Dwell native=Setup(3,false);
+        seller=native.hiddenFloorCache.SellCells[0];seller.CellTopSprite=new Sprite{CurrentSprite=new Sprite{name="intact"}};
+        native.PublishSellPitState(seller,1);native.Tick(0f);
+        native.PublishSellPitState(seller,2);native.Tick(0f);
+        seller.CellTopSprite.CurrentSprite.name="broken";native.PublishSellPitState(seller,3);native.Tick(2f);
+        Check(native.publications==3 && native.SellDelivery.stages.Count==3 && native.SellDelivery.stages[0]==1f
+            && native.SellDelivery.stages[1]==2f && native.SellDelivery.stages[2]==3f && native.gm.Loaded=="tt_nakatomi",
+            "native opening first preserves all three stages and normal dwell");
 
         Stage25Dwell gap=Setup(0,false);gap.Tick(.30f);gap.Prime();gap.peers[1]=null;gap.Tick(1f);
         Check(gap.Empty()&&!gap.HadLivingRemote,"living to none clears all and drops living flag");
