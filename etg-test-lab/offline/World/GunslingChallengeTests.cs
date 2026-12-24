@@ -111,6 +111,8 @@ namespace EtgMultiplayer
 
     public partial class EtgMultiplayerPlugin
     {
+        private const byte mySlot = 1;
+        private bool IsLivingLocalRoomOccupant(PlayerController player) { return player != null; }
         private static EtgMultiplayerPlugin Instance;
         private bool IsClient, sessionStarted = true, pendingStartSeen = false;
         private float followLoadTimer = -1f;
@@ -178,7 +180,7 @@ namespace EtgMultiplayer
             if (success) action.Succeed(); else action.Fail();
         }
 
-        private void Snapshot(byte flags, ushort enemies, byte door = 0, RoomHandler room = null)
+        private void Snapshot(byte flags, ushort enemies, byte door = 0, RoomHandler room = null, byte stamp = 17)
         {
             IntVector2 position = (room ?? target).area.basePosition;
             byte[] page = new byte[12 + RoomRecordSize];
@@ -189,6 +191,7 @@ namespace EtgMultiplayer
             page[16] = flags;
             page[17] = door;
             BitConverter.GetBytes(enemies).CopyTo(page, 18);
+            if (enemies == 0) page[20] = stamp;
             HandleRoomState(page);
         }
 
@@ -261,13 +264,13 @@ namespace EtgMultiplayer
             Snapshot(16, 0);
             Check(!NpcGunslingLateUpdatePrefix(action, true) && SendProfile() == Key, "previous clear must not authorize new quest");
             Snapshot(16, 1);
-            Snapshot(16, 0);
+            Snapshot(16, 0, stamp:33);
             Check(ConsumeClientRoomClear(Key, networkRooms[Key]), "new wave consumed");
             NoteClientRoomClearBirth(73, new AIActor(), new Vector3 { room = target });
             Check(!NpcGunslingLateUpdatePrefix(action, true), "new live birth supersedes older clear");
             NoteClientRoomClearTerminal(73, false);
             Check(!NpcGunslingLateUpdatePrefix(action, true), "terminal needs snapshot newer than birth");
-            Snapshot(16, 0);
+            Snapshot(16, 0, stamp:49);
             Check(NpcGunslingLateUpdatePrefix(action, true), "terminal and newer open snapshot confirm combat");
         }
 
@@ -295,9 +298,13 @@ namespace EtgMultiplayer
             Check(!NpcGunslingLateUpdatePrefix(action, true), "counts without party entry");
             Snapshot(17, 3);
             LateUpdate();
-            Snapshot(16, 0);
+            Snapshot(16, 0, stamp:0);
             LateUpdate();
-            Check(task.phase == NpcGunslingPhase.Succeeded, "teammate clear without local consumption: " + type);
+            Check(task.phase == NpcGunslingPhase.Active, "unseal without a clear is not completion");
+            Snapshot(16, 0, stamp:33);
+            Check(ConsumeClientRoomClear(Key, networkRooms[Key]) && !networkRooms[Key].clearEntry.HasValue, "remote room fact only");
+            LateUpdate();
+            Check(task.phase == NpcGunslingPhase.Succeeded, "teammate clear after room settlement: " + type);
         }
 
         private void Failure()

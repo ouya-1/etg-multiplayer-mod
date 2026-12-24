@@ -27,9 +27,15 @@ namespace EtgMultiplayer
 
         private sealed class PreArkLoadoutSnapshot
         {
+            public struct ActiveEntry
+            {
+                public PickupState state;
+                public int chargeCapacity;
+            }
+
             public readonly List<SavedGunEntry> guns = new List<SavedGunEntry>();
             public readonly List<int> passiveIds = new List<int>();
-            public readonly List<int> activeIds = new List<int>();
+            public readonly List<ActiveEntry> actives = new List<ActiveEntry>();
             public int currentGunPickupId = -1;
             public int keys;
             public int currency;
@@ -313,8 +319,12 @@ namespace EtgMultiplayer
             }
             if (player.activeItems != null)
             {
-                for (int i = 0; i < player.activeItems.Count; i++)
-                    if (player.activeItems[i] != null) snap.activeIds.Add(player.activeItems[i].PickupObjectId);
+                foreach (PlayerItem active in player.activeItems)
+                {
+                    if (active == null) continue;
+                    snap.actives.Add(new PreArkLoadoutSnapshot.ActiveEntry {
+                        state = CapturePickupStateCore(active), chargeCapacity = active.m_cachedNumberOfUses });
+                }
             }
             if (player.carriedConsumables != null)
             {
@@ -331,8 +341,14 @@ namespace EtgMultiplayer
             preArkLoadoutSnapshot = snap;
             pastTransition.ForgetClearedLoadout();
             LogBoth("SEQUENTIAL-PAST: captured pre-Ark loadout snapshot guns=" + snap.guns.Count
-                + " passives=" + snap.passiveIds.Count + " actives=" + snap.activeIds.Count
+                + " passives=" + snap.passiveIds.Count + " actives=" + snap.actives.Count
                 + " keys=" + snap.keys + " shells=" + snap.currency);
+        }
+
+        private static IEnumerator RestorePastChargeCapacity(PlayerItem active, int capacity)
+        {
+            yield return null;
+            active.m_cachedNumberOfUses = capacity;
         }
 
         private void RestorePreArkLoadoutSnapshot(PlayerController player)
@@ -387,12 +403,18 @@ namespace EtgMultiplayer
                     PickupObject prefab = PickupObjectDatabase.GetById(id);
                     if (prefab != null) LootEngine.GivePrefabToPlayer(prefab.gameObject, player);
                 }
-                for (int i = 0; i < snap.activeIds.Count; i++)
+                foreach (PreArkLoadoutSnapshot.ActiveEntry entry in snap.actives)
                 {
-                    int id = snap.activeIds[i];
-                    if (player.HasPickupID(id)) continue;
-                    PickupObject prefab = PickupObjectDatabase.GetById(id);
-                    if (prefab != null) LootEngine.GivePrefabToPlayer(prefab.gameObject, player);
+                    PickupState state = entry.state;
+                    if (player.HasActiveItem(state.pickupId)) continue;
+                    PlayerItem prefab = PickupObjectDatabase.GetById(state.pickupId) as PlayerItem;
+                    if (prefab == null) continue;
+                    PlayerItem active = UnityEngine.Object.Instantiate(prefab);
+                    active.ForceAsExtant = true;
+                    ApplyPickupState(active, state, false);
+                    active.Pickup(player);
+                    if (active.UsesNumberOfUsesBeforeCooldown && entry.chargeCapacity > state.uses)
+                        active.StartCoroutine(RestorePastChargeCapacity(active, entry.chargeCapacity));
                 }
                 if (player.stats != null)
                     player.stats.RecalculateStats(player, true, false);

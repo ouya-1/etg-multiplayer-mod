@@ -1188,6 +1188,7 @@ byte[] wire = TestSentRequestPacket(TestSentRequests - 1);
                 # HitTicket and PendingEnemyHit are compiled verbatim. Their opaque native reference
                 # is not constructed or invoked by these authority scenarios.
                 $rewrittenFixtureText += "`npublic sealed class PunchoutGunController { }`n"
+                $rewrittenFixtureText += "`ninternal sealed class KillSynergyCollision { }`n"
             }
             if ($stateSource) {
                 # Parse the exact compiler branches, including stress and retirement. Qualify

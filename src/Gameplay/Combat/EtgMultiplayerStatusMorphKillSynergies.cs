@@ -59,9 +59,6 @@ namespace EtgMultiplayer
         {
             internal readonly Dictionary<int, float> clientCharmStatusLastSentAt = new Dictionary<int, float>();
             internal readonly Dictionary<int, float> clientCheeseStatusLastSentAt = new Dictionary<int, float>();
-            internal int clientBeamTransmogFloor = int.MinValue;
-            internal readonly HashSet<int> clientBeamTransmogSentEnemies = new HashSet<int>();
-            internal readonly KillSynergyCollision[] kills = new KillSynergyCollision[HitCapacity];
         }
 
         private readonly StatusMorphKillSynergiesTailState statusMorphKillSynergiesTailState = new StatusMorphKillSynergiesTailState();
@@ -497,39 +494,30 @@ namespace EtgMultiplayer
             clientBeamTransmogItemId = __state;
         }
 
-        private static bool ClientBeamTransmogrifyPrefix(AIActor __instance)
+        private static bool ClientBeamTransmogrifyPrefix(AIActor __instance, AIActor __0)
         {
             int itemId = clientBeamTransmogItemId;
             EtgMultiplayerPlugin plugin = Instance;
             if (itemId <= 0 || plugin == null || !plugin.IsClient || !plugin.sessionStarted
-                || __instance == null || __instance.healthHaver == null)
+                || plugin.devolverScope == null || !plugin.devolverScope.beam
+                || __instance == null || __instance.healthHaver == null || __0 == null)
             {
                 return true;
             }
-            int enemyId = 0;
+            int enemyId;
             EnemyState enemy;
-            if (plugin.TryFindEnemy(__instance.healthHaver, out enemyId, out enemy) && enemy.floor != plugin.myFloor)
-            {
-                enemyId = 0;
-            }
-            if (!MasteryHiddenFloorRules.ShouldSendClientBeamTransmogRequest(
-                plugin.IsClient,
-                plugin.sessionStarted,
-                itemId,
-                enemyId,
-                __instance.healthHaver.IsBoss,
-                __instance.IsTransmogrified))
+            if (!plugin.TryFindEnemy(__instance.healthHaver, out enemyId, out enemy)
+                || !MasteryHiddenFloorRules.ShouldSendClientBeamTransmogRequest(plugin.IsClient,
+                    plugin.sessionStarted, itemId, enemyId, __instance.healthHaver.IsBoss))
             {
                 return true;
-            }
-            if (plugin.statusMorphKillSynergiesTailState.clientBeamTransmogFloor != plugin.myFloor)
-            {
-                plugin.statusMorphKillSynergiesTailState.clientBeamTransmogFloor = plugin.myFloor;
-                plugin.statusMorphKillSynergiesTailState.clientBeamTransmogSentEnemies.Clear();
             }
             int wire = plugin.EnvironmentWirePickupId(itemId);
-            if (wire < 0 || !plugin.statusMorphKillSynergiesTailState.clientBeamTransmogSentEnemies.Add(enemyId)) return true;
-            plugin.SendCustomEnvironmentTrapRequest(enemyId, __instance.CenterPosition, ClientBeamTransmogTrapAction, wire);
+            if (wire < 0) return true;
+            List<FreezeHitAction> effects = plugin.HeldHitEffects(enemyId, enemy);
+            if (effects == null || effects.Exists(action => action.kind == FreezeHitWire.BeamTransmog)) return true;
+            effects.Add(new FreezeHitAction { kind = FreezeHitWire.BeamTransmog,
+                beamSource = (ushort)wire, target = new Guid(__0.EnemyGuid) });
             return true;
         }
 
@@ -542,46 +530,28 @@ namespace EtgMultiplayer
             {
                 return true;
             }
+            __instance.SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
+            return false;
+        }
+
+        private void ApplyBeamTransmog(AIActor actor, FreezeHitAction action, int slot)
+        {
             Peer remote;
-            EnemyState state;
-            if (__instance.IsCoopDown(slot) || !__instance.remotePlayers.TryGetValue(slot, out remote) || remote == null
-                || !remote.hasPos || remote.floor != __instance.hostFloorCounter
-                || !__instance.enemyStates.TryGetValue(id, out state) || state == null
-                || state.floor != __instance.hostFloorCounter || state.actor == null
-                || !state.actor.IsNormalEnemy || state.actor.healthHaver == null
-                || state.actor.healthHaver.IsDead || state.actor.healthHaver.IsBoss
-                || state.actor.IsTransmogrified
-                || ((Vector2)remote.netPos - (Vector2)state.actor.CenterPosition).sqrMagnitude > 4096f
-                || !PickupObjectDatabase.HasInstance)
-            {
-                __instance.SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
-                return false;
-            }
-            PickupObject item = __instance.EnvironmentPickupPrefab(BitConverter.ToInt32(packet, 32));
+            if (IsCoopDown(slot) || !remotePlayers.TryGetValue(slot, out remote) || remote == null
+                || !remote.hasPos || remote.floor != hostFloorCounter
+                || !actor.IsNormalEnemy || actor.IsGone || actor.IsMimicEnemy || actor.ParentRoom == null
+                || actor.healthHaver.IsDead || actor.healthHaver.IsBoss || !actor.healthHaver.IsVulnerable
+                || ((Vector2)remote.netPos - (Vector2)actor.CenterPosition).sqrMagnitude > 4096f) return;
+            PickupObject item = EnvironmentPickupPrefab(action.beamSource);
             string guid = null;
             BulletStatusEffectItem statusItem = item as BulletStatusEffectItem;
             ChaosBulletsItem chaosItem = item as ChaosBulletsItem;
             if (statusItem != null && statusItem.AppliesTransmog) guid = statusItem.TransmogTargetGuid;
             else if (chaosItem != null && chaosItem.TransmogrifyModifierWeight > 0f) guid = chaosItem.TransmogTargetGuid;
-            if (!string.IsNullOrEmpty(guid))
-            {
-                AIActor prefab = EnemyDatabase.GetOrLoadByGuid(guid);
-                if (prefab != null)
-                {
-                    GameObject poof = (GameObject)ResourceCache.Acquire("Global VFX/VFX_Item_Spawn_Poof");
-                    int prevSlot = __instance.BeginEffectAttributionScope(slot);
-                    try
-                    {
-                        state.actor.Transmogrify(prefab, poof);
-                    }
-                    finally
-                    {
-                        __instance.EndEffectAttributionScope(prevSlot);
-                    }
-                }
-            }
-            __instance.SendEnvironmentAck(source, EnvironmentAckApplied, txn, id, 0f);
-            return false;
+            if (!string.Equals(guid, action.target.ToString("N"), StringComparison.OrdinalIgnoreCase)) return;
+            AIActor prefab = EnemyDatabase.GetOrLoadByGuid(guid);
+            if (prefab == null || (actor.IsTransmogrified && actor.ActorName == prefab.ActorName)) return;
+            TransformDevolverEnemy(actor, prefab, (GameObject)ResourceCache.Acquire("Global VFX/VFX_Item_Spawn_Poof"), slot);
         }
 
         private static bool ClientDejamEnemyPrefix(
@@ -774,7 +744,7 @@ namespace EtgMultiplayer
         }
 
         // One native collision spans the damage publication and the projectile's OnHitEnemy delegates.
-        private sealed class KillSynergyCollision
+        internal sealed class KillSynergyCollision
         {
             [ThreadStatic] internal static KillSynergyCollision current;
             internal Projectile projectile;
@@ -783,6 +753,17 @@ namespace EtgMultiplayer
             internal Gun gun;
             internal OnKilledEnemySynergyProcessor processor;
             internal float at;
+            internal bool beam;
+
+            public static void BeamPrefix(BasicBeamController __instance, out KillSynergyCollision __state)
+            {
+                __state = current;
+                current = null;
+                Projectile shot = __instance.projectile;
+                if (Instance != null && Instance.IsClient && Instance.sessionStarted && shot != null
+                    && shot.GetComponent<OnKilledEnemySynergyProcessor>() != null)
+                    current = new KillSynergyCollision { projectile = shot, beam = true };
+            }
 
             public static void Prefix(Projectile __instance, CollisionData __0, out KillSynergyCollision __state)
             {
@@ -803,8 +784,13 @@ namespace EtgMultiplayer
         private static void NoteKillSynergyHitPublished(int enemyId, HitTicket ticket)
         {
             KillSynergyCollision binding = KillSynergyCollision.current;
-            if (binding != null && binding.enemy == enemyId && binding.hit.owner == null
-                && ticket.owner.poolIndex >= 0) binding.hit = ticket;
+            if (binding == null) return;
+            if (binding.beam)
+            {
+                binding.enemy = enemyId;
+                binding.hit = ticket;
+            }
+            else if (binding.enemy == enemyId && binding.hit.owner == null) binding.hit = ticket;
         }
 
         private static void ClientOnKilledSynergyHitPostfix(OnKilledEnemySynergyProcessor __instance,
@@ -814,6 +800,14 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin p = Instance;
             PendingEnemyHit hit;
             if (binding == null || binding.projectile != __0 || !p.IsCurrentHit(binding.hit, out hit)) return;
+            if (binding.beam)
+            {
+                HitTicket ticket = binding.hit;
+                binding.hit = default(HitTicket);
+                EnemyState enemy;
+                if (!p.enemyStates.TryGetValue(binding.enemy, out enemy) || enemy.actor.healthHaver != __1.healthHaver) return;
+                binding = new KillSynergyCollision { enemy = binding.enemy, hit = ticket };
+            }
             Gun gun = __0.PossibleSourceGun;
             PlayerController local = GameManager.Instance.PrimaryPlayer;
             if (gun == null || !MasteryHiddenFloorRules.ShouldRecordClientOnKilledSynergyHit(
@@ -823,17 +817,16 @@ namespace EtgMultiplayer
             binding.gun = gun;
             binding.processor = __instance; // Managed configuration survives the projectile's native destruction.
             binding.at = Time.unscaledTime;
-            p.statusMorphKillSynergiesTailState.kills[hit.poolIndex] = binding;
+            hit.killSynergy = binding;
         }
 
         private void TryTriggerClientOnKilledSynergy(PlayerController local, HealthHaver target, int enemyId, HitTicket sourceHit)
         {
-            PendingEnemyHit pending = sourceHit.owner;
-            if (pending.poolIndex < 0) return;
-            KillSynergyCollision binding = statusMorphKillSynergiesTailState.kills[pending.poolIndex];
-            if (binding == null || binding.enemy != enemyId || binding.hit.sequence != sourceHit.sequence
-                || binding.hit.generation != sourceHit.generation || binding.hit.lease != sourceHit.lease) return;
-            statusMorphKillSynergiesTailState.kills[pending.poolIndex] = null;
+            PendingEnemyHit pending;
+            if (!IsCurrentHit(sourceHit, out pending)) return;
+            KillSynergyCollision binding = pending.killSynergy;
+            if (binding == null || binding.enemy != enemyId) return;
+            pending.killSynergy = null;
             OnKilledEnemySynergyProcessor proc = binding.processor;
             if (binding.gun == null || binding.gun.CurrentOwner != local || !binding.gun.OwnerHasSynergy(proc.SynergyToCheck)) return;
             float hitAt = binding.at;
@@ -888,9 +881,7 @@ namespace EtgMultiplayer
 
         private void ClearMasteryStatusEnemyState()
         {
-            statusMorphKillSynergiesTailState.clientBeamTransmogFloor = int.MinValue;
-            statusMorphKillSynergiesTailState.clientBeamTransmogSentEnemies.Clear();
-            Array.Clear(statusMorphKillSynergiesTailState.kills, 0, HitCapacity);
+            foreach (PendingEnemyHit hit in pendingEnemyHits.Values) hit.killSynergy = null;
         }
     }
 }

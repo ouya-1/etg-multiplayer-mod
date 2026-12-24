@@ -817,7 +817,9 @@ namespace EtgMultiplayer
             // Nested callbacks can evict this sequence from both ACK rings before removal.
             public bool lifeOrbObserved;
             public bool confirmedCallbacksObserved;
+            public bool anyDamageObserved;
             public Action<byte[]> confirmSharkImpact;
+            internal KillSynergyCollision killSynergy;
 
             public PendingEnemyHit(int index)
             {
@@ -903,7 +905,8 @@ namespace EtgMultiplayer
             hit.packet = null;
             hit.punchoutController = null;
             hit.confirmSharkImpact = null;
-            hit.lifeOrbObserved = hit.confirmedCallbacksObserved = hit.punchoutObserved = false;
+            hit.killSynergy = null;
+            hit.lifeOrbObserved = hit.confirmedCallbacksObserved = hit.anyDamageObserved = hit.punchoutObserved = false;
             hit.nextSend = hit.retryInterval = hit.expires = 0f;
             hit.sequence = hit.epoch = hit.origin = 0;
             hit.floor = hit.slot = 0;
@@ -1069,6 +1072,7 @@ namespace EtgMultiplayer
 
         private sealed class DamageObservation
         {
+            public uint hitOrigin, hitSequence;
             public string source;
             public int slot;
             public Guid participantId;
@@ -1083,6 +1087,38 @@ namespace EtgMultiplayer
 
         // Borrowed until postfix returns, so nested damage has independent state.
         private DamageObservation spareDamageObservation;
+
+        private struct RemoteHitDamage
+        {
+            internal HealthHaver target;
+            internal float personal;
+            internal uint origin, sequence;
+        }
+
+        private RemoteHitDamage remoteHitDamage;
+        private uint nextEnemyDamageEvent;
+
+        private static void RemoteHitDamagePostfix(HealthHaver __instance, float __0)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin != null && plugin.remoteHitDamage.target == __instance)
+                plugin.remoteHitDamage.personal = __0;
+        }
+
+        private void BroadcastEnemyDamage(DamageObservation observation, float applied, bool fatal)
+        {
+            if (++nextEnemyDamageEvent == 0) nextEnemyDamageEvent++;
+            byte[] packet = NewHitBatch(MsgEnemyHitAck, 0, fatal ? 1 : 0, EnemyHitBatchAckWire.ObserverSize);
+            WriteCombatUInt32(packet, 8, 0);
+            WriteCombatSingle(packet, 12, applied);
+            WriteCombatUInt32(packet, 16, nextEnemyDamageEvent);
+            WriteCombatUInt16(packet, 20, (ushort)observation.enemy.wireId);
+            WriteCombatUInt32(packet, 22, observation.hitOrigin);
+            WriteCombatUInt32(packet, 26, (uint)observation.enemy.floor);
+            WriteCombatUInt32(packet, 30, observation.hitSequence);
+            try { BroadcastWorldPacket(packet); }
+            finally { hitBatchBuffers[packet.Length] = packet; }
+        }
 
         // ShaderProjModifier.Start registers OnHitEnemy, invoked after damage in
         // Projectile.OnRigidbodyCollision. Scope the earlier hit to its exact target;
@@ -1155,6 +1191,8 @@ namespace EtgMultiplayer
             harmony.Patch(applyDamage,
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("NetworkDamagePrefix")),
                 postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("NetworkDamagePostfix")));
+            harmony.Patch(AccessTools.Method(typeof(HealthHaver), "ApplyDamageDirectional"),
+                postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "RemoteHitDamagePostfix"));
             LogBoth("HealthHaver damage authority hooks applied.");
             InstallPunchoutStarHooks(harmony);
             harmony.Patch(AccessTools.Method(typeof(KilledEnemiesBecomeProjectileModifier), "HandleHitEnemy"),
@@ -1248,6 +1286,7 @@ namespace EtgMultiplayer
             if (stats == null) observation.participantId = Guid.Empty;
             NoteEnemyDeathCredit(health, observation);
             if (observation.devolverErasure) return;
+            if (SessionPlayerCount() > 1) BroadcastEnemyDamage(observation, applied, health.IsDead);
             RecordRoomHit(health, applied, stats);
             if (stats == null)
             {
@@ -1351,6 +1390,13 @@ namespace EtgMultiplayer
                 state.participantId = statusDamageScope.DamageParticipant
                     ?? (slot >= 0 && slot <= MaxPeers ? ParticipantForSlot(slot) : Guid.Empty);
                 state.enemy = enemy;
+                state.hitOrigin = state.hitSequence = 0;
+                if (remoteHitDamage.target == health)
+                {
+                    state.hitOrigin = remoteHitDamage.origin;
+                    state.hitSequence = remoteHitDamage.sequence;
+                    remoteHitDamage.origin = remoteHitDamage.sequence = 0;
+                }
                 state.source = source;
                 state.healthBefore = health.GetCurrentHealth();
                 state.wasDead = health.IsDead;
@@ -1506,7 +1552,7 @@ namespace EtgMultiplayer
             return EnemyHitBatchAckWire.ValidRange(data, offset, length);
         }
 
-        private readonly byte[] hitAckScratch = new byte[24];
+        private readonly byte[] hitAckScratch = new byte[EnemyHitBatchAckWire.SingleSize];
         private readonly List<byte[]> nestedHitAckScratch = new List<byte[]>();
         private int hitAckScratchDepth;
         private readonly List<HitTicket[]> hitAckOwners = new List<HitTicket[]>();
@@ -1517,8 +1563,7 @@ namespace EtgMultiplayer
         {
             WriteCombatUInt32(scratch, 0, Magic);
             WriteCombatUInt32(scratch, 4, MsgEnemyHitAck);
-            Buffer.BlockCopy(data, offset, scratch, 8, 14);
-            scratch[22] = scratch[23] = 0;
+            Buffer.BlockCopy(data, offset, scratch, 8, EnemyHitBatchAckWire.RecordSize);
         }
 
         private void HandleEnemyHitBatchAck(byte[] data)
@@ -1532,7 +1577,7 @@ namespace EtgMultiplayer
             int count = data[6];
             for (int i = 0; i < count; i++)
             {
-                int offset = 8 + 14 * i;
+                int offset = 8 + EnemyHitBatchAckWire.RecordSize * i;
                 if (owners[i].sequence != BitConverter.ToUInt32(data, offset)) continue;
                 HitTicket previous = combatHitScope.Ack;
                 combatHitScope.BeginAck(owners[i]);
@@ -1705,7 +1750,7 @@ namespace EtgMultiplayer
                     // its extension carries requester binding, floor and N sequences.
                     // Never put a waiting entry in a terminal 0x3A batch.
                     byte[] data = waiting ? NewHitBatch(MsgEnemyHitAck, 0, count, 28 + 4 * count)
-                        : NewHitBatch(WireProtocol.MsgEnemyHitBatchAck, 0, count, 8 + 14 * count);
+                        : NewHitBatch(WireProtocol.MsgEnemyHitBatchAck, 0, count, 8 + EnemyHitBatchAckWire.RecordSize * count);
                     int p = 8;
                     if (waiting)
                     {
@@ -1720,8 +1765,8 @@ namespace EtgMultiplayer
                         if (reply.peer != first.peer || reply.binding != first.binding
                             || (reply.waiting != 0) != waiting) { i++; continue; }
                         if (waiting) WriteCombatUInt32(data, p, reply.waiting);
-                        else Buffer.BlockCopy(reply.bytes, 8, data, p, 14);
-                        p += waiting ? 4 : 14;
+                        else Buffer.BlockCopy(reply.bytes, 8, data, p, EnemyHitBatchAckWire.RecordSize);
+                        p += waiting ? 4 : EnemyHitBatchAckWire.RecordSize;
                         combatState.hitReplies.RemoveAt(i);
                     }
                     try { SendWorldPacket(data, first.source); }
@@ -1948,6 +1993,9 @@ namespace EtgMultiplayer
                 history.hasHighest = true;
                 float before = health.GetCurrentHealth();
                 combatState.preHitHealth = before;
+                float personal;
+                RemoteHitDamage previousDamage = remoteHitDamage;
+                remoteHitDamage = new RemoteHitDamage { target = health, origin = connection.originBinding, sequence = sequence };
                 int previousSlot = applyingHitSlot;
                 combatHitScope.BeginHit(connection.assignedSlot);
                 long inlineApplyStart = profileClock.ElapsedTicks;
@@ -1966,7 +2014,12 @@ namespace EtgMultiplayer
                     if (nativeInstantSingle && swordForce != 0f && enemy.actor.knockbackDoer)
                         enemy.actor.knockbackDoer.ApplyKnockback(direction, swordForce);
                 }
-                finally { combatHitScope.RestoreHit(previousSlot); }
+                finally
+                {
+                    personal = remoteHitDamage.personal;
+                    remoteHitDamage = previousDamage;
+                    combatHitScope.RestoreHit(previousSlot);
+                }
                 remaining = health.GetCurrentHealth();
                 combatState.postHitHealth = remaining;
                 applied = Mathf.Max(0f, before - remaining);
@@ -1983,7 +2036,7 @@ namespace EtgMultiplayer
                 // 的兜底，它会再发一个 `applied=0` 的确认并把真实结果覆盖掉（存储槽是同一个
                 // sequence）。实测 `20260918-140813-414`：主机血 60→54→48→42，伤害确实落地，
                 // 客户端却始终收到"打了 0 点"，`authoritative damage by B (shots=3)` 四端同红。
-                ReplyFinalHit(history, sequence, id, applied, remaining, source, connection);
+                ReplyFinalHit(history, sequence, id, applied, remaining, source, connection, personal);
                 // P1-1: the index/query half is the whole handler minus the native call.
                 double inlineTotalMs = ProfileSeconds(profileClock.ElapsedTicks - combatHitStart) * 1000.0;
                 double inlineIndexMs = inlineTotalMs - inlineApplyMs;
@@ -2047,6 +2100,7 @@ namespace EtgMultiplayer
                 EnemyState enemy;
                 float applied = 0f;
                 float remaining = 0f;
+                float personal = 0f;
                 HitHistory history = null;
                 bool nativePlayerExplosion = (hit.flags & 0xFC) == EnemyHitNativePlayerExplosion;
                 bool nativePlayerChainLightning = (hit.flags & 0xFC) == EnemyHitNativePlayerChainLightning;
@@ -2077,6 +2131,9 @@ namespace EtgMultiplayer
                     }
                     HealthHaver health = enemy.actor.healthHaver;
                     float before = health.GetCurrentHealth();
+                    RemoteHitDamage previousDamage = remoteHitDamage;
+                    remoteHitDamage = new RemoteHitDamage { target = health, origin = hit.connection != null ? hit.connection.originBinding : 0,
+                        sequence = hit.sequence };
                     int previousSlot = applyingHitSlot;
                     combatHitScope.BeginHit(hit.connection != null ? hit.connection.assignedSlot : -1);
                     long deferredApplyStart = profileClock.ElapsedTicks;
@@ -2097,7 +2154,12 @@ namespace EtgMultiplayer
                         if (nativeInstantSingle && hit.swordForce != 0f && enemy.actor.knockbackDoer)
                             enemy.actor.knockbackDoer.ApplyKnockback(hit.direction, hit.swordForce);
                     }
-                    finally { combatHitScope.RestoreHit(previousSlot); }
+                    finally
+                    {
+                        personal = remoteHitDamage.personal;
+                        remoteHitDamage = previousDamage;
+                        combatHitScope.RestoreHit(previousSlot);
+                    }
                     // P1-1: only the native call is the "ApplyDamage" half; the index/query
                     // half is the whole deferred item minus this call.
                     remaining = health.GetCurrentHealth();
@@ -2115,7 +2177,7 @@ namespace EtgMultiplayer
                 }
                 if (hit.connection != null && hitHistories.TryGetValue(hit.connection, out history))
                     history.queued.Remove(hit.sequence);
-                ReplyFinalHit(history, hit.sequence, hit.id, applied, remaining, hit.source, hit.connection);
+                ReplyFinalHit(history, hit.sequence, hit.id, applied, remaining, hit.source, hit.connection, personal);
                 // ApplyDamage is the expensive part of a hit request and it runs
                 // here, outside the pump: its wall time joins the receive
                 // distribution and the transaction's own queue latency.
@@ -2158,7 +2220,7 @@ namespace EtgMultiplayer
         }
 
         private void ReplyFinalHit(HitHistory history, uint sequence, int id, float applied, float remaining,
-            PeerHandle source, Peer connection)
+            PeerHandle source, Peer connection, float personal = 0f)
         {
             byte[] packet = null;
             if (history != null && history.order.Count == history.seen.Length)
@@ -2170,7 +2232,7 @@ namespace EtgMultiplayer
                 for (int i = 0; i < combatState.hitReplies.Count; i++)
                     if (combatState.hitReplies[i].bytes == packet) { packet = null; break; }
             }
-            packet = BuildHitAck(sequence, id, applied, remaining, packet);
+            packet = BuildHitAck(sequence, id, applied, remaining, personal, packet);
             if (history != null)
             {
                 history.acknowledgements[sequence] = packet;
@@ -2179,13 +2241,16 @@ namespace EtgMultiplayer
             ReplyToEnemyHit(packet, source, connection);
         }
 
-        private static byte[] BuildHitAck(uint sequence, int id, float applied, float remaining, byte[] packet = null)
+        private static byte[] BuildHitAck(uint sequence, int id, float applied, float remaining, float personal = 0f, byte[] packet = null)
         {
-            if (packet == null) packet = BuildPacket(MsgEnemyHitAck, 0, Vector3.zero);
+            if (packet == null) packet = new byte[EnemyHitBatchAckWire.SingleSize];
+            WriteCombatUInt32(packet, 0, Magic);
+            WriteCombatUInt32(packet, 4, MsgEnemyHitAck);
             WriteCombatUInt32(packet, 8, sequence);
             WriteCombatSingle(packet, 12, applied);
             WriteCombatSingle(packet, 16, remaining);
             WriteCombatUInt16(packet, 20, (ushort)id);
+            WriteCombatSingle(packet, 22, applied > 0f ? personal : 0f);
             return packet;
         }
 

@@ -11,13 +11,21 @@ namespace EtgMultiplayer
     public partial class EtgMultiplayerPlugin
     {
         private const byte MsgRoomState = 0x74;
-        private const int RoomRecordSize = 8;
+        private const int RoomRecordSize = 9;
         private static readonly MethodInfo NativeRoomEntered = AccessTools.Method(typeof(RoomHandler), "OnEntered");
         private static readonly MethodInfo NativeRoomExited = AccessTools.Method(typeof(RoomHandler), "OnExited");
         private const byte TimedWavePending = 64;
         private static readonly FieldInfo NativeRoomTriggerAreas = AccessTools.Field(typeof(RoomHandler), "eventTriggerAreas");
         private readonly Dictionary<int, NetworkRoom> networkRooms = new Dictionary<int, NetworkRoom>();
-        private readonly Dictionary<int, int> publishedRoomSignatures = new Dictionary<int, int>();
+        private readonly Dictionary<int, long> publishedRoomSignatures = new Dictionary<int, long>();
+        private sealed class HostRoomClear
+        {
+            public byte stamp, pendingSeats;
+            public bool settled, pending;
+            public float hostEntry;
+        }
+        private readonly Dictionary<RoomHandler, HostRoomClear> hostRoomClears = new Dictionary<RoomHandler, HostRoomClear>();
+        private NetworkRoom notifyingRoomClear;
         private readonly Dictionary<RoomHandler, byte> remoteEntryDoorRevisions = new Dictionary<RoomHandler, byte>();
         private readonly Dictionary<int, RoomHandler> observedPlayerRooms = new Dictionary<int, RoomHandler>();
         private readonly Dictionary<int, RoomHandler> activatedPlayerRooms = new Dictionary<int, RoomHandler>();
@@ -33,6 +41,7 @@ namespace EtgMultiplayer
         private sealed class ClientRoomClearWitness
         {
             public bool seenEnemyCount, sawTerminal;
+            public byte lastStamp;
             public int live;
             public uint birthAfterSequence, cycle, lastClearSequence;
         }
@@ -106,6 +115,8 @@ namespace EtgMultiplayer
             public IntVector2 origin;
             public byte flags;
             public byte remoteDoorRevision;
+            public byte clearStamp;
+            public float? clearEntry;
             public int enemies;
             public uint sequence;
         }
@@ -131,6 +142,8 @@ namespace EtgMultiplayer
             PatchRoomHook(harmony, "OnBecameInvisible", "KeepOccupiedRoomVisible");
             PatchRoomHook(harmony, "PlayerExit", "KeepOccupiedRoomVisible");
             PatchRoomHook(harmony, "WillSealOnEntry", "ClientWillSealOnEntry");
+            PatchRoomHook(harmony, "RegisterEnemy", "BeginRoomClearCombat");
+            PatchRoomHook(harmony, "NotifyPlayerRoomCleared", "SettleRoomClearSeats");
             try
             {
                 harmony.Patch(AccessTools.Method(typeof(ObjectVisibilityManager), "ToggleRenderers"),
@@ -840,6 +853,57 @@ namespace EtgMultiplayer
             return live + pendingReinforcements;
         }
 
+        private static void BeginRoomClearCombat(RoomHandler __instance, AIActor __0)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            HostRoomClear clear;
+            if (plugin != null && plugin.sessionStarted && !plugin.IsClient && !__0.IgnoreForRoomClear
+                && plugin.hostRoomClears.TryGetValue(__instance, out clear)) clear.settled = false;
+        }
+
+        private static bool SettleRoomClearSeats(RoomHandler __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted) return true;
+            if (plugin.IsClient) return false;
+            HostRoomClear clear;
+            if (!plugin.hostRoomClears.TryGetValue(__instance, out clear))
+                plugin.hostRoomClears.Add(__instance, clear = new HostRoomClear());
+            if (clear.settled) return false;
+
+            PlayerController player = GameManager.Instance.PrimaryPlayer;
+            int seats = plugin.IsLivingLocalRoomOccupant(player) && player.CurrentRoom == __instance ? 1 : 0;
+            foreach (KeyValuePair<int, Peer> remote in plugin.remotePlayers)
+                if (plugin.ResolveRemoteRoom(remote.Value) == __instance) seats |= 1 << remote.Key;
+            clear.pendingSeats = (byte)seats;
+            clear.hostEntry = (seats & 1) != 0 ? player.RealtimeEnteredCurrentRoom : 0f;
+            clear.pending = __instance.numberOfTimedWavesOnDeck > 0 || __instance.HasActiveEnemies(RoomHandler.ActiveEnemyType.RoomClear);
+            if (clear.pending) return false;
+            plugin.FinishRoomClear(__instance, clear);
+            return (seats & 1) != 0;
+        }
+
+        private void FinishRoomClear(RoomHandler room, HostRoomClear clear)
+        {
+            int cycle = (clear.stamp >> 4) % 15 + 1;
+            clear.stamp = (byte)((cycle << 4) | clear.pendingSeats);
+            clear.pending = false;
+            clear.settled = true;
+            RecordRoomClearOwners(room, clear.stamp, networkRoomLedger.PeekNextHostSequence());
+            PublishNetworkRoom(room);
+        }
+
+        private void SettlePendingRoomClear(RoomHandler room)
+        {
+            HostRoomClear clear;
+            if (!hostRoomClears.TryGetValue(room, out clear) || !clear.pending || room.numberOfTimedWavesOnDeck > 0
+                || room.HasActiveEnemies(RoomHandler.ActiveEnemyType.RoomClear)) return;
+            FinishRoomClear(room, clear);
+            PlayerController player = GameManager.Instance.PrimaryPlayer;
+            if ((clear.stamp & 1) != 0 && IsLivingLocalRoomOccupant(player) && player.CurrentRoom == room
+                && player.RealtimeEnteredCurrentRoom == clear.hostEntry) player.OnRoomCleared();
+        }
+
         private byte[] BuildRoomStatePacket(List<RoomHandler> rooms, int start, int count, uint sequence,
             bool reuseBuffer = false, RoomHandler first = null, RoomHandler second = null)
         {
@@ -880,6 +944,8 @@ namespace EtgMultiplayer
                     | (ghostExploredRooms.Contains(room) ? 16 : 0));
                 remoteEntryDoorRevisions.TryGetValue(room, out packet[offset + 5]);
                 ProjectileWire.WriteUInt16(packet, offset + 6, (ushort)enemies);
+                HostRoomClear clear;
+                packet[offset + 8] = hostRoomClears.TryGetValue(room, out clear) && clear.settled ? clear.stamp : (byte)0;
             }
             return packet;
         }
@@ -909,8 +975,8 @@ namespace EtgMultiplayer
             {
                 byte[] packet = BuildRoomStatePacket(null, 0, 1, networkRoomLedger.PeekNextHostSequence(), !nested, room);
                 int key = NetworkRoomKey(room.area.basePosition);
-                int signature = BitConverter.ToInt32(packet, 16); // flags, logical door revision, live RoomClear count
-                int previous;
+                long signature = BitConverter.ToUInt32(packet, 16) | ((long)packet[20] << 32);
+                long previous;
                 // Only hook publications are deduped; periodic floor snapshots still repair loss.
                 if (publishedRoomSignatures.TryGetValue(key, out previous) && previous == signature) return;
                 publishedRoomSignatures[key] = signature;
@@ -971,6 +1037,19 @@ namespace EtgMultiplayer
                     state.remoteDoorRevision = packet[offset + 5];
                     state.enemies = BitConverter.ToUInt16(packet, offset + 6);
                     state.sequence = sequence;
+                    state.clearStamp = packet[offset + 8];
+                    if ((state.clearStamp & (1 << mySlot)) != 0)
+                    {
+                        if (previous != null && previous.clearStamp == state.clearStamp) state.clearEntry = previous.clearEntry;
+                        else
+                        {
+                            GameManager game = GameManager.Instance;
+                            PlayerController player = game == null ? null : game.PrimaryPlayer;
+                            if (IsLivingLocalRoomOccupant(player) && player.CurrentRoom != null
+                                && NetworkRoomKey(player.CurrentRoom.area.basePosition) == pair.Key)
+                                state.clearEntry = player.RealtimeEnteredCurrentRoom;
+                        }
+                    }
                     networkRooms[pair.Key] = state;
                     if (state.enemies > 0) GetClientRoomClearWitness(pair.Key).seenEnemyCount = true;
                 }
@@ -1131,12 +1210,14 @@ namespace EtgMultiplayer
         private bool ConsumeClientRoomClear(int key, NetworkRoom state)
         {
             ClientRoomClearWitness witness;
-            if (RoomCombatPending(state) || !clientRoomClearWitnesses.TryGetValue(key, out witness)) return false;
+            if (state.clearStamp == 0 || RoomCombatPending(state) || !clientRoomClearWitnesses.TryGetValue(key, out witness)
+                || witness.lastStamp == state.clearStamp) return false;
             if (!witness.seenEnemyCount && (!witness.sawTerminal || witness.live != 0
                 || (witness.birthAfterSequence != 0 && unchecked((int)(state.sequence - witness.birthAfterSequence)) <= 0))) return false;
             witness.seenEnemyCount = witness.sawTerminal = false;
             witness.live = 0;
             witness.birthAfterSequence = 0;
+            witness.lastStamp = state.clearStamp;
             witness.lastClearSequence = state.sequence;
             witness.cycle = networkRoomLedger.AdvanceClientClearCycle();
             return true;
@@ -1215,6 +1296,7 @@ namespace EtgMultiplayer
                         for (int i = 0; i < map.roomsContainingTeleporters.Count; i++)
                             ReconcileRoomMapTeleport(map.roomsContainingTeleporters[i], 0);
                     }
+                    for (int index = 0; index < rooms.Count; index++) SettlePendingRoomClear(rooms[index]);
                     uint sequence = networkRoomLedger.AdvanceHostSequence();
                     for (int i = 0; i < rooms.Count; i += 128)
                         BroadcastWorldPacket(BuildRoomStatePacket(rooms, i, Math.Min(128, rooms.Count - i), sequence, true));
@@ -1249,7 +1331,8 @@ namespace EtgMultiplayer
                 foreach (RoomHandler room in gm.Dungeon.data.rooms)
                 {
                     NetworkRoom state;
-                    if (!networkRooms.TryGetValue(NetworkRoomKey(room.area.basePosition), out state)) continue;
+                    int roomKey = NetworkRoomKey(room.area.basePosition);
+                    if (!networkRooms.TryGetValue(roomKey, out state)) continue;
                     ReconcileRoomMapTeleport(room, state.flags);
                     // Room sealing is a local-player interaction.  The host's
                     // sealed bit is useful as a remote combat summary, but it
@@ -1272,25 +1355,18 @@ namespace EtgMultiplayer
                         }
                         catch (Exception e) { LogBoth("Client vacated-room unseal failed: " + e.Message); }
                     }
+                    bool cleared = ConsumeClientRoomClear(roomKey, state);
                     if (room == gm.PrimaryPlayer.CurrentRoom)
                     {
                         // Reconcile late host seals/clears and entry deferred at the doorway.
                         SealClientEnteredRoom(room, state);
                         TickClientRoomMusic(room, state);
-                        // The occupant's own room-clear notification, which the same missing chain owes:
-                        // natively the room's clear runs `NotifyPlayerRoomCleared` -> this player's
-                        // `OnRoomCleared`, which advances every active item's own room cooldown
-                        // (`PlayerItem.ClearedRoom`), the run's room counter and every
-                        // `OnRoomClearEvent` subscriber.  It is applied once per authoritative clear, and
-                        // re-armed when the authoritative state says the room has enemies again (a reset
-                        // room), so a client's item cannot be left on a room cooldown the game would have
-                        // advanced - the state the fixture measures as
-                        // "the client's own item really advanced its room cooldown".
-                        int ownRoomKey = NetworkRoomKey(room.area.basePosition);
-                        if (ConsumeClientRoomClear(ownRoomKey, state))
+                        if (cleared && state.clearEntry == gm.PrimaryPlayer.RealtimeEnteredCurrentRoom
+                            && gm.PrimaryPlayer.CurrentRoom == room && IsLivingLocalRoomOccupant(gm.PrimaryPlayer))
                         {
                             try
                             {
+                                notifyingRoomClear = state;
                                 gm.PrimaryPlayer.OnRoomCleared();
                                 LogBoth("Client applied the authoritative room clear of "
                                     + room.GetRoomName() + " (native chain owed by the frozen dummies).");
@@ -1299,6 +1375,7 @@ namespace EtgMultiplayer
                             {
                                 LogBoth("Client room-clear notification failed: " + error.Message);
                             }
+                            finally { notifyingRoomClear = null; }
                         }
                         else if ((state.flags & 1) != 0 && state.enemies == 0
                             && room.IsSealed && Time.unscaledTime - roomsState.clientSealDiagAt > 2f)
@@ -1356,6 +1433,7 @@ namespace EtgMultiplayer
             foreach (Dictionary<int, int> offsets in roomPageOffsets) offsets.Clear();
             roomStateSendBuffers.Clear();
             remoteEntryDoorRevisions.Clear();
+            hostRoomClears.Clear();
             publishedRoomSignatures.Clear();
             observedPlayerRooms.Clear();
             activatedPlayerRooms.Clear();

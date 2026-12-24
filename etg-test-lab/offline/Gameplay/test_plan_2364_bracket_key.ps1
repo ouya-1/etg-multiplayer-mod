@@ -22,7 +22,7 @@ $authority = [IO.File]::ReadAllText((Plain (Resolve-EtgmSrc 'EtgMultiplayerClien
 $rules = [IO.File]::ReadAllText((Plain (Resolve-EtgmSrc 'EtgMultiplayerMasteryHiddenFloorRules.cs')))
 $wire = [IO.File]::ReadAllText((Plain (Resolve-EtgmSrc 'EtgMultiplayerProtocol.cs')))
 if ($wire -cnotmatch '\bconst byte Revision\s*=\s*255;' -or
-    $wire -cnotmatch '\bconst int CompatibilityRevision\s*=\s*413;') { throw 'Wire revision changed' }
+    $wire -cnotmatch '\bconst int CompatibilityRevision\s*=\s*414;') { throw 'Wire revision changed' }
 function Extract($source, $pattern) {
     $hits = [regex]::Matches($source, $pattern, 'Multiline,Singleline')
     if ($hits.Count -ne 1) { throw "Expected one match: $pattern" }
@@ -247,7 +247,7 @@ public partial class EtgMultiplayerPlugin {
             "no dungeon","too far","bad request","bad sync","down","no peer","no sync","wrong floor"}) Host(s,EnvironmentAckUnknown);
         foreach(string s in new[]{"inactive","client","not hosting","other action"}) Host(s,0);
         foreach(string s in new[]{"host","offline","other item","no room","secondary","local","queue full"}) Client(s);
-        return "PASS #2364: "+cases+" cases; action=0xEF, Revision=255, CompatibilityRevision=413";
+        return "PASS #2364: "+cases+" cases; action=0xEF, Revision=255, CompatibilityRevision=414";
     }
 }
 }

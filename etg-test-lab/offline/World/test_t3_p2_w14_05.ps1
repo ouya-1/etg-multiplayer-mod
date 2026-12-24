@@ -144,7 +144,7 @@ namespace Dungeonator {
     }
 }
 namespace EtgMultiplayer {
-class PlayerController { public RoomHandler CurrentRoom; public void OnRoomCleared() {} }
+class PlayerController { public RoomHandler CurrentRoom; public float RealtimeEnteredCurrentRoom; public void OnRoomCleared() {} }
 class GameManager {
     public static GameManager Instance = new GameManager(); public PlayerController PrimaryPlayer = new PlayerController();
     public GameManager Dungeon { get { return this; } } public GameManager data { get { return this; } }
@@ -163,6 +163,7 @@ public class EtgMultiplayerPlugin {
     float followLoadTimer = -1f; Arrival floorArrival = new Arrival(); Ledger networkRoomLedger = new Ledger();
     ClientRoomEntryDoorStateCore clientRoomEntryDoors = new ClientRoomEntryDoorStateCore();
     RoomsState roomsState = new RoomsState(); HashSet<RoomHandler> awakeNetworkRooms = new HashSet<RoomHandler>();
+    NetworkRoom notifyingRoomClear;
     Dictionary<int,NetworkRoom> networkRooms = new Dictionary<int,NetworkRoom>(); Action Music;
     bool BossAssemblyHolding(RoomHandler r) { return false; } bool IsLivingLocalRoomOccupant(PlayerController p) { return p != null; }
     RoomHandler SampleRoomFootprint(PlayerController p) { return p.CurrentRoom; }

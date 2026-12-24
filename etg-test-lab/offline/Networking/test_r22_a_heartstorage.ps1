@@ -212,6 +212,10 @@ $cs += @'
         class Transform { public Vector2 position; }
         class HealthPickup : PickupObject { public float healAmount=0.5f,armorAmount; }
         const int CompanionClearDrop = -1678002, PassiveClearDrop = -1678003;
+        const int ShovelDrop=-1678004,BottleReturn=-1678005,DispenserReturn=-1678006;
+        bool ResolveGeneratedLoot(Peer peer,PickupState request,int source,PickupObject reward,Vector2 position,out PickupState state,out Guid owner,out Action commit){
+            throw new Exception("heart routed as generated loot");
+        }
         class OwnerRoomClearDrop { public int operation = 0; }
         readonly List<OwnerRoomClearDrop> pendingRoomClearDrops = new List<OwnerRoomClearDrop>();
         bool ResolveOwnerRoomClearDrop(Peer peer, int source, PickupObject reward, Vector2 position,
@@ -648,10 +652,10 @@ $cs += @'
             Check(c.pendingHeartRequests.Count==0 && c.heartStorageLocalState.heartColdCount==0,"deposits still expire");
         }
         public static string Run() {
-            Check(ProtocolRevision==255 && WireProtocol.CompatibilityRevision==413,"protocol");
+            Check(ProtocolRevision==255 && WireProtocol.CompatibilityRevision==414,"protocol");
             AdmissionOwnership(); Restart(); SharedReceiptChannel(); long bytes=Loss(); Bounds();
             return "R22A PASS checks="+checks+" failures=0 warmIterations=8192 allocatedBytes="+bytes+
-                " wire=255 compat=413 coldBudget=4 debtCap=255 nativeUnityExecution=false";
+                " wire=255 compat=414 coldBudget=4 debtCap=255 nativeUnityExecution=false";
         }
     }
 }

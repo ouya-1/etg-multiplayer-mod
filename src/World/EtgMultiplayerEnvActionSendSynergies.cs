@@ -131,7 +131,7 @@ namespace EtgMultiplayer
             uint txn = ResolveEnvironmentTransaction();
             byte[] packet = BuildEnvironmentTrapRequestPacket(customId, position, txn, direction);
             // For these effects @8 is the enemy; @32 identifies the pickup. Only C5/DE permit no source (-1).
-            if (direction == AppliesGoopDoerTrapAction || direction == ClientBeamTransmogTrapAction
+            if (direction == AppliesGoopDoerTrapAction
                 || direction == SpikedArmorIgniteTrapAction || direction == PinkGuonCharmTrapAction || direction == GrappleHitEnemyTrapAction)
                 ProjectileWire.WriteUInt32(packet, 32, unchecked((uint)sourceWire));
             DispatchEnvironmentRequest(packet, customId, txn);

@@ -64,13 +64,14 @@ $members = @(
     }
     foreach ($name in 'HostYellowChamberWave','LiveRoomClearEnemies','YellowChamberReinforcementPostfix') { Member $rooms $name }
     foreach ($name in 'EnvironmentPacketSize','EnvironmentFlipDirectionOffset','EnvironmentTrapRequest','EnvironmentTrap','EnvironmentRequestTotalTimeout',
-        'EnvironmentAckApplied','EnvironmentAckUnknown','EnvironmentAckBusy','EnvironmentLedgerRetryable','MsgEnvironmentAck','MsgEnvironmentState',
+        'EnvironmentAckApplied','EnvironmentAckUnknown','EnvironmentAckBusy','EnvironmentLedgerRetryable','MsgEnvironmentAck','MsgEnvironmentState','EnvironmentChest',
         'TrapIndexRefreshSeconds','HostEnvironmentRequestsPerFrame','PendingHostRequestCapacity','PendingHostRequestPerConnection','EnvironmentReplaysPerFrame') {
         [regex]::Match($environment, "(?:private|internal) const \w+ $name = [^;]+;").Value
     }
     [regex]::Match((Source EnvironmentState), '(?ms)^    internal sealed class EnvironmentReplayQueueCore\s*\{.*?^    \}').Value
     $drain
     $receiveAck
+    'void ApplyChestAcquisition(byte[] packet, uint txn) { throw new InvalidOperationException("trap sent chest action"); }'
     @"
     void AdmitTrap(byte[] packet, Peer connection)
     {

@@ -209,12 +209,12 @@ public sealed class RoomLedgerCases {
     bool hosting = true, sessionStarted = true, publishingNetworkRoom;
     bool CanCreateEnemyDummies() { return true; }
     int NetworkRoomKey(int key) { return key; }
-    readonly Dictionary<int,int> publishedRoomSignatures = new Dictionary<int,int>();
+    readonly Dictionary<int,long> publishedRoomSignatures = new Dictionary<int,long>();
     readonly List<uint> sent = new List<uint>();
     Action onBuild;
     byte[] BuildRoomStatePacket(object rooms, int start, int count, uint seq, bool reconcile, RoomHandler room) {
         if (onBuild != null) { var f = onBuild; onBuild = null; f(); }
-        byte[] p = new byte[20];
+        byte[] p = new byte[21];
         BitConverter.GetBytes(seq).CopyTo(p, 8); BitConverter.GetBytes(room.signature).CopyTo(p, 16);
         return p;
     }

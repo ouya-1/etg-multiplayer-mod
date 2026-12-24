@@ -188,6 +188,8 @@ $cs += @'
 
     // Unrelated environment kinds cannot succeed in this fixture.
     const byte EnvironmentTruthChestUnsealed=8,EnvironmentCursePot=13,EnvironmentAppliedReceipt=254;
+    const byte EnvironmentRoomClearDrop=25;
+    void HandleRoomClearDrop(byte[] packet,Peer peer){throw Other();}
     const float EnvironmentRequestTotalTimeout=5,FireplacePositionWaitSeconds=1;
     internal class CrestOfferingFrame {public int operation;}
     class CrestOfferingTransaction {}
@@ -503,9 +505,9 @@ $cs += @'
     }
     public static int Main(){
         try {
-            Check(ProtocolRevision==255 && WireProtocol.CompatibilityRevision==413,"wire");
+            Check(ProtocolRevision==255 && WireProtocol.CompatibilityRevision==414,"wire");
             EnvironmentCase();AssignmentCase();GoopCase();long bytes=Warm();
-            Console.WriteLine("R11A checks={0} failures=0 warm=8192 allocatedBytes={1} wire=255 compat=413 slotBytes=68 nativeUnityExecution=false network=false",checks,bytes);
+            Console.WriteLine("R11A checks={0} failures=0 warm=8192 allocatedBytes={1} wire=255 compat=414 slotBytes=68 nativeUnityExecution=false network=false",checks,bytes);
             return 0;
         } catch(Exception e){Console.Error.WriteLine("R11A checks={0} failures=1: {1}",checks,e);return 1;}
     }

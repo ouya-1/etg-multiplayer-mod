@@ -105,8 +105,8 @@ function Gate-Source([string]$path, [int]$revision) {
     if ($revision -ge 410 -and $path -ceq 'src/Gameplay/ItemsAndOther/EtgMultiplayerCompatCatalogHello.cs') {
         $path = 'src/Gameplay/ItemsAndOther/Runtime/EtgMultiplayerCompatCatalogHello.cs'
     }
-    if ($revision -lt 413) {
-        $commit = if ($revision -eq 409) { $prior } elseif ($revision -eq 410) { $prior410 } elseif ($revision -eq 412) { '6ebf78248' } else { '83d32649029da3411f43ab8a0eb33fefd4ee0f40' }
+    if ($revision -lt 414) {
+        $commit = if ($revision -eq 409) { $prior } elseif ($revision -eq 410) { $prior410 } elseif ($revision -eq 412) { '6ebf78248' } elseif ($revision -eq 413) { 'c056176f6' } else { '83d32649029da3411f43ab8a0eb33fefd4ee0f40' }
         $lines = git --no-optional-locks -c protocol.allow=never -C $repo show --no-ext-diff --no-textconv "${commit}:$path"
         if ($LASTEXITCODE) { throw "Missing local C$revision input: $path at $commit" }
         return ($lines -join [Environment]::NewLine)
@@ -123,7 +123,7 @@ $m6 = 'etg-test-lab/offline/Session/test_m6_admission.ps1'
 $adapter = Literal-Fixture $m6 'struct PeerHandle {}'
 $gateCode = @(
     'using System; using System.Collections.Generic; using System.Runtime.InteropServices;'
-    foreach ($rev in 409,410,411,412,413) {
+    foreach ($rev in 409..414) {
         "namespace M$rev {"
         foreach ($item in 'Networking/EtgMultiplayerTeamEntryWire','Networking/EtgMultiplayerProjectileWire','Gameplay/ItemsAndOther/EtgMultiplayerCompatCatalogHello') {
             $name = $item.Substring($item.LastIndexOf('EtgMultiplayer')+'EtgMultiplayer'.Length)
@@ -190,7 +190,7 @@ Add-Type -TypeDefinition $gateCode -CompilerOptions $opts
 $compat = [M6Admission]::Run()
 # The unchanged M6 vectors cover each revision byte, both cross-version directions, malformed lengths,
 # reject reasons and pinning. Additionally check which *actual* per-instance counters those paths touch.
-$hostGate = [M413.Gate]::new(); $peerGate = [M413.Gate]::new()
+$hostGate = [M414.Gate]::new(); $peerGate = [M414.Gate]::new()
 [byte[]]$hello = $peerGate.Hello()
 [byte[]]$protocolBad = $hello.Clone(); $protocolBad[6] = $protocolBad[6] -bxor 1
 [byte[]]$contentBad = $hello.Clone(); $contentBad[40] = $contentBad[40] -bxor 1
@@ -199,4 +199,4 @@ if ($hostGate.Receive($protocolBad) -ne 4 -or $hostGate.ProtocolRejects -ne 2 -o
 if ($hostGate.Receive($contentBad) -ne 2 -or $hostGate.ProtocolRejects -ne 2 -or $hostGate.ContentRejects -ne 1) { throw 'Manifest gate accounting' }
 if ($hostGate.Receive($hello) -ne 0 -or $hostGate.ProtocolRejects -ne 2 -or $hostGate.ContentRejects -ne 1) { throw 'Successful admission changed rejects' }
 if ($peerGate.ProtocolRejects -ne 0 -or $peerGate.ContentRejects -ne 0) { throw 'Shared gate counters' }
-"PASS T3-P3-W13-01: lifecycle=$life faultChecks=$faults M6=$compat gateAccounting=5; C409@$prior <-> C410@$prior410, C410 <-> C411, C411 <-> C412 and C412 <-> C413 rejected; same-version Hello/SlotAssign admitted; offline C#5, no game/network."
+"PASS T3-P3-W13-01: lifecycle=$life faultChecks=$faults M6=$compat gateAccounting=5; C409@$prior <-> C410@$prior410 through C413 <-> C414 rejected; same-version Hello/SlotAssign admitted; offline C#5, no game/network."

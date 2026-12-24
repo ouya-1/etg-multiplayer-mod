@@ -65,7 +65,6 @@ $fixture = @'
     bool IsClient = false, hosting = true, sessionStarted = true, ready = true;
     Reset gunSoulReset = null;
     Dictionary<int,byte[]> roomStateSendBuffers = new Dictionary<int,byte[]>();
-    Dictionary<int,int> publishedRoomSignatures = new Dictionary<int,int>();
     Dictionary<RoomHandler,byte> remoteEntryDoorRevisions = new Dictionary<RoomHandler,byte>();
     HashSet<RoomHandler> ghostExploredRooms = new HashSet<RoomHandler>();
     bool CanCreateEnemyDummies() { return ready; }
@@ -97,7 +96,7 @@ $fixture = @'
         Check(sent == 0);
         roomStateSequence = uint.MaxValue;
         PublishNetworkRoom(a); PublishNetworkRoom(a);
-        Check(sent == 1 && roomStateSequence == 0 && last.Length == 20);
+        Check(sent == 1 && roomStateSequence == 0 && last.Length == 12 + RoomRecordSize);
         a.IsSealed = a.boss = true;
         PublishNetworkRoom(a);
         Check(last[18] == 1);
@@ -109,6 +108,15 @@ $fixture = @'
         var rooms = new List<RoomHandler> { b };
         for (int i = 0; i < 128; ++i) rooms.Add(i % 2 == 0 ? a : b);
         BroadcastWorldPacket(BuildRoomStatePacket(rooms, 1, 128, 42, true));
+        Check(last.Length == 12 + 128 * RoomRecordSize && last.Length + 36 <= 1200);
+        for (int index = 0; index < 128; index++) {
+            int offset = 12 + RoomRecordSize * index;
+            bool first = index % 2 == 0;
+            Check(BitConverter.ToInt16(last, offset) == (first ? -32768 : 1));
+            Check(BitConverter.ToInt16(last, offset + 2) == (first ? 32767 : -1));
+            Check(last[offset+4] == (first ? 63 : 0) && last[offset+5] == (first ? 255 : 0));
+            Check(BitConverter.ToUInt16(last, offset+6) == (first ? 65535 : 0));
+        }
         BroadcastWorldPacket(BuildRoomStatePacket(rooms, 128, 1, 43, true));
         gunSoulReset = new Reset { worldStarted = true };
         PublishNetworkRoom(b);
@@ -127,7 +135,20 @@ $fixture = @'
         publishedRoomSignatures.Clear(); roomStateSendBuffers.Clear(); roomStateSequence = 0;
         PublishNetworkRoom(b);
         Check(roomStateSequence == 1);
-        return string.Join("|", records.ToArray());
+        var publications = new List<string>();
+        foreach (string record in records) {
+            byte[] packet = Convert.FromBase64String(record);
+            Check(packet.Length == 12 + packet[6] * RoomRecordSize && BitConverter.ToUInt32(packet,0) == Magic
+                && packet[4] == MsgRoomState && packet[7] == ProtocolRevision);
+            string summary = BitConverter.ToUInt32(packet,8).ToString();
+            for (int index = 0; index < packet[6]; index++) {
+                int offset = 12 + RoomRecordSize * index;
+                summary += ":" + BitConverter.ToInt16(packet,offset) + "," + BitConverter.ToInt16(packet,offset+2)
+                    + "," + packet[offset+4] + "," + packet[offset+5] + "," + BitConverter.ToUInt16(packet,offset+6);
+            }
+            publications.Add(summary);
+        }
+        return string.Join("|", publications.ToArray());
     }
     public void Wave() {
         a.numberOfTimedWavesOnDeck=1;
@@ -174,8 +195,27 @@ function Probe($name, $baseline) {
     $d = Source 'EtgMultiplayerPressureDoorState.cs' $baseline
     "public class $name {"
     Slice $s 'private const byte MsgRoomState' 'private static readonly MethodInfo NativeRoomEntered'
-    if ($baseline) { Slice $s 'private uint roomStateSequence;' 'private float roomStateTimer;' }
+    if ($baseline) {
+        'Dictionary<int,int> publishedRoomSignatures = new Dictionary<int,int>();'
+        Slice $s 'private uint roomStateSequence;' 'private float roomStateTimer;'
+    }
     else {
+        Slice $s 'private readonly Dictionary<int, long> publishedRoomSignatures' 'private NetworkRoom notifyingRoomClear'
+        @'
+    public void Settlement() {
+        PublishNetworkRoom(a);
+        Check(last[20]==0);
+        hostRoomClears[a] = new HostRoomClear { stamp=26, settled=true, pending=false, pendingSeats=10, hostEntry=0 };
+        PublishNetworkRoom(a); PublishNetworkRoom(a);
+        Check(sent==2 && last[20]==26);
+        hostRoomClears[a].settled=false;
+        PublishNetworkRoom(a);
+        Check(sent==3 && last[20]==0);
+        hostRoomClears[a].settled=true;
+        var page = BuildRoomStatePacket(null,0,2,4,true,b,a);
+        Check(page[20]==0 && page[29]==26);
+    }
+'@
         Slice $s 'private const byte TimedWavePending' 'private static readonly FieldInfo NativeRoomTriggerAreas'
         # Probe the same wrap edge on the real sequence owner; no copy of its counter.
         Slice $s 'private readonly NetworkRoomApplyLedgerCore networkRoomLedger' 'private readonly Dictionary<int, byte[]> roomStateSendBuffers'
@@ -193,7 +233,9 @@ $ledger = Slice $ledger 'internal sealed class NetworkRoomApplyLedgerCore' ([cha
 $code = @($common, $writer, '}', 'internal static class Time { public static float unscaledTime { get { return 0f; } } }', $ledger, (Probe Before $true), (Probe After $false)) | ForEach-Object { $_ -join [Environment]::NewLine }
 Add-Type -TypeDefinition ($code -join [Environment]::NewLine) -CompilerOptions '/langversion:5'
 $expected = [Before]::new().Cases()
-if ($expected -cne [After]::new().Cases()) { throw 'Packet bytes or order changed' }
+$current = [After]::new().Cases()
+if ($expected -cne $current) { throw 'Room fields or publication order changed' }
+[After]::new().Settlement()
 [After]::new().Reentry()
 [After]::new().Wave()
 foreach ($mode in 0..2) {

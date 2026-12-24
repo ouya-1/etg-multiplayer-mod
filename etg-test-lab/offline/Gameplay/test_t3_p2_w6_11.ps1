@@ -166,6 +166,9 @@ public sealed class W611Probe {
         public new void Clear() { if (BeforeClear != null) BeforeClear(); base.Clear(); }
     }
     readonly Templates personalLootTemplates = new Templates();
+    sealed class DigBudget { public object lastGoodRoom; public uint? pose; public int used; }
+    readonly Dictionary<int, DigBudget> digBudgets = new Dictionary<int, DigBudget>();
+    readonly Dictionary<int, uint> dispenserBottles = new Dictionary<int, uint>();
     readonly List<int> bossRewardRooms=new List<int>(), adoptedSecretRooms=new List<int>(), clientSecretRoomSpawns=new List<int>(),
         clientSweptSecretRooms=new List<int>(), convertedBossPedestals=new List<int>(), personalRewardRolls=new List<int>(),
         pendingRatChests=new List<int>(), ratChestDrops=new List<int>(),
@@ -219,8 +222,12 @@ public sealed class W611Probe {
         bool observed=false;
         list.BeforeClear=delegate { Expect(a.Sequence()==0 && list.Count==256 && a.personalLootTemplateDrops==5,"reset sequence before clearing templates"); observed=true; };
         a.pendingRoomClearDrops.Add(1);
+        a.dispenserBottles[1] = 10;
+        a.digBudgets[1] = new DigBudget { lastGoodRoom = new object(), pose = 8, used = 2 };
         a.recentOwnerClears.Add(1);
         a.ClearWorldLootState();
+        Expect(a.dispenserBottles.Count == 0 && !a.digBudgets[1].pose.HasValue && a.digBudgets[1].lastGoodRoom == null
+            && a.digBudgets[1].used == 2, "floor cleanup resets dig pose/room without refunding the run budget");
         Expect(a.pendingRoomClearDrops.Count==0 && a.recentOwnerClears.Count==0,"clear rewards cannot carry into the next floor");
         Expect(observed && list.Count==0 && a.personalLootTemplateDrops==5 && a.World(false)=="world:7:1","reset restarts numbering only");
         Expect(b.Pedestal()=="pedestal:7:2" && b.personalLootTemplates.Count==1 && b.personalLootTemplateDrops==0,"other world unaffected by reset");

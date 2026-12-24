@@ -133,10 +133,32 @@ namespace EtgMultiplayer
             if (__instance == null) return true;
             RoomHandler room = ResolveIntroRoom(__instance);
             if (room == null) return true;
-            if (plugin.IsHostPhysicallyInRoom(room)) return true;
-            // Host is NOT physically in this boss room: wake the boss silently without pulling host camera/UI/BGM.
-            plugin.ExecuteSilentGenericIntro(__instance, room);
+            SpecificIntroDoer phase = __instance.GetComponent<SpecificIntroDoer>();
+            if (!(phase is MetalGearRatIntroDoer || phase is AdvancedDraGunIntroDoer
+                || phase is MegalichIntroDoer || phase is InfinilichIntroDoer)) phase = null;
+            if (phase != null && (__instance.m_isRunning || phase.IsIntroFinished
+                || (GameManager.IsBossIntro && __instance.m_camera != null))) return false;
+            int introId = __instance.GetInstanceID();
+            if (plugin.IsHostPhysicallyInRoom(room))
+                return phase == null || !plugin.bossSilentIntroTailState.silentActivatedIntros.Contains(introId);
+            if (!plugin.bossSilentIntroTailState.silentActivatedIntros.Add(introId)) return false;
+            if (phase is AdvancedDraGunIntroDoer)
+                __instance.StartCoroutine(plugin.FinishSilentDragunAfterSwap(__instance, room, enterer, phase));
+            else
+                plugin.ExecuteSilentGenericIntro(__instance, room, enterer, phase);
             return false;
+        }
+
+        private System.Collections.IEnumerator FinishSilentDragunAfterSwap(GenericIntroDoer intro, RoomHandler room,
+            PlayerController enterer, SpecificIntroDoer phase)
+        {
+            yield return null;
+            if (!BossAssemblyIntroPrefix(intro))
+            {
+                bossSilentIntroTailState.silentActivatedIntros.Remove(intro.GetInstanceID());
+                yield break;
+            }
+            ExecuteSilentGenericIntro(intro, room, enterer, phase);
         }
 
         public static bool RemoteBossModifyCameraPrefix(MonoBehaviour __instance, bool value)
@@ -204,11 +226,10 @@ namespace EtgMultiplayer
             }
         }
 
-        private void ExecuteSilentGenericIntro(GenericIntroDoer intro, RoomHandler room)
+        private void ExecuteSilentGenericIntro(GenericIntroDoer intro, RoomHandler room,
+            PlayerController enterer, SpecificIntroDoer phase)
         {
             if (intro == null || room == null) return;
-            int introId = intro.GetInstanceID();
-            if (!bossSilentIntroTailState.silentActivatedIntros.Add(introId)) return;
 
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
             CameraController cam = gm != null ? gm.MainCameraController : null;
@@ -222,15 +243,25 @@ namespace EtgMultiplayer
             try
             {
                 AIActor actor = intro.aiActor;
+                int musicStartsBeforeIntro = bossMusicStarts;
                 if (actor != null)
                 {
-                    MetalGearRatIntroDoer mech = actor.GetComponent<MetalGearRatIntroDoer>();
-                    if (mech != null && !mech.IsIntroFinished)
+                    if (phase != null)
                     {
-                        mech.Init();
-                        mech.StartIntro(bossSilentIntroTailState.silentIntroAnimScratch);
-                        mech.EndIntro();
-                        mech.OnCleanup();
+                        List<tk2dSpriteAnimator> animators = bossSilentIntroTailState.silentIntroAnimScratch;
+                        phase.PlayerWalkedIn(enterer, animators);
+                        if (phase is AdvancedDraGunIntroDoer)
+                            actor.GetComponent<DragunCracktonMap>().ConvertToGold();
+                        else
+                            phase.StartIntro(animators);
+                        MegalichIntroDoer megalich = phase as MegalichIntroDoer;
+                        if (megalich != null) megalich.BlockPitTiles(true);
+                        phase.EndIntro();
+                        phase.OnCleanup();
+                        InfinilichIntroDoer infinilich = phase as InfinilichIntroDoer;
+                        if (infinilich != null)
+                            infinilich.m_shadowSprite.color = infinilich.m_shadowSprite.color.WithAlpha(1f);
+                        if (megalich != null || infinilich != null) SuperReaperController.PreventShooting = false;
                     }
                     if (actor.State != AIActor.ActorState.Normal)
                         actor.State = AIActor.ActorState.Normal;
@@ -269,7 +300,9 @@ namespace EtgMultiplayer
                 }
                 list.Add(intro);
 
-                PublishHostBossMusicSilent(intro, room);
+                if (bossMusicStarts == musicStartsBeforeIntro
+                    && !(phase is AdvancedDraGunIntroDoer && bossMusicPlaying && bossMusicDragunTwo))
+                    PublishHostBossMusicSilent(intro, room);
 
                 if (intro.OnIntroFinished != null)
                 {

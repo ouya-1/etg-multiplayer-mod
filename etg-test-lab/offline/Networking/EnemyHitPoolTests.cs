@@ -150,8 +150,8 @@ public sealed class EnemyHitPoolTests
         } else if (data[4] == WireProtocol.MsgEnemyHitBatchAck) HandleEnemyHitBatchAck(data);
     }
     void Ack(uint sequence) {
-        byte[] input = BorrowEnvelopeInnerBuffer(24);
-        Buffer.BlockCopy(ack, 0, input, 0, 24);
+        byte[] input = BorrowEnvelopeInnerBuffer(26);
+        Buffer.BlockCopy(ack, 0, input, 0, 26);
         WriteCombatUInt32(input, 8, sequence);
         DispatchClientWorldPacket(input, manualPeer);
     }
@@ -242,7 +242,7 @@ public sealed class EnemyHitPoolTests
     void Wire() {
         Reset();
         Check(WireProtocol.Revision == HistoricalHitRevision, "historical hit wire revision");
-        Check(WireProtocol.CompatibilityRevision == 413, "current admission compatibility");
+        Check(WireProtocol.CompatibilityRevision == 414, "current admission compatibility");
         Console.WriteLine("WF-6 historical allocating oracle compatibility {0}; current admission {1}; hit wire {2}",
             HistoricalOracleCompatibility, WireProtocol.CompatibilityRevision, WireProtocol.Revision);
         PixelCollider collider = new PixelCollider();
@@ -598,14 +598,14 @@ public sealed class EnemyHitPoolTests
             duringReceive = null;
             outer = bytes;
             Ack(seq - 1);
-            byte[] unrelated = BorrowEnvelopeInnerBuffer(24);
+            byte[] unrelated = BorrowEnvelopeInnerBuffer(26);
             Poison(unrelated);
             Check(unrelated != bytes && BitConverter.ToUInt32(bytes, 8) == seq, "nested ACK clobbered input");
             throw new ApplicationException("prefix");
         };
         try { Ack(seq); throw new Exception("missing receive fault"); }
         catch (ApplicationException) { }
-        Check(hitReceiveDepth == 0 && BorrowEnvelopeInnerBuffer(24) == outer
+        Check(hitReceiveDepth == 0 && BorrowEnvelopeInnerBuffer(26) == outer
             && pendingEnemyHits.Count == 1 && pendingEnemyHits.ContainsKey(seq), "receive lease or prefix fault");
         Ack(seq);
         CheckPool();
@@ -618,9 +618,9 @@ public sealed class EnemyHitPoolTests
         };
         DispatchClientWorldPacket(owned, manualPeer);
         Check(pendingEnemyHits.ContainsKey(99), "absent ACK matched new request");
-        byte[] group = new byte[36];
+        byte[] group = new byte[44];
         WriteCombatUInt32(group, 0, Magic); group[4] = 58; group[6] = 2; group[7] = 255;
-        WriteCombatUInt32(group, 8, 99); WriteCombatUInt32(group, 22, 100);
+        WriteCombatUInt32(group, 8, 99); WriteCombatUInt32(group, 26, 100);
         Queue(0);
         duringReceive = delegate(byte[] data) {
             duringReceive = null;
@@ -638,7 +638,7 @@ public sealed class EnemyHitPoolTests
         Check(inner != outer, "same-size nested batch borrowed outer packet");
         Buffer.BlockCopy(outer, 0, inner, 0, outer.Length);
         WriteCombatUInt32(inner, 8, UInt32.MaxValue);
-        WriteCombatUInt32(inner, 22, UInt32.MaxValue - 1);
+        WriteCombatUInt32(inner, 26, UInt32.MaxValue - 1);
         DispatchClientWorldPacket(inner, manualPeer);
         Ack(UInt32.MaxValue);
         Check(currentHitAckBatch == outer && combatHitScope.Ack.sequence == expectedPunchout
@@ -650,15 +650,16 @@ public sealed class EnemyHitPoolTests
             Queue(0); Queue(0);
             TickPendingEnemyHits();
             expectedPunchout = nextHitSequence - 1;
-            byte[] group = BorrowEnvelopeInnerBuffer(36);
+            byte[] group = BorrowEnvelopeInnerBuffer(44);
             WriteCombatUInt32(group, 0, Magic);
             group[4] = 58; group[5] = 0; group[6] = 2; group[7] = 255;
             for (int j = 0; j < 2; ++j) {
-                int p = 8 + 14 * j;
+                int p = 8 + 18 * j;
                 WriteCombatUInt32(group, p, expectedPunchout + (uint)j);
                 WriteCombatSingle(group, p + 4, 2f);
                 WriteCombatSingle(group, p + 8, j == 0 ? 0f : 1f);
                 WriteCombatUInt16(group, p + 12, 42);
+                WriteCombatSingle(group, p + 14, 8f);
             }
             int stars = punchoutDamageController.stars;
             DispatchClientWorldPacket(group, manualPeer);
@@ -667,7 +668,7 @@ public sealed class EnemyHitPoolTests
             Check(punchoutDamageController.stars == stars + 1 && punchoutAckErrors == 0
                 && pendingEnemyHits.Count == 0 && hitPool.count == HitCapacity
                 && hitReceiveDepth == 0 && hitAckScratchDepth == 0 && currentHitAckBatch == null
-                && BorrowEnvelopeInnerBuffer(36) == group, "fatal/nonfatal ACK or receive lease");
+                && BorrowEnvelopeInnerBuffer(44) == group, "fatal/nonfatal ACK or receive lease");
         }
     }
 

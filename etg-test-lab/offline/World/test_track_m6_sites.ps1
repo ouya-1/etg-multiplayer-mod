@@ -41,11 +41,10 @@ foreach ($file in $diag,$rooms) {
         if (($inside.Declaration.Variables.Identifier.ValueText -join ',') -cne ($moved -join ',') -or
             (@($inside | Where-Object { $_.Modifiers.ToString() -cne 'private' }).Count) -or
             (Get-TestMember -Index $index -Id "F:$pluginName.networkRoomLedger").Source -cne 'private readonly NetworkRoomApplyLedgerCore networkRoomLedger = new NetworkRoomApplyLedgerCore();') {throw 'Room ledger storage'}
-        $expectedNames=@(foreach($name in $prior.Name){ if($name -ceq 'latestClientRoomSequence'){'networkRoomLedger'} elseif($name -cnotin $moved){$name} })
+        if ($names -cnotcontains 'networkRoomLedger' -or @($names | Where-Object { $_ -cin $moved -or $_ -cin $storage }).Count) { throw 'Competing room ledger or diagnostic state' }
+        continue
     }
-    if (($names -join ',') -cne ($expectedNames -join ',') -or
-        ($file -ceq $diag -and ($prior.Count -ne 6 -or $current.Count -ne 3)) -or
-        ($file -ceq $rooms -and ($prior.Count -ne 28 -or $current.Count -ne 23))) { throw "Direct field drift: $file" }
+    if (($names -join ',') -cne ($expectedNames -join ',') -or $prior.Count -ne 6 -or $current.Count -ne 3) { throw "Direct field drift: $file" }
 }
 if ($owner.Path -cne $diag -or $owner.Source -cne "private readonly $coreType roomVisCounters = new $coreType();" -or
     @($fields | Where-Object { $_.Type.ToString() -ceq $coreName }).Count -ne 1) { throw 'Expected one private readonly owner' }
@@ -302,4 +301,4 @@ namespace EtgMultiplayer {
 "@
 Add-Type -TypeDefinition $fixture -CompilerOptions '/langversion:5','/optimize+','/nowarn:0649'
 $checks = [EtgMultiplayer.EtgMultiplayerPlugin]::Run()
-"PASS M6 C#5 sources=$($index.Sources.Count) direct=6->3,28->23 (M6 -3, room ledger -5) sites=$($sites.Count) externalWrites=0 controls=$($bad.Count) runtimeChecks=$checks hot=10000/0B"
+"PASS M6 C#5 sources=$($index.Sources.Count) direct=6->3, single room ledger sites=$($sites.Count) externalWrites=0 controls=$($bad.Count) runtimeChecks=$checks hot=10000/0B"

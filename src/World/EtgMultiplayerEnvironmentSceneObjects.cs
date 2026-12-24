@@ -818,7 +818,39 @@ namespace EtgMultiplayer
             return null;
         }
 
-        private byte OpenChestForClient(int id, Vector2 position, bool hasPaidKey, int slot,
+        private sealed class RemoteChestAcquisition
+        {
+            public PeerHandle source;
+            public int slot, id;
+            public uint txn, binding;
+            public bool triggered, deferred;
+        }
+
+        private readonly Dictionary<Chest, RemoteChestAcquisition> remoteChestAcquisitions = new Dictionary<Chest, RemoteChestAcquisition>();
+        private readonly HashSet<uint> appliedChestAcquisitions = new HashSet<uint>();
+
+        private static void ChestSynergyStarted(Chest __instance)
+        {
+            RemoteChestAcquisition action;
+            if (Instance != null && Instance.remoteChestAcquisitions.TryGetValue(__instance, out action)) action.deferred = true;
+        }
+
+        private static void ChestItemAcquisition(PlayerController player, Chest chest)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            RemoteChestAcquisition action;
+            if (plugin == null || !plugin.remoteChestAcquisitions.TryGetValue(chest, out action))
+            {
+                player.TriggerItemAcquisition();
+                return;
+            }
+            action.triggered = true;
+            if (!action.deferred) return;
+            plugin.remoteChestAcquisitions.Remove(chest);
+            plugin.SendChestAcquisition(action);
+        }
+
+        private byte OpenChestForClient(int id, Vector2 position, bool hasPaidKey, int slot, uint txn, PeerHandle source,
             out int resolvedId, out ChestRejectReason reason)
         {
             Chest chest = ResolveAuthoritativeChest(id, position, out resolvedId, out reason);
@@ -835,6 +867,7 @@ namespace EtgMultiplayer
                 LogChestDiagThrottled("busy", "[chest-diag][host] reject id=" + resolvedId + " reason=Busy");
                 return EnvironmentAckBusy;
             }
+            RemoteChestAcquisition action = null;
             try
             {
                 if (chest.TemporarilyUnopenable)
@@ -904,6 +937,9 @@ namespace EtgMultiplayer
                 {
                     if (chest.IsLocked) chest.Unlock();
                     PrepareRatChestBeforeClientOpen(chest);
+                    action = new RemoteChestAcquisition { source = source, slot = slot, id = resolvedId,
+                        txn = txn, binding = peers[source].originBinding };
+                    remoteChestAcquisitions.Add(chest, action);
                     chest.Open(opener);
                 }
                 finally
@@ -930,17 +966,20 @@ namespace EtgMultiplayer
                     if (glitchState.revision == 0) glitchState.revision = 1;
                 }
                 reason = ChestRejectReason.None;
+                if (action != null && action.triggered && !action.deferred) SendChestAcquisition(action);
                 LogBoth("Chest opened for remote participant id=" + resolvedId + (resolvedId != id ? " (alias of " + id + ")" : ""));
                 return EnvironmentAckApplied;
             }
             catch (Exception e)
             {
+                if (action != null) action.deferred = false;
                 reason = ChestRejectReason.Busy;
                 LogBoth("Chest request failed: " + e.Message);
                 return EnvironmentAckUnknown;
             }
             finally
             {
+                if (action != null && !action.deferred) remoteChestAcquisitions.Remove(chest);
                 environmentState.hostOpeningChestInstances.Remove(instId);
             }
         }

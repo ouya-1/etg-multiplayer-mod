@@ -297,6 +297,8 @@ function New-B08CurrentUnit($Index, [int[]]$Codes, [string]$Fixture, [string[]]$
         $envelopeTypes = 'WorldEnvelopeStatus','WorldEnvelopeReceiver','EnemyHitBatchAckWire','StateFrameCoalesceWire',
             'ChannelId','DeliveryKind','TransportLane','TransportPolicySource','TransportOpcodePolicy','EtgMultiplayerTransportPolicy'
         $scopes.Add((Join-B08Scope '' @($envelopeTypes | ForEach-Object { (Get-TestMember -Index $Index -Id "T:EtgMultiplayer.$_").Source })))
+    } elseif (0x21 -in $Codes) {
+        $scopes.Add((Join-B08Scope '' @((Get-TestMember -Index $Index -Id 'T:EtgMultiplayer.EnemyHitBatchAckWire').Source)))
     }
 
     $stageSeen = @{}

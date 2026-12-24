@@ -103,6 +103,7 @@ public sealed class I4Probe {
     class LocalDrop {} class PendingDrop {}
     class EtgMultiplayerHeartStorageWire { public const int StorageSingleSize=32, MaxSlots=4, MaxHalfHearts=20; }
     class SharedKeyBottleBook {} class EmptyBottleItem {} class SharedKeyOrder {} class Transform {}
+    struct SharedKeyPacket {} struct SharedKeyPurchase {}
     class SharedKeyStock {} class Dungeon {} class SecretFloorInteractableController {} struct SharedKeyAvailability {}
     enum KeyCode { None } class GameUIRoot {} class dfLabel {} class dfSprite {}
     class GameManager { public enum LevelOverrideState { None } }

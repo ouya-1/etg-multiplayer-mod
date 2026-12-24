@@ -191,12 +191,13 @@ $code = @(
             Check(handled==(owned && !batch && !ack) && valid==(!batch && !ack && expect),"shape ownership/validity",op);
             foreach(PacketEntry e in new PacketEntry[]{PacketEntry.Whole,PacketEntry.Slice,PacketEntry.Shape}) {
                 bool oldValid,domainValid; bool oldHandled=W15PriorCombat.TryValidate(d,o,n,op,e,out oldValid);
+                bool expectedValidity=(op==0x21 || ack) ? oldHandled && expect : oldValid;
                 bool domainHandled=CombatPacketRules.TryValidate(d,o,n,op,e==PacketEntry.Whole,e==PacketEntry.Shape,out domainValid);
-                Check(domainHandled==oldHandled && domainValid==oldValid,"direct domain result "+e,op);
+                Check(domainHandled==oldHandled && domainValid==expectedValidity,"direct domain result "+e,op);
                 W15Visits.Clear();
                 handled=PacketValidationDispatcher.TryValidatePacketCore(d,o,n,op,e,out valid);
                 bool takes=owned && (e!=PacketEntry.Shape || (!batch && !ack));
-                Check(handled==oldHandled && valid==oldValid,"different from W15 baseline "+e,op);
+                Check(handled==oldHandled && valid==expectedValidity,"different from reviewed wire contract "+e,op);
                 Check(handled==takes && valid==(expect && takes),"admission "+e,op);
                 Check(W15Visits.Late==(takes?0:3),"short-circuit on ownership, not validity",op);
                 if(batch) Check(takes ? Same(W15Visits.Batch,p) && (layout==0)==Object.ReferenceEquals(W15Visits.Batch,d)
@@ -222,12 +223,12 @@ $code = @(
         Probe(p,true); byte[] shortOne=new byte[p.Length-1]; Array.Copy(p,shortOne,shortOne.Length); Probe(shortOne,false);
     }
     static void CheckBorrowedHotPath(byte[] batch) {
-        byte[] b=Pad(batch,7), a=Pad(P(0x3A,22,6,1,8,1),7), m=Pad(P(0xBA,104,6,255,7,1,8,1),7);
+        byte[] b=Pad(batch,7), a=Pad(P(0x3A,26,6,1,8,1),7), m=Pad(P(0xBA,104,6,255,7,1,8,1),7);
         bool valid; long start=0;
         for(int i=-8192;i<32768;i++) {
             if(i==0) start=GC.GetAllocatedBytesForCurrentThread();
             if(!PacketValidationDispatcher.TryValidatePacketCore(b,7,batch.Length,0x39,PacketEntry.Slice,out valid) || !valid ||
-               !PacketValidationDispatcher.TryValidatePacketRange(a,7,22,out valid) || !valid ||
+               !PacketValidationDispatcher.TryValidatePacketRange(a,7,26,out valid) || !valid ||
                !TryValidatePacketShape(m,7,104,0xBA,out valid) || !valid)
                 throw new Exception("borrowed hot path changed outcome");
         }
@@ -238,13 +239,15 @@ $code = @(
     public static string VerifyCombatRules() {
         checks=samples=0; Array.Clear(positive,0,256); Array.Clear(rejected,0,256);
         Seed(P(0x15,16,5,255,8,1)); Seed(P(0x16,14,5,255)); Seed(P(0x17,16,5,255,9,1));
-        Seed(P(0x20,32)); Seed(P(0x21,24)); Seed(P(0x23,32,8,1));
+        Seed(P(0x20,32)); Seed(P(0x21,26,7,0,8,1)); Seed(P(0x23,32,8,1));
+        Probe(P(0x21,24),false); Probe(P(0x21,26,7,0),false);
+        Seed(P(0x21,32,6,1,28,1)); Seed(P(0x21,34,15,63,16,1));
         Seed(P(0x2E,68,6,255,7,0,8,1)); Seed(P(0x2F,16,6,255,7,0,8,1));
         Seed(P(0x30,68,5,255,6,1,7,0)); Seed(P(0x31,12,6,1,7,0)); Seed(P(0x32,24)); Seed(P(0x33,24));
         Seed(P(0x36,48,6,1,8,1,16,1,20,1));
         byte[] hit=P(0x20,32,5,1,7,0,12,1); BitConverter.GetBytes(1f).CopyTo(hit,16);
         byte[] batch=P(0x39,41,5,1,6,1,8,32); hit.CopyTo(batch,9);
-        Seed(batch); Seed(P(0x3A,22,6,1,8,1));
+        Seed(batch); Seed(P(0x3A,26,6,1,8,1)); Probe(P(0x3A,22,6,1,8,1),false);
         Seed(P(0x3B,104,5,1,8,56,9,3,11,3,12,1,40,97,41,58,42,98)); Seed(P(0x3C,48,6,1,8,1,12,1));
         Seed(P(0x3D,44,5,255,8,1)); Seed(P(0x3E,16,6,255,7,2,12,1)); Seed(P(0x3F,35,5,1,8,1,28,3,32,97,33,58,34,98));
         Seed(P(0x67,24,6,1,8,1)); Seed(P(0x6E,88,8,1,12,1,20,1));

@@ -119,6 +119,7 @@ namespace EtgMultiplayer
         private void CompleteBigShotgun(uint txn, byte status) { throw new NotSupportedException(); }
         private void CompleteNpcPersonalVariant(uint txn, byte status) { throw new NotSupportedException(); }
         private void ApplyModuleRevisionAck(ClientEnvironmentRequest request, byte[] packet) { }
+        private void ApplyChestAcquisition(byte[] packet, uint txn) { throw new InvalidOperationException("trap sent chest action"); }
         private void ClearPredictedCheeseEat(byte[] packet, int id) { }
         private void RecordKnownUnknownBreakable(byte[] packet, int id) { throw new NotSupportedException(); }
         private void ReplayRejectedModuleTrigger(ClientEnvironmentRequest request) { throw new NotSupportedException(); }

@@ -68,6 +68,12 @@ foreach($contract in @(@{Expected=$oldPackets;Pattern=$packetPattern},@{Expected
     if($insert -le 0){throw 'Historical table source write missing'}
     $expected['BuildEnvironmentStatePacket/3']=@($rows[0..($insert-1)])+$extension+@($rows[$insert..($rows.Count-1)])
     $expected.Add('SendHangingInteractionRequest/1',[string[]]@('packet[24] = HangingInteractionPolicy.RequestStatus;'))
+    $expected.Add('SendChestAcquisition/1',[string[]]@(
+        'byte[] packet = new byte[EnvironmentPacketSize];','ProjectileWire.WriteUInt32(packet, 0, Magic);',
+        'packet[4] = MsgEnvironmentAck;','packet[5] = (byte)action.slot;','packet[6] = EnvironmentAckApplied;',
+        'packet[7] = ProtocolRevision;','ProjectileWire.WriteUInt32(packet, 8, action.txn);',
+        'ProjectileWire.WriteUInt32(packet, 12, (uint)action.id);','packet[25] = EnvironmentChest;',
+        'ProjectileWire.WriteUInt32(packet, 28, action.binding);'))
     $actual=WireRows $live $contract.Pattern
     if($actual.Count -ne $expected.Count){throw "Environment wire member count changed: $($actual.Count) / $($expected.Count)"}
     foreach($key in $expected.Keys){

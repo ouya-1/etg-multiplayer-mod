@@ -32,7 +32,7 @@ $pickupIdentity = Source 'PickupGrantAndIdentityCore'
 $open = Member $environment 'ChestOpenPrefix'
 $remember = Extract $open 'int pieceId = FixedRatChestPiece\(__instance\);.*?plugin\.pendingRatChests\[__instance\] = pieceId;'
 if ($open -match '__instance\.contents\s*=' -or
-    $environment -notmatch 'PrepareRatChestBeforeClientOpen\(chest\);\s*chest\.Open\(opener\);' -or
+    $environment -notmatch 'PrepareRatChestBeforeClientOpen\(chest\);\s*action = new RemoteChestAcquisition\s*\{[^}]+\};\s*remoteChestAcquisitions\.Add\(chest, action\);\s*chest\.Open\(opener\);' -or
     $environment -notmatch 'transpiler: new HarmonyMethod\(hooks, "RatChestInteractTranspiler"\)' -or
     (Member $npc 'InstallNpcPersonalRewardHooks') -cnotmatch 'harmony\.Patch\(AccessTools\.Method\(typeof\(Chest\), "SpewContentsOntoGround", new Type\[\] \{ typeof\(List<Transform>\) \}\),\s*ilmanipulator: new HarmonyMethod\(hooks, "NpcPersonalChestSpewILManipulator"\)\);' -or
     (Member $npc 'NpcPersonalChestSpewILManipulator') -cnotmatch 'wrapper = il\.Import\(typeof\(EtgMultiplayerPlugin\)\.GetMethod\("NpcPersonalChestSpewLoot",\s*new Type\[\] \{ typeof\(List<GameObject>\), typeof\(Vector3\), typeof\(Chest\) \}\)\);\s*il\.IL\.InsertBefore\(site, il\.IL\.Create\(Mono\.Cecil\.Cil\.OpCodes\.Ldarg_0\)\);\s*site\.Operand = wrapper;' -or

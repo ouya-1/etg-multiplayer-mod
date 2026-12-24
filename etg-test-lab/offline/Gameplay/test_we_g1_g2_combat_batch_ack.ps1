@@ -77,6 +77,8 @@ $members = @(
     if ($orbDelegate.Count -ne 1) { throw 'Expected one production DeliverOrbHit delegate' }
     $orbDelegate[0].Value
     Extract $callbacks clientHitCallbackAckHistory -field
+    Extract $callbacks clientEnemyDamageEvents -field
+    [regex]::Match($callbacks, '(?ms)^        private sealed class EnemyDamageEvents\s*\{.*?^        \}').Value
     foreach ($name in 'PunchoutGunId','PunchoutAckRingSize','punchoutHooked','punchoutAckDelivered',
              'punchoutAckMissed','punchoutAckDedup','punchoutAckNotFatal','punchoutAckUnavailable','punchoutAckErrors',
              'punchoutAckRingSeq','punchoutAckRingEpoch','punchoutAckRingCursor','punchoutHandleEnemyHit',
@@ -135,6 +137,7 @@ $constants
     static class GameUIRoot { public static bool HasInstance = true; }
     internal class Projectile { }
     static class Time { public const float unscaledTime = 0; }
+    internal class KillSynergyCollision { public HitTicket hit; }
     internal class PunchoutGunController {
         public Action onStar;
         public int stars;
@@ -144,7 +147,7 @@ $constants
         }
     }
     PeerHandle manualPeer = new PeerHandle();
-    const int myFloor = 1;
+    int myFloor = 1;
     const byte mySlot = 1;
     Guid wireSessionId = Guid.NewGuid();
     uint LocalOriginBinding() { return 7; }
@@ -161,6 +164,7 @@ $callbackRules
     static readonly FieldInfo PlayerOnDealtDamageField = typeof(PlayerController).GetField("OnDealtDamage");
     static readonly FieldInfo PlayerOnDealtDamageContextField = null, PlayerEnemiesKilledField = null,
         PlayerGunGameThresholdField = null, PlayerOnKilledEnemyField = null, PlayerOnKilledEnemyContextField = null;
+    class ChallengeModifier {}
     class PlayerController {
         public Gun CurrentGun = new Gun();
         public object inventory = new object();
@@ -233,7 +237,7 @@ $members
         PublishHit(hit);
     }
     static byte[] Ack(uint seq, float applied, float remaining) {
-        byte[] a = new byte[24];
+        byte[] a = new byte[26];
         WriteCombatUInt32(a, 0, Magic);
         a[4] = 0x21;
         WriteCombatUInt32(a, 8, seq);
@@ -241,16 +245,17 @@ $members
         Buffer.BlockCopy(BitConverter.GetBytes(remaining), 0, a, 16, 4);
         a[20] = (byte)(remaining > 0 ? 1 : 2);
         a[21] = 1;
+        Buffer.BlockCopy(BitConverter.GetBytes(applied), 0, a, 22, 4);
         return a;
     }
     static byte[] Batch(params byte[][] acks) {
-        byte[] b = new byte[8 + 14 * acks.Length];
+        byte[] b = new byte[8 + 18 * acks.Length];
         WriteCombatUInt32(b, 0, Magic);
         b[4] = 0x3a;
         b[6] = (byte)acks.Length;
         b[7] = ProtocolRevision;
         for (int i = 0; i < acks.Length; ++i)
-            Buffer.BlockCopy(acks[i], 8, b, 8 + i * 14, 14);
+            Buffer.BlockCopy(acks[i], 8, b, 8 + i * 18, 18);
         return b;
     }
     void Receive(byte[] a) {
@@ -341,7 +346,7 @@ $members
         try { Dispatch(true, Ack(1, 1, 0), Ack(2, 2, 0)); }
         catch (InvalidOperationException ex) { threw = ex == fault; }
         Check(threw && hitReceiveDepth == 0 && hitAckScratchDepth == 0 && currentHitAckBatch == null
-            && combatHitScope.Ack.owner == null && BorrowEnvelopeInnerBuffer(36) == outer
+            && combatHitScope.Ack.owner == null && BorrowEnvelopeInnerBuffer(44) == outer
             && pendingEnemyHits.Count == 2 && pendingEnemyHits.ContainsKey(1) && pendingEnemyHits.ContainsKey(2),
             "world prefix fault leaked ownership");
         foreach (HitTicket[] frame in hitAckOwners) foreach (HitTicket t in frame)

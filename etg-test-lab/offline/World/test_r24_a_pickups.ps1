@@ -322,6 +322,10 @@ $cs += @'
         bool CanCreateEnemyDummies(){return true;} bool HasHostPickupCapacity(){return true;}
         static bool IsFinite(float v){return !float.IsNaN(v)&&!float.IsInfinity(v);}
         static byte EquipmentKind(PickupObject o){return (byte)(o is HealthPickup?4:1);}
+        const int ShovelDrop=-1678004,BottleReturn=-1678005,DispenserReturn=-1678006;
+        bool ResolveGeneratedLoot(Peer peer,PickupState request,int source,PickupObject reward,Vector2 position,out PickupState state,out Guid owner,out Action commit){
+            throw new Exception("ordinary drop entered generated-loot authorization");
+        }
         bool ResolveOwnerRoomClearDrop(Peer peer,int source,PickupObject reward,Vector2 position,out PickupState state,out Guid owner){
             throw new Exception("ordinary drop entered room-clear authorization");
         }
@@ -695,7 +699,7 @@ $cs += @'
             catch(Exception ex){Check(false,ex.GetType().Name+": "+ex.Message);}
         }
         static int Main(){
-            Check(ProtocolRevision==255 && WireProtocol.CompatibilityRevision==413,"pinned wire/compat");
+            Check(ProtocolRevision==255 && WireProtocol.CompatibilityRevision==414,"pinned wire/compat");
             Run(delegate {new EtgMultiplayerPlugin().Rejoin(1);});
             Run(delegate {new EtgMultiplayerPlugin().Rejoin(2);});
             foreach(bool sack in new[]{false,true})

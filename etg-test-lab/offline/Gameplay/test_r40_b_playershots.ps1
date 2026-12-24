@@ -322,7 +322,7 @@ $cs += @'
     }
     public static void Run() {
         Check(MaxPeers == 3, "peer limit drift");
-        Check(Revision == 255 && CompatibilityRevision == 413 && PluginVersion == "0.413.0", "protocol drift");
+        Check(Revision == 255 && CompatibilityRevision == 414 && PluginVersion == "0.414.0", "protocol drift");
         new EtgMultiplayerPlugin().NestedAdmission();
         new EtgMultiplayerPlugin().RepeatedQueue();
         new EtgMultiplayerPlugin().Outgoing();

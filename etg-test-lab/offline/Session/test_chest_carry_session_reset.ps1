@@ -58,6 +58,7 @@ $environmentNames = @(
     'TryReplayEnvironmentState', 'EnvironmentReplayAllowed', 'DeferEnvironmentReplay',
     'EnvironmentReplayEpisodeExhausted', 'EnvironmentReplayEpisodeClear', 'ClearPendingEnvironmentReplay', 'DiscardExpiredTrapReplay',
     'DrainEnvironmentReplays', 'ChestOpenPrefix', 'ChestOpenPostfix', 'OpenChestForClient',
+    'RemoteChestAcquisition', 'remoteChestAcquisitions',
     'TryReplayChestOpen', 'EnvironmentRequestAnswersWithoutWork', 'ReplyEnvironmentTerminalState',
     'ApplyEnvironmentRequest', 'MajorBreakPrefix', 'MajorBreakPostfix', 'ClampMajorBreakDirection',
     'environmentState', 'EnvironmentLedger', 'EnvironmentDue', 'EnvironmentAppliedReceipt',
@@ -99,7 +100,7 @@ foreach ($name in @(
     'FindInteractableDoor', 'ApplyInteractableDoor', 'FindComplexSecretTrigger', 'ApplyComplexSecretTrigger',
     'FindBabyDragunJail', 'ApplyBabyDragunJailState', 'FindInvisibleBridge', 'ApplyClientInvisibleBridge',
     'FindGungeonEgg', 'TryReplayGungeonEggHatch', 'TryReplayChestMimicTransformed', 'TryReplayPedestalMimicTransformed',
-    'IsDrillInProgress', 'PrepareRatChestBeforeClientOpen')) {
+    'IsDrillInProgress', 'PrepareRatChestBeforeClientOpen', 'SendChestAcquisition')) {
     $method = Read-Member $environmentType $name
     $members[$name] = $method.ToString().Substring(0, $method.Body.SpanStart - $method.SpanStart) +
         '{ throw new NotSupportedException("' + $name + ' is outside the carry fixture."); }'

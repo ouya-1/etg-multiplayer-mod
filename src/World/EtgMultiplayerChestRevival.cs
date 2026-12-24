@@ -252,6 +252,7 @@ namespace EtgMultiplayer
         public static IEnumerable<CodeInstruction> CoopChestModeTranspiler(IEnumerable<CodeInstruction> instructions,
             MethodBase __originalMethod)
         {
+            MethodInfo acquisition = AccessTools.Method(typeof(PlayerController), "TriggerItemAcquisition", Type.EmptyTypes);
             FieldInfo chestOwner = null;
             if (__originalMethod.DeclaringType != typeof(Chest))
                 foreach (FieldInfo field in __originalMethod.DeclaringType.GetFields(
@@ -259,6 +260,15 @@ namespace EtgMultiplayer
                     if (field.FieldType == typeof(Chest)) chestOwner = field;
             foreach (CodeInstruction instruction in instructions)
             {
+                if (instruction.Calls(acquisition))
+                {
+                    instruction.opcode = OpCodes.Ldarg_0;
+                    instruction.operand = null;
+                    yield return instruction;
+                    if (chestOwner != null) yield return new CodeInstruction(OpCodes.Ldfld, chestOwner);
+                    yield return new CodeInstruction(OpCodes.Call, AccessTools.Method(typeof(EtgMultiplayerPlugin), "ChestItemAcquisition"));
+                    continue;
+                }
                 yield return instruction;
                 if (instruction.opcode != OpCodes.Ldsfld || !Equals(instruction.operand, NativeCoopChestMode)) continue;
                 yield return new CodeInstruction(OpCodes.Ldarg_0);

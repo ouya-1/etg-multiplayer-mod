@@ -2767,15 +2767,13 @@ namespace EtgMultiplayer
             bool sessionActive,
             int itemPickupId,
             int enemyId,
-            bool isBoss,
-            bool alreadyTransmogrified)
+            bool isBoss)
         {
             return isClient
                 && sessionActive
                 && itemPickupId > 0
-                && enemyId > 0 && enemyId <= 0x1FFFF
-                && !isBoss
-                && !alreadyTransmogrified;
+                && enemyId >= 0 && enemyId <= ushort.MaxValue
+                && !isBoss;
         }
 
         public static bool IsClientBeamTransmogTrapRequest(
@@ -2878,7 +2876,7 @@ namespace EtgMultiplayer
                 && !killed
                 && !triggersOnDamagedOnly
                 && hasSynergy
-                && enemyId > 0
+                && (uint)enemyId <= ushort.MaxValue
                 && gunPickupId > 0;
         }
 

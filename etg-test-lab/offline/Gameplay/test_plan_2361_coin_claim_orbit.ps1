@@ -43,7 +43,7 @@ $baseline = Owner CurrencyBaseline CurrencyBaselineFlow
 $journal = Owner RecoveryCompletion EtgMultiplayerPlugin
 $durability = Owner CurrencyDurability IncomeJournalDurability
 $protocol = Read-Source Protocol
-if ($protocol -notmatch '\bRevision\s*=\s*255\s*;' -or $protocol -notmatch '\bCompatibilityRevision\s*=\s*413\s*;') {
+if ($protocol -notmatch '\bRevision\s*=\s*255\s*;' -or $protocol -notmatch '\bCompatibilityRevision\s*=\s*414\s*;') {
     throw 'Unexpected protocol revisions'
 }
 $source = @'
@@ -572,7 +572,7 @@ $fixture = @'
             OrderedPoses();
             Console.WriteLine("PASS retained cut survivor, delayed poses and snapshots, terminal and post-cut replay");
             Lag(false); Lag(true); Ineligible(false); Ineligible(true);
-            Console.WriteLine("PASS host close lock + room freeze released by 2.5s; floor/down checks; wire 255/413");
+            Console.WriteLine("PASS host close lock + room freeze released by 2.5s; floor/down checks; wire 255/414");
             return 0;
         } catch(Exception ex) { Console.Error.WriteLine(ex); return 1; }
     }

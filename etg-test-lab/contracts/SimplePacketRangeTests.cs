@@ -52,7 +52,7 @@ namespace EtgMultiplayer
             Buffer.BlockCopy(packet, 0, carrier, offset, packet.Length);
             bool valid;
             bool handled = ProjectedDomains(carrier, offset, packet.Length, packet[4], PacketEntry.Shape, out valid);
-            bool expected = Legacy(packet);
+            bool expected = packet[4] == 0x21 ? ValidTerminalSample(packet) : Legacy(packet);
             if (!handled || valid != expected)
                 throw new InvalidOperationException("0x" + packet[4].ToString("X2") + " length=" + packet.Length
                     + " offset=" + offset + " old=" + expected + " new=" + valid + " handled=" + handled);
@@ -110,6 +110,17 @@ namespace EtgMultiplayer
             CompareSimpleRange(terminal, 1, random);
         }
 
+        private static bool ValidTerminalSample(byte[] packet)
+        {
+            if (packet.Length != 26 || packet[5] != 0 || packet[6] != 0 || packet[7] != 0 || BitConverter.ToUInt32(packet, 8) == 0) return false;
+            foreach (int field in new[] { 12, 16, 22 })
+            {
+                float value = BitConverter.ToSingle(packet, field);
+                if (float.IsInfinity(value) || float.IsNaN(value) || (field == 22 && value < 0)) return false;
+            }
+            return true;
+        }
+
         public static string RunSimplePacketRangeTests()
         {
             Random random = new Random(2096);
@@ -119,6 +130,12 @@ namespace EtgMultiplayer
             foreach (byte opcode in Covered)
             {
                 byte[] accepted = OldAcceptedSimpleRangeSample(opcode);
+                if (opcode == 0x21)
+                {
+                    CompareSimpleRange(accepted, 7, random);
+                    accepted = SimpleRangeSample(opcode, 26);
+                    accepted[5] = accepted[6] = accepted[7] = 0;
+                }
                 byte[] carrier = new byte[accepted.Length + 29];
                 Buffer.BlockCopy(accepted, 0, carrier, 13, accepted.Length);
                 samples.Add(new ArraySegment<byte>(carrier, 13, accepted.Length));

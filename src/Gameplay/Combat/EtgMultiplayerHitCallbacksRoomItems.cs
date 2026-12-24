@@ -36,17 +36,77 @@ namespace EtgMultiplayer
         private const byte MagazineRackSpawnTrapAction = 0xF7;
 
         private readonly ClientHitCallbackAckHistory clientHitCallbackAckHistory = new ClientHitCallbackAckHistory();
+        private readonly EnemyDamageEvents clientEnemyDamageEvents = new EnemyDamageEvents();
+
+        private sealed class EnemyDamageEvents
+        {
+            private readonly uint[] seen = new uint[2048];
+            private uint epoch, highest;
+            private Action<float, bool, HealthHaver> subscribed, localEffects;
+
+            internal bool SeenOrRecord(uint currentEpoch, uint sequence)
+            {
+                if (epoch != currentEpoch)
+                {
+                    Array.Clear(seen, 0, seen.Length);
+                    epoch = currentEpoch;
+                    highest = 0;
+                }
+                if (highest == 0 || unchecked((int)(sequence - highest)) > 0) highest = sequence;
+                else if (unchecked(highest - sequence) >= seen.Length) return true;
+                int index = (int)(sequence % seen.Length);
+                if (seen[index] == sequence) return true;
+                seen[index] = sequence;
+                return false;
+            }
+
+            internal void Notify(PlayerController player, HealthHaver target, float damage, bool fatal)
+            {
+                if (player == null || player.IsGhost || target == null) return;
+                Action<float, bool, HealthHaver> current = player.OnAnyEnemyReceivedDamage;
+                if (!ReferenceEquals(current, subscribed))
+                {
+                    subscribed = current;
+                    localEffects = current;
+                    if (current != null)
+                        foreach (Action<float, bool, HealthHaver> listener in current.GetInvocationList())
+                            if (listener.Target is ChallengeModifier) localEffects -= listener;
+                }
+                if (localEffects == null) return;
+                try { localEffects(damage, fatal, target); }
+                catch (Exception) { }
+            }
+        }
 
         private readonly MagazineRackReplayFloorCore magazineRackReplay = new MagazineRackReplayFloorCore();
 
         private static void ClientConfirmedHitCallbacksPrefix(EtgMultiplayerPlugin __instance, byte[] data)
         {
-            if (__instance == null || !__instance.IsClient || !__instance.sessionStarted || data == null || data.Length < 22)
+            if (__instance == null || !__instance.IsClient || !__instance.sessionStarted || data == null) return;
+            if (data.Length == EnemyHitBatchAckWire.ObserverSize)
+            {
+                if (BitConverter.ToInt32(data, 26) != __instance.myFloor
+                    || __instance.clientEnemyDamageEvents.SeenOrRecord(__instance.sessionEpoch, BitConverter.ToUInt32(data, 16))) return;
+                EnemyState observed;
+                if (!__instance.enemyStates.TryGetValue(BitConverter.ToUInt16(data, 20), out observed) || observed.actor == null) return;
+                uint origin = BitConverter.ToUInt32(data, 22);
+                if (origin != 0 && origin == __instance.LocalOriginBinding())
+                {
+                    PendingEnemyHit own;
+                    if (!__instance.pendingEnemyHits.TryGetValue(BitConverter.ToUInt32(data, 30), out own)
+                        || own.anyDamageObserved || !__instance.HitSessionMatches(own)) return;
+                    own.anyDamageObserved = true;
+                }
+                __instance.clientEnemyDamageEvents.Notify(GameManager.Instance.PrimaryPlayer, observed.actor.healthHaver,
+                    BitConverter.ToSingle(data, 12), data[6] != 0);
                 return;
+            }
+            if (data.Length != EnemyHitBatchAckWire.SingleSize) return;
             uint sequence = BitConverter.ToUInt32(data, 8);
             float applied = BitConverter.ToSingle(data, 12);
             float remaining = BitConverter.ToSingle(data, 16);
             int id = BitConverter.ToUInt16(data, 20);
+            float personal = BitConverter.ToSingle(data, 22);
             PendingEnemyHit pending;
             bool hasPending = __instance.TryGetAckHit(sequence, out pending);
             if (hasPending && pending.confirmedCallbacksObserved) return;
@@ -70,12 +130,17 @@ namespace EtgMultiplayer
                 target = enemy.actor.healthHaver;
             }
             bool fatal = remaining <= 0f;
+            if (!pending.anyDamageObserved)
+            {
+                pending.anyDamageObserved = true;
+                __instance.clientEnemyDamageEvents.Notify(local, target, applied, fatal);
+            }
 
             try
             {
                 Action<PlayerController, float> onDealt = PlayerOnDealtDamageField != null
                     ? PlayerOnDealtDamageField.GetValue(local) as Action<PlayerController, float> : null;
-                if (onDealt != null) onDealt(local, applied);
+                if (onDealt != null) onDealt(local, personal);
             }
             catch (Exception) { }
 
@@ -87,17 +152,7 @@ namespace EtgMultiplayer
                 if (MasteryHiddenFloorRules.ShouldInvokeClientDealtDamageContextCallback(
                     target != null, onDealtCtx != null))
                 {
-                    onDealtCtx(local, applied, fatal, target);
-                }
-            }
-            catch (Exception) { }
-
-            try
-            {
-                if (MasteryHiddenFloorRules.ShouldInvokeClientAnyEnemyDamagedCallback(
-                    target != null, local.OnAnyEnemyReceivedDamage != null))
-                {
-                    local.OnAnyEnemyReceivedDamage(applied, fatal, target);
+                    onDealtCtx(local, personal, fatal, target);
                 }
             }
             catch (Exception) { }
@@ -114,7 +169,7 @@ namespace EtgMultiplayer
                     ? (float)PlayerGunGameThresholdField.GetValue(local) : 200f;
                 float thresholdAfter;
                 int swaps = MasteryHiddenFloorRules.CountClientBlessedRunGunSwaps(
-                    true, fatal, kills, thresholdBefore, applied, out thresholdAfter);
+                    true, fatal, kills, thresholdBefore, personal, out thresholdAfter);
                 for (int i = 0; i < swaps; i++)
                 {
                     try { local.ChangeToRandomGun(); }

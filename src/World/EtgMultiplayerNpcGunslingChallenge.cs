@@ -56,13 +56,13 @@ namespace EtgMultiplayer
             int key = NetworkRoomKey(target.area.basePosition);
             NetworkRoom state;
             if (!networkRooms.TryGetValue(key, out state) || (state.flags & 16) == 0) return false;
-            if (RoomCombatPending(state)) return false;
+            if (state.clearStamp == 0 || RoomCombatPending(state)) return false;
 
             ClientRoomClearWitness witness;
             if (!clientRoomClearWitnesses.TryGetValue(key, out witness) || witness.live != 0) return false;
-            if (witness.seenEnemyCount || witness.sawTerminal)
+            if (witness.lastStamp != state.clearStamp && (witness.seenEnemyCount || witness.sawTerminal))
                 return witness.birthAfterSequence == 0 || unchecked((int)(state.sequence - witness.birthAfterSequence)) > 0;
-            if (witness.birthAfterSequence != 0 || witness.lastClearSequence == 0) return false;
+            if (witness.lastStamp != state.clearStamp || witness.birthAfterSequence != 0 || witness.lastClearSequence == 0) return false;
             foreach (NpcGunslingTask task in npcGunslingTasks)
                 if (task.target == key && unchecked((int)(witness.cycle - task.clearCycleAtEntry)) > 0) return true;
             return false;
