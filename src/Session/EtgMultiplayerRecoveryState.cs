@@ -956,6 +956,13 @@ namespace EtgMultiplayer
                     player.OnKilledEnemyContext -= (Action<PlayerController, HealthHaver>)Delegate.CreateDelegate(
                         typeof(Action<PlayerController, HealthHaver>), item, "HandleEnemyKilled");
                 }
+                FieldInfo volleyEvent = RecoveryItemField(typeof(PlayerStats), "AdditionalVolleyModifiers", typeof(Action<ProjectileVolleyData>));
+                Delegate volleyListeners = volleyEvent == null ? null : (Delegate)volleyEvent.GetValue(player.stats);
+                if (volleyListeners != null)
+                {
+                    foreach (Action<ProjectileVolleyData> callback in volleyListeners.GetInvocationList())
+                        if (IsReplacedItemListener(player, callback)) player.stats.AdditionalVolleyModifiers -= callback;
+                }
                 player.RemoveAllPassiveItems();
                 player.RemoveAllActiveItems();
                 player.ownerlessStatModifiers = new List<StatModifier>();
