@@ -295,6 +295,12 @@ namespace EtgMultiplayer
         private readonly Dictionary<int, byte> enemyFlashSeqSeen = new Dictionary<int, byte>();
         private readonly Dictionary<int, uint> enemyStatusSequenceSeen = new Dictionary<int, uint>();
 
+        private struct ClientDawnCharge
+        {
+            public EnemyState Target;
+            public GameActorBleedEffect Effect;
+        }
+
         private sealed class EnemyStatusState
         {
             public uint Sequence;
@@ -302,6 +308,7 @@ namespace EtgMultiplayer
             public readonly Dictionary<int, EnemyStatusSample> LastSent =
                 new Dictionary<int, EnemyStatusSample>();
             public readonly List<int> PendingScratch = new List<int>();
+            public readonly List<ClientDawnCharge> DawnCharges = new List<ClientDawnCharge>();
             public readonly byte[][] PacketScratch = new byte[EnemyStatusSendLimit + 1][];
             public readonly byte[] RecordScratch = new byte[EnemyStatusWire.HeaderSize + EnemyStatusSendLimit * EnemyStatusRecordSize];
             public float PendingTimer;
@@ -501,12 +508,36 @@ namespace EtgMultiplayer
             }
         }
 
+        private void TickClientDawnCharges()
+        {
+            List<ClientDawnCharge> charges = enemyStatusState.DawnCharges;
+            for (int index = charges.Count - 1; index >= 0; index--)
+            {
+                ClientDawnCharge charge = charges[index];
+                AIActor actor = charge.Target.actor;
+                int effectIndex = actor == null ? -1 : actor.m_activeEffects.IndexOf(charge.Effect);
+                if (effectIndex >= 0)
+                {
+                    RuntimeGameActorEffectData data = actor.m_activeEffectData[effectIndex];
+                    if (!charge.Target.clientTerminal && actor.healthHaver.IsAlive)
+                    {
+                        if (actor.enabled) continue;
+                        charge.Effect.EffectTick(actor, data);
+                        if (!charge.Effect.IsFinished(actor, data, data.elapsed)) continue;
+                    }
+                    actor.RemoveEffect(charge.Effect);
+                }
+                charges.RemoveAt(index);
+            }
+        }
+
         private void TickEnemyStatus(float dt)
         {
             if (!sessionStarted)
             {
                 // 楼层/会话结束：待定记录和上次发过的样本都不该跟着进下一层。
-                if (enemyStatusPending.Count > 0 || enemyStatusState.LastSent.Count > 0 || enemyStatusState.EliteMarkers.Count > 0
+                if (enemyStatusPending.Count > 0 || enemyStatusState.DawnCharges.Count > 0
+                    || enemyStatusState.LastSent.Count > 0 || enemyStatusState.EliteMarkers.Count > 0
                     || enemyStatusState.EliteSprites[1] != null || enemyStatusState.EliteSprites[2] != null)
                     ResetEnemyStatusState();
                 return;
@@ -516,6 +547,7 @@ namespace EtgMultiplayer
             {
                 // 客户端也要在这里走一拍：待定记录会过期（实体一直没来），闪光时间线按本端帧跑。
                 TickPendingEnemyStatus(dt);
+                TickClientDawnCharges();
                 // 燃烧中持续冒的火星/火苗（原生 `EffectTick` 的可见那一半，见 `TickBurningSparks`）。
                 TickBurningSparks(BraveTime.DeltaTime);
                 TickEnemyFlash(dt);
@@ -1444,6 +1476,7 @@ namespace EtgMultiplayer
         {
             enemyStatusState.ErrorLogAt = 0f;
             enemyStatusPending.Clear();
+            enemyStatusState.DawnCharges.Clear();
             enemyStatusState.PendingTimer = 0f;
             enemyStatusState.LastSent.Clear();
             Array.Clear(enemyStatusState.BaselineBindings, 0, enemyStatusState.BaselineBindings.Length);

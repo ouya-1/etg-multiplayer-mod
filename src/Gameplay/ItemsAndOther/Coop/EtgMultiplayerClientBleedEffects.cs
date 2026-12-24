@@ -20,9 +20,14 @@ namespace EtgMultiplayer
             GameActorBleedEffect active = actor.GetEffect(ClientBleedRuntimeIdentifier) as GameActorBleedEffect;
             if (active != null)
                 return active.vfxChargingReticle != null && active.vfxExplosion != null ? active : null;
+            return CreateRuntimeBleedEffect(template, ClientBleedRuntimeIdentifier);
+        }
+
+        internal static GameActorBleedEffect CreateRuntimeBleedEffect(GameActorBleedEffect template, string identifier)
+        {
             return new GameActorBleedEffect
             {
-                effectIdentifier = ClientBleedRuntimeIdentifier,
+                effectIdentifier = identifier,
                 AffectsPlayers = template.AffectsPlayers,
                 AffectsEnemies = template.AffectsEnemies,
                 resistanceType = template.resistanceType,

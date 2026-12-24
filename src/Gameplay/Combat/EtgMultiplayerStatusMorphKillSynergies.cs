@@ -154,7 +154,7 @@ namespace EtgMultiplayer
         }
 
         [HarmonyPriority(Priority.Last)]
-        private static bool ClientEnemyStatusEffectPrefix(GameActor __instance, GameActorEffect __0, float __1, Projectile __2)
+        private static bool ClientEnemyStatusEffectPrefix(GameActor __instance, ref GameActorEffect __0, float __1, Projectile __2)
         {
             EtgMultiplayerPlugin plugin = Instance;
             AIActor actor = __instance as AIActor;
@@ -164,6 +164,34 @@ namespace EtgMultiplayer
             EnemyState enemy;
             if (!plugin.TryFindEnemy(actor.healthHaver, out enemyId, out enemy) || enemy.floor != plugin.myFloor)
                 return true;
+            GameActorBleedEffect bleed = __0 as GameActorBleedEffect;
+            if (bleed != null && bleed.vfxExplosion != null
+                && bleed.vfxExplosion.GetComponent<HammerOfDawnController>() != null)
+            {
+                if (__2 == null || !__2.AppliesBleed || __2.bleedEffect != bleed || bleed.vfxChargingReticle == null
+                    || plugin.LocalCombatOwnerSlot(__2.Owner) != 0 || IsShadowProjectile(__2)
+                    || !actor.IsNormalEnemy || actor.IsHarmlessEnemy || !plugin.CanBoomerangTargetReplica(actor))
+                    return false;
+                BasicBeamController beam = __2.GetComponent<BasicBeamController>();
+                if (beam == null || beam.Owner != __2.Owner || IsShadowBeam(beam)
+                    || beam.Gun == null || beam.Gun.PickupObjectId != 515)
+                    return false;
+                List<ClientDawnCharge> charges = plugin.enemyStatusState.DawnCharges;
+                bool inUse = false;
+                foreach (ClientDawnCharge charge in charges)
+                {
+                    if (charge.Target == enemy)
+                    {
+                        __0 = charge.Effect;
+                        return true;
+                    }
+                    if (charge.Effect == bleed) inUse = true;
+                }
+                if (inUse) bleed = EtgMultiplayerClientBleedEffects.CreateRuntimeBleedEffect(bleed, bleed.effectIdentifier);
+                __0 = bleed;
+                charges.Add(new ClientDawnCharge { Target = enemy, Effect = bleed });
+                return true;
+            }
             ClientEnemyStatusEffectPostfix(__instance, __0, __1, __2);
             return false;
         }
