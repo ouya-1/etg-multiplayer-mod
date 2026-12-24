@@ -41,6 +41,12 @@
   4. `POST https://thunderstore.io/api/experimental/submission/submit/`：提交 `{"author_name": "ouya_1", "communities": ["enter-the-gungeon"], "community_categories": {"enter-the-gungeon": ["mods", "misc", "ai-generated"]}, "has_nsfw_content": false, "upload_uuid": "<uuid>"}`（注意分类必须写在 `community_categories` 字典内，不要用全局旧字段 `categories`）。
 - **上传后复核**：查询 `GET https://thunderstore.io/api/experimental/package/ouya_1/EtgMultiplayerMod/<Version>/`，确认 `is_active == true` 且主页 `https://thunderstore.io/c/enter-the-gungeon/p/ouya_1/EtgMultiplayerMod/` 正常。
 
+## 2026-12-24 v0.414.0正式发行
+
+- 覆盖自 `v0.413.0` 以来合入主线的两波原版机制与多人结算修复（`#3470` + `#3472`，共 **18 项**：D2/D3/C3/C4/C2/L2/L1/L3/L4/C1/C5/A2/R1/R2/A1/D1/S1/S2）：涵盖四大 Boss 静默开场收尾、连续过去关按实例恢复防重复首拾、异教徒决斗同批互射、光束逐目标命中租约、变形实伤与异名二变、溢伤分账与旁观单次回调、装瓶唯一来源退休与钥匙瓶跨席/恢复重绑、随从挖掘主机核验、8 格抓钩买钥匙入共享池、客机开箱归属、清场来源房与参战席冷却锁、八类临时增伤排除及白金子弹逐实例重建与丢弃清理。兼容代升级至 **414 / wire255**（**不再与 `v0.413.0` 及更早版本互通**），tag `v0.414.0` 固定 `c6d279bd035bc1af1672abca94a6649030a45684`。[发布说明（大白话版）](RELEASE-v0.414.0.md)。
+- 原生桥沿用 ABI 5 / `buildId=2026120301`；`EtgMultiplayerMod.dll` = `8,936,448` B，SHA256 `8941BE7C72A04B0E049B4C9524328BA1EC62221B747533DF7AF5755AB3DC1321`；Harmony 静态校验 1,603 补丁点 / 2,691 补丁对 / 19,247 成员引用 0 错 0 警告；Core 离线套件 11/11 全通；`Build` 470 项、本地 `Verify` 462 项、下载回读 `Verify` 462 项均通过。
+- Gitea Release `id=82`（asset `218`/`219`/`220`）、GitHub Release `id=496332529`（asset `935445133`/`935445312`/`935445563`，脱敏提交 `c532311e`）、Thunderstore `ouya_1-EtgMultiplayerMod-0.414.0`（`is_active=true`）三平台同步完成。
+
 ## 2026-12-24 v0.413.0正式发行
 
 - 覆盖自 `v0.412.1` 以来合入主线的全部 **18 项核心修复与兼容性加固**（`#3422` 玩家实机反馈 9 项 + `#3418` 第 5～8 批累计 120 个热门第三方 Mod 审计 9 项：`#3464`–`#3469`、`#3471`、`#3473`、`#3474`）：多波增援房与枪王挑战统一增援判定、资源鼠一转二机甲静默开场与防坠坑落点、高级枪龙 20 字节滚石身份、旧盾徽祭坛终态广播、刚落地个人掉落防鼠偷/宝箱怪走廊追击/近边界水桶续踢、宝箱怪牙齿项链普通 Boss 底座生效、魔方盒实例诅咒同步与恢复、续局钱包进度基线防重复发币、重连重试计数重置与 UDP 诊断日志，以及重连监听器清理、主动槽保护、启动冲突提示、拾取描边保留、同伴键校验与 32 槽换出、真破确认与卖货坑终态同步。兼容代升级至 **413 / wire255**（**不再与 `v0.412.x` 及更早版本互通**），tag `v0.413.0` 固定 `dd91963f73ccd7c999b47612441fb4197b43d65c`。[发布说明（大白话版）](RELEASE-v0.413.0.md)。
