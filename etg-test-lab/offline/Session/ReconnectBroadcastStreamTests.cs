@@ -159,6 +159,78 @@ namespace EtgMultiplayer
                     && plugin.SendAndReadDeathAck() == completed + 1, "Subsequent death could not progress.");
             });
         }
+        private static void DeathDeliveryCases()
+        {
+            Case("death-late-head-keeps-successor-age", delegate {
+                EtgMultiplayerPlugin plugin = Scene();
+                plugin.OfferDeathPacketToStream(DeathStreamWire.DeathPacketForTest(11, 1));
+                byte[] successor = DeathStreamWire.DeathPacketForTest(13, 1);
+                plugin.OfferDeathPacketToStream(successor);
+                plugin.TickDeathStreamGap(0);
+                Time.unscaledTime = 12.5f;
+                plugin.OfferDeathPacketToStream(DeathStreamWire.DeathPacketForTest(10, 1));
+                plugin.OfferDeathPacketToStream(successor);
+                plugin.TickDeathStreamGap(0);
+                Time.unscaledTime = 13f;
+                plugin.TickDeathStreamGap(0);
+                ExpectDeaths(plugin, 10, 11);
+                Time.unscaledTime = 13.01f;
+                plugin.TickDeathStreamGap(0);
+                Require(plugin.deathStreamState.deathStreamAbandons == 1 && plugin.SendAndReadDeathAck() == 13,
+                    "Filling 10 restarted the already witnessed gap at 12.");
+                plugin.OfferDeathPacketToStream(DeathStreamWire.DeathPacketForTest(12, 1));
+                ExpectDeaths(plugin, 10, 11, 13);
+            });
+            Case("death-gaps-use-distinct-arrival-times", delegate {
+                EtgMultiplayerPlugin plugin = Scene();
+                plugin.OfferDeathPacketToStream(DeathStreamWire.DeathPacketForTest(11, 1));
+                plugin.TickDeathStreamGap(0);
+                Time.unscaledTime = 12f;
+                plugin.OfferDeathPacketToStream(DeathStreamWire.DeathPacketForTest(13, 1));
+                Time.unscaledTime = 13.01f;
+                plugin.TickDeathStreamGap(0);
+                Require(plugin.SendAndReadDeathAck() == 11, "Newer gap was abandoned with the older one.");
+                Time.unscaledTime = 15f;
+                plugin.TickDeathStreamGap(0);
+                ExpectDeaths(plugin, 11);
+                Time.unscaledTime = 15.01f;
+                plugin.TickDeathStreamGap(0);
+                Require(plugin.deathStreamState.deathStreamAbandons == 2 && plugin.SendAndReadDeathAck() == 13,
+                    "The second gap waited another grace period after becoming head.");
+                ExpectDeaths(plugin, 11, 13);
+            });
+            Case("death-expired-gaps-drain-in-one-tick", delegate {
+                EtgMultiplayerPlugin plugin = Scene();
+                plugin.OfferDeathPacketToStream(DeathStreamWire.DeathPacketForTest(13, 1));
+                plugin.OfferDeathPacketToStream(DeathStreamWire.DeathPacketForTest(11, 1));
+                plugin.TickDeathStreamGap(0);
+                Time.unscaledTime = 13.01f;
+                plugin.TickDeathStreamGap(0);
+                ExpectDeaths(plugin, 11, 13);
+                Require(plugin.deathStreamState.deathStreamAbandons == 2 && plugin.SendAndReadDeathAck() == 13,
+                    "Expired holes each required a separate tick.");
+            });
+            Case("death-redelivery-reports-only-committed-prefix", delegate {
+                EtgMultiplayerPlugin plugin = Scene();
+                byte[] first = DeathStreamWire.DeathPacketForTest(10, 1);
+                byte[] held = DeathStreamWire.DeathPacketForTest(13, 1);
+                plugin.OfferDeathPacketToStream(first);
+                plugin.OfferDeathPacketToStream(DeathStreamWire.DeathPacketForTest(11, 1));
+                Require(plugin.SendAndReadDeathAck() == 11, "Initial prefix did not commit.");
+                plugin.OfferDeathPacketToStream(first);
+                plugin.SendDeathAckIfDue();
+                Require(plugin.sent.Count == 1, "Repeated packets bypassed the ACK rate limit.");
+                Require(plugin.SendAndReadDeathAck() == 11, "Retry failed to report the cumulative prefix.");
+                plugin.OfferDeathPacketToStream(held);
+                plugin.OfferDeathPacketToStream(held);
+                Time.unscaledTime += 0.2f;
+                plugin.SendDeathAckIfDue();
+                Require(plugin.sent.Count == 2, "An uncommitted duplicate triggered a terminal ACK.");
+                Time.unscaledTime += 5f;
+                Require(plugin.SendAndReadDeathAck() == 11, "Idle keepalive crossed an unfilled gap.");
+                ExpectDeaths(plugin, 10, 11);
+            });
+        }
         private static void CleanupCases()
         {
             Case("floor-reset-services", delegate {
@@ -253,6 +325,7 @@ namespace EtgMultiplayer
         {
             foreach (string route in new[] { "udp", "sockets" })
             { BlankCases(route); DeathCase(route, true); DeathCase(route, false); }
+            DeathDeliveryCases();
             CleanupCases();
             Case("host-broadcast-retransmits-survive-client-reconnect", delegate {
                 EtgMultiplayerPlugin host = Scene(true);
