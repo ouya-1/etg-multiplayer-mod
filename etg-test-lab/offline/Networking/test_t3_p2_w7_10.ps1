@@ -279,6 +279,10 @@ foreach ($name in 'CanHostTriggerHiddenFloorTransition','ShouldTriggerRemoteStai
         return p;
     }
     void Tick(float dt) { current=this; Time.unscaledDeltaTime=dt; TickHiddenFloorForLivingRemotes(gm); }
+    void PublishSellPitState(Entry seller,byte phase) {
+        Check(seller==entry && seller.exploded && seller.CellTopSprite.CurrentSprite.name==seller.ExplodedSellSpriteName
+            && phase==3,"only publish a confirmed sell pit terminal");
+    }
     static int checks;
     static void Check(bool ok,string label) { if(!ok) throw new Exception(label); ++checks; }
     void Sequence(params string[] expected) {

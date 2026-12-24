@@ -1150,6 +1150,11 @@ namespace EtgMultiplayer
                         return EnvironmentAckTerminal;
                     }
                     minor.Break();
+                    if (!minor.IsBroken)
+                    {
+                        SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
+                        return EnvironmentAckUnknown;
+                    }
                     applied = 1f;
                 }
                 else if (kind == EnvironmentObject)

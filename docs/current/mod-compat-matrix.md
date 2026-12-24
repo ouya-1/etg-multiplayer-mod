@@ -1,8 +1,8 @@
 # 第三方 Mod 兼容性矩阵 · #3418
 
-**开房前：各端关闭 Gungeon Go Vroom 的 `Optimize Goop Updates`，只用一个联机引擎。** [第二批](#第二批新样本24-包)、[第三批](#第三批新样本14-包)、[第四批](#第四批新样本30-包)、[第五批](#第五批新样本30-包)、[第六批](#第六批新样本30-包)另有轮盘、限伤、奖励、跨世界地点、自定义角色恢复和在线翻译限制。见[运行时限制](mod-compat-runtime-limits.md)。
+**开房前：各端关闭 Gungeon Go Vroom 的 `Optimize Goop Updates`，只用一个联机引擎。** [第二批](#第二批新样本24-包)、[第三批](#第三批新样本14-包)、[第四批](#第四批新样本30-包)、[第五批](#第五批新样本30-包)、[第六批](#第六批新样本30-包)、[第七批](#第七批新样本30-包)另有轮盘、限伤、奖励、跨世界地点、角色重名与恢复、在线翻译和替代交易限制。见[运行时限制](mod-compat-runtime-limits.md)。
 
-六批共 **159 包 / 145 个托管 DLL 条目**。首批 v0.412.0 索引基线 `582f39672`，集成基线 `e1a92ddeb`（中间仅文档变化）。第五、六批修复不在已发行的 v0.412.1 包内。第六批从 compat412 起审，集成时快进至 #3422 的 `266d6ce05`（源码 0.413.0，**compat413 / wire255**），本批未改协议。未部署、未启动游戏、未执行样本插件入口，未用 WINDOW。**最高 E4，不表示任何一包已实机兼容。**
+七批共 **189 包 / 147 个托管 DLL 条目**（按分发 ZIP 直接携带的 DLL，工程压缩包内的构建副本另列）。首批 v0.412.0 索引基线 `582f39672`，集成基线 `e1a92ddeb`。第五至七批修复不在已发行的 v0.412.1 包内。第六批集成到 #3422 的 `266d6ce05`，第七批继承源码 0.413.0、**compat413 / wire255**，未改协议。未部署、未启动游戏、未执行样本插件入口，未用 WINDOW。**最高 E4，不表示任何一包已实机兼容。**
 
 ## 怎么读表
 
@@ -341,6 +341,65 @@
 Sakuya 与 Rat 各有两件主动。若重选回单槽 Convict 且没有其它扩槽，原生 `GetEquippedWith` 为第二件调用 `DropActiveItem`。放行会丢出刚恢复的首件；若重连未就绪等条件持续拒绝，试 100 次后仍插入，重算属性时 `UpdateInventoryMaxItems` 会一直尝试丢出末件。返回 `false` 不能终止该循环。
 
 [掉落前缀](../../src/Gameplay/ItemsAndOther/Loot/EtgMultiplayerPickups.cs)在原生确实试图丢弃本次重建的主动实例时抛出恢复错误，沿用挂载失败隔离，退出后释放引用。不预判原生叠放、扩槽与传送器配对规则，不增加容量。装备夹具用有界模型重现误丢和拒绝无进展；两种掉落策略均在第一次冲突中止，正常双槽、同型异物、退出后丢弃另验。未回滚已发生的原生副作用，不是 CC 身份恢复成功。集成门禁见 [#3418](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/3418)。
+
+## 第七批新样本（30 包）
+
+2026-12-24，#3418，起点 `c056176f6`。[Thunderstore 社区 API](https://thunderstore.io/c/enter-the-gungeon/api/v1/package/) 本次返回 476 项。沿用第六批范围：按不区分大小写的 `owner-name` 排除前六批 159 包的所有版本、弃用和当前版非活动项，排除 r2modman、GaleModManager、BepInExPack_EtG、RoomArchitectTool。按全版本累计下载量降序，同分按包名排序；首选 CDN TLS 连接失败，改用目录所列官方下载入口，30 包全部取得，未跳包。根清单名称、版本和依赖集合均与目录一致，新增标识 30，历史交集 0。
+
+**159/145 + 30/2 = 189/147**。20 包含 CC 配置，8 包仅换图或换肤配置，2 包各有一个直接分发的托管 DLL。Cecil 另递归静读两个内嵌 ZIP：NinjaSprites 仅 124 PNG；AllFloorsSafety 的工程 ZIP 内另有 **155** 个托管条目（bin 66、obj 1、packages 88），其中 10 个 NuGet 包再含 **88** 个。后两层含游戏、引擎、框架及同 GUID 的调试副本，不是新包或可直接加载的新增插件；本批递归物理条目为 2+155+88，**不把 243 份工程条目加进分发列**。未解包到游戏目录，未用随附旧库推断当前原版。
+
+|根包与版本|累计下载|交叉判定（除标注 DLL 的两行，均为资源或配置）|
+|---|---:|---|
+|Stogie-Lamey 1.0.0|4311|P1 C/E3：CC 的 Lam3y 用 Convict，配置子弹时间、激光瞄具与太空龟；同基底恢复不选回此旗，跟宠按实例另认。|
+|Dallan-Bullet_Reskin_Adventurer 1.4.0|4287|P3 A/E2：R 的 11 份 Bullet 方案替换角色、大厅和小地图素材，不是 11 份角色身份。|
+|Klyntar-ETERNAL_SLAYER 1.0.3|4155|P1 C/E3：Soldier，八枪标无限，另有冰弹、钩爪。短名 Slayer 与第六批 Law-Doom_Slayer 相同；声明 R 不代表本包另有换肤代码。|
+|PixelFez-Grunt_from_Madness_Combat 1.0.0|4033|P1 C/E3：Convict，一心一甲，只有 M1911 标无限，不含 Machine Pistol；不能按枪 ID 复制无限资格。|
+|Vutrizz-Goku 1.0.4|3925|P1 C/E3：Convict，Casey、Glass Cannon 标无限，翻滚伤害 90；两项换图依赖均在本批，贴图不携带这些属性。|
+|Astral-Astral 1.0.5|3898|P1 C/E3：Convict，配置四甲、额外主动容量 3 和钩爪；依赖第六批剑皮旧版，恢复装备不保证恢复扩槽。|
+|AnimeGungeoneers-The_Metal_Bat 1.1.1|3759|P1 C/E3：`Rouge` 不是枚举，CC 回落 Pilot；无限 Casey、白金子弹和额外主动容量 4。未据此认定累计成长已恢复。|
+|TheRotBot-AllFloorsSafety 1.0.2|3745|P0 `ETG_AllFloorsSafety.dll`。C/E3：货币、商店、水桶、卖坑、初装及隐藏层。#3471、#3473 只修主机确认和终态发布，见下。|
+|Dallan-Pilot_Reskin_Primerdyne_Cyborg 2.4.1|3718|P3 A/E2：Old Carl 与 Primerdyne Cyborg 同属 R 的 Pilot 组，SpaceRogue 是资源集合，未新增角色枚举。|
+|ApacheThunder-ShotgunKinSwapper 1.2.0|3558|P2 `ShotgunKinSwapper.dll`。A/E2：大厅换装而非敌人替换。C/E3：备用装布尔位不能区分指定图库或共享材质，见下。|
+|Vutrizz-Kamehameha 1.0.1|3540|P3 A/E2：MtG 精灵目录覆盖 Glass Cannon、光束及图鉴；未改光束命中、弹药或伤害结算。|
+|EpimetheusEntertainment-EpimetheusEntertainment_Frisk 1.0.1|3531|P1 C/E3：Convict，初装依赖 Once More 的 `nn:gundertale`，无限与扩槽 1 不是武器映射的一部分。|
+|totally_real_team-Jacket_CC 1.0.2|3502|P2 C/E3：Convict，Casey 与 Winchester 未标无限；同基底原版旗不指定 Jacket。|
+|totally_real_team-Goose_CC 1.0.0|3497|P2 C/E3：Convict、无限 SAA 和纸箱；枪标志与主动装备各自恢复，不能假定隐身中间态重现。|
+|OrganicallyMaz-MazCC 1.2.3|3484|P1 C/E3：Convict、无限信号枪，背包及两个 `mazci:` 初装依赖 MazCustomItems 2.0.3；配置字符串不代替双方内容准入。|
+|side_dish-CC_Voiceroid_skin_pack_EtG 1.0.0|3457|P2 C/E3：13 份 CC 配置只列基底与名字，不是 R 换肤。两份 `rogue`、三份 `SpaceRogue` 均回落 Pilot，占用选角名额。|
+|CustomCharacters-NikoCustomCharacter 1.0.0|3377|P1 C/E3：只声明 BepInEx，实际要 CC 发现 `Niko Oneshot`；Guide、无限 Cat Claw、燃烧瓶和发射器。|
+|CustomCharacters-RalseiCustomCharacter 1.0.0|3369|P1 C/E3：只声明 BepInEx；父目录与 Ralsei-ENG 均写 Ralsei，Guide、无限 Teapot。与第二批 TeamPlanetside-Ralsei 并非同一包。|
+|PixelFez-Ray_Gun_from_COD_Zombies 1.0.0|3343|P3 A/E2：Flash Ray 的武器、图鉴及光束帧；两份 `desktop.ini` 不是加载入口，未新增枪或光束补丁。|
+|Jorindi-ThePlunderer 1.1.0|3302|P1 C/E3：清单未列 CC；Pirate 的 `Rogue` 回落 Pilot。决斗手枪标无限，Blunderbuss 未标。|
+|totally_real_team-The_mimic_CC 1.0.0|3260|P2 C/E3：Marine 解析为 Soldier，四甲、无限 Magnum、两个宝箱相关被动；未见自行接管开箱的代码。|
+|LiZ0only-The_Intruder 1.0.2|3187|P2 C/E3：Convict、Casey、Trank Gun、Double Vision；带 `intruder-ccremove.spapi`，注释中的 infinite 不算枪标记。|
+|Dallan-Gungeon_Halloween 1.5.2|3172|P2 C/E3：与依赖 Breach Halloween 的 `plugins/Halloween/halloween-resprite.spapi` 仅大小写不同，组名却不同；31 张 Synergrace 图不在该清单所列组内。|
+|Vutrizz-Power_Pole 1.0.0|3146|P3 A/E2：Casey 图鉴和武器帧，含一份 `.pdn`；未改变挥击、反弹或持有人。|
+|EpimetheusEntertainment-Zagreus 0.0.1|3108|P2 C/E3：Pilot、Blasphemy 和狼；选角、剑气材质和随从 Owner 不是同一状态。|
+|Dallan-Bullet_Alt_Reskin_Rabbit_Recolors 1.0.4|3038|P3 A/E2：R 的 15 套 Bullet Alt 配色指向替代装集合；不是 15 个备用槽。|
+|EpimetheusEntertainment-EpimetheusEntertainmentsNinja 1.0.3|3038|P1 C/E3：短名与第六批 Warrens-The_Ninja 重合。Ninja 枚举 3 有效，但原版身份选旗回落 PlayerRogue；烟雾弹和爆炸诱饵依赖容量。|
+|Nevernamed-The_Mistake_CLASSIC 0.1.2|2999|P1 C/E3：Robot、无限 Klobbe、Derringer、垃圾与玻璃石，配置每层空响修正 −1；不以枪数推断空响或随从状态。|
+|PixelTGMD-Pixel_Hunter 1.0.3|2974|P2 C/E3：Hunter 解析为 Guide；有 Casey、全金属外壳等初装，是 CC 角色配置，不是单纯换图。|
+|Dallan-Convict_Reskin_Casual_Convict 2.1.0|2963|P3 A/E2：R 的 Convict 高级替换只列角色和大厅素材；不改变过去关资格。|
+
+### 第七批交叉定位
+
+- **重名有两层**。12 包的 `plugins/characterdata.txt` 路径相同，分目录可防文件覆盖。但 CC 2.2.8 的 `Loader.LoadCharacterData` 递归查找，短名空格换下划线、加 `Player` 后转小写，`CharacterBuilder.BuildCharacter` 以此键 `Add`。33 份配置只有 32 个键，13 份配置有非注释的无限枪；`playerralsei` 在同包内重复，`playerslayer`、`playerthe_ninja` 跨第六、七批重复。若均构建到该步，后项不能以同键加入，不预测谁先成功。目录隔离不能增加 21 个旗位或改变[恢复选旗](../../src/Session/EtgMultiplayerReconnect.cs)。本批 20 个 CC 包中 17 个直接声明 CC，另三包须自行核实依赖和扫描位置。R 按 1.2.4、MtG 按 1.9.3 核对，不假定旧版完全等价。
+- **ShotgunKinSwapper**：清单 MtG 1.9.2，插件 1.2.0。`GameManager.Awake` 包装调用下一层再安排大厅检查。读取 5005 和目标角色 1000，找到换装器后改 `TargetLibrary` 所用集合的材料及 `materialInst`，清自定义触发并反射调 `Start`；本仓教徒匹配的是 `Update`，未见同靶。原版换装交换两库，离厅清备用槽不等于清当前库。远端按本地预制体选库，[重连](../../src/Session/EtgMultiplayerRecoveryState.cs)只对备用位差异调用无参换装，不能重建具体目标库。不假设场景中的库一定不同。
+- **AllFloorsSafety（AFS）**：清单依赖为空，但根程序集引用 MtG API 和 RuntimeDetour 21.12.13.1，插件自报 1.0.0。`GMStart → SetupHooks` 尝试装 10 个业务钩。对照构建 DLL 的 `-ShowPairs`，可直接定位 `MinorBreakable.Break()` / `Break(Vector2)`、`FireplaceController.OnFireExtinguished`、`ShopItemController.Interact(PlayerController)` 和 `ShopSubsidiaryZone.HandleSetup(BaseShopController,RoomHandler,List<GameObject>,List<ShopItemController>)`，分别 4/5/2/5/1 对。本仓 `PlayerItem.Pickup` 另由原版程序集 `GetTypes` 枚举，归于动态审核，不混加。AFS 业务实例回调传入插件对象，换装器实例回调传入类型对象；宿主 Detour 22.1.29.1 构造器的非空检查不能证明接收者正确或必然拒绝。以下按钩生效分析，不由启动先后推断内外层。
+- **初装、克隆与随从**。AFS 的 `SetupItems` 直接和经 `ItemBuilder.Init` 两次进入 `FakePrefabHooks.Init`，每次含直领被动、主动拾取及五个非泛型克隆重载；每层只转发一次，双装不是双领。另挂 `EnemyDatabase.GetOrLoadByGuid`，未见本包填充同伴表。`InitializeInventory` 在下一层返回后按名直领 Safety Round；实物是普通 `PassiveItem`，不是原版大师弹。影子 Start 被拦截，恢复按兼容目录及实例重新挂载，不靠名称补发。模板激活、重选初装拦截后的克隆去向及注册失败仍待同装验证。
+- **原生事务**。AFS 自写 `m_currency`，不走原版 `Mathf.Max(0, value)`；鼠钥匙不足额路径不能假设仍分期。圆桌的纹章在 `Initialize` 后设免费并改共享 `PersistsOnPurchase`，有纹章时 `Interact` 早退。若外层整段替换不调下一层，可绕过本仓 NPC 准入、钥匙预留或货架登记；下游发物、`PurchaseItem` 和商店生成后重采样仍可能执行，不能判定整笔交易丢失。`Sell Creep (Nakatomi)` 条件可另查本地主玩家的大师弹或 Safety Round，不是远端背包证明，也不能据此断言主机布局快照失效。不接管这些事务。
+
+### #3471 未破碎不确认成功 · C/E3 → 局部 E4
+
+AFS 按城堡、非空且不可点燃的 Goop 判保护对象，不按桶名。两个 `Break` 重载各自判断，不互调。灭火包装在返回后置位，获准破坏前先清位；原版禁用件也可不置 `m_isBroken` 直接返回。旧[主机请求](../../src/World/EtgMultiplayerEnvironmentRequests.cs)却无条件回复 Applied/1。现在只在 `IsBroken` 成立时计成功，否则走既有 Unknown/0；已碎仍 Terminal。与[发布及回放](../../src/World/EtgMultiplayerEnvironmentReplayViews.cs)的破碎判据一致。
+
+[定向回归](../../etg-test-lab/offline/World/test_minor_break_ack.ps1)编译实际请求及前后缀，默认用替身，`-CoreDir` 指向独立框架副本时两次启动自编夹具，交换 Harmony 与 RuntimeDetour 注册顺序。旧版在模型与 Harmony 先装时均复现原生调用及广播 0、却计成功 1。候选两序核放行、拦截、原生禁用、已碎及异常的调用数、回执、计数与发布。只验主机无参请求，不推定真实插件嵌套或客机可回放。
+
+### #3473 替代卖坑开口终态 · C/E3 → 局部 E4
+
+AFS 的 `HandleSoldItem` 迭代器调用自有 `HandleSellPitOpening`，不经过[原版协程包装](../../src/World/EtgMultiplayerSellPresentation.cs)。`OnDisable` 可能晚到；爆炸标记在等待前已置位，单凭该位不能发开坑。两份方法体均在换破栅格后同一步解除防坠。现复用[主机隐藏入口扫描](../../src/World/EtgMultiplayerHiddenFloorEntries.cs)，通过原有同层活远客、楼层和切层门禁且实际看到已炸、非空破栅格时，调用既有单调发布。第一条即可是 revision 1、阶段 3，不伪造阶段 1/2、爆炸或切层。空图仍沿用原来的通行判定，但不作发布证据。
+
+[入口与发布回归](../../etg-test-lab/offline/World/test_stage2_5_hidden_floor_dwell.ps1)旧版替代开口无终态；修后核扫描先到、原生三阶段先到、重复扫描、远离坑口、未炸、完整或缺图、无活远客和加载/恢复屏障。[入口负控](../../etg-test-lab/offline/Networking/test_t3_p2_w7_10.ps1)保留四条路线。验证到发送边界，不代收包或真实同装。集成门禁及未验项见 [#3418](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/3418)。
 
 ## 证据与复核边界
 
