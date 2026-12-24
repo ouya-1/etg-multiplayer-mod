@@ -16,7 +16,7 @@ Affected 未准入；旧失败及 `test_p3b_07.ps1` 漂移保留。[#3417](netwo
 
 [394.4](RELEASE-v0.394.4.md) 重连/热加入双开冒烟过，已发未部署。
 
-#2367 [难度](lobby-difficulty-design.md)三档＋自定义，不随机双王。#2173 [特殊模式](special-modes-redteam-20261205.md)：04 覆写、FSM、彩虹、HCP、祝福阻断。均仅审查。
+[#2367 难度](lobby-difficulty-design.md) #3442 滑块＋左右按钮（离线）。#2173 [特殊模式](special-modes-redteam-20261205.md)：04 覆写、FSM、彩虹、HCP、祝福阻断，仅审查。
 
 [三人复检](three-player-review-20261204.md) #2135–#2146 仅离线，未合推/部署。
 
