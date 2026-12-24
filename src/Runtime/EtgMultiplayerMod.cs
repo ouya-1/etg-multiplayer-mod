@@ -12,7 +12,7 @@
 //   [20] frame [21] sprite anchor [22..23] floor (ushort, 0 = foyer)
 // Command line:
 //   -etgm-listen N          bind UDP port N (auto-retries N+1..N+8 if busy)
-//   -etgm-connect ip:port   client mode: send to peer
+//   -etgm-connect host[:port]   client mode: send to peer
 //   -etgm-autohost          host session opens automatically on start
 //   -etgm-showui            open the multiplayer panel on start
 //   -etgm-tag NAME          log/UI label (handy when dual-boxing)
@@ -1050,16 +1050,7 @@ namespace EtgMultiplayer
                     }
                     else if (string.Compare(a, "-etgm-connect", true) == 0 && i + 1 < args.Length)
                     {
-                        IPEndPoint target;
-                        if (ParseConnectTarget(args[i + 1], cfgRemotePort.Value, out target))
-                        {
-                            // 句柄要等 UDP adapter 绑定之后才能分配（`StartListen` 在 `ParseArgs` 之后），
-                            // 所以这里只记下目标；绑定成功后再由 `ApplyPendingConnectTarget` 变成对端。
-                            pendingConnectEndpoint = target;
-                            lobbyPanelInput.UseCommandLineTarget(target);
-                            connectionState.SetLink(LinkState.Connecting);
-                        }
-                        else Log.LogWarning("-etgm-connect requires an IPv4 address or IPv4:port; ignoring invalid target.");
+                        pendingConnectAddress = args[i + 1];
                     }
                     else if (string.Compare(a, "-etgm-autohost", true) == 0)
                     {

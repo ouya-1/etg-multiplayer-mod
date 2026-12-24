@@ -3,7 +3,7 @@ $owner = 'EtgMultiplayer.EtgMultiplayerPlugin'
 $index = New-TestInputIndex -ReferencePath ([Net.IPEndPoint].Assembly.Location) -VirtualSource @(
     @{ Path = 'VectorSignature.cs'; Text = 'namespace UnityEngine { public struct Vector3 {} }' }
     foreach ($part in 'Session','SessionLeave','TeamEntry','Menu','Restart','Reconnect','RecoveryState','CoopPastDuel',
-        'Transport','SteamBridge','Floors','FoyerLobby','ProjectileWire','Protocol','Mod') {
+        'Transport','SteamBridge','Floors','FoyerLobby','ProjectileWire','Protocol','Mod','UdpConnectTarget') {
         $path = Get-LifePath $part
         @{ Path = $path; Text = [IO.File]::ReadAllText($path) }
     }
@@ -19,7 +19,7 @@ $methods = @(
     'RestartToFoyer RestartToFoyerInternal RestartWrite32 HandleRestartFoyerPacket TickFoyerRestartRelay TickFoyerRestart'
     'EnterFoyerRestart RetireRunForFoyer RetireFoyerRecovery RetireSessionRecovery RetireFoyerLobby InvokeNativeCoopRestart'
     'TeamRoomOpen LeaveTeamRoom CloseTeamRoom LeaveNetworkSession ClearPendingSteamJoin CancelPendingMenuJoin BackFromNetworkMenu'
-    'BeginClientConnection StartHostSession ClearPeersAndEnemiesForEntry ReconnectCurrentClient ParseConnectTarget UseUdpTransport'
+    'BeginClientConnection StartHostSession ClearPeersAndEnemiesForEntry ReconnectCurrentClient UseUdpTransport'
     'SetManualPeer ClearManualPeer SteamSessionTeardown ResetLocalSessionState BuildPacket WritePacketHeader'
 ) -split ' '
 $fields = @(

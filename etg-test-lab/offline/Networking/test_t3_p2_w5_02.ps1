@@ -115,7 +115,8 @@ public static class W502Audit {
         Check(Flat(M(core,"ClearSteamJoin").Body)=="{steamJoining=false;steamJoinLobbyTarget=\"\";}","clear order");
         Check(Flat(M(core,"DirectJoinAccepted").Body)=="{steamJoining=false;}","direct join must not clear target");
         const string h="networkMenuJoinView.";
-        Ordered(M(menu,"BeginMenuJoining"),"if(networkMenuView!=NetworkMenuView.Join)return;",h+"ClearBrowserOrigin();","if(!BeginSteamJoinLobby(target))","return;}",h+"SteamJoinAccepted(target);","joinClock.BeginAttempt","SetNetworkMenuView(NetworkMenuView.Connecting);","if(!BeginClientConnection(target))","return;}",h+"DirectJoinAccepted();","joinClock.BeginAttempt");
+        Ordered(M(menu,"BeginMenuJoining"),"if(networkMenuView!=NetworkMenuView.Join)return;",h+"ClearBrowserOrigin();","if(!BeginSteamJoinLobby(target))","return;}",h+"SteamJoinAccepted(target);","joinClock.BeginAttempt","SetNetworkMenuView(NetworkMenuView.Connecting);","DirectJoinSource.Menu");
+        Ordered(M(menu,"JoinDirect"),"if(!BeginClientConnection(target))","yieldbreak;}",h+"DirectJoinAccepted();","joinClock.BeginAttempt");
         Ordered(M(dir,"OnDirectoryData"),"try{","if(data.m_bSuccess==0)","if(room==null||!room.Joinable)","if(!port.Join(id))","return;}","port.DirectoryJoinAccepted(id);","catch(");
         var directoryPort=byFile["EtgMultiplayerFoyerBossRush.cs"].Members.OfType<StructDeclarationSyntax>().Single(x=>x.Identifier.ValueText=="SteamDirectoryHost");
         Check(Flat(M(directoryPort,"Join").Body)=="{returnowner.BeginSteamJoinLobby(id);}","directory join uses the real Steam join");

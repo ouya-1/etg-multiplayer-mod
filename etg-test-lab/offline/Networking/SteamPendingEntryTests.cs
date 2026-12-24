@@ -96,7 +96,7 @@ namespace EtgMultiplayer
             Guid admission = admissionAttemptId;
             int generation = steamLobby.OperationGeneration, effects = events.Count;
             string target = steamLobby.CurrentLobbyId, host = steamLobby.HostSteamId;
-            Check(!BeginClientConnection("127.0.0.1:202"), "pending Steam rejects actual client entry");
+            Check(!BeginClientConnection(UdpConnectTarget.Parse("127.0.0.1:202", 7777)), "pending Steam rejects actual client entry");
             Check(!UseUdpTransport(), "Steam phase rejects UDP before fastpath");
             Check(linkError == "Leave the current session before using LAN/IP.", "pending join gives existing leave message");
             GUILayout.click = false; GUILayout.buttonCalls = 0;
@@ -182,7 +182,7 @@ namespace EtgMultiplayer
                 && plugin.steamJoinLobbyTarget == "" && plugin.pendingClientJournal == null
                 && plugin.availableClientJournal != null && plugin.diskWrites == 0 && plugin.endWrites == 0,
                 "real cancel preserves available recovery and returns to Join");
-            Check(plugin.BeginClientConnection("127.0.0.1:202") && plugin.manualPeer.value == 202
+            Check(plugin.BeginClientConnection(UdpConnectTarget.Parse("127.0.0.1:202", 7777)) && plugin.manualPeer.value == 202
                 && plugin.activeTransport == plugin.udpTransport && plugin.activeTransportKind == TransportKind.Udp,
                 "UDP retry after real cancel selects the new target");
             plugin.HandleSteamSocketsEvent(connected);
@@ -219,7 +219,7 @@ namespace EtgMultiplayer
                         plugin.steamJoining = false; plugin.steamJoinLobbyTarget = "";
                         plugin.steamSocketsTransport.closed = true;
                         if (panel) { GUILayout.click = true; plugin.ProjectionDrawPanelOpenButton(); }
-                        else Check(plugin.BeginClientConnection("127.0.0.1:202"), "idle or unavailable accepts UDP join");
+                        else Check(plugin.BeginClientConnection(UdpConnectTarget.Parse("127.0.0.1:202", 7777)), "idle or unavailable accepts UDP join");
                         Check(plugin.activeTransport == plugin.udpTransport && plugin.activeTransportKind == TransportKind.Udp
                             && plugin.hosting == panel && plugin.HasManualPeer == !panel && plugin.linkError == "",
                             "idle or unavailable selects UDP even after closed Steam transport");
@@ -230,7 +230,7 @@ namespace EtgMultiplayer
                 plugin.hosting = role == "host"; plugin.sessionStarted = role == "session";
                 if (role == "client") plugin.SetManualPeer(new PeerHandle { value = 901 });
                 object adapter = plugin.activeTransport;
-                Check(!plugin.UseUdpTransport() && !plugin.BeginClientConnection("127.0.0.1:202")
+                Check(!plugin.UseUdpTransport() && !plugin.BeginClientConnection(UdpConnectTarget.Parse("127.0.0.1:202", 7777))
                     && plugin.activeTransport == adapter && plugin.peers.Count == 1 && plugin.combatResets == 0,
                     "idle lobby does not bypass existing bound-session transport gate");
                 GUILayout.click = true; GUILayout.buttonCalls = 0; plugin.ProjectionDrawPanelOpenButton();

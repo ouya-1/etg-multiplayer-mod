@@ -498,7 +498,7 @@ namespace EtgMultiplayer
             LobbyLabelStyle(host.Title, 28);
             host.Title.Text = board ? host.Text("TEAM ROOM", "组队大厅")
                 : create ? host.Text("CREATE ROOM", "创建房间")
-                : join ? host.Text("JOIN BY ID / IP", "房间号 / IP 加入")
+                : join ? host.Text("ID / ADDRESS", "房间号 / 地址加入")
                 : host.Text("MULTIPLAYER", "联机大厅");
             string linkError = host.LinkProblem;
             bool error = !string.IsNullOrEmpty(linkError);
@@ -581,7 +581,7 @@ namespace EtgMultiplayer
             }
             if (browser)
             {
-                RoomIdButton.Text = host.Text("JOIN BY ID / IP", "房间号 / IP 加入");
+                RoomIdButton.Text = host.Text("ID / ADDRESS", "房间号 / 地址加入");
                 LobbyPlace(RoomIdButton, LobbyMetrics.LobbyMargin, page.FooterY, LobbyMetrics.LobbySecondaryWidth, LobbyMetrics.LobbyAction, s);
                 LobbyActionStyle(RoomIdButton, ButtonKind.Secondary, "browser_join", true);
                 host.LayoutBrowser(page, headerRight, screen, s);
@@ -625,7 +625,7 @@ namespace EtgMultiplayer
             {
                 menuFieldTitle.Text = host.Text("DIRECT / RESUME", "直连与续档");
                 host.Host.Text = host.Text("HOST ROOM", "创建房间");
-                host.Join.Text = host.Text("JOIN BY ID / IP", "房间号 / IP 加入");
+                host.Join.Text = host.Text("ID / ADDRESS", "房间号 / 地址加入");
                 LobbyPlace(host.Join, LobbyMetrics.LobbyMargin, page.FooterY, LobbyMetrics.LobbySecondaryWidth, LobbyMetrics.LobbyAction, s);
                 LobbyActionStyle(host.Join, ButtonKind.Secondary, "browser_join", true);
                 menuFacts.Text = host.Text(

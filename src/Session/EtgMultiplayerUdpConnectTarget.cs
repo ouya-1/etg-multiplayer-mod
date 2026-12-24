@@ -1,0 +1,73 @@
+using System;
+using System.Globalization;
+using System.Net;
+using System.Net.Sockets;
+
+namespace EtgMultiplayer
+{
+    internal sealed class UdpConnectTarget
+    {
+        internal readonly string Text;
+        private readonly string host;
+        private readonly int port;
+        internal IPEndPoint Endpoint { get; private set; }
+
+        private UdpConnectTarget(string text, string host, int port, IPAddress address)
+        {
+            Text = text;
+            this.host = host;
+            this.port = port;
+            if (address != null) Endpoint = new IPEndPoint(address, port);
+        }
+
+        internal static UdpConnectTarget Parse(string text, int defaultPort)
+        {
+            if (string.IsNullOrEmpty(text)) return null;
+            string value = text.Trim();
+            string host = value;
+            int port = defaultPort;
+            int colon = value.IndexOf(':');
+            if (colon >= 0)
+            {
+                host = value.Substring(0, colon);
+                string tail = value.Substring(colon + 1);
+                if (tail.Length > 5 || !int.TryParse(tail, NumberStyles.None, CultureInfo.InvariantCulture, out port))
+                    return null;
+            }
+            if (host.Length == 0 || port <= 0 || port > 65535) return null;
+            IPAddress address;
+            if (IPAddress.TryParse(host, out address))
+            {
+                if (address.AddressFamily != AddressFamily.InterNetwork) return null;
+            }
+            else
+            {
+                if (host.Length > 254 || Uri.CheckHostName(host) != UriHostNameType.Dns) return null;
+                bool hasLetter = false;
+                foreach (char character in host)
+                    if (char.IsLetter(character)) { hasLetter = true; break; }
+                if (!hasLetter) return null;
+            }
+            return new UdpConnectTarget(value, host, port, address);
+        }
+
+        internal IAsyncResult BeginLookup()
+        {
+            return Dns.BeginGetHostAddresses(host, null, null);
+        }
+
+        internal void FinishLookup(IAsyncResult lookup)
+        {
+            try
+            {
+                foreach (IPAddress address in Dns.EndGetHostAddresses(lookup))
+                    if (address.AddressFamily == AddressFamily.InterNetwork)
+                    {
+                        Endpoint = new IPEndPoint(address, port);
+                        break;
+                    }
+            }
+            catch (SocketException) { }
+        }
+    }
+}

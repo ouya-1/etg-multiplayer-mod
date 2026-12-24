@@ -17,7 +17,7 @@ function Invoke-N3Fixture([string[]]$code,[string]$main) {
         [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($unit,$parse,"unit$($unit.Length).cs")
     })
     $refs = [Microsoft.CodeAnalysis.MetadataReference[]]@(foreach ($path in [AppContext]::GetData('TRUSTED_PLATFORM_ASSEMBLIES').Split([IO.Path]::PathSeparator)) {
-        if ([IO.Path]::GetFileName($path) -match '^System\..*\.dll$') {
+        if ([IO.Path]::GetFileName($path) -match '^(System\..*|Microsoft\.Win32\.Primitives)\.dll$') {
             [Microsoft.CodeAnalysis.MetadataReference]::CreateFromFile($path)
         }
     })

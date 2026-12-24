@@ -53,7 +53,7 @@ $specifications = [ordered]@{
     'EtgMultiplayerCoinAttract.cs' = @('coinAttractSnapshot','CoinAttractSnapshotFrameCore')
     'EtgMultiplayerReconnect.cs' = @('ReconnectCurrentClient', 'ResetCurrentClientForReconnect', 'ResetUnstartedClientForRebind', 'RebindSteamClientForReconnect')
     'EtgMultiplayerMenu.cs' = @('BeginClientConnection', 'ClearPeersAndEnemiesForEntry')
-    'EtgMultiplayerModNetworkHeartbeat.cs' = @('connectionState','link','linkError','sinceLastRx','IsClient', 'ParseConnectTarget', 'SetManualPeer', 'ClearManualPeer')
+    'EtgMultiplayerModNetworkHeartbeat.cs' = @('connectionState','link','linkError','sinceLastRx','IsClient', 'SetManualPeer', 'ClearManualPeer')
     'EtgMultiplayerChallengeRoomTransport.cs' = @('receiveFlow','DropDeferredPacketsFrom')
     'EtgMultiplayerModEnemyLifecycle.cs' = @('ClearDeathDescriptorResends')
     'EtgMultiplayerMod.cs' = @('MsgLeaveSession', 'NativeLeaveSendCount', 'PacketSize', 'BuildPacket', 'WritePacketHeader','MaxPeers','lobbyPanelInput')
@@ -362,7 +362,7 @@ namespace EtgMultiplayer { internal static class TeamRoomEntryFlow {' + (Read-Me
     $code = @($product,$receiveCode,$deathCode,$helloCode,$leaveCode,$native,$fixture)
     foreach ($name in 'EtgMultiplayerWorkScheduler.cs','EtgMultiplayerSteamNoticeCore.cs','EtgMultiplayerConnectionStateCore.cs','EtgMultiplayerProtocol.cs','EtgMultiplayerReliableStream.cs','EtgMultiplayerDeathStreamWire.cs','EtgMultiplayerProjectileWire.cs',
         'EtgMultiplayerClientRecoveryGateCore.cs','EtgMultiplayerRosterAnnouncementLedgerCore.cs',
-        'EtgMultiplayerSessionAdmissionTransitionsCore.cs','EtgMultiplayerLobbyPanelInputSessionCore.cs') {
+        'EtgMultiplayerSessionAdmissionTransitionsCore.cs','EtgMultiplayerLobbyPanelInputSessionCore.cs','EtgMultiplayerUdpConnectTarget.cs') {
         $code += [IO.File]::ReadAllText((Resolve-N3Source $source $name))
     }
     $run = Invoke-N3Fixture $code 'ReconnectBroadcastStreamMain'

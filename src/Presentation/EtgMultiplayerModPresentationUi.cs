@@ -1218,10 +1218,11 @@ namespace EtgMultiplayer
             if (panelDiagnosticsOpen || (!host.hosting && (!isClient || host.link != LinkState.Connected)))
             {
                 GUILayout.Space(6);
-                GUILayout.Label(EtgMultiplayerPlugin.NetworkUiHost.MenuText("Host IP or IP:Port", "主机 IP 或 IP:端口"));
-                host.lobbyPanelInput.AcceptPanelEdit(GUILayout.TextField(host.ipField, LobbyPanelInputSessionCore.PanelAddressLimit));
-                if (GUILayout.Button(EtgMultiplayerPlugin.NetworkUiHost.MenuText("Connect", "连接")) && !host.listenFailed)
-                    host.BeginClientConnection(host.ipField);
+                GUILayout.Label(EtgMultiplayerPlugin.NetworkUiHost.MenuText("Host IP or hostname[:port]", "主机 IP 或域名[:端口]"));
+                host.lobbyPanelInput.SetAddress(GUILayout.TextField(host.ipField, LobbyPanelInputSessionCore.PanelAddressLimit));
+                if (GUILayout.Button(host.ResolvingHost ? EtgMultiplayerPlugin.NetworkUiHost.MenuText("Resolving...", "正在解析…")
+                    : EtgMultiplayerPlugin.NetworkUiHost.MenuText("Connect", "连接")) && !host.listenFailed && !host.ResolvingHost)
+                    host.JoinDirect(host.ipField);
             }
 
             GUILayout.Space(6);

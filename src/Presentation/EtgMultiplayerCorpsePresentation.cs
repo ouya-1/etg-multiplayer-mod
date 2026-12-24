@@ -334,7 +334,15 @@ namespace EtgMultiplayer
             internal bool IsDowned(int slot) { CoopLife life; return owner.coopLives.TryGetValue(slot, out life) && life.downed; }
 
             internal static void ApplyGhostShipRotation(global::EtgMultiplayer.EtgMultiplayerPlugin.Peer p, global::tk2dBaseSprite shipSpr, bool isDodgeRolling) { EtgMultiplayerPlugin.ApplyGhostShipRotation(p, shipSpr, isDodgeRolling); }
-            internal bool BeginClientConnection(string address) { return owner.BeginClientConnection(address); }
+            internal bool ResolvingHost
+            {
+                get { return owner.pendingLookup != null && owner.lookupSource == DirectJoinSource.Panel
+                    && owner.pendingLookup.Text == owner.ipField.Trim(); }
+            }
+            internal void JoinDirect(string address)
+            {
+                owner.StartCoroutine(owner.JoinDirect(UdpConnectTarget.Parse(address, owner.cfgRemotePort.Value), DirectJoinSource.Panel));
+            }
             internal void BeginUnifiedHostSession(string source) { owner.BeginUnifiedHostSession(source); }
             internal int boundPort { get { return owner.boundPort; } }
             internal static byte[] BuildPlayerStatePacket(byte slot, global::UnityEngine.Vector3 pos, byte flags, byte clipIdx, byte frameIdx, byte sprX, ushort floor, uint seq, uint sourceTick, byte[] buffer = null) { return EtgMultiplayerPlugin.BuildPlayerStatePacket(slot, pos, flags, clipIdx, frameIdx, sprX, floor, seq, sourceTick, buffer); }

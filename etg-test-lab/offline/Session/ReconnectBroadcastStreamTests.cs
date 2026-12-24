@@ -48,7 +48,7 @@ namespace EtgMultiplayer
             uint epoch = sessionEpoch;
             int floor = myFloor;
             int previousProtects = protectedCalls, previousPersists = persisted;
-            if (route == "udp") Require(BeginClientConnection("127.0.0.1:27015"), "UDP reconnect rejected.");
+            if (route == "udp") Require(BeginClientConnection(UdpConnectTarget.Parse("127.0.0.1:27015", 7777)), "UDP reconnect rejected.");
             else
             {
                 activeTransportKind = TransportKind.Steam;
@@ -179,7 +179,7 @@ namespace EtgMultiplayer
                 plugin.blankPendingRequests.Add(1, new PendingBlankRequest());
                 plugin.blankRelays.Add(new BlankRelay()); plugin.recentDeathDescriptors.Add(new object());
                 plugin.udpTransport.result = new PeerHandle(3);
-                Require(plugin.BeginClientConnection("127.0.0.2:27015"), "New UDP target rejected.");
+                Require(plugin.BeginClientConnection(UdpConnectTarget.Parse("127.0.0.2:27015", 7777)), "New UDP target rejected.");
                 Require(plugin.prepares == 1 && plugin.peerClears == 1 && !plugin.sessionStarted
                     && plugin.protectedCalls == 0 && plugin.blankStreams.Count == 0
                     && plugin.pendingBlankReplays.Count == 0 && plugin.blankPendingRequests.Count == 0

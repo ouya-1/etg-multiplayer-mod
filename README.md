@@ -66,6 +66,12 @@
 - **提示缺桥或旧桥：** 退出游戏。已有 BepInEx 的安装，从 v0.383.0 插件升级包把 `EtgMultiplayerMod.dll` 和整个 `etgm_native/` 一起复制到 `BepInEx/plugins/`。确认 `etgm_native/` 里同时有 `etgm_steamnet_bridge.dll` 和 `etgm_steamnet_bridge.dll.build.txt`，然后重启。全新安装用 v0.383.0 整包，解压到含 `EtG.exe` 的目录。不要只补文本文件，也不要用 378 或其他版本的旧桥。
 - **确需旧后端：** 全队退出游戏，在 Steam → 属性 → 启动选项填写 `-etgm-steam-backend p2p`，再重开**非公开房**（`t=p2p1`）。删除该选项并重启即可回到 Sockets。游戏不会因缺桥、连不上或掉线而自动改用 P2P；选择 IP/UDP 是另一个独立入口。旧 `sns1`、`sns2` 和 `p2p1` 房不能混连，能在浏览器看见不表示能加入。
 
+## UDP 直连 / Direct connect
+
+在「房间号 / 地址加入」或 F9 面板输入 `play.example.com:7777` 或 `192.168.1.20:7777`，也可用启动参数 `-etgm-connect play.example.com:7777`。省略端口时使用 `Network.RemotePort`（默认 `7777`）。域名须能解析到 IPv4，房主的 UDP 端口须可达；不要加 `https://` 或路径。
+
+Enter `play.example.com:7777` or an IPv4 address in **ID / ADDRESS** or the F9 panel. You can also use `-etgm-connect play.example.com:7777`. Without a port, the game uses `Network.RemotePort` (default `7777`). The hostname must resolve to IPv4 and the host's UDP port must be reachable.
+
 ## 集合与队内信号 / Assembly and signals
 
 普通大厅里，全队到地牢入口集合，不用按 F7/F8 准备。默认 F8 开关左侧信息栏；F7/F8 模拟人数仅用于调试。按住 T 选择短语，松开发送，回中取消；H 标点。可在原生键位设置中改绑。绑定手柄按钮时用右摇杆选短语，标点取瞄准点，展开地图时取地图中心。

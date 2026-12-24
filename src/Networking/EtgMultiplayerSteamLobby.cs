@@ -1216,18 +1216,22 @@ namespace EtgMultiplayer
 
         public static string Clean(string raw)
         {
+            return Clean(raw, MaxPasteLength);
+        }
+
+        internal static string Clean(string raw, int maxLength)
+        {
             if (string.IsNullOrEmpty(raw)) return "";
             char[] buffer = new char[raw.Length];
             int count = 0;
-            for (int i = 0; i < raw.Length && count < MaxPasteLength; i++)
+            for (int i = 0; i < raw.Length && count < maxLength; i++)
             {
                 char c = raw[i];
                 if (c < 0x20 || c == 0x7F) continue;
-                if (count == MaxPasteLength - 1 && char.IsSurrogatePair(raw, i)) break;
+                if (count == maxLength - 1 && char.IsSurrogatePair(raw, i)) break;
                 buffer[count++] = c;
             }
-            string clean = new string(buffer, 0, count).Trim();
-            return clean.Length > MaxPasteLength ? clean.Substring(0, MaxPasteLength) : clean;
+            return new string(buffer, 0, count).Trim();
         }
     }
 }

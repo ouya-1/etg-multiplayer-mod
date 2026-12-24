@@ -94,11 +94,11 @@ namespace EtgMultiplayer
         private static void ValidateClientJournal(ClientRecoveryJournal journal)
         {
             ClientJournalCodecPolicy.ValidateWorld(journal, MaxPeers);
-            IPEndPoint endpoint;
+            UdpConnectTarget target = UdpConnectTarget.Parse(journal.address, 7777);
             // R13.3：对端身份可以是 IP:port，也可以是 Steam 对端文本（steam:<id>）。
             // 两条形状都合法，其余一律拒绝。
             RequireRecovery(journal.address != null && journal.address.Length <= 64
-                && (ParseConnectTarget(journal.address, 7777, out endpoint)
+                && ((target != null && target.Endpoint != null)
                     || SteamJoinTargets.IsSteamPeerAddress(journal.address)),
                 "Invalid recovery host address.");
             RequireRecovery(journal.grants.Count <= PickupGrantJournalCapacity && journal.drops.Count <= PickupDropJournalCapacity

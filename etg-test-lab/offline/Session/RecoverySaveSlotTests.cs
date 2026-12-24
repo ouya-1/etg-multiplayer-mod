@@ -534,11 +534,6 @@ namespace EtgMultiplayer
         private void ValidateClientRecoveryAssets(ClientRecoveryJournal journal) { applications++; }
         private void ApplyRecoveryInventory(PlayerController player, RecoveryInventory inventory,
             GunSoulRecovery gunSoul = null) { inventoryApplications++; }
-        private static bool ParseConnectTarget(string text, int port, out System.Net.IPEndPoint endpoint)
-        {
-            endpoint = null;
-            return text == "127.0.0.1:7777";
-        }
         private static bool IsFinite(float value) { return !float.IsNaN(value) && !float.IsInfinity(value); }
         private static bool IsCompletePacket(byte[] packet) { return false; }
         private static PickupState ReadPickupMessage(byte[] bytes, out int id, out UnityEngine.Vector2 position)

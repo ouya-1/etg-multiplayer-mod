@@ -13,6 +13,7 @@ function Plain($p) {
 Plain $PSCommandPath
 . (Join-Path $PSScriptRoot '../../support/t3/Session/HighLockSources.ps1') (Join-Path $repo 'src')
 . (Join-Path $PSScriptRoot '../../support/t3/Session/R26A.ps1') -VerifyWalletCut
+$r26Inputs += Get-T3Path UdpConnectTarget
 if ((Source Reconnect) -notmatch 'if \(applyingRecovery \|\| activeEffectsState\.applyingDamageCredit') { throw 'Reentrant save gate' }
 $code = @(
 @'
@@ -297,7 +298,6 @@ namespace EtgMultiplayer {
     $r26Apply
 @'
         }
-        static bool ParseConnectTarget(string a,int n,out IPEndPoint ep){ep=null;return a=="offline";}
         class SteamJoinTargets {public static bool IsSteamPeerAddress(string a){return false;}}
         static void ValidateNpcContributionJournal(ClientRecoveryJournal j){}
         class NpcTradeCodec {public static void ValidateOwner(byte[] b,Guid id,uint epoch,int floor){}}
@@ -340,7 +340,7 @@ namespace EtgMultiplayer {
         WalletApplication wallet=new WalletApplication{BranchId=Guid.NewGuid(),PendingBaselineId=Guid.NewGuid()};
         WalletApplication LocalWallet(){return wallet;}
         void TickTeleporterJournalPosition(){}
-        string ConnectionText(PeerHandle h){return "offline";}
+        string ConnectionText(PeerHandle h){return "127.0.0.1:7777";}
         GunSoulRecovery CaptureGunSoulRecovery(PlayerController p,uint x){return new GunSoulRecovery();}
         uint CaptureGunSoulPersonalSequence(){return 0;}
         NpcJailRecovery CaptureNpcJailRecovery(PlayerController p){return null;}
@@ -545,6 +545,9 @@ namespace EtgMultiplayer {
                 byte[] b=EncodeClientJournal(j);encoded=PackRecoveryFile(2,b);
                 Check(BitConverter.ToUInt16(encoded,4)==(catalog?21:20),"new disk version");
                 var decoded=DecodeClientJournal(UnpackRecoveryFile(2,encoded));
+                Check(decoded.address=="127.0.0.1:7777","journal keeps concrete peer");
+                decoded.address="play.example.org:7777";
+                Reject(delegate{ValidateClientJournal(decoded);},"hostname is not a stored peer identity");
                 Check(decoded.damageWire==p.wireSessionId&&decoded.damageApplied==300&&decoded.damageGeneration==7
                     &&decoded.damageSequence==40&&decoded.inventory.item.damageCooldown==100&&decoded.activeItemUseOrdinal==130,
                     "CJ roundtrip");
