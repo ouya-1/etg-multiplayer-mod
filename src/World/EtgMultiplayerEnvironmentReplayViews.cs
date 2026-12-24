@@ -1062,9 +1062,9 @@ namespace EtgMultiplayer
                 return;
             }
             // Alive synchronizes HP, not unacknowledged damage transactions.
-            // Preserve object-wide cleanup for the existing non-Alive states.
             if (status != EnvironmentAlive)
-                ClearPendingEnvironmentRequestsForObject(id, status == EnvironmentTruthChestUnsealed ? status : (byte)0);
+                ClearPendingEnvironmentRequestsForObject(id, status == EnvironmentTruthChestUnsealed ? status : (byte)0,
+                    kind == EnvironmentTrap && status == EnvironmentTriggered ? packet[EnvironmentFlipDirectionOffset] : (byte)0);
             if (status == EnvironmentAlive && kind != EnvironmentMajor) return;
             if (!EnvironmentReplayAllowed())
             {
