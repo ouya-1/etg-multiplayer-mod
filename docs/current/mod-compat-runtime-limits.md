@@ -1,6 +1,6 @@
 # 联机时的第三方 Mod 限制 · #3418
 
-适用于[第三方兼容性矩阵](mod-compat-matrix.md)列出的版本。主线已随 #3422 升至 0.413.0 / compat413 / wire255，各端须同更。**第五至八批修复不在已发行的 v0.412.1 包内，未部署，最高 E4。** 离线结果不能证明同装可启动（E5）或主客机奖励、进度和输入一致（E6）。
+适用于[第三方兼容性矩阵](mod-compat-matrix.md)列出的版本。源码继承 #3470/#3472 的 0.414.0 / compat414 / wire255，各端须同更。**v0.413.0 已含第五至八批修复；v0.414.0 发行包仍不含第九批 #3475 告警扩展。** 本批未部署，最高 E4。离线结果不能证明同装可启动（E5）或主客机奖励、进度和输入一致（E6）。
 
 ## 开房前
 
@@ -23,6 +23,21 @@
 10. **联机前各端先停用 AllFloorsSafety，尤其是要跑隐藏层、买鼠钥匙或续局时。** 不要展开它附带的工程 ZIP 安装。Slayer 和 The_Ninja 各留一版，Ralsei 的两份角色配置不要同时载入。详见[第七批矩阵](mod-compat-matrix.md#第七批新样本30-包)。
 
 11. **联机前各端停用 Coop Versus Mod 1.0.1；只是不输入 `vs start` 不够。** 两套八色 Kirby、两种 Skeleton 分别只留一包。需要稳定续局时避开依赖外部角色存档、接触免伤或过坑飞行的组合。见[第八批矩阵](mod-compat-matrix.md#第八批新样本30-包)。
+
+12. **使用本 Mod 时，各端启动前停用 GungeonOnlineCoOp 和 Gungeon Online，不要等告警。** 局中不用 `gungeonseed`，包括 `checkseed`。要保持原生击退和白闪，先停用 Stronger Hit Feedback；需要原版鼠箱分配时停用 Configurable Rat Chests。详见[第九批矩阵](mod-compat-matrix.md#第九批新样本30-包)。
+
+## 第九批新样本的运行时边界
+
+|场景|实际边界与建议|
+|---|---|
+|双联机引擎|GungeonOnlineCoOp 1.2.8 与第五批 Gungeon Online 不是同一个插件。前者不连接也有菜单和默认 F8 冲突；另一会话激活后还可能拦截死亡、开箱复活及切层，入场出错时可能清原生 Boss 输入锁与镜头。换键或调整顺序不能分配控制权。#3475 只提示启动下一帧已加载的实例，不禁用插件，也不检测后续热加载。|
+|种子与房间|GungeonSeedMod 若需设置种子，只在主机开局前做；局中各端避免 `setseed`、`newseed`、`reset`、`checkseed`，查询也可能消耗或重置随机流。Bunker 房配置指向 Hollow，不是说明首段的 R&G。统一房间包与依赖仍不能保证自然入池；要求稳定流程时避开该房，不强行传送或注入。|
+|击退与闪光|Stronger Hit Feedback 会放大一条原生击退路径。瞬时单目标即使敌人存活也可走该分支，客机请求不带这项额外倍率。命中同步不等于白闪时长、音效和位移相同。不要全局补倍数。|
+|鼠箱|Configurable Rat Chests 关闭 `Use rat items?` 会清指定奖励，随机抽中同一件也不触发固定件个人重掷。开启后，重复件仍按受益人另抽；`Always guns` 还可能被插件自身的随机分支覆盖。不能用某一端看到的奖池推断每个人所得。|
+|枪与被动|Clip Overflow 让单发枪参与倍率取整，不保证多一发。各端统一插件和属性来源；无主地面枪、影子与本人持枪读数可以不同。Items And Cool Stuff 的弹匣、生命和空响是被动属性，别把日志当二次拾取、发币或换层补给的凭据。|
+|随从|Randomised Familiar Shaders 的轨道体开关独立于总开关。要求一致时关闭轨道体及跟随轨道体效果，避免每层重抽。Owner、动作和姿态对齐不能证明随机颜色或额外材质层相同。|
+|自定义角色|Jacket、Ralsei、Rat、Aimbot、Megaman 各只留一份可扫描的 `characterdata.txt`。Ralsei 本包就有两份；Rat 和 Megaman 有同键不同初装。JacketMod、RalseiCustomCharacterMod、Lammi、megamantest 未声明 CC。各端核对实际基底和装备，不靠短名、无限枪或额外槽位续局；AimbotCCReskin 是角色包，拳赛散帧目录不符。Finn 不要只按说明推定依赖已装。|
+|换肤与换图|八套十五色描述不要平铺到同一目录。Carrot Sword 与 Blasphemy 即使分组也共用部分武器、弹体和特效帧；Baby Good Kernel 与旧物品换图也有重合。同一目标尽量只启用一个来源。Brawler 的 `ccremove` 针对 Marine 基底表现，不是换肤选项。|
 
 ## 第八批新样本的运行时边界
 

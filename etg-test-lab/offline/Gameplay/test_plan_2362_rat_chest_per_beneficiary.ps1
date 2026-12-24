@@ -410,6 +410,20 @@ $members
             var il = new List<CodeInstruction>(RatChestInteractTranspiler(new CodeInstruction[]{call}));
             Check(il.Count==2 && il[0].opcode==OpCodes.Ldarg_0 && il[1].opcode==OpCodes.Call &&
                 ((MethodInfo)il[1].operand).Name=="ShouldReplaceWholeRatChest", "Interact IL");
+            foreach (bool remote in new bool[]{false,true}) {
+                var plugin=Start(667,667,0);
+                var pool=new GenericLootTable { id=667 };
+                var __instance=new Chest { ChestIdentifier=Chest.SpecialChestIdentifier.RAT };
+                __instance.lootTable.lootTable=pool;
+                if (remote) PrepareRatChestBeforeClientOpen(__instance);
+                $remember
+                var randomPiece=NpcPersonalChestSpewLoot(new List<GameObject>{
+                    new GameObject { pickup=PickupObjectDatabase.GetById(pool.id) } }, new Vector3(), __instance)[0].pickup;
+                plugin.RegisterPersonalWorldLoot(randomPiece,CapturePickupState(randomPiece),false);
+                plugin.BackfillPersonalLootForLateJoins();
+                Check(__instance.lootTable.lootTable==pool && __instance.lootTable.rolls==0 && !plugin.hostRetired &&
+                    plugin.Drop(0)==667 && plugin.Drop(1)==667 && plugin.Drop(3)==667,"random rat piece treated as forced");
+            }
             foreach (bool remote in new bool[]{false,true})
             foreach (int id in new int[]{626,662,663,667}) {
                 var p=Start(id,0,0); p.Open(id,remote,true);
@@ -444,7 +458,7 @@ $members
             Check(ShouldReplaceWholeRatChest(GameManager.Instance.PrimaryPlayer,667,normal),"multi-ID bypassed");
             normal.forceContentIds.RemoveAt(1); a.sessionStarted=false;
             Check(ShouldReplaceWholeRatChest(GameManager.Instance.PrimaryPlayer,667,normal),"offline bypassed");
-            return "PASS #2362 C# 5: 24 Rat owner cases; 9 roll retries; 4 Rainbow owner/backfill checks; DropGun and SpawnItem throws, re-entry and pending guard; FIFO pressure, all-pinned cap and release; non-Rat, multi-ID, offline, null creation and late join.";
+            return "PASS #2362 C# 5: 24 Rat owner cases; 2 unforced Rat drops; 9 roll retries; 4 Rainbow owner/backfill checks; DropGun and SpawnItem throws, re-entry and pending guard; FIFO pressure, all-pinned cap and release; non-Rat, multi-ID, offline, null creation and late join.";
         }
     }
 }

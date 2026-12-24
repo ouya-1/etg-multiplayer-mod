@@ -34,7 +34,7 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
-        const string Ggv = "pretzel.etg.ggv", Online = "gungeononline.multiplayer";
+        const string Ggv = "pretzel.etg.ggv", Online = "gungeononline.multiplayer", OnlineCoop = "gungeononline";
         const string GoopWarning = "GGV Optimize Goop Updates is enabled; disable it on the host and every client for multiplayer. EtG Multiplayer does not change GGV configuration.";
         readonly List<string> warnings = new List<string>();
         EtgMultiplayerPlugin Log { get { return this; } }
@@ -78,8 +78,11 @@ namespace EtgMultiplayer
                 nextFrame();
                 if (plugin.pending != null && plugin.pending.MoveNext()) throw new Exception(label + ": polling");
                 int actualGoop = plugin.warnings.Count(text => text == GoopWarning);
-                int actualEngine = plugin.warnings.Count(text => text.Contains("Gungeon Online") && text.Contains("loaded"));
+                var engineWarnings = plugin.warnings.Where(text => text.Contains("Gungeon Online") && text.Contains("loaded")).ToList();
+                int actualEngine = engineWarnings.Count;
                 bool ok = actualGoop == goop && actualEngine == engine && plugin.warnings.Count == goop + engine
+                    && new[] { Online, OnlineCoop }.All(id => engineWarnings.Count(text => text.Contains("(" + id + ")"))
+                        == (loaded.TryGetValue(id, out var entry) && entry?.Instance != null ? 1 : 0))
                     && awakeReads == 0 && Chainloader.Reads == 1;
                 Console.WriteLine((ok ? "PASS " : "FAIL ") + label + ": GGV=" + actualGoop + "/" + goop
                     + " online=" + actualEngine + "/" + engine + " reads(awake,total)=" + awakeReads + "," + Chainloader.Reads);
@@ -87,7 +90,17 @@ namespace EtgMultiplayer
             }
             Check("late GGV", () => loaded[Ggv] = enabled, 1, 0);
             Check("late Gungeon Online", () => loaded[Online] = online, 0, 1);
+            void LoadCoop() { loaded[OnlineCoop] = new BepInEx.PluginInfo { Instance = new object() }; }
+            Check("early Online Co-Op", () => {}, 0, 1, LoadCoop);
+            Check("late Online Co-Op", LoadCoop, 0, 1);
             void Both() { loaded[Ggv] = enabled; loaded[Online] = online; }
+            Check("Co-Op before Online and GGV", Both, 1, 2, LoadCoop);
+            Check("Co-Op after Online and GGV", LoadCoop, 1, 2, Both);
+            Check("Co-Op removed before report", loaded.Clear, 0, 0, LoadCoop);
+            Check("Co-Op missing instance", () => loaded[OnlineCoop] = new BepInEx.PluginInfo(), 0, 1, () => loaded[Online] = online);
+            Check("Co-Op null entry", () => loaded[OnlineCoop] = null, 0, 0);
+            Check("similar Co-Op identifiers", () => { loaded[OnlineCoop + ".extra"] = online;
+                loaded[OnlineCoop.ToUpperInvariant()] = online; }, 0, 0);
             Check("both early", () => {}, 1, 1, Both);
             Check("both late", Both, 1, 1);
             Check("removed during startup", loaded.Clear, 0, 0, Both);

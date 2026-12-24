@@ -2,13 +2,13 @@
 
 ## 兼容与武器
 
-[#3418 矩阵](mod-compat-matrix.md) · [限制](mod-compat-runtime-limits.md)：八批 219 包/152 直接托管条目，开放 4/5。#3474 恢复前撤旧齐射监听，仅 E4。停用 Coop Versus、AllFloorsSafety、双联机及 GGV Goop，避开 AP 续局和 CC 重名。
+[#3418 矩阵](mod-compat-matrix.md) · [限制](mod-compat-runtime-limits.md)：九批 249 包/159 直接托管条目，开放 4/5。#3475 告警扩展仅 E4，未含于 v0.414.0。停用其他联机、Coop Versus、AllFloorsSafety 及 GGV Goop；避开局中查种、AP 续局和 CC 重名。
 
 [#3470/#3472 原版机制 18 项](original-mechanics.md)：源码 0.414.0/compat414/wire255，各端同更。两波仅离线 E4；D4 待定。
 
 **[复验](architecture-v2-handoff.md)**：#3412/14/15 武器、长帧与 Goop 仅离线，未定因。#3317 实发 374/379。#3315–16 快照、桌面报错及 196 保留。#3290 墙炮、#3280–83 蝙蝠/魅惑、#3285 易碎物已修，双倍宝箱停用。#3288 互捡未增发，挂点报错保留。#3274 核七项；#3276 摇杆 12/12、#3277 末帧。#3271/72 无头过；#3278 桌面 FAIL、手柄待验，#3275 墙王 RED。未部署、未用 WINDOW、未验 Steam/异地。#3232 仍 7/10，#3242 缺新消息、资源、Boss。
 
-#3423–25、#3432、#3446 仅离线。旧失败及 `p3b_07` 漂移保留。[#3417](network-il-roi.md) · [#3421](online-coop-comparison.md)。
+#3423–25、#3432、#3446 仅离线；旧失败及 `p3b_07` 漂移保留。[#3417](network-il-roi.md) · [#3421](online-coop-comparison.md)。
 
 ## 发行与现场记录
 
@@ -18,9 +18,7 @@
 
 [#2367 难度](lobby-difficulty-design.md) #3442 滑块＋左右按钮（离线）。#2173 [特殊模式](special-modes-redteam-20261205.md)：04 覆写、FSM、彩虹、HCP、祝福阻断，仅审查。
 
-[三人复检](three-player-review-20261204.md) #2135–#2146 仅离线，未合推/部署。
-
-[388.9](RELEASE-v0.388.9.md) 未部署。[H1–H4、#2129–32](NEXT_GOAL.md)。
+[三人复检](three-player-review-20261204.md) #2135–46 仅离线未合推；[388.9](RELEASE-v0.388.9.md) [H1–H4、#2129–32](NEXT_GOAL.md)。均未部署。
 
 #2297–2310、2312–2358 [弹幕等](steam-stutter-audit-20261120.md) C399 离线过；#377 帧时、公网及四人长局待验。
 
