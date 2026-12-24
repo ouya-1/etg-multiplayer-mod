@@ -28,7 +28,9 @@ $swap = foreach ($statement in $native.Block.Statements) {
 }
 $mount = $native.Block.Statements | Where-Object {
     [string]$_.Expression.Left -ceq 'recoveryActiveItems' -or
-        ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ForStatementSyntax] -and $_.ToString().Contains('MountRecoveryItem('))
+    [string]$_.Declaration.Type -ceq 'Gun[]' -or
+    [string]$_.Expression.Expression -ceq 'player.stats.RecalculateStats' -or
+    ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ForStatementSyntax] -and $_.ToString() -match 'MountRecovery(Item|Gun)\(')
 }
 $finish = $native.Finally.Block.Statements[0].Finally.Block.Statements | Where-Object {
     [string]$_.Expression.Left -ceq 'recoveryActiveItems'
@@ -195,6 +197,7 @@ namespace Minstrel {
     }
 }
 class Gun : PickupObject {
+    public ProjectileVolleyData mountedVolley, modifiedVolley;
     public void CeaseAttack(bool force) {}
     public List<int> DuctTapeMergedGunIDs;
     public PlayerController CurrentOwner;
@@ -235,6 +238,26 @@ class PlayerItem : PickupObject {
 }
 class HealthHaver : List<string> {}
 class Projectile : List<string> {}
+class ProjectileVolleyData : List<string> { public bool automatic; }
+class PlayerStats {
+    public event Action<ProjectileVolleyData> AdditionalVolleyModifiers;
+    public void RecalculateStats(PlayerController player, bool heal, bool clamp) {
+        foreach (var gun in player.AllGuns) {
+            var volley = new ProjectileVolleyData();
+            AdditionalVolleyModifiers?.Invoke(volley);
+            gun.modifiedVolley = volley;
+        }
+    }
+}
+class VolleyPassive : PassiveItem {
+    public string label;
+    public override void Pickup(PlayerController player) {
+        base.Pickup(player);
+        player.stats.AdditionalVolleyModifiers += Modify;
+    }
+    public void Modify(ProjectileVolleyData volley) { volley.Add(label); volley.automatic = true; }
+    public void DisableEffect() { Owner.stats.AdditionalVolleyModifiers -= Modify; }
+}
 class ShotPassive : PassiveItem {
     public string label;
     public override void Pickup(PlayerController player) {
@@ -256,6 +279,7 @@ class DamagePassive : PassiveItem {
 }
 class DamageActive : PlayerItem {
     public string label;
+    public void Modify(ProjectileVolleyData volley) { volley.Add(label); }
     public void Process(Projectile shot, float chance) { shot.Add(label); }
     public static int bosses;
     public override bool Equals(object other) { return other is DamageActive; }
@@ -330,6 +354,7 @@ namespace LichItems {
 class Bloodthirst {}
 class StatModifier { public int statToBoost, modifyType; public bool ignoredForSaveData, isMeatBunBuff; public float amount; }
 class PlayerController : Component {
+    public PlayerStats stats = new PlayerStats();
     public Action<PlayerItem> equip;
     public Action<float, bool, HealthHaver> OnAnyEnemyReceivedDamage, beforeClear;
     public event Action<Projectile, float> PostProcessProjectile;
@@ -355,6 +380,8 @@ class PlayerController : Component {
         var gun=new Gun { attached=behavior,CurrentOwner=this };
         AllGuns.Add(gun);
         if(!delayed) behavior.Attach(this);
+        stats.RecalculateStats(this, false, false);
+        gun.mountedVolley = gun.modifiedVolley;
         return gun;
     }
     public List<PassiveItem> passiveItems = new List<PassiveItem>();
@@ -389,6 +416,7 @@ public class RecoveryEquipmentProbe {
     bool failActive;
     PickupObject CreateRecoveryItem(RecoveryEquipment saved, PlayerController player) {
         if (saved.state.pickupId == 71) return new ShotPassive { label = "new" };
+        if (saved.state.pickupId == 72) return new VolleyPassive { label = "new" };
         if (saved.state.kind == 2) return new DamagePassive { label = "new passive" };
         if (failActive) throw new InvalidDataException("active creation failed");
         return new DamageActive { label = "new active" };
@@ -446,6 +474,61 @@ public class RecoveryEquipmentProbe {
             probe.blockDrops = false;
             if (!AllowDrop(player.activeItems[0])) throw new Exception("drop not released after restore");
         } finally { Instance = null; }
+    }
+    static void ObserveVolley(ProjectileVolleyData volley) { volley.Add("observer"); }
+    static void BoundVolley(VolleyPassive item, ProjectileVolleyData volley) { volley.Add("bound:" + item.label); }
+    public static void VolleyReplacement() {
+        foreach (bool observerFirst in new[] { true, false })
+        foreach (bool early in new[] { false, true }) {
+            var player = new PlayerController();
+            var probe = new RecoveryEquipmentProbe();
+            var saved = new RecoveryInventory();
+            saved.guns.Add(new RecoveryEquipment { state = new PickupState { pickupId = 12, kind = 1 } });
+            var old = new VolleyPassive { label = "old" };
+            if (observerFirst) player.stats.AdditionalVolleyModifiers += ObserveVolley;
+            old.Pickup(player);
+            if (!observerFirst) player.stats.AdditionalVolleyModifiers += ObserveVolley;
+            if (early) old.DisableEffect();
+            probe.ReplaceItems(player, saved);
+            if (!early) old.DisableEffect();
+            var plain = player.AllGuns.Single();
+            foreach (var volley in new[] { plain.mountedVolley, plain.modifiedVolley })
+                if (volley.automatic || string.Join(",", volley) != "observer")
+                    throw new Exception("restored gun automatic=" + volley.automatic + ": " + string.Join(",", volley));
+            saved.passives.Add(new RecoveryEquipment { state = new PickupState { pickupId = 72 } });
+            for (int restore = 0; restore < 2; restore++) {
+                probe.ReplaceItems(player, saved);
+                var current = player.AllGuns.Single();
+                foreach (var volley in new[] { current.mountedVolley, current.modifiedVolley })
+                    if (!volley.automatic || string.Join(",", volley) != "observer,new")
+                        throw new Exception("re-equipped volley: " + string.Join(",", volley));
+            }
+        }
+    }
+    public static void VolleyOwnership() {
+        var player = new PlayerController();
+        var other = new PlayerController();
+        var old = new VolleyPassive { label = "old" };
+        var foreign = new VolleyPassive { label = "foreign" };
+        var active = new DamageActive { label = "active" };
+        old.Pickup(player);
+        active.Pickup(player);
+        foreign.Pickup(other);
+        player.stats.AdditionalVolleyModifiers += foreign.Modify;
+        player.stats.AdditionalVolleyModifiers += active.Modify;
+        player.stats.AdditionalVolleyModifiers += volley => volley.Add("closure:" + old.label);
+        player.stats.AdditionalVolleyModifiers += old.Modify;
+        player.stats.AdditionalVolleyModifiers += new VolleyPassive { label = "unlisted", Owner = player }.Modify;
+        var method = typeof(RecoveryEquipmentProbe).GetMethod("BoundVolley", BindingFlags.Static | BindingFlags.NonPublic);
+        player.stats.AdditionalVolleyModifiers += (Action<ProjectileVolleyData>)method.CreateDelegate(typeof(Action<ProjectileVolleyData>), old);
+        var saved = new RecoveryInventory();
+        saved.guns.Add(new RecoveryEquipment { state = new PickupState { pickupId = 12, kind = 1 } });
+        new RecoveryEquipmentProbe().ReplaceItems(player, saved);
+        other.AllGuns = new List<Gun> { new Gun() };
+        other.stats.RecalculateStats(other, false, false);
+        string calls = string.Join(",", player.AllGuns.Single().modifiedVolley);
+        if (calls != "foreign,closure:old,unlisted,bound:old" || other.AllGuns.Single().modifiedVolley.Single() != "foreign")
+            throw new Exception("retained volley callbacks: " + calls);
     }
     public static void ShotReplacement() {
         var saved = new RecoveryInventory();
@@ -537,11 +620,15 @@ public class RecoveryEquipmentProbe {
         passive.Pickup(player);
         active.Pickup(player);
         player.PostProcessProjectile += active.Process;
+        player.stats.AdditionalVolleyModifiers += active.Modify;
+        player.AllGuns = new List<Gun> { new Gun() };
         try {
             new RecoveryEquipmentProbe { failActive = true }.ReplaceItems(player, DamageInventory());
             throw new Exception("active creation failure ignored");
         } catch (InvalidDataException error) when (error.Message == "active creation failed") {}
+        player.stats.RecalculateStats(player, false, false);
         if (!ReferenceEquals(player.passiveItems.Single(), passive) || !ReferenceEquals(player.activeItems.Single(), active)
+            || player.AllGuns.Single().modifiedVolley.Single() != "old active"
             || Dispatch(player.OnAnyEnemyReceivedDamage) != "old passive,old active" || player.beforeClear != null
             || player.Fire() != "old active")
             throw new Exception("failed preparation changed live equipment or subscriptions");
@@ -1055,7 +1142,7 @@ foreach ($slots in 1,2) {
 }
 foreach ($case in 'BankerPayment','AngelRevival','BankerModifier','TimedModifiers','KillStreak','GunGrowth','PlayerBuff',
     'FirstPickupReward','DerivedBonus','CompanionModifiers','GunAffixModifiers','DamageReplacement','DamageOwnership','DamagePreparation',
-    'ShotReplacement','ShotOwnership') {
+    'ShotReplacement','ShotOwnership','VolleyReplacement','VolleyOwnership') {
     try {
         [RecoveryEquipmentProbe]::$case()
         "PASS recovery $case"

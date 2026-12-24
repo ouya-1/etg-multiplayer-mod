@@ -1,8 +1,8 @@
 # 第三方 Mod 兼容性矩阵 · #3418
 
-**开房前：各端关闭 Gungeon Go Vroom 的 `Optimize Goop Updates`，只用一个联机引擎。** [第二批](#第二批新样本24-包)、[第三批](#第三批新样本14-包)、[第四批](#第四批新样本30-包)、[第五批](#第五批新样本30-包)、[第六批](#第六批新样本30-包)、[第七批](#第七批新样本30-包)另有轮盘、限伤、奖励、跨世界地点、角色重名与恢复、在线翻译和替代交易限制。见[运行时限制](mod-compat-runtime-limits.md)。
+**开房前：各端关闭 Gungeon Go Vroom 的 `Optimize Goop Updates`，只用一个联机引擎。** [第二批](#第二批新样本24-包)、[第三批](#第三批新样本14-包)、[第四批](#第四批新样本30-包)、[第五批](#第五批新样本30-包)、[第六批](#第六批新样本30-包)、[第七批](#第七批新样本30-包)、[第八批](#第八批新样本30-包)另有轮盘、限伤、奖励、跨世界地点、角色重名与恢复、在线翻译、替代交易和本地对战限制。见[运行时限制](mod-compat-runtime-limits.md)。
 
-七批共 **189 包 / 147 个托管 DLL 条目**（按分发 ZIP 直接携带的 DLL，工程压缩包内的构建副本另列）。首批 v0.412.0 索引基线 `582f39672`，集成基线 `e1a92ddeb`。第五至七批修复不在已发行的 v0.412.1 包内。第六批集成到 #3422 的 `266d6ce05`，第七批继承源码 0.413.0、**compat413 / wire255**，未改协议。未部署、未启动游戏、未执行样本插件入口，未用 WINDOW。**最高 E4，不表示任何一包已实机兼容。**
+八批共 **219 包 / 152 个托管 DLL 条目**（按分发 ZIP 直接携带的 DLL，工程压缩包内的构建副本另列）。首批 v0.412.0 索引基线 `582f39672`，集成基线 `e1a92ddeb`。第五至八批修复不在已发行的 v0.412.1 包内。第六批集成到 #3422 的 `266d6ce05`，第七、八批继承源码 0.413.0、**compat413 / wire255**，未改协议。未部署、未启动游戏、未执行样本插件入口，未用 WINDOW。**最高 E4，不表示任何一包已实机兼容。**
 
 ## 怎么读表
 
@@ -400,6 +400,62 @@ AFS 按城堡、非空且不可点燃的 Goop 判保护对象，不按桶名。�
 AFS 的 `HandleSoldItem` 迭代器调用自有 `HandleSellPitOpening`，不经过[原版协程包装](../../src/World/EtgMultiplayerSellPresentation.cs)。`OnDisable` 可能晚到；爆炸标记在等待前已置位，单凭该位不能发开坑。两份方法体均在换破栅格后同一步解除防坠。现复用[主机隐藏入口扫描](../../src/World/EtgMultiplayerHiddenFloorEntries.cs)，通过原有同层活远客、楼层和切层门禁且实际看到已炸、非空破栅格时，调用既有单调发布。第一条即可是 revision 1、阶段 3，不伪造阶段 1/2、爆炸或切层。空图仍沿用原来的通行判定，但不作发布证据。
 
 [入口与发布回归](../../etg-test-lab/offline/World/test_stage2_5_hidden_floor_dwell.ps1)旧版替代开口无终态；修后核扫描先到、原生三阶段先到、重复扫描、远离坑口、未炸、完整或缺图、无活远客和加载/恢复屏障。[入口负控](../../etg-test-lab/offline/Networking/test_t3_p2_w7_10.ps1)保留四条路线。验证到发送边界，不代收包或真实同装。集成门禁及未验项见 [#3418](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/3418)。
+
+## 第八批新样本（30 包）
+
+2026-12-24，#3418，起点 `f79a778a7`。[Thunderstore 社区目录](https://thunderstore.io/c/enter-the-gungeon/api/v1/package/) 返回 476 项。按 `owner-name` 忽略大小写及版本排除矩阵 189 包，排除弃用、当前版非活动项及前批四种工具/框架；按全版本下载合计降序、同分按标识排序。第 8 位 TeamGAE-Gun_Animation_Editor 1.6.5（2684）是独立制图应用，根包只有说明、图标、清单和两个工具 ZIP，不算游戏 Mod，顺延至 Shadow Rider。MtgTwitchAPI 虽有 Tools 标签，实际是进程内插件，保留。官方下载均可达，无下架或失败补位。30 份根清单的名称、版本及依赖集合与目录一致；新旧标识交集 0，也没有与前七批同名不同作者的根包。
+
+**189/147 + 30/5 = 219/152**。20 包仅 CC 配置及资源，5 包仅贴图或换肤，3 包 CC 加插件，2 包仅插件；后五包各直接分发一个托管 DLL。30 包内未见嵌套工程压缩包。按根清单列依赖，B = BepInExPack_EtG 5.4.2101，其他缩写见表首；“无”只指未声明。DLL 按 Cecil 读到的实际插件版本列出，不用 ZIP 版本代替。A 仅排除表内指明的冲突。
+
+|根包与版本|累计下载|声明依赖|交叉判定|
+|---|---:|---|---|
+|EpimetheusEntertainment-EpimetheusEntertainmentsShell 1.0.2|2912|M1.6.2、CC2.2.2|P2 C/E2：Shell 基于 Bullet，初装只列 Live Ammo，不能据基底推定剑或装备已恢复。|
+|GamandFriends-Blues 1.0.0|2869|M1.5.3、CC2.2.1|P2 C/E2：Convict，一心一甲、无限 Grey Mauser 与节拍器，枪号不携带角色无限标记。|
+|bwob-Skeleman 1.3.2|2868|无|P1 C/E3：Skeleton，Sling 无限；与 SKELETONZ 同键而初装不同。|
+|PixelFez-Juggernog_Over_Heart_Dispenser 1.0.0|2773|M1.5.3|P3 A/E2：53 张商店集合贴图，不接管取心、存心或扣款。|
+|Klyntar-Carnage 1.0.6|2766|M1.5.3、CC2.2.1、R1.2.0|P2 C/E2：`Carnage/characterdata.txt`，Pilot、无限 Mutation、重靴和荆棘铠甲，不是只换外观。|
+|MC077-MC07 1.1.14|2736|M1.5.3、CC2.2.1|P1 C/E3：Pilot，额外主动容量 2，Rogue Special、Fightsabre 均标无限。|
+|EpimetheusEntertainment-EpimetheusEntertainmentsCosmonaut 1.0.1|2700|M1.6.2、CC2.2.2|P1 C/E3：Pilot，Cosmo 与第六批 Stogie 同键；本版配 Blast Helmet，对方配 `nn:moonrock`。|
+|eltiolavara9-Nitra_Resprite 1.3.2|2679|M1.5.7、B|P3 A/E2：72 张 DynamiteGuy 集合贴图，未改爆炸或易碎物事务。|
+|FunniHeCool-Kirby_Gungeoneer_skins 1.0.2|2666|CC2.2.2、M1.6.1、B|P1 C/E3：实际有八套 Convict 初装；含伙伴、友谊饼干等，八键均与 Crostil 彩色包重合。|
+|kio_stdioh-Custom_Character_Kotonoha_Sisters 1.0.0|2645|M1.8.7、B、CC2.2.7|P1 C/E3：Akane、Aoi 均写 rogue，分别配无限 Shades、Smileys 左轮；与第七批 Voiceroid 重名。另有 24 张共享武器帧、2 张图鉴图。|
+|Fluoride-Solid_Snake 1.0.0|2633|M1.9.2、CC2.2.8、A0.4.24|P2 C/E2：Snake 的 Marine 解析为 Soldier，M1911 标无限，另有干扰弹、箱子和腰带。|
+|Mistyk1-Speedrunner_Custom_Character 1.0.0|2603|CC2.2.2、M1.6.2、B|P2 C/E2：Robot、无限 AWP、巫妖眼弹；并非修改全局计时的插件。|
+|TitanSans-The_Detective 2.0.0|2551|M1.5.3、CC2.2.1|P1 C/E3：Lam3y 与第七批 Lamey 同键，本版初装少激光瞄具。|
+|specterjo-The_Hitman_gloved 1.0.0|2526|M1.5.0、B、CC2.2.1|P2 C/E2：Hitman 基于 Pilot，Plunger 无限、银弹与双重视野，不是纯手套换图。|
+|FunniHeCool-Kirby_convict_skin 1.0.2|2434|CC2.2.2、M1.6.2、B|P1 C/E3：kirbygun 与第六批 Kirby With a Gun 同键，本版配罪犯初装而非无限 Magnum。|
+|atbmo-bmo 2.1.1|2427|M1.6.1、CC2.2.1|P2 C/E2：`bmo/` 内 BMO2.0，Robot、无限 3rd Party Controller；恢复身份不是短名。|
+|Dallan-Robot_Reskin_Rainbow_Robot 1.1.0|2426|M1.9.2、R1.2.2|P2 C/E2：15 份 Robot 方案与第七批 Rabbit Recolors 的 15 个配置路径相撞，实际组名不同；与黑红包的 Robot 同组不同选项。|
+|Darius_The_Templar-Knight_Templar 1.2.5|2404|M1.9.1、CC2.2.8、R1.2.4、A0.5.14|P1 `TemplarItems.dll` 1.0.0。C/E3：另记本地角色预制体、接触免伤与装备状态。盾后缀不裁决主动道具。|
+|Crostil-Kirby_Color_Pack_Custom_Character_Pack 1.0.0|2395|CC2.2.2、M1.6.1、B|P1 C/E3：八套均配无限 Magnum，与 FunniHeCool 八色包同路径同键。|
+|Viwi_mods-Cap 1.1.0|2390|B、M1.6.2|P1 C/E3：Cappy，未列 CC；`armor:` 留空，CC 2.2.8 解析失败会报错并跳过该值，不等于拒载整包。|
+|TeamTwitchAPI-MtgTwitchAPI 1.1.7|2357|B、M1.6.2|P2 `MtgTwitchAPI.dll` 1.1.7。A/E2：无直接补丁；投票及回调按进程运行，不能代表全队授权。|
+|AnimeGungeoneers-MetalBat 1.0.0|2308|M1.5.7、B|P2 A/E2：不是第七批 The Metal Bat 角色，不改挥击。C/E2：Casey 的 26 张武器贴图和一张图鉴图与 Power Pole 同路径。|
+|An3s-Coop_Versus_Mod 1.0.1|2307|M1.1.3|P0 `CoopVs.dll` 1.0.1。C/E3：未开对战也可清 Boss 输入锁，另有本地二号玩家操敌。联机前停用插件。|
+|itsnottemmy1-Void_Marshal_Custom_Character 1.0.0|2293|M1.5.3、CC2.2.1|P1 C/E3：Convict、额外主动容量 2，Laser Rifle 标无限，Void Marshal 未标。|
+|arcabe-SKELETONZ 0.1.7|2274|M1.9.1|P1 `SKELETON.dll` 0.1.5。C/E3：遗漏 A、CC；Skeleton 与 Skeleman 同键，另有 Testman。Gungear Slime 齐射监听见 #3474。|
+|AzazelWormwood-Arrness 1.0.3|2266|A0.3.27、B、CC2.2.2、M1.7.2、N1.0.2、Once More 1.30.0、Prismatism 2.7.9|P1 `arness.dll` 1.0.0。C/E3：根目录 CC、`arness-ccremove.spapi`、跨包初装，披风另设飞行与翻滚。|
+|Creeper-Druid 1.1.0|2253|CC2.2.1|P2 C/E2：Guide，无限弓、Baby Good Mimic 和 Wolf；两件道具不证明两只随从或命中归属。|
+|Law-Black_and_Red_Reskin_Pack 1.0.1|2248|M1.5.3、R1.0.0|P3 A/E2：六份换肤配置，含 Robot、Marine 及四个备用装组，无新增角色或装备。|
+|Randoms-JustATestCharacter_BKY 1.5.0|2218|CC2.2.2、M1.6.0、B|P2 C/E2：Bakey 写 Rogue，`Range Multiplier` 不匹配 `RangeMultiplier`；带无限 M1911、弹药架和太空龟，仍须关闭 GGV 固定键补弹。|
+|IceInMilk-The_Shadow_Rider_Custom_Character 2.0.0|2175|M1.5.3、CC2.2.1|P2 C/E2：`Shadow Rider/plugins/` 下 Shadow，Rogue、Blooper、Shadow Clone、Scope；不是本仓影子实例。|
+
+### 第八批交叉定位
+
+- **路径和角色键**：23 包共 39 份 `characterdata.txt`，其中 26 份初装标无限，20 包直列 CC。13 包的 `plugins/characterdata.txt` 路径忽略大小写后相同。两套八色 Kirby 在 `plugins/` 下有 3,448 张图和 8 份配置路径重合；分目录能防文件覆盖，不能隔离 CC 的字典。按 2.2.8 `Loader.ParseCharacterData → CharacterBuilder.BuildCharacter` 规则得 **30 个不同键**：`playerkirbg` 加 Blue、Crostil、Gray、Green、Orange、Purple、Red、Yellow 后转小写，另有 `playerskeleton` 重复。与第六、七批缓存另重合 Cosmo、kirbygun、Akane、Aoi、Lam3y 五键。仅当都被扫描并构建到 `Add` 才冲突，不猜加载赢家。
+- **选角和装备**：`Rogue` 不在原版枚举和别名中，回落 Pilot。[恢复选旗](../../src/Session/EtgMultiplayerReconnect.cs)对原版身份仅查对应原版路径，找不到即返回空；只有扩展身份才比较预制体枚举，不传 CC 键。#3469 在原生尝试丢弃本次恢复的主动实例时中止，不预判槽位，也不保证回滚先前副作用。换图另判：不同目录仍可能写同一 Casey 集合与帧名，R 同路径配置则可分目录隔离。
+- **直接补丁**：以构建 DLL 的 Harmony 配对和原版重载核对。五个 DLL 的程序集版本均为 1.0.0.0，插件 GUID 互异；均要求 MtG，Templar、SKELETON、Arrness 还要求 Alexandria。Templar `PatchAll` 的七处目标中，直接同靶是 `PlayerItem.Use(PlayerController, out float)`。本仓有幽灵、准入等可短路前缀及结算后缀；外部盾后缀只检查活动盾、使用者协同和已有盾图，换渲染与清理组件，不改返回值或结算。即使原方法未跑也不能从后缀或盾图推断使用成功。其余 `PlayerItem.Update`、重靴标志、盾移动及三处存取档补丁不是本仓同一目标，`NoMotionModifier` 在协同时可跳过原方法，不能推定两端位移相同。
+- **恢复与共享状态**：Templar 的四参 `MidGameSaveData` 构造后缀按原生存档 GUID、席位另记预制体名；`GetPlayerOnePrefab` 可换返回值，`Dungeon.GeneratePlayerIfNecessary` 前后可改合作预制体或重建本地二号玩家，受合作存档和记录条件限制。不是网络角色凭据。`TemplarArmor` 拾取向 Alexandria 玩家缓存写接触免伤，`Drop` 撤销，`OnDestroy` 只清弩修改、弓弹量并调基类。头盔有本地受伤、清房及蓄力状态；念珠的弹丸/光束、肩甲的受击回调另有销毁退订，不能照搬“永不退订”结论。Arrness 的披风按 `IsOverPitAtAll` 写飞行和空中翻滚，离坑才撤对应键，`DisableEffect` 仅记日志；`CurrentGoop` 直接取字段，外部读 `CanBeElectrified` 无空值判断，未见该分支铺设或通电。不猜测外部键所有权或模拟掉落。
+- **空响**：Templar 念珠 `Update` 随协同修改持有实例的 `BlankStunTime`（2/4 秒），原版按每件的伤害半径和时长对目标施加眩晕。远客[能力描述](../../src/Gameplay/ItemsAndOther/Items/EtgMultiplayerEffectProfiles.cs)由 ID 查本地预制体；[主机执行](../../src/Gameplay/ItemsAndOther/Weapons/EtgMultiplayerBlanks.cs)不单独应用 `spec.stunTime`。用全局最大值无法还原逐件范围与动态值，不借用主机身份，不恢复 #3426 已排除的空玩家回调。
+- **本地对战**：CoopVs 在 `StaticCam.Start` 尝试 RuntimeDetour 包装 `PlayerController.EnteredNewRoom`。先调下一层（原版只记进房时刻），再跟踪房间和清场解锁；本仓没有此同靶，不能靠换序隔离相机。`vs start` 的 `Startp2` 要求本地 `SecondaryPlayer`，原版单人 getter 返回空，远端席位不等于本地二号。有二号时可挂主玩家 `OnEnteredCombat`，从其当前房随机选敌，非 Boss 才加操控组件，另改二号弹量、受击和镜头；不是联机主机派发的控制权。不代管外部状态。
+- **未开对战也有影响**：`StaticCam.Update` 在检查 `isActive` 前调用 `HandleBossFreeze`。主玩家在 Boss 房且 `HasActiveEnemies(RoomClear)` 为假时，逐个清 `AllPlayers` 的 `bossKillCam`。原版 `BossKillCam` 自行设锁及收尾；[客机房态前缀](../../src/Session/EtgMultiplayerModSessionFloorBridge.cs)缺记录或敌数为零都返回假，主机走原版。外部可提前清此锁，但不会直接清普通或高级枪龙死亡协程的 `DraGunDeathController`，也不清[联机死亡视图](../../src/Gameplay/Combat/EtgMultiplayerBossDeathView.cs)的 `etgm-boss-death-view`。未证真实帧序或输入泄漏，不全局阻止解锁或伪造房间有敌人。
+- **投票**：MtgTwitchAPI `GMStart` 注册命令并给 GameManager 挂组件，不自动连接。`Initilize` 按频道连接，`MainPollController` 依据本地大厅、主玩家、暂停和非缩放时间处理队列，`ResolvePoll` 调用提交者委托，未见直接接管拾取、房间或弹幕。外接发奖仍需生产者保证受益人、主机唯一执行及重连去重。
+
+### #3474 旧装备改写恢复后的枪械弹列 · C/E3 → 局部 E4
+
+SKELETONZ 仅 Testman 初装列 `skeletonz:Gungear_slime`，CC 转小写后按 ID 查找；配置不证明注册或持有。实际拾取时 `CloneItem.Pickup` 给 `PlayerStats.AdditionalVolleyModifiers` 挂实例方法，把半自动模块改成自动；两次调用基类不等于注册两次。原版 `RemovePassiveItemAt` 移出并请求 `Destroy`，到 `PassiveItem.OnDestroy → DisableEffect` 才退订。[背包恢复](../../src/Session/EtgMultiplayerRecoveryState.cs)在 `AddGunToInventory` 内和最终重算时都可能经 `RecalculateStatsInternal → RebuildGunVolleys → ModVolley` 写入新枪。若旧件销毁晚到，即使随后退订也不会反转已写的弹列。#3468 的逐弹事件不覆盖这条路径。
+
+新件准备完成、旧表仍在时，复用 #3464 的引用判据，经事件只退本人旧主被动的直接实例回调。[装备回归](../../etg-test-lab/offline/Session/test_recovery_mod_equipment.ps1)用生产替换、挂枪和重算调用配自编事件替身，旧版卸下后仍为自动、调用 `observer,old`，修后保持半自动、仅 `observer`；保留装备连续恢复则各次仅 `observer,new`。覆盖观察者先后注册、提前或延后退订、重复监听、准备失败、异主、离列、闭包及绑定静态方法。仅验证事件顺序，不等于实际插件加载、Unity 销毁时点或联机开火。集成结果见 [#3418](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/3418)。
 
 ## 证据与复核边界
 

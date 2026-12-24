@@ -838,6 +838,13 @@ namespace EtgMultiplayer
                     foreach (Action<Projectile, float> callback in shotListeners.GetInvocationList())
                         if (IsReplacedItemListener(player, callback)) player.PostProcessProjectile -= callback;
                 }
+                FieldInfo volleyEvent = RecoveryItemField(typeof(PlayerStats), "AdditionalVolleyModifiers", typeof(Action<ProjectileVolleyData>));
+                Delegate volleyListeners = volleyEvent == null ? null : (Delegate)volleyEvent.GetValue(player.stats);
+                if (volleyListeners != null)
+                {
+                    foreach (Action<ProjectileVolleyData> callback in volleyListeners.GetInvocationList())
+                        if (IsReplacedItemListener(player, callback)) player.stats.AdditionalVolleyModifiers -= callback;
+                }
                 player.RemoveAllPassiveItems();
                 player.RemoveAllActiveItems();
                 player.ownerlessStatModifiers = new List<StatModifier>();
