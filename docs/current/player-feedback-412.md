@@ -1,6 +1,6 @@
 # v0.412.0 同机双开：玩家反馈排查
 
-`20261224-1` 为 1–9；另局 `20261224-3` 见 [10–17](#续报深查)。两次排查都不算修复验收。
+`20261224-1` 为 1–9，见 [#3422 离线处置](#首批离线处置)；另局 `20261224-3` 见 [10–17](#续报深查)。编号各节保留修前证据，两次排查都不算修复验收。
 
 [#3422](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/3422) · `20261224-1` · 发版 `c0cbebe75`，核至 `582f39672` 产品无差异。七份日志第 86 行均为 0.412.0 / wire 255。第一局主、客为 11864、468，客机单重启 10224，双重启 4408、5884；第二局 14748、4804。下文 `进程号:行` 指本地 `etgm_pid进程号.log`；未收到截图或视频。两局客机都是直连 UDP。
 
@@ -60,6 +60,34 @@
 原版 `DraGunRoar1.cs:38` 连发三颗巨石，落点圈对非幽灵玩家持续刷新至少 0.3 秒石化计时，禁止开枪。此前 #596 已补落地时实例化原生圈，但必须先收到有效落地消息。
 
 客机 `4804:13289`、`4804:13329`、`4804:13408` 记录唯一跟踪敌人身份 `etgm-dragun-advanced`。`EtgMultiplayerRocketSync.cs:171` 取最近活敌身份，`EtgMultiplayerRocketSync.cs:305` 原样编码；`RocketPacketWire.cs:14` 只认 0 或 32 字节。内存执行发版 `BuildRocketPacket` → `IsCompleteRocketPacket`（向量用数据替身），同一巨石模板下 **20 字节高级体的 0x71、0x72 全被拒**，空身份、32 字节对照均接收。因而客机可能看到另一路爆炸特效却没有禁枪触发器。该段有无效包统计，但不分消息类型；没有玩家位置、圈内接触和开火的逐帧证据，不把所有无效包归给巨石。
+
+## 首批离线处置
+
+2026-12-24 · #3422 从 `25faff26f` 快进到 `dff9ba418`，保留 #3418 第五批；[源码与测试 ee8403625](http://192.168.5.4:51873/admin/etg-multiplayer-mod/commit/ee8403625ce5a19ba4fdb262c9495646c8e020ad)。**处置 9/9，原实机验收 0/9。** 最高 E4，未启动游戏、未部署、未发行、未用 WINDOW。源码 0.413.0 / compat413 / wire255；房间标志和拾取状态扩展，412 与 413 双向拒绝混连，各端须同更。
+
+| 项 | 修复及离线核验 | 仍未证明 |
+|---|---|---|
+| 1 | 客机清房和枪王挑战共用封门、远端门闩、活敌与定时增援判据；隐藏增援计入待清敌数。波间空档不结算，释放后只消费一次。 | 现场心的来源、主机基础奖励双发。 |
+| 2 | 连回后清重试次数与退避；超时、重试记录 UDP 绑定、目标和收发计数。复核积压追赶、旧句柄迟退及下一次断流从首次重试开始。 | 没有改变超时门限或自动换地址；零收包的网卡、路由与长挂机恢复未证。 |
+| 3 | 已提交的祭献在门失活或协程释放时停速、归位并发布终态；客机重复接收只完成一次，旧会话不发布。 | 实际祭台画面和换层动画。 |
+| 4 | 新个人掉落落地前免偷，已持有再丢和共享钥匙不套用；宝箱怪保留合格的原追击目标，近距离静止滚桶跨房界可再踢。 | 当次偷窃判定帧、走廊物理阻挡。 |
+| 5 | 普通 Boss 底座先走原版 `MaybeBecomeMimic`，变怪时只发布一个公共陷阱，变体在定义包第 23 偏移传递；主机变身后无赢家退场，重试不重复生成。非怪及无伤奖励仍个人化。 | 项链、戒指及特殊房间的实际掷骰和表现。 |
+| 6 | 枪、主动、被动只传实例追加的加法诅咒；重掷、公开、恢复保留，重复应用不叠加，不改预制体。旧状态仍可读。 | 现场个人面板数值。 |
+| 7 | 机甲鼠静默开场调用专属初始化、开场、收尾和清理，由已有结束补丁写完成位，保留 AI 门禁；倒地锚点优先落坑到达点。 | 自然转场、起身和实战伤害。 |
+| 8 | 恢复个人钱包时同步分支、收入进度与已恢复标志。247/408 首装、重发不再补 408；保留从 440 回到层初 408 的语义。 | 玩家当时余额与净差。 |
+| 9 | `RocketPacketWire` 在原 0/32 字节之外只接受 `etgm-dragun-advanced` 这一个 20 字节身份。`RocketSync` 飞行、落地读写及重复落地只调用一次生成路径通过，篡改短身份被拒。 | 三圈内实际接触、石化和禁枪帧。 |
+
+**集成门禁。** BuildOnly 0 错误/41 警告；Harmony 2670 对，0 错误/0 警告，31 项既有审计例外；Core 11/11（含 Stage1.6、Stage6.16）。在 Affected 中逐名核对以下 35 个定向脚本，35/35 通过（省略 `test_` 与 `.ps1`，不另计入总数）：
+
+- 清房与奖励：`rooms_state_alloc`、`wf2_room_snapshot_alloc`、`stage3_1_room_state_packet`、`t3_p2_w6_10`、`t3_p2_w4_03`、`t3_p2_w14_05`、`stage4_7_to_10_mastery_domains`、`gunsling_challenge`、`owner_room_clear_drops`、`remote_room_authority`、`plan_w4_g1_enemy_registry_index`、`shared_keys`、`track_k5_state`、`t3_p2_w6_11`。
+- 连接与恢复：`plan_2363_udp_recv_backlog`、`t3_p2_w11_02`、`r18_c_identity`、`h2_transport_reconnect`、`reconnect_wait`、`m6_admission`、`client_drop_recovery`、`recovery_mod_equipment`、`v8_r2_income_baseline_gate`。
+- 道具、门与战斗：`crest_door_completion`、`kickable_deregister_idempotent`、`remote_enemy_engagement`、`personal_equipment_state`、`t3_p3_w21_08`、`r24_a_pickups`、`r24_b_masteryhiddenfloor`、`t3_p3_w6_03`、`plan_2362_rat_chest_per_beneficiary`、`plan_2359_f1_rat_pit_sweep`、`packet_combat`、`r11_b_rocketsync`。
+
+**全域 Affected 非全绿**：718 PASS / 15 FAIL / 59 BLOCKED（未准入），超时及缺失均 0。未跑独立 Full。以下分列，不拿单跑覆盖批跑失败：
+
+- 原 11 项在 `25faff26f` 和 `dff9ba418` 干净树均复现：`r33_b_challengefriendlyf`、`player_shot_body_visibility`、`r27_a_projectiles`、`r39_a_activeeffects`、`stage1_5_frame_trace_baseline`、`p3b_07`、`t3_p3_w17_07`、`track_j3_sites`、`t3_p2_w2_01`、`g2_runtime_config`、`r34_a_goop`。Steam 房间策略在最终批跑通过。
+- 另有 `track_f1_state` 缺 `ClientDawnCharge`，`track_q2_sites` 找不到唯一 `PickupHighlightRestColor`，均在集成基线复现。`projectile_reflection_lease_discovery`（WF-5 空闲路径）与 `r12_c_goop`（重试、分配）批跑失败，候选和基线单跑均过，原因未定。
+- 先前 `25faff26f` 候选批跑也为 718/15/59，失败集合不同。`r14_b_playerburnburst` 当时批跑失败，单跑及最终批跑通过。底座模板夹具 `t3_p2_w6_11` 补换层清房队列并验清空；K5 补清房输入，退役枪王历史逐字比对，保留状态、委托及负控。两项基线失败、最终行为回归通过，退役本身不计通过。
 
 ## 续报深查
 
