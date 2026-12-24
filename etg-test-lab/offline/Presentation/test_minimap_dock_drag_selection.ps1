@@ -111,10 +111,10 @@ class EtgMultiplayerPlugin {
         if (nearest && Input.mousePosition.x>9) index=1;
         return !skip;
     }
-    static void Check(string label,float cursor,bool rewrite,int expected,int panel=0,bool veto=false,bool blocked=false) {
+    static void Check(string label,float cursor,bool rewrite,int expected,int panel=0,bool veto=false,bool blocked=false,bool click=false) {
         ClearMinimapDockDragState(false);
         nearest=rewrite; skip=veto;
-        var map=new MinimapUIController();
+        var map=new MinimapUIController { m_selectedDockItemIndex=0 };
         var player=GameManager.Instance.PrimaryPlayer=new PlayerController();
         for(int slot=0;slot<2;slot++) {
             var item=new PassiveItem { Owner=player,allowed=!blocked };
@@ -124,15 +124,16 @@ class EtgMultiplayerPlugin {
         PassiveItem intended=expected<0 ? null : player.passiveItems[expected];
         Input.phase=0; Input.mousePosition=new Vector3(cursor,0,0);
         MinimapUpdateDockDragPrefix(map);
-        if (cursor>-10) map.SelectDockItem(0,panel);
+        map.SelectDockItem(0,panel);
+        if (minimapDockDragging!=(expected>=0)) throw new Exception(label+": wrong drag state");
         if (expected>=0 && (minimapDockDraggedItem!=intended || minimapDockDraggedSprite!=map.dockItems[expected].First || minimapDockDragWorldZ!=expected))
             throw new Exception(label+": drag disagrees with selection");
         map.dockItems.Reverse();
-        Input.phase=1; Input.mousePosition=new Vector3(cursor,90,0);
+        Input.phase=1; Input.mousePosition=new Vector3(cursor,click ? 0 : 90,0);
         MinimapUpdateDockDragPrefix(map);
         Input.phase=2;
         MinimapUpdateDockDragPrefix(map);
-        if (player.dropped!=intended || minimapDockDragging) throw new Exception(label+": wrong release");
+        if (player.dropped!=(blocked || click ? null : intended) || minimapDockDragging) throw new Exception(label+": wrong release");
     }
     static int Main(string[] args) {
         try { Run(args); return 0; }
@@ -152,7 +153,8 @@ class EtgMultiplayerPlugin {
         Check("outside",-10,false,-1);
         Check("secondary",9.5f,true,-1,1);
         Check("veto",9.5f,true,-1,0,true);
-        Check("not droppable",9.5f,true,-1,0,false,true);
+        Check("not droppable",9.5f,true,1,blocked:true);
+        Check("click only",9.5f,true,1,click:true);
         Console.WriteLine("PASS dock selection: "+args[0]);
     }
 }
