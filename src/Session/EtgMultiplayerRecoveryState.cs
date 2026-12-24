@@ -223,6 +223,15 @@ namespace EtgMultiplayer
                     if (type.Assembly != RecoveryPluginAssembly("Ricky2148.etg.LOLItems", new Version(3, 2, 1))) return null;
                     field = RecoveryItemField(type, "hasRevived", typeof(bool));
                     break;
+                case "LccMod.Chunkan":
+                    if (type.Assembly != RecoveryPluginAssembly("creator.etg.lordfortress", new Version(1, 0, 3))) return null;
+                    field = RecoveryItemField(type, "effectsApplied", typeof(bool));
+                    break;
+                case "DimensionHopper.Goggles":
+                    if (excluded != null && item.Owner == player
+                        && type.Assembly == RecoveryPluginAssembly("somebunny.etg.ellerymod", new Version(1, 0, 2)))
+                        ExcludeRecoveryModifier(item, excluded, "Coolness", BindingFlags.Public);
+                    return null;
                 case "Minstrel.Neumetronome":
                     if (type.Assembly != RecoveryPluginAssembly("Lynceus.etg.Minstrel", new Version(1, 2, 0))) return null;
                     field = RecoveryItemField(type, "m_sequentialKills", typeof(int));
@@ -278,6 +287,44 @@ namespace EtgMultiplayer
                 ExcludeRecoveryModifier(effect, excluded, "_damageMod");
         }
 
+        private static T RecoveryEffectValue<T>(Type type, object source, string name)
+        {
+            FieldInfo field = RecoveryItemField(type, name, typeof(T), BindingFlags.Public | BindingFlags.NonPublic);
+            return field == null ? default(T) : (T)field.GetValue(source);
+        }
+
+        private static void ExcludeRecoveryCompanionModifiers(CompanionItem item, PlayerController player,
+            Assembly assembly, HashSet<StatModifier> excluded)
+        {
+            if (item.Owner != player || item.ExtantCompanion == null) return;
+            Type type = assembly.GetType("GunRev.EnergyCell+EnergyModuleCompanionBehaviour");
+            Component effect = type == null ? null : item.ExtantCompanion.GetComponent(type);
+            if (effect == null || !ReferenceEquals(RecoveryEffectValue<PlayerController>(type, effect, "Owner"), player)
+                || !RecoveryEffectValue<bool>(type, effect, "m_ModifiedStats")) return;
+            StatModifier fire = RecoveryEffectValue<StatModifier>(type, effect, "fireSpeedMod");
+            StatModifier reload = RecoveryEffectValue<StatModifier>(type, effect, "reloadSpeedMod");
+            if (fire != null) excluded.Add(fire);
+            if (reload != null) excluded.Add(reload);
+        }
+
+        private static void ExcludeRecoveryGunModifiers(Gun gun, PlayerController player,
+            Assembly assembly, HashSet<StatModifier> excluded)
+        {
+            Type type = assembly.GetType("GunRev.GunAffixBehaviour");
+            Component effect = type == null ? null : gun.GetComponent(type);
+            if (effect == null || !ReferenceEquals(RecoveryEffectValue<PlayerController>(type, effect, "player"), player)
+                || !RecoveryEffectValue<bool>(type, effect, "StatsApplied")) return;
+            Type affixType = type.GetNestedType("Affix");
+            if (affixType == null) return;
+            FieldInfo affixes = RecoveryItemField(type, "CurrentAffixes", typeof(List<>).MakeGenericType(affixType), BindingFlags.Public);
+            if (affixes == null) return;
+            foreach (object affix in (System.Collections.IEnumerable)affixes.GetValue(effect))
+            {
+                List<StatModifier> modifiers = RecoveryEffectValue<List<StatModifier>>(affixType, affix, "StatModifiers");
+                if (modifiers != null) excluded.UnionWith(modifiers);
+            }
+        }
+
         private static bool TransferRecoveryGunGrowth(Gun gun, RecoveryEquipment equipment, bool restoring,
             HashSet<StatModifier> excluded = null)
         {
@@ -331,6 +378,7 @@ namespace EtgMultiplayer
             result.selectedGun = -1;
             HashSet<StatModifier> excluded = player.ownerlessStatModifiers != null && player.ownerlessStatModifiers.Count > 0
                 ? new HashSet<StatModifier>() : null;
+            Assembly equipmentEffects = excluded == null ? null : RecoveryPluginAssembly("notsoai.etg.gunrev", new Version(0, 1, 0));
             if (excluded != null) ExcludeRecoveryPlayerModifiers(player, excluded);
             if (player.inventory.AllGuns != null)
             {
@@ -339,8 +387,11 @@ namespace EtgMultiplayer
                     if (gun == null || gun.PreventSaveSerialization) continue;
                     if (ReferenceEquals(gun, player.CurrentGun)) result.selectedGun = result.guns.Count;
                     RecoveryEquipment equipment = CaptureRecoveryEquipment(gun);
-                    if (gun.CurrentOwner == player && equipment.state.extra.Count == 0)
-                        TransferRecoveryGunGrowth(gun, equipment, false, excluded);
+                    if (gun.CurrentOwner == player)
+                    {
+                        if (equipmentEffects != null) ExcludeRecoveryGunModifiers(gun, player, equipmentEffects, excluded);
+                        if (equipment.state.extra.Count == 0) TransferRecoveryGunGrowth(gun, equipment, false, excluded);
+                    }
                     result.guns.Add(equipment);
                 }
             }
@@ -350,6 +401,8 @@ namespace EtgMultiplayer
                 {
                     if (item == null || item.PreventSaveSerialization) continue;
                     RecoveryEquipment equipment = CaptureRecoveryEquipment(item);
+                    if (equipmentEffects != null && item is CompanionItem)
+                        ExcludeRecoveryCompanionModifiers((CompanionItem)item, player, equipmentEffects, excluded);
                     FieldInfo field = ResolveRecoveryPassive(item, player, excluded);
                     if (field != null && equipment.state.extra.Count == 0)
                     {

@@ -1,6 +1,6 @@
 # 第三方 Mod 兼容性矩阵 · #3418
 
-**开房前：主机和所有客机都应关闭 Gungeon Go Vroom 的 `Optimize Goop Updates`。** [第二批](#第二批新样本24-包)、[第三批](#第三批新样本14-包)另有轮盘、限伤、奖励和恢复限制。配置建议及待验场景见[运行时限制](mod-compat-runtime-limits.md)。
+**开房前：主机和所有客机都应关闭 Gungeon Go Vroom 的 `Optimize Goop Updates`。** [第二批](#第二批新样本24-包)、[第三批](#第三批新样本14-包)、[第四批](#第四批新样本30-包)另有轮盘、限伤、奖励和恢复限制。配置建议及待验场景见[运行时限制](mod-compat-runtime-limits.md)。
 
 样本索引基线 `582f39672`，首批集成基线 `e1a92ddeb`（中间仅文档变化）。版本标识仍为 **v0.412.0 / compat412 / wire255**。这里的修复指本批源码，不追记到已发行的同版本包。未部署、未启动游戏、未执行样本插件入口，未用 WINDOW。**最高 E4，不表示任何一包已实机兼容。**
 
@@ -187,6 +187,53 @@
 上游按点对照：[Cut](https://github.com/november-23/ReturnUnusedCharacters/tree/92e1cfa208cd034539d232d9640ffea48a995aec)、[Little Guy](https://github.com/november-23/LittleGuy/tree/fced09b2d7621522efa5e724fecc3dc7aab512c6)、[Justice](https://github.com/november-23/Justice/tree/4b3e9413e73df7fb2b7f0138c1514326589c059a)、[Free Oub](https://github.com/november-23/FreeOubEntrance/tree/fa9f35404ea12876ff57da75ca306705342eefd1)、[RPGworld](https://github.com/DainPLay/RPGworld-mod/tree/fd06eb80fb33f31943ac9d19f8e808530de0d455)、[BetterShop](https://github.com/appletree3232/BetterShop/tree/1abd0380eb63c353ffb18217df7e1095ff9de072)。Reloaded 和 Vammopires 均声明 [Reload](https://github.com/Lichton/Reload/tree/ffaae18a26cdd8cb34b214683b9f93e0b152408d)，入口均报 1.0，不能据该仓库替代两份发行 DLL。其他六包清单未声明源码。
 
 隔离树 BuildOnly 和五项定向通过。集成门禁及回读见 [#3418](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/3418)。另探未准入旧入口 `test_compat_chest_reconnect.ps1` 缺终态类型、`test_r17_a_compatpersistentvi.ps1` 仍取旧字段，基线失败保留，不计 PASS。正式 M6 复用原宝箱夹具，R19-C、R17-B、R22-C 等按自身覆盖分列，不代旧脚本通过。未跑 Affected/Full，未用 WINDOW。
+
+## 第四批新样本：30 包
+
+2026-12-24，#3418。审计起点 `df1f65f00`，接入 #3459 文档后的 `2f32e4262`，产品相同。实时目录请求返回 403，复用第二批 [Thunderstore](https://thunderstore.io/c/enter-the-gungeon/) 的 476 项快照，按各版下载合计、赞数及机制优先筛选，下载量不是实时排名。核对前三批根清单和归档，以不分大小写、不含版本的 `owner-name` 去重，交集 0。**新增 30 ZIP / 34 个托管 DLL 条目，累计 99 / 111**（31/37 + 24/26 + 14/14 + 30/34）。含两组随包旧库，不是 111 个不同插件。六分片元数据索引与 ILSpy 11.2 复核，未执行样本。以下 E4 仅指四个本仓恢复行为，其他保留 E2/E3。
+
+|根包与版本|累计下载|风险和实际调用点|
+|---|---:|---|
+|SpecialAPI-WMITF 1.1.1|22978|P3 A/E2：`ItemDB.AddSpecific` 登记来源；范围和描述回调管标签，不发放拾取物。|
+|KyleTheScientist-SimpleStats 4.2.1|21731|P2 C/E3：除统计外，显式 `setstat` / `setstat2` 还写本地基础属性或翻滚参数。|
+|SimplyFentons_Team-SimpleStatsTweaked 0.6.99|19114|P2 E2：`Gun.Attack`、换弹、重算等 detour；显示区分原生主副玩家，不是远客逐席统计。|
+|TeamPlanetside-Hatsune_Miku 1.0.4|11839|P1 C/E3：非零 `MikuHarmony` 提前读取 Owner；Leek 异步换物另需验证。|
+|KyleTheScientist-Static_Camera_Mod 1.0.1|9146|P2 E2：`EnteredNewRoom`、手动镜头、缩放与 Boss 冻结看本机玩家与房间。|
+|An3s-DPSMod 1.0.2|7880|P2 A/E2：`PlayerController.Start` 后订伤害回调，累计统计，不覆写 Boss 限伤。|
+|GhostDog-Remove_LOJ 1.0.0|7194|P1 C/E3：`SuperReaperController.Start` 替换的实例接收者与 Hook 方法声明不符，且未带 orig；不能据此确认死神已清除。|
+|Dulsam-The_Reference_Collection 1.4.31|6661|P1 C/E3：五型 Snowfox 单枪 `Tracker` 不在基类存档；受伤/消费弹被动增量不在 ownerless 列表。|
+|Accidia-The_mist 1.0.0|6569|P1 E2：`DiffusionSmoke` 用 LastOwner 输入、准星和镜头边界，传送及同房眩晕需另验。|
+|Lynceus_and_Round_King-RnG_Dept_Ammonomicon_Entries 1.0.2|6281|P2 A/E2：`EnemyBuilder.Init` 涉及 GUID 查询，图鉴登记不能当作替换实战敌种。|
+|Gustaavin-The_Western_Bullet 2.0.3|5439|P2 E2：两枪后处理、装填与角色注册待验；两被动是预制属性，不按临时修正处理。|
+|BotanikaDevs-Botanika_Custom_Character 1.0.2|5208|P1 C/E3：拖把读取当前 Goop，`MopProjectile.Start` 依赖源枪和动态容器；随包另带两库。|
+|LCC-Lords_Complementary_Compilation 1.0.3|4940|P1 #3460 局部 E4：Chunkan 首拾；Headhunter 独立奖励、批量删属性、GFC 给本地主角回血仍 C/E3。|
+|nilt_pl-NoBrain 1.2.0|4936|P3 A/E2：`GetLongString` 后缀及 Reload 翻页改提示，不等于神龛实际交易。|
+|SilverJacketTeam-SilverJacket 1.1.1|3715|P1 C/E3：电梯 `DoDeparture` 只查原生主副玩家；反应堆和潮湿扩散取主角当前房。|
+|SpecialAPI-Spawn_Specific_Chest_Command 1.0.1|3586|P1 C/E3：手动建箱在 `Chest.Spawn`、解锁之后才写 `forceContentIds`。|
+|SimplyFentons_Team-Oops_All_Jammed 1.0.9|3514|P1 C/E3：`UnbecomeBlackPhantom` 后可重新黑化；陷阱、Goop、伤害另有 IL 改写。|
+|SpecialAPI-Modded_Magnet 1.0.4|3324|P2 E2：本地编号 >823 才调权，零倍移表；还原追加不保证原顺序。|
+|Skilotar-Lets_Do_This 1.0.0|3310|P1 C/E3：SwanSong 重挂重置挡死资格，不保留隔层相位、濒死窗口和协程。|
+|HellfireJune-Court_of_the_Crimson_King_GCC2 1.0.0|3176|P1 C/E3：Anti-Key 按钥匙增长加随机属性，写回失败不阻止收益。|
+|Th3FlyingSharkTeam-SynergyGungeon 1.0.3|3064|P2 A/E2：定时反射写协同几率，检出彩虹局跳过，不是直接出箱。|
+|TeamPlanetside-Gatling_Run 1.3.1|3043|P1 C/E3：启用后克隆原 GUID 追兵，另改无敌、清房与落坑处理；不是默认生效。|
+|KLEIROF-Item_Blacklist 1.0.9|2969|P1 C/E3：抽取过滤及 `SpawnItem` 前缀换件，可使共享物实际对象与登记 ID 不同。|
+|Averito-ETGCoopMultipleItems 1.0.1|2757|P1 C/E3：按 `AllPlayers.Length` 追加箱物和台座，不是按网络席位发奖。|
+|TeamPlanetside-Past_Lives_Remorse_GCC3 1.2.1|2620|P1 C/E3：神龛用次、局间标志及死亡订阅需另验；DemonHeart 首拾已有原生位。|
+|HackedGamesStudios-GunthersPassive 0.0.7|2615|P1 C/E3：清房后用当时伤害、对 Boss 伤害的终值加 0.05 回写基础值，非单件被动增量。|
+|TeamPlanetside-The_Dimension_Hopper 1.0.2|2559|P1 #3461 局部 E4：眼镜加成；锚点独立奖励与补给箱另验。|
+|OrganicallyMaz-MazCustomItems 2.0.3|2475|P2 E2：急救包四次使用已有 `numberOfUses` 记录，非私有次数；旧库绑定另验。|
+|KLEIROF-Keep_Last_Save 1.0.1|2416|P2 A/E2：改变原版续档条件和按钮，不写本仓网络恢复记录。|
+|NotSoAI-Gundustrial_Revolution 0.1.1|2391|P1 #3462、#3463 局部 E4：随从充能、持枪词缀引用。插件版本 **0.1.0**；不还原充能进度或随机抽词。|
+
+### 第四批恢复反例
+
+[采集与挂载](../../src/Session/EtgMultiplayerRecoveryState.cs) · [正负控](../../etg-test-lab/offline/Session/test_recovery_mod_equipment.ps1)。在实际插件 GUID、版本、程序集和字段契约内复用消费位与引用排除，不按名称片段、物品编号或属性数值推断。未改快照格式、网络包或战斗逻辑。
+
+- **#3460**：`LccMod.Chunkan.Pickup` 用独立的 `effectsApplied`，不是原版已拾位。旧替身重建两件得到三件，挂载时额外加 2 甲（不能推断最终护甲多 2）。现在只在空原生扩展记录已消费事实，`Pickup` 前恢复，仍正常挂载。旧空档不猜。
+- **#3461**：`DimensionHopper.Goggles.Update` 以诅咒 ×1.5 重建 Coolness。旧快照带走旧值，诅咒 2→4，另有永久 +3 时总计 12 而非 9。现只排除本人被动持有的对象，换值后为 9。
+- **#3462、#3463**：满充随从和三条持枪修正分别使夹具旧快照多存 2、3 项。现从 `ExtantCompanion` 上的活动控制器（含派生 Mox）和枪上已施加的实际词缀收集引用；两例都只留同值永久项。核未激活、退充、换枪、异主、非空原生扩展和错版本。未修改活对象，旧副本无法追溯来源。
+
+交叉核对了 12 个可取源码的仓库，按实际 DLL 定案。例如 [GunRev](https://github.com/Notsoartificialintelligence/Gundustrial-Revolution/tree/5c03881793)、[Anti-Key](https://github.com/blazeykat/JuneGunJamSubmissionTwo/tree/de8d8bd503)、[黑名单](https://github.com/kleirof/Item_Blacklist/tree/f9eeb934d4)、[协作奖励](https://github.com/Averito/ETGCoopMultipleItems/tree/04fcf8ffd5)、[Botanika](https://github.com/Some-Bunny/Botanika_Items/tree/843f755ccd)。来源快照不证明版本相同。四项反例均在同一装备入口内计一次，集成门禁见 [#3418](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/3418)。不计入两条历史未准入脚本，不以替身替代真实联机或实际补丁顺序。
 
 ## 证据与复核边界
 

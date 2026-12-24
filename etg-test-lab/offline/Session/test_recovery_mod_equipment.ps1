@@ -4,7 +4,8 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $SourceRoot 'tools/test_input_index.ps1')
 $index = New-TestInputIndex -SourceFiles (Join-Path $SourceRoot 'src/Session/EtgMultiplayerRecoveryState.cs')
 $names = 'RecoveryEquipment','RecoveryInventory','CaptureRecoveryEquipment','CaptureRecoveryInventory',
-    'ResolveRecoveryPassive','RecoveryItemField',
+    'ResolveRecoveryPassive','RecoveryItemField','RecoveryEffectValue',
+    'ExcludeRecoveryCompanionModifiers','ExcludeRecoveryGunModifiers',
     'ExcludeRecoveryModifier','ExcludeRecoveryActiveModifiers','RequireRecovery','RecoveryItemMounted','MountRecoveryItem',
     'RecoveryPluginAssembly','RecoveryPluginComponent','ExcludeRecoveryPlayerModifiers','TransferRecoveryGunGrowth','MountRecoveryGun'
 $members = $index.Compilation.SyntaxTrees[0].GetRoot().DescendantNodes() | Where-Object {
@@ -19,6 +20,7 @@ using System.Reflection;
 using System.Collections.Generic;
 using BankerItems;
 using GungeonCOTL.passive_items;
+using GunRev;
 using LichItems;
 using LOLItems.passive_items;
 using TF2Stuff;
@@ -44,6 +46,69 @@ class PassiveItem : PickupObject {
     public bool SpentAtPickup;
     public PlayerController Owner;
     public override void Pickup(PlayerController player) { Owner = player; player.passiveItems.Add(this); }
+}
+class CompanionItem : PassiveItem { public GameObject ExtantCompanion; }
+namespace GunRev {
+    class EnergyCell : PassiveItem {
+        public class EnergyModuleCompanionBehaviour : Component {
+            protected PlayerController Owner;
+            protected bool m_ModifiedStats;
+            protected StatModifier fireSpeedMod = new StatModifier { statToBoost = 1, modifyType = 1, amount = 2f };
+            protected StatModifier reloadSpeedMod = new StatModifier { statToBoost = 10, modifyType = 1, amount = .5f };
+            public void Bind(PlayerController owner) { Owner = owner; }
+            public void Charge() {
+                m_ModifiedStats = true;
+                Owner.ownerlessStatModifiers.AddRange(new[] { fireSpeedMod, reloadSpeedMod });
+            }
+            public void Discharge() {
+                if (!m_ModifiedStats) throw new Exception("companion charge mutated");
+                m_ModifiedStats = false;
+                Owner.ownerlessStatModifiers.Remove(fireSpeedMod);
+                Owner.ownerlessStatModifiers.Remove(reloadSpeedMod);
+            }
+        }
+        public class MoxModuleCompanionBehaviour : EnergyModuleCompanionBehaviour {}
+    }
+    class GunAffixBehaviour : Component {
+        public class Affix { public List<StatModifier> StatModifiers; }
+        public List<Affix> CurrentAffixes = new List<Affix>();
+        public PlayerController player;
+        private bool StatsApplied;
+        public void SetEquipped(bool equipped) {
+            if (StatsApplied == equipped) throw new Exception("gun equip state mutated");
+            StatsApplied = equipped;
+            foreach (var affix in CurrentAffixes) {
+                if (affix.StatModifiers == null) continue;
+                foreach (var modifier in affix.StatModifiers) {
+                    if (equipped) player.ownerlessStatModifiers.Add(modifier);
+                    else player.ownerlessStatModifiers.Remove(modifier);
+                }
+            }
+        }
+    }
+}
+namespace LccMod {
+    class Chunkan : PassiveItem {
+        private bool effectsApplied;
+        public override void Pickup(PlayerController player) {
+            base.Pickup(player);
+            SpentAtPickup = effectsApplied;
+            if (effectsApplied) return;
+            effectsApplied = true;
+            new PassiveItem().Pickup(player);
+            player.Armor += 2;
+        }
+    }
+}
+namespace DimensionHopper {
+    class Goggles : PassiveItem {
+        public StatModifier Coolness;
+        public void Recalculate(float curse) {
+            Owner.ownerlessStatModifiers.Remove(Coolness);
+            Coolness = new StatModifier { statToBoost = 4, amount = 1.5f * curse };
+            Owner.ownerlessStatModifiers.Add(Coolness);
+        }
+    }
 }
 namespace GungeonCOTL.passive_items {
     class DoctrineOfSin : PassiveItem {
@@ -182,15 +247,15 @@ class OtherActive : PlayerItem {
     public StatModifier Bonus { get { return speed; } }
 }
 class GameObject {
-    public object component;
-    public object GetComponent(Type type) { return type.IsInstanceOfType(component) ? component : null; }
+    public Component component;
+    public Component GetComponent(Type type) { return type.IsInstanceOfType(component) ? component : null; }
 }
 namespace LichItems {
     class LichsBookItem : PlayerItem {
         private GameObject m_instanceBook;
         public void Place(LichsBook zone) { m_instanceBook = new GameObject { component = zone }; }
     }
-    class LichsBook {
+    class LichsBook : Component {
         private readonly Dictionary<PlayerController,StatModifier> statModifiers = new Dictionary<PlayerController,StatModifier>();
         public void Enter(PlayerController player, StatModifier bonus) { statModifiers.Add(player, bonus); }
         public void Exit(PlayerController player) { statModifiers.Remove(player); }
@@ -328,6 +393,160 @@ public class RecoveryEquipmentProbe {
                 copy.modifyType != source.modifyType || copy.isMeatBunBuff != source.isMeatBunBuff)
                 throw new Exception(label + ": wrong modifier at " + index);
         }
+    }
+    public static void FirstPickupReward() {
+        const string guid = "creator.etg.lordfortress";
+        var plugin = Register(guid, new Version(1,0,3));
+        var owner = new PlayerController();
+        var original = new LccMod.Chunkan();
+        original.Pickup(owner);
+        var stored = CaptureRecoveryInventory(owner);
+        if (stored.passives.Count != 2 || stored.armor != 2) throw new Exception("first reward missing");
+        var restored = new PlayerController();
+        var clone = new LccMod.Chunkan();
+        var probe = new RecoveryEquipmentProbe();
+        probe.MountRecoveryItem(clone, stored.passives[0], restored);
+        probe.MountRecoveryItem(new PassiveItem(), stored.passives[1], restored);
+        if (restored.passiveItems.Count != 2 || restored.Armor != 0 || !clone.SpentAtPickup)
+            throw new Exception("repeat reward: passives=" + restored.passiveItems.Count + ", armor=" + restored.Armor);
+        Mount(CaptureRecoveryInventory(restored).passives[0], new LccMod.Chunkan(), true);
+        OneShotControls(original, () => new LccMod.Chunkan(), guid, plugin);
+    }
+    public static void DerivedBonus() {
+        var plugin = Register("somebunny.etg.ellerymod", new Version(1,0,2));
+        var owner = new PlayerController();
+        var permanent = new StatModifier { statToBoost = 4, amount = 3 };
+        owner.ownerlessStatModifiers.Add(permanent);
+        var item = new DimensionHopper.Goggles();
+        item.Pickup(owner);
+        item.nativeExtra.Add(42);
+        item.Recalculate(2);
+        var snapshot = CaptureRecoveryInventory(owner);
+        if (!snapshot.passives[0].state.extra.SequenceEqual(new object[] {42})) throw new Exception("native data lost");
+        var restored = new PlayerController {ownerlessStatModifiers = snapshot.modifiers};
+        var clone = new DimensionHopper.Goggles();
+        new RecoveryEquipmentProbe().MountRecoveryItem(clone, snapshot.passives[0], restored);
+        clone.Recalculate(2);
+        clone.Recalculate(4);
+        if (restored.ownerlessStatModifiers.Sum(mod => mod.amount) != 9) throw new Exception("stale Coolness after curse change");
+        CheckModifiers(restored, "recalculated", permanent);
+        item.Recalculate(4);
+        CheckModifiers(owner, "replaced", permanent);
+        item.Owner = restored;
+        CheckModifiers(owner, "other owner", permanent, item.Coolness);
+        item.Owner = owner;
+        plugin.Version = new Version(1,0,3);
+        CheckModifiers(owner, "other version", permanent, item.Coolness);
+    }
+    public static void CompanionModifiers() {
+        const string guid = "notsoai.etg.gunrev";
+        foreach (var module in new EnergyCell.EnergyModuleCompanionBehaviour[] {
+            new EnergyCell.EnergyModuleCompanionBehaviour(), new EnergyCell.MoxModuleCompanionBehaviour()
+        }) {
+            var plugin = Register(guid, new Version(0,1,0));
+            var owner = new PlayerController();
+            var other = new PlayerController();
+            var item = new CompanionItem();
+            item.Pickup(owner);
+            var permanent = new StatModifier { statToBoost = 1, modifyType = 1, amount = 2f };
+            owner.ownerlessStatModifiers.Add(permanent);
+            module.Bind(owner);
+            module.Charge();
+            var all = owner.ownerlessStatModifiers.ToArray();
+            CheckModifiers(owner, "missing companion", all);
+            item.ExtantCompanion = new GameObject { component = module };
+            item.Owner = other;
+            CheckModifiers(owner, "foreign companion item", all);
+            item.Owner = owner;
+            module.Bind(other);
+            CheckModifiers(owner, "foreign companion controller", all);
+            module.Bind(owner);
+            plugin.Version = new Version(0,1,1);
+            CheckModifiers(owner, "unsupported companion version", all);
+            plugin.Version = new Version(0,1,0);
+            plugin.Instance = new object();
+            CheckModifiers(owner, "foreign companion assembly", all);
+            plugin.Instance = new RecoveryEquipmentProbe();
+            module.Discharge();
+            CheckModifiers(owner, "discharged", permanent);
+            owner.ownerlessStatModifiers.AddRange(all.Skip(1));
+            CheckModifiers(owner, "inactive companion references", all);
+            owner.ownerlessStatModifiers.RemoveRange(1, all.Length - 1);
+            module.Charge();
+            CheckModifiers(owner, "charged " + module.GetType().Name, permanent);
+            permanent.amount = 3f;
+            item.nativeExtra.Add(42);
+            CheckModifiers(owner, "exact companion references with native data", permanent);
+            var snapshot = CaptureRecoveryInventory(owner);
+            if (!snapshot.passives.Single().state.extra.SequenceEqual(new object[] { 42 }))
+                throw new Exception("companion native data lost");
+            var restored = new PlayerController { ownerlessStatModifiers = snapshot.modifiers };
+            var fresh = new EnergyCell.EnergyModuleCompanionBehaviour();
+            fresh.Bind(restored);
+            fresh.Charge();
+            fresh.Discharge();
+            CheckModifiers(restored, "discharge after recovery", permanent);
+        }
+        BepInEx.Bootstrap.Chainloader.PluginInfos.Remove(guid);
+    }
+    public static void GunAffixModifiers() {
+        const string guid = "notsoai.etg.gunrev";
+        var plugin = Register(guid, new Version(0,1,0));
+        var owner = new PlayerController { AllGuns = new List<Gun>() };
+        var other = new PlayerController();
+        var behaviour = new GunAffixBehaviour { player = owner };
+        var gun = new Gun { CurrentOwner = owner, attached = behaviour };
+        owner.AllGuns.Add(gun);
+        owner.CurrentGun = gun;
+        var permanent = new StatModifier { statToBoost = 1, modifyType = 1, amount = 1.1f };
+        owner.ownerlessStatModifiers.Add(permanent);
+        behaviour.CurrentAffixes.Add(new GunAffixBehaviour.Affix());
+        behaviour.SetEquipped(true);
+        CheckModifiers(owner, "non-stat affix only", permanent);
+        behaviour.SetEquipped(false);
+        behaviour.CurrentAffixes.Add(new GunAffixBehaviour.Affix { StatModifiers = new List<StatModifier> {
+            new StatModifier { statToBoost = 1, modifyType = 1, amount = 1.1f }
+        } });
+        behaviour.CurrentAffixes.Add(new GunAffixBehaviour.Affix { StatModifiers = new List<StatModifier> {
+            new StatModifier { statToBoost = 2, modifyType = 1, amount = .8f },
+            new StatModifier { statToBoost = 26, modifyType = 0, amount = .2f }
+        } });
+        behaviour.SetEquipped(true);
+        var all = owner.ownerlessStatModifiers.ToArray();
+        gun.CurrentOwner = other;
+        CheckModifiers(owner, "foreign gun", all);
+        gun.CurrentOwner = owner;
+        behaviour.player = other;
+        CheckModifiers(owner, "foreign affix player", all);
+        behaviour.player = owner;
+        plugin.Version = new Version(0,1,1);
+        CheckModifiers(owner, "unsupported affix version", all);
+        plugin.Version = new Version(0,1,0);
+        plugin.Instance = new object();
+        CheckModifiers(owner, "foreign affix assembly", all);
+        plugin.Instance = new RecoveryEquipmentProbe();
+        behaviour.SetEquipped(false);
+        owner.ownerlessStatModifiers.AddRange(all.Skip(1));
+        CheckModifiers(owner, "inactive affix references", all);
+        owner.ownerlessStatModifiers.RemoveRange(1, all.Length - 1);
+        behaviour.SetEquipped(true);
+        CheckModifiers(owner, "held gun mixed affixes", permanent);
+        permanent.amount = 1.3f;
+        gun.nativeExtra.Add(2f);
+        CheckModifiers(owner, "exact affix references with native data", permanent);
+        var snapshot = CaptureRecoveryInventory(owner);
+        if (snapshot.selectedGun != 0 || !snapshot.guns.Single().state.extra.SequenceEqual(new object[] { 2f }))
+            throw new Exception("affixes changed selected gun or native data");
+        var restored = new PlayerController { ownerlessStatModifiers = snapshot.modifiers };
+        var fresh = new GunAffixBehaviour { player = restored, CurrentAffixes = behaviour.CurrentAffixes };
+        fresh.SetEquipped(true);
+        fresh.SetEquipped(false);
+        CheckModifiers(restored, "switch after recovery", permanent);
+        owner.CurrentGun = new Gun { CurrentOwner = owner };
+        owner.AllGuns.Add(owner.CurrentGun);
+        behaviour.SetEquipped(false);
+        CheckModifiers(owner, "switched away", permanent);
+        BepInEx.Bootstrap.Chainloader.PluginInfos.Remove(guid);
     }
     public static void KillStreak() {
         const string guid="Lynceus.etg.Minstrel";
@@ -574,7 +793,8 @@ Add-Type -TypeDefinition $code -CompilerOptions '/nowarn:0649'
 [RecoveryEquipmentProbe]::BookZone()
 'PASS recovery book zone: held item, exact player and modifier, same value, inactive, expired, native exclusions and version'
 $failed = @()
-foreach ($case in 'BankerPayment','AngelRevival','BankerModifier','TimedModifiers','KillStreak','GunGrowth','PlayerBuff') {
+foreach ($case in 'BankerPayment','AngelRevival','BankerModifier','TimedModifiers','KillStreak','GunGrowth','PlayerBuff',
+    'FirstPickupReward','DerivedBonus','CompanionModifiers','GunAffixModifiers') {
     try {
         [RecoveryEquipmentProbe]::$case()
         "PASS recovery $case"

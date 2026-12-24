@@ -14,6 +14,21 @@
 
 6. **需要多人 Boss 限伤时，各端保持 Loop The Gungeon 的 `Break DPS cap` 为 `Nah`。** 别依靠后缀顺序恢复上限。不要把持盾献祭、独立奖励或自定义随从的重连当成已支持功能。
 
+7. **第四批组合：停用 Item Blacklist 的 `Roll If Blacklisted`，联机局避开 Anti-Key、`spawnspecificchest` 和依赖额外奖励的组合。** 关闭重掷不等于关闭所有抽取过滤。需要可靠续局时，先避开下面列出的未恢复状态。
+
+## 第四批新样本的运行时边界
+
+|场景|已核触发条件与建议|
+|---|---|
+|共享物与抽取|`CreateOwnedSharedPickup` 对非枪调用 `LootEngine.SpawnItem`。Item Blacklist 前缀在命中禁表、开启重掷且有替换项时改 `ref item`，返回后仍按原 ID 登记、应用原状态。枪走 `DropGun`，不套这条结论。`RewardManager` 的筛选还依赖第二个不等判断和局部 7；同方法有排重逻辑不代表锚点一定失效。Modded Magnet 会调权/移表，SynergyGungeon 尝试改概率；核同装、配置、注册顺序和最终实物，而非只对 ID。|
+|钥匙、宝箱与 Boss 奖励|Anti-Key 首读建立基准，之后镜像增长 1→2 时尝试扣回；主客共享钥匙 setter 会拒绝非镜像写入，但物品仍可加一次属性，稳定在 2 不会每帧加。需要主机确认扣款和受益人，不能开放全局写入。CoopMultipleItems 检查原生数组及存活条件，箱后缀不查原体是否执行；LCC 的 Headhunter 也能在 Boss 清房后缀独立发奖。分别核普通箱、彩虹、单原生玩家、多原生玩家、原体被拒和台座克隆，未证必然双发。|
+|恢复与重连|Chunkan 首拾已处理，但它和 LockHeadMortin 可按属性类别批量清理，不能代删。眼镜按新诅咒重算，GunRev 随从重新充能，词缀由原插件决定。既有坏档不按同值反推。GunthersPassive 与 `setstat` 的基础值、两种弹药被动累积、SwanSong 挡死与倒计时、神龛跨局状态不在通用快照内。|
+|非空扩展与顺序|雪狐五型继承 Alexandria 的 `AdvancedGunBehavior`。核 0.6.0 的 `IGunInheritable` 实际写八项但不含 `Tracker`，不能当空槽覆盖。玫瑰金每次 +2，达到 30 后的永久伤害不能删。MikuHarmony 非零层读档首次回调在 `Pickup` 前访问 `Owner.inventory`；简单延后仍会击退、碎物、强制当前枪装填并清零击杀数。不能伪造 owner、吞错或一律延迟。|
+|角色、镜头与战斗|静态镜头、银夹克扩散、电梯、拖把 Goop、烟雾传送取本地玩家、房间或输入；不能把影子当作原生 2P。Gatling Run 克隆原 GUID 不代表同一追兵。Oops All Jammed 的 `reJamHook` 在原生退黑后可重黑，`PreventUnJam` 不是唯一条件。需交换主客核分房、退黑、陷阱和液体伤害，DPSMod 数字不代替限伤实测。|
+|加载、存档与命令|Botanika、Maz 各带 RuntimeDetour / Utils 18.9，实际绑定与宿主版本、Hook 顺序待验。Remove LOJ 的接收者和原方法路径有风险。Keep Last Save 干预原版 `Contains` 分支和继续按钮，不保证联机续局。命令生成箱在 Spawn 后才写强制内容，不能用它证明正常生成顺序。|
+
+以上为下载版静态条件和[四项局部离线回归](mod-compat-matrix.md#第四批恢复反例)，不是 E5/E6。未代改任何外部配置。
+
 ## 第三批新样本的运行时边界
 
 |场景|条件、后果及复验重点|
