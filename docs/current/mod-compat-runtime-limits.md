@@ -2,16 +2,23 @@
 
 适用于[第三方兼容性矩阵](mod-compat-matrix.md)列出的版本和本批源码（v0.412.0 / compat412 / wire255）。**本批未发布、未部署，最高 E4。** 能组合补丁，不代表真实同装能启动；能启动，也不代表主客机的奖励、进度和输入一致。没有 E5/E6 结论。
 
-## 开房前先看这三项
+## 开房前
+
+各端使用同一批联机源码、相同内容包与依赖。复审以 31 个 ZIP 的实际程序集为准，Thunderstore 对齐版本，GitHub/GitLab 仅用于核对方法和注册时序。新增的局部修复不在已发行的同版本包里。能对齐拾取物编号，不代表自定义角色、房间、商店或额外掉落有可共用的网络身份。
 
 1. **主机和所有客机都关闭 Gungeon Go Vroom 1.7.2 的 `Optimize Goop Updates`。** 包括为 GungeonCraft 安装 GGV 的玩家。该选项能在跳过原方法之前直接增删地面液体，还能替换递归通电协程。拒绝原方法无法撤回这些写入。本批不改设置、不吞异常、不禁用 GGV；若检测到 GGV 已加载且开关为真，启动后下一帧只记录一次明确警告。
 2. **不要依赖 `Infinite Beam Ammo Fix` 给联机弹药架补弹。** 如需避开这条路径，各端关闭该选项。GGV 的 `InfiniteBeamAmmoFix` 仍以固定键 `"MagazineRack"` 查询无限弹药；本 Mod 联机按 `MagazineRack:<实例ID>` 分架，只有离线沿用原键。查询可能直接失败并早退。恢复全局键会让多个架互相影响，换加载顺序也不能修复这个问题。
 3. **联机避开 ExpandTheGungeon 3.0.9 的 seamless 钻头替代流程。** 它用自己的协程选择、传送玩家，不经过本 Mod 对原生参与者和输入的处理。这里不限制原版钻头。GungeonCraft 的 Ark 第二插入点精确依赖原版 `shotPlayer.characterIdentity == 7` 锚点；本 Mod 的联机分支改写该锚点后，`CheckIfShouldGoToNoRegretsPast` 会静默不插入。即使保留锚点，GungeonCraft 自行 `LoadCustomLevel("cg_armisticefloor")` 仍可绕过联机权威切层队列；有无队列都只跳一次无法单边保证。
+4. **需要可靠结算时，先避开依赖开箱、拾弹事件发奖的物品。** 重点是 Retrash 的 `RepositoryDamned`，以及 Once More 的 `AM0`、`BloodyAmmo`、`MengerAmmoBox`、`RustyCasing` 等。已发现未获授权也能进入回调的条件，尚未实测是否出现重复实物或收益。
 
 ## 本批改变了什么
 
 |路径|现在做什么|还不能保证什么|
 |---|---|---|
+|Planetside / ChildrenOfKaliber 长图鉴键（#3433）|唯一有效的长 GUID 不再仅因超过 90 字节导致整份目录拒绝。完整键只参与本地建表和指纹，错序本地槽按同一编号互认。|不截断或猜测缺失、重复的键，不扩大外部字段及影子许可。未覆盖第三方延后登记或内容不一致。|
+|The Cult of the Lamb 1.1.1（#3434）|新检查点保留罪恶教义生过箱、王冠复活用过的事实，在恢复拾取前还原；未消费的道具仍按原生逻辑工作。|旧档没有该事实；不保证首次生箱的主机归属、Red Crown 阶段和奖励池恢复，也不改变死亡裁决。|
+|Auto Reload / The Lich 等全员枚举（#3435）|影子退役排队到销毁回调期间仍从 AllPlayers 和缓存过滤，按对象释放，不误清同槽新影子。|不接管按 PrimaryPlayer、全场搜索或第三方自留引用运行的代码；未证此前一定给影子装过弹。|
+|The Lich 1.0.11（#3443）|持书玩家在换弹区域内保存时，不把该区域临时加成写成永久属性。同值的其它来源正常保留。|不清洗旧档；书已丢弃、来源失联及组合附加容量另验。容量关系到主动道具能否挂回，不能按数值扣除。|
 |GGV 弹药架与 Planetside 1.3.208 个人宝箱（#3420）|旧 Transpiler 回写分支后，匹配 `brtrue` / `brfalse` 的另一方读取 `ILLabel` 可能抛 `InvalidCastException`。现改为原位 ILManipulator；离线两种注册顺序都保留标签、每架独立键与销毁清理，个人掉落仍经 `NpcPersonalChestSpewLoot` 调一次原生掉落。|这只解决组合构建冲突。除固定键问题外，直接跳过原生开箱、替代箱自行掉落、清房另生箱子均是独立路径。|
 |GungeonCraft 1.35.1 穿甲、反射空响、Pogo|保留第三方依赖的 `ApplyDamage`、`ReflectBullet`、`get_IsFlying` 调用。限制拳套伤害上下文，反射正常返回后观察一次，网络幽灵只在飞行动画选择时屏蔽飞行。|不证明所有武器伤害、反射速度或动画已同步；不处理空响饰品的空玩家问题，也不决定 Ark 切层优先级。|
 |远客空响（Frost / Retrash / ChildrenOfKaliber，#3426）|主机执行能力包中的世界数值，但不再直接调用 `ProcessBlankModificationItemAdditionalEffects(..., user:null)`；远客回放不进入用户绑定第三方回调，ACK/relay/去重和异常恢复保持原事务路径。主机本地仍走原生真实 user。|这是安全边界，不是第三方饰品全功能同步：用户绑定的状态、弹药或自定义副作用在无 owner 时跳过；不借主机身份代发。E4 仅覆盖离线正负控，实机仍需 E5/E6。|
@@ -21,20 +28,33 @@
 |WeaponWheelSelect 1.1.0|只识别已加载的 `morphious86.etg.radialgunselect`、程序集 `RadialGunSelect` 1.0.0.0 和 `HooksManager.HandleMetalGearGunSelect` 的唯一私有静态四参工厂。联机调用原委托一次，不推进迭代器；离线保留轮盘。插件未就绪仅下一帧再试一次。|不追补已打开的轮盘，不接管陌生版本或下游替代。若仍有 0.05 倍慢动作或输入未恢复，先停用轮盘，用原生选枪。单枪、取消和切层仍待实测。|
 |接线门禁（#3419）|分别核固定参考和候选的安装顺序、目标、重载、角色与例外；另核 DLL。|不在运行时探测或强装未知插件，不把反射例外和未达站点记为已安装。|
 
+## 第三批发现的条件冲突
+
+- **开箱事件（C/E3）**：客机尝试开未锁箱时，`ChestOpenPrefix` 可发送请求并取消原体。HarmonyX 仍会运行 MtG 的 `Chest_Open_Postfix`，后者不检查结果就发 `OnPostOpen`。Retrash `RepositoryDamned.OnOpenedChest` 按箱型进入 `OpenD` 等，直接 `SpawnItem` 并改诅咒。锁箱若已在 Interact 被截走、未持有或已退订，则不能套用。主机代理开箱使用本机 PrimaryPlayer，客机重放只做表现；不能用代理人替代受益人，或用 `IsOpen` 猜测 Mimic、Glitch 的结算结果。
+- **拾弹事件（C/E3）**：已登记弹药的外层 `Pickup` 在客机请求时被拒，主机可能内层取得后再取消外层。Alexandria 后缀仍派发 `ExtendedPlayerComponent.OnPickedUpAmmo`。Once More 可加伤、回血、补弹或生币，Knife 的 `WormholeDebuffGun` 可改枪。存在提前触发或内外层都触发的条件。只改原生 Interact 会漏掉 `AmmoPickupFixer` 直接调用。相反，MtG 的 `OnAmmoCollected_MethodCall` 注入原体 Destroy 前，原体取消不会从这里发事件；资格检查另算。
+- **拾取前与死亡时的写入**：GungeonCraft `Gradius` 订阅 `OnWillPickUpMinorInteractible`，在实际得到弹药、心、钥匙或空响之前就可能升级；Frost 的 `EnemyBehavior.Start` 登记临死写旗标、死亡在 PrimaryPlayer 房间生成两个箱子的回调。须分别核实际持有、死亡归属与房间，不把一次本地回调当一笔主机结算。
+- **为什么不屏蔽这些回调**：其它插件也能取消或替代原体。前缀返回值不证明已发奖，后缀也没有本仓的领取结果、交易编号和真实受益人。需要生产者在实际发奖后关联一次成功事件，不能全局吞掉合法回调、按一帧去重或在客机自行补发。
+- **房间与角色**：DL:1 按 GUID、名称、尺寸匹配原型，再验出口。Custom Rooms 经 Alexandria 生成的随机整数 RoomId 不参与键；Expand 和 Planetside 有直接赋随机 GUID 的原型，只有实际入图且客机无同键时才构成缺失。不能退回按名称匹配。Custom Characters 的主角色可沿用基底枚举，注册顺序不稳定，当前不能凭该枚举还原唯一角色、初装与外观；需上游提供跨端稳定资源键。
+
 ## 仍需按玩法区分
 
-|组合|可见风险及未修原因|
-|---|---|
+|组合|可见风险|未修原因或边界|
+|---|---|---|
 |Planetside 清房彩虹箱、PlusPedestals；Alexandria Glitch Boss 台座；Once More 特定箱|Planetside `HandleRoomClearRewardHook` / `GalaxyChestReward` 可在原体外另生奖励；Alexandria `RoomRewardAPI`、`RewardPedestalDetermineContentsPatch` 和 Glitch 前缀可替代或追加台座；Once More 的 `MakingAnItem` 特定箱路径跳过原体。PlusPedestals 未在 31 ZIP 找到独立 DLL，保持未证。|生产者必须配合主机唯一登记、受益人、复活和重连恢复；不能把所有额外台座/箱子包装成原生首座。当前无安全单边修复。|
 |Alexandria、Knife to a Gunfight、Planetside、The Ordinary Magician 自定义货架|Alexandria `CustomShopController.OnPurchaseMethod/OnStealMethod/PurchaseItem`、Knives 的 `NpcApi.CustomShopController`/`ArmsDealer` 可直接扣币、钥匙或空响、授物并记统计；Ordinary Magician 的 `BroomSteal_Transpiler` 仍依赖原生 `AttemptToSteal`，但自定义交易可绕过。|拒绝原生交互不保证副作用未发生。需绑定真实买主、单次结算、余额/实物/统计和恢复记录，不能用普通商店结果代替。当前无安全单边修复。|
 |JuneLib 替代发射|`OverrideShootSingleProjectile` 自选并生成弹体、执行 prefire，绕过原方法的模块与命中特效观察；普通和镜像可各自生成弹体。|最后一发不能代表两发；仍需上游逐发提供实际实例、枪、模块及归属后才能接入主机权威。当前无安全单边修复。|
 |Frost、Retrash（Blunderbeast）、ChildrenOfKaliber 空响饰品|远客主机路径的 `user` 为空；Afflicted、Crippling、Slime、Barrier、Shatterblank 和 `SprenOrbital` 的用户绑定回调不能安全执行。现不再手动调用该回调，保留能力包数值世界效果；主机本地原生释放另判。|不借主机玩家身份代发，也不把跳过的第三方状态/弹药/自定义副作用宣称为已同步；这是 E4 安全边界，不是全功能兼容。|
 |Modular Remastered 随机枪核心、Planetside Malice|持核心的特殊模式可替代 `PlayerController.Update`，绕过宠物互动和尘效；`Malice::PlacePotsIntoRoom` 在 `OnInitialPickup` 与每次 `OnNewLevelFullyLoaded` 直接写 `CellData.containsTrap` 并实例化 Curse Pot。|仅拦原方法不能还原第三方外部状态，也不能撤销已写黑化/进度；不能据此认定普通模式全部失效。当前无安全单边修复。|
-|Reloaded HUD、Boss 音乐|暂停、恢复、死亡仍调用原委托，但编辑和淡出状态独立；前置 Stop 也可能早于本 Mod 的本地播放裁决。实际输入、显示和播放结果待验。|
+|Reloaded HUD、Boss 音乐|暂停、恢复、死亡仍调用原委托，但编辑和淡出状态独立；前置 Stop 也可能早于本 Mod 的本地播放裁决。|实际输入、显示和播放结果待验。|
 
 ## E5/E6 优先清单
 
-先记录双方实际插件版本、依赖解析、开关及加载顺序，确认真实同装（E5）。再交换主客角色，按同局事件验联机结果（E6）：
+先记录实际插件版本、依赖解析、开关及加载顺序。每组先查同装（E5），再交换主客角色做同局对照（E6），遇失败保留原记录；以下均未执行：
+
+- **E5 首先核装载**：确认实际选中的 Json、System.Xml、JuneLib、MonoMod/Loader 与 `orig_Instantiate` 是否生成；核两处 `BraveResources.Load`、三参克隆、GGV 选择器、Cessil 输入与缓存。检查角色表、拾取目录和实际注册的房间，不能把缺依赖当联机故障。
+- **E6 P0 准入与奖励**：两端分别给 Whistler、InfiniteAK 反序槽位，核握手、拾取、切枪、换层、恢复及重复键拒绝。Retrash 持有/未持有、未锁/锁箱、请求在途/成功/拒绝分开；Alexandria 弹药核内外层调用和争抢，逐人核物品、伤害、生命、弹量、金币及重连后数量。
+- **E6 P1 恢复与隔离**：COTL 两项分别在未用/已用时断线重入，对照旧档；巫妖书圈内保存、离圈、销毁、丢书、同值永久项与组合容量分列。换角、退房同帧刷新玩家缓存，核 Auto Reload 双枪、影子回调及真实玩家输入；自定义同基底角色另验初装、死亡与复活。
+- **E6 P1 世界与弹体**：对照实际入图原型、出口、客机缺键；核 `AIActor.OnPreStart` 的伤害倍率、直接伤害、重连刷怪和旗标。GungeonCraft 同一池对象再次发射、换主和切层时，分别核模块、归属、命中与清理。
 
 - **P0**：GGV + GungeonCraft，主客各关/开 `Optimize Goop Updates` 对照；`InfiniteBeamAmmoFix` 关/开并用两架弹药架核固定键隔离。
 - **P1 空响**：Frost / Retrash / ChildrenOfKaliber 远客空响与主机本地对照；验证无 NRE、数值世界效果、跳过的用户绑定副作用和重连。
@@ -42,4 +62,4 @@
 - **P1 交易/发射**：Alexandria、Knife to a Gunfight、Ordinary Magician 交易；JuneLib 每发实例/枪/模块/归属；Modular Remastered 随机枪模式宠物与尘效。
 - **共同**：两架同时生效、销毁其中一架，核另一架状态及真实光束弹药；穿甲、反射、普通与镜像弹体分别核来源和次数。过滤击杀不得多记进度。
 
-本轮只做离线验证，不改变联机准入、主机权威、影子隔离或协议。未用 WINDOW，无双端采样与窗口判定。
+本轮只做离线验证；修正长键误拒并延长影子隔离至销毁回调，不放宽主机权威或改变协议。未用 WINDOW，无双端采样与窗口判定。

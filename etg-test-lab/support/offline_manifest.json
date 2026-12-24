@@ -4511,6 +4511,15 @@
       "review": "Checks audio capture FIFO ordering, emitter leases, replay and uplink expiry."
     },
     {
+      "path": "offline/Presentation/test_shadow_player_retirement.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "In-memory shadow retirement, same-slot replacement, cached AllPlayers filtering, root and passive flag ownership through deferred destroy."
+    },
+    {
       "path": "offline/Presentation/test_sync_2395_door_relock.ps1",
       "capabilities": [
         "offline",
@@ -4892,6 +4901,15 @@
         "compiler"
       ],
       "review": "Checks wait and grace choices for missing participants after a disconnect."
+    },
+    {
+      "path": "offline/Session/test_recovery_mod_equipment.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "In-memory recovery capture and mount with synthetic mod items; checks one-shot consumption and exact ownership of transient zone bonuses."
     },
     {
       "path": "offline/Session/test_recovery_save_slot_framing.ps1",
