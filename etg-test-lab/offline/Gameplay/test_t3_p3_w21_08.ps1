@@ -96,7 +96,7 @@ $code = @(
     "private void RetryCredits(float now) { $($personalTick[0].ToString()) }"
     Members (Owner EtgMultiplayerCombat.cs) 'StatsBytes IsFinite'
     Members $rec 'LocalWallet WalletFor IncomeBranch IncomeApplicationReady CommitContentHash PutIncomeWord32 PutIncomeWord64'
-    Members $pick 'NetPickup MsgPickupSpawn PickupWireBytes BuildPickupControl netPickupsById netPickupsByObject pickupOutcomes'
+    Members $pick 'NetPickup MsgPickupSpawn PickupWireBytes BuildPickupControl netPickupsById netPickupsByObject pickupOutcomes EquipmentDropAllowedPrefix'
     Members (Owner EtgMultiplayerPedestal.cs) pedestalPickups
     Members (Owner EtgMultiplayerPickupAcquisition.cs) PickupHighlightCandidate
     'internal sealed class Peer {'
@@ -141,6 +141,11 @@ $code = @(
         byte[] bytes=new byte[40];bytes[4]=type;Array.Copy(BitConverter.GetBytes(id),0,bytes,8,4);return bytes;
     }
     private void LogBoth(string s){}
+    private bool droppingGunSoulIntoPile=false;
+    private int npcShopPurchasing=0,dropSaves;
+    private bool CanBeginLocalEquipmentDrop(PickupObject item,out string reason){reason=null;return true;}
+    private void LogDropBlockThrottled(string reason,PickupObject item){throw new Exception(reason);}
+    private void PersistClientRecovery(){dropSaves++;}
     private byte failMessage;
     private void SendWorldPacket(byte[] bytes,PeerHandle target){
         if(failMessage!=0 && bytes[4]==failMessage)throw new InvalidOperationException("injected send");
@@ -350,6 +355,8 @@ $code = @(
         Reject(!h.shareKeyConsumed&&!b.shareKeyConsumed&&!h.publishedPickupIds.Contains(31),"sharing state does not leak");
         Input.Down=false;for(int i=0;i<32;i++)a.TickPickupSharingInput();
         Reject(a.Sent(0x58)==1&&a.shareKeyConsumed,"held key does not republish");
+        var heldGun=new Gun();
+        Reject(!EquipmentDropAllowedPrefix(heldGun)&&a.dropSaves==0,"held share press blocks gun drop");
         h.Activate();h.HandlePickupShare(ask,pb.handle);
         Reject(h.Last(0x59,pb.handle.id)[12]==0&&eh.owner==a.participantId&&h.CurrencyClaims.PickupSharesCommitted==0,"wrong pickup owner");
         h.HandlePickupShare(ask,pa.handle);byte[] shared=h.Last(0x59,pa.handle.id);
@@ -358,8 +365,12 @@ $code = @(
         a.Activate();a.HandlePickupShareResult(shared);a.publishedPickupIds.Clear();
         Check(!ea.pendingShare&&ea.owner==Guid.Empty&&h.publishedPickupIds.Contains(31),"published id sets are isolated");
         Input.Held=false;a.TickPickupSharingInput();Check(!a.shareKeyConsumed,"release clears latch");
+        Input.Held=true;
+        Check(EquipmentDropAllowedPrefix(heldGun)&&a.dropSaves==1,"new press without private loot permits gun drop");
         NetPickup e2=a.Drop(32,a.participantId,0);a.pickupHighlightManual=true;a.selected=new PickupHighlightCandidate{pickup=e2.pickup};
         Check(ReferenceEquals(a.PrivatePickupToShare(),e2),"manual selection resolves the selected pickup");
+        Reject(!EquipmentDropAllowedPrefix(heldGun)&&a.shareKeyConsumed&&a.dropSaves==1,"drop before share tick consumes press for private loot");
+        Input.Held=false;a.TickPickupSharingInput();
         e2.owner=b.participantId;Reject(a.PrivatePickupToShare()==null,"manual highlight cannot select another owner's pickup");
 
         // Range, floor, live pose and replay all go through the real claim handler.
@@ -473,6 +484,7 @@ public class NativeComponent {
     public T GetComponent<T>() where T:class {return component as T;}
     public int GetInstanceID(){return GetHashCode();}
 }
+public static class ArkController {public static bool IsResettingPlayers;}
 public class PickupObject:NativeComponent {public int PickupObjectId;public bool IsBeingSold;}
 public class Gun:PickupObject,IPlayerInteractable {public void RegisterMinimapIcon(){}}
 public class CurrencyPickup:PickupObject {public bool PreventPickup;}

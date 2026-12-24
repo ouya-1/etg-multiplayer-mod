@@ -279,6 +279,17 @@ public sealed class Probe {
         Check(draws==1 && mimicBeamState.mimicBeamDrawDepth==0,"draw completed"); Verify(c,0);
     }
 
+    void CompleteAtCapacity() {
+        for (uint sequence=1;sequence<=8;sequence++) HandleMimicBeam(Pack(48,69,sequence,0,"A")[0]);
+        Check(mimicBeamPending.Count==8,"fragment slots full");
+        var complete=Pack(4,6,10,0,"A");
+        Feed(complete); Verify(complete,0);
+        Check(mimicBeamPending.Count==0 && mimicBeamState.mimicBeamPendingBytes==0,"complete frame retires older fragments");
+        Feed(Pack(4,6,9,0,"A")); Verify(complete,0);
+        HandleMimicBeam(Pack(48,69,11,0,"A")[0]);
+        Feed(Pack(4,6,11,0,"A")); Verify(complete,0);
+        Check(mimicBeamState.mimicBeamRejected==2 && mimicBeamPending.Count==0,"stale and same-sequence conflict");
+    }
     void Capacity() {
         var head=Pack(1024,1536,1,0,LongName)[0];
         for (int j=1;j<=9;j++) {
@@ -373,6 +384,7 @@ public sealed class Probe {
         new Probe(false).Host();
         new Probe(true).Headers();
         new Probe(true).Generations();
+        new Probe(true).CompleteAtCapacity();
         new Probe(true).Capacity();
         long host=new Probe(false).WarmHost();
         long full=new Probe(true).WarmFull();

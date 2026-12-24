@@ -10,7 +10,7 @@ Affected 未准入；旧失败及 `test_p3b_07.ps1` 漂移保留。[#3417](netwo
 
 ## 发行与现场记录
 
-[#3422 双开](player-feedback-412.md) 0/9；[#3429 捷径保存/电视/换层](player-feedback-409.md) 离线修复，实机 0/3。
+[#3422 双开](player-feedback-412.md) 0/9；[#3429 捷径、#3437–41 Boss/输入/光束/机关](player-feedback-409.md) 离线修复，实机 0/3。
 
 [401.0](RELEASE-v0.401.0.md) [四人 UDP](steam-stutter-audit-20261120.md) #2360–66 各 0/2，未复测。
 

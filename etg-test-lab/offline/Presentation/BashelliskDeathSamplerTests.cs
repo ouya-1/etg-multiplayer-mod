@@ -77,6 +77,12 @@ public class tk2dClippedSprite : tk2dBaseSprite
 {
     public Vector2 clipBottomLeft, clipTopRight;
 }
+public class SpriteAnimatorKiller { }
+public static class SpawnManager
+{
+    public static readonly HashSet<GameObject> spawned = new HashSet<GameObject>();
+    public static bool IsSpawned(GameObject instance) { return spawned.Contains(instance); }
+}
 public static class BashelliskDeathSamplerTests
 {
     static int checks;
@@ -244,6 +250,39 @@ public static class BashelliskDeathSamplerTests
         var invalid = Root();
         invalid.GetComponentsInChildren<tk2dBaseSprite>(true)[0].Collection = null;
         Reject(() => new BashelliskDeathSampler().Sample(0, new[] { invalid }, false), "resource unavailable");
+        var segment = Root();
+        var explosion = Root();
+        invalid.components.Add(new SpriteAnimatorKiller());
+        explosion.components.Add(new SpriteAnimatorKiller());
+        segment.AddChild(invalid);
+        segment.AddChild(explosion);
+        SpawnManager.spawned.Add(invalid);
+        SpawnManager.spawned.Add(explosion);
+        source = new BashelliskDeathSampler();
+        source.RegisterEffect(Root(), explosion);
+        for (int step = 1; step <= 12; step++)
+        {
+            frame = source.Sample(34, new[] { segment }, false);
+            Check(frame.Sequence == step && !frame.Ended && frame.Parts.Length == 2
+                && frame.Parts[1].Id == 1, "foreign pooled impact must not interrupt declared effects");
+        }
+        Reject(() => new BashelliskDeathSampler().Sample(34, new[] { invalid }, false), "resource unavailable");
+        source.RegisterEffect(Root(), invalid);
+        Reject(() => source.Sample(34, new[] { segment }, false), "resource unavailable");
+        var foreign = new Collection { name = "impact" };
+        invalid.GetComponent<tk2dBaseSprite>().Collection = foreign;
+        source = new BashelliskDeathSampler(null, sprite => {
+            if (sprite.Collection == foreign) throw new InvalidOperationException("collection not admitted");
+            return null;
+        });
+        source.RegisterEffect(Root(), explosion);
+        Check(source.Sample(34, new[] { segment }, false).Parts.Length == 2, "foreign collection never enters material capture");
+        source.RegisterEffect(Root(), invalid);
+        Reject(() => source.Sample(34, new[] { segment }, false), "collection not admitted");
+        SpawnManager.spawned.Clear();
+        Reject(() => source.Sample(34, new[] { segment }, false), "collection not admitted");
+        invalid.GetComponent<tk2dBaseSprite>().Collection = null;
+        Reject(() => new BashelliskDeathSampler().Sample(34, new[] { segment }, false), "resource unavailable");
         invalid = Root();
         invalid.GetComponentsInChildren<tk2dBaseSprite>(true)[0].transform.position = new Vector3 { x = float.NaN };
         Reject(() => new BashelliskDeathSampler().Sample(0, new[] { invalid }, false), "pose rejected");

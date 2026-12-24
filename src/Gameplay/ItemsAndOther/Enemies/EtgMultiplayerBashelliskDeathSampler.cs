@@ -220,6 +220,8 @@ namespace EtgMultiplayer
                         if (sprite == null || sprite.renderer == null || retired.Contains(sprite.gameObject)) continue;
                         supported.Add(sprite.renderer);
                         if (!sampled.Add(sprite)) continue;
+                        if (sprite.gameObject != root && sprite.gameObject.GetComponent<SpriteAnimatorKiller>() != null
+                            && SpawnManager.IsSpawned(sprite.gameObject) && !observedRoots.Contains(sprite.gameObject)) continue;
                         if (sprite.Collection == null || sprite.spriteId < 0 || sprite.spriteId > ushort.MaxValue)
                             throw new InvalidOperationException("Bashellisk sprite resource unavailable");
                         int id = identities.FindIndex(delegate(object prior) {

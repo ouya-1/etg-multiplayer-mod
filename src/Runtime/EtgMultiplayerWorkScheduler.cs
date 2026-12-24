@@ -600,6 +600,11 @@ namespace EtgMultiplayer
             return workClass >= 0 && workClass < WorkClassCount ? WorkClassShareMs[workClass] : 0.0;
         }
 
+        internal double RemainingControlReserveMs
+        {
+            get { return Math.Max(0.0, WorkClassShareMs[WorkClassControl] - workUsedMs[WorkClassControl]); }
+        }
+
         public string WorkClassName(int workClass)
         {
             return workClass >= 0 && workClass < WorkClassCount ? WorkClassNames[workClass] : "?";
@@ -791,9 +796,7 @@ namespace EtgMultiplayer
                 if (!overdue)
                 {
                     // Keep the control share aside: bulk only spends the remainder.
-                    double controlReserve = WorkClassShareMs[WorkClassControl] - workUsedMs[WorkClassControl];
-                    if (controlReserve < 0.0) controlReserve = 0.0;
-                    if (headroom - controlReserve < estimateMs)
+                    if (headroom - RemainingControlReserveMs < estimateMs)
                     {
                         streamRefusals[i]++;
                         if (urgent) streamStarvedWaits++;
@@ -1031,9 +1034,7 @@ namespace EtgMultiplayer
             if (!overdue)
             {
                 // Keep the control share aside: bulk only spends the remainder.
-                double controlReserve = WorkClassShareMs[WorkClassControl] - workUsedMs[WorkClassControl];
-                if (controlReserve < 0.0) controlReserve = 0.0;
-                if (headroom - controlReserve < estimateMs) return false;
+                if (headroom - RemainingControlReserveMs < estimateMs) return false;
                 if (workUsedMs[WorkClassBulk] + estimateMs > WorkClassShareMs[WorkClassBulk]) return false;
             }
             else

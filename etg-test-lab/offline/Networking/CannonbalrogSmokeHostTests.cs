@@ -35,6 +35,13 @@ namespace EtgMultiplayer
         public void HostLog(float now) { LogCannonbalrogSmokeHost(now); }
         public void CaptureFloor(int id, int floor) { FixtureCaptures[id].floor = floor; }
         public void CaptureSequence(int id, uint sequence) { FixtureCaptures[id].frame.Sequence = sequence; }
+        public void HostSample(CannonbalrogSmokeCodec.Frame frame, float now)
+        {
+            var capture = FixtureCaptures[frame.EnemyId];
+            capture.frame = frame;
+            capture.sequence = frame.Sequence;
+            capture.sampledAt = now;
+        }
         public bool HostReserve() { double estimate, start; return ReserveCannonbalrogSmokeWork(out estimate, out start); }
         public void HostFrame(float now, bool spent, bool finish = true)
         {
@@ -206,7 +213,15 @@ public static partial class CannonbalrogSmokeTests
         host.HostFrame(1.01f, false); client.SmokeTick();
         Check(client.SmokeView(12) != null && SmokeUploads(client, 12) == 3,
             "host capture sender receiver pure view integration");
+        var otherClient = new EtgMultiplayerPlugin { IsClient = true, template = f.actor };
+        otherClient.Enroll(12, f.actor, 7);
+        Check(otherClient.SmokeStreams == 0, "second client starts without first client's replay");
+        foreach (var packet in host.sentSmoke) otherClient.SmokePacket(packet);
+        otherClient.SmokeTick();
         client.SmokeClear();
+        Check(otherClient.SmokeView(12) != null && otherClient.SmokeApplied == 1,
+            "clearing one client preserves the other client's smoke view");
+        otherClient.SmokeClear();
 
         f = new Fixture(); host = SmokeHost(f);
         host.adapter = delegate(PeerHandle p, byte[] b) { return SendResult.WouldBlock; };
@@ -265,7 +280,77 @@ public static partial class CannonbalrogSmokeTests
         Check(sent == 0 && sender.ExpiredBlobs == 1, "sender retains sample origin deadline");
         foreach (float at in new[] { float.NaN, float.PositiveInfinity, -1f, 2f, 0.8f })
             Check(!SmokeSender(1).Queue(source, 1.1f, at), "sender rejects invalid capture time " + at);
+        SmokeBatchBudget();
+        SmokeTwoPeers();
         SmokeDiagnosticCases();
+    }
+    static void SmokeBatchBudget()
+    {
+        var host = SmokeHost(new Fixture());
+        host.HostPeer(2, 2, 0); host.HostPeer(3, 3, 0);
+        host.adapter = delegate { Time.realtimeSinceStartup += .00018f; return SendResult.Sent; };
+        host.HostFrame(1.01f, false);
+        Check(host.sentSmoke.Count == 2 && host.HostSender.HasPending, "batch time limits sends even in an empty frame");
+        var other = SmokeHost(new Fixture());
+        other.HostFrame(1.01f, false);
+        other.HostClear();
+        Check(other.sentSmoke.Count == 1 && host.HostSender.HasPending && host.HostSender.AcceptedDatagrams == 2,
+            "other host cannot send or clear pending peer work");
+
+        host = SmokeHost(new Fixture());
+        host.HostPeer(2, 2, 0); host.HostPeer(3, 3, 0);
+        host.adapter = delegate { Time.realtimeSinceStartup += .00009f; return SendResult.Sent; };
+        Time.unscaledTime = Time.realtimeSinceStartup = 1.01f;
+        host.workGovernor.BeginFrame(1010);
+        host.workGovernor.Enter(FrameWorkGovernor.PhaseControl, 1006.4);
+        Check(host.workGovernor.TryReserveWork(FrameWorkGovernor.WorkClassControl, .20, 1006.4), "control work admitted");
+        host.HostTick();
+        host.workGovernor.Exit(Time.realtimeSinceStartup * 1000.0);
+        host.workGovernor.EndFrame(Time.realtimeSinceStartup * 1000.0, 16);
+        Check(host.sentSmoke.Count == 2 && host.HostSender.HasPending,
+            "reserve only unused control time; defer before batch time runs out");
+        host.HostFrame(1.035f, false);
+        Check(host.sentSmoke.Count == 3 && !host.HostSender.HasPending, "deferred peer resumes next frame");
+    }
+    static void SmokeTwoPeers()
+    {
+        var host = SmokeHost(new Fixture());
+        host.HostPeer(2, 2, 0);
+        var clients = new[] { new CannonbalrogSmokeReplay(), new CannonbalrogSmokeReplay() };
+        var received = new int[2];
+        var ended = new bool[2];
+        host.adapter = delegate(PeerHandle peer, byte[] packet) {
+            Time.realtimeSinceStartup += .00004f;
+            CannonbalrogSmokeCodec.Frame decoded;
+            int slot = (int)peer.id - 1;
+            if (clients[slot].Receive(packet, SmokeRevision, Time.unscaledTime, out decoded))
+            {
+                if (decoded.Ended) ended[slot] = true;
+                else received[slot]++;
+            }
+            return SendResult.Sent;
+        };
+        int particles = 500;
+        while (particles < 5000 && SmokePrepare(SmokeFrame(12, 1, particles)).Chunks < 16) particles += 50;
+        Check(SmokePrepare(SmokeFrame(12, 1, particles)).Chunks == 16, "representative 16-chunk smoke sample");
+        for (int tick = 0; tick < 41; tick++)
+        {
+            float now = 1f + tick * .025f;
+            if (tick % 2 == 0) host.HostSample(SmokeFrame(12, (uint)(1 + tick / 2), particles), now);
+            int before = host.sentSmoke.Count;
+            host.HostFrame(now, false);
+            Check(host.sentSmoke.Count - before <= 8, "bounded smoke service");
+        }
+        Check(received[0] > 0 && received[1] > 0 && !ended[0] && !ended[1], "both peers decode live smoke before death");
+        int sent = host.sentSmoke.Count;
+        for (int peer = 1; peer <= 2; peer++)
+        {
+            int last = host.sentSmokePeers.FindLastIndex(handle => handle.id == peer);
+            Check(last >= 0 && SmokeChunk(host.sentSmoke[last]) < 15, "partial smoke at death for peer " + peer);
+        }
+        host.Remove(12); EndFrame(host, 2.01f);
+        host.HostFrame(2.02f, false); host.HostFrame(2.045f, false);
+        Check(ended[0] && ended[1] && !host.HostSender.HasPending && host.sentSmoke.Count == sent + 2, "terminal cancels both flights");
     }
     static void SmokeDiagnosticCases()
     {

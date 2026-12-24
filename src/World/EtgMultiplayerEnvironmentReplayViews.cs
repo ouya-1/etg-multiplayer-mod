@@ -1145,6 +1145,7 @@ namespace EtgMultiplayer
                 BasicTrapController trap = FindTrap(id, position);
                 if (trap != null)
                 {
+                    if (DiscardExpiredTrapReplay(id)) return false;
                     int curState = ChallengeTrapPhase != null ? Convert.ToInt32(ChallengeTrapPhase.GetValue(trap)) : 0;
                     int action = ClassifyBasicTrapReplayState(curState,
                         trap.triggerMethod == BasicTrapController.TriggerMethod.Timer);
@@ -1184,6 +1185,7 @@ namespace EtgMultiplayer
                 ForgeCrushDoorController crushDoor = FindCrushDoor(id, position, lookupRefreshAt);
                 if (crushDoor != null)
                 {
+                    if (DiscardExpiredTrapReplay(id)) return false;
                     try { environmentState.replayQueue.BeginTrapReplay(); return TryStartCrushDoor(crushDoor); }
                     finally { environmentState.replayQueue.EndTrapReplay(); }
                 }

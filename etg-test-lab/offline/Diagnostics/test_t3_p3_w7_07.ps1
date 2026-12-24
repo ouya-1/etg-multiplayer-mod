@@ -59,7 +59,7 @@ $actual=[IO.File]::ReadAllText((Join-Path $ui 'EtgMultiplayerKeyConflictNotice.c
 $matcher=[IO.File]::ReadAllText((Join-Path $ui 'EtgMultiplayerKeyConflict.cs'))
 $code=$actual+$matcher.Substring($matcher.IndexOf('namespace EtgMultiplayer'))+@'
 namespace UnityEngine {
-    public enum KeyCode { None,A,B,C,D,E,BackQuote,LeftShift,RightShift,LeftControl,RightControl,LeftAlt,RightAlt,LeftCommand,RightCommand }
+    public enum KeyCode { None,A,B,C,D,E,F,BackQuote,LeftShift,RightShift,LeftControl,RightControl,LeftAlt,RightAlt,LeftCommand,RightCommand }
     public static class Time { public static float unscaledTime; }
     public enum TextAnchor { MiddleCenter }
     public struct Color { public Color(float r,float g,float b) {} }
@@ -73,7 +73,7 @@ namespace UnityEngine {
     public static class Screen {public static int width=1000,height=600;}
 }
 namespace InControl {
-    public enum Key { None,A,B,C,D,E,Backquote,Shift,Control,Alt,Command }
+    public enum Key { None,A,B,C,D,E,F,Backquote,Shift,Control,Alt,Command }
     public struct KeyCombo {public Key[] Includes,Excludes; public int IncludeCount {get{return Includes==null?0:Includes.Length;}} public int ExcludeCount {get{return Excludes==null?0:Excludes.Length;}} public Key GetInclude(int i){return Includes[i];} public Key GetExclude(int i){return Excludes[i];} }
     public class KeyBindingSource { public KeyCombo Control; }
     public class PlayerAction { public string Name; public List<object> Bindings=new List<object>(); }
@@ -123,6 +123,17 @@ namespace EtgMultiplayer {
             one.RefreshKeyConflicts(a);Check(one.ConflictAt(0)==null && one.ConflictAt(1)==null,"real player controls and stale conflict removal");
             gm.PrimaryPlayer=null;one.RefreshKeyConflicts(a);Check(one.ConflictAt(0)=="快捷键冲突：A 同时绑定【L0】与【交互／拾取】" && a.inputs==2,"localized playerless scan");
             two.RefreshKeyConflicts(b);two.ShowKeyConflict(b,1);two.DrawKeyConflictNotice(b);Check(GUI.calls==3 && !Object.ReferenceEquals(style,GUI.style) && GUI.text.StartsWith(b.last),"separate notice style, language and log");
+            var dropGun=new PlayerAction {Name="Drop Gun"};
+            var binding=new KeyBindingSource {Control=new KeyCombo {Includes=new[]{Key.F}}};
+            dropGun.Bindings.Add(binding);actions.entries[GungeonActions.GungeonActionType.DropGun]=dropGun;
+            b.keys[1]=KeyCode.F;two.RefreshKeyConflicts(b);two.ShowKeyConflict(b,1);
+            Check(two.ConflictAt(1)==null && b.logs==1,"shared F uses the equipment/drop latch");
+            binding.Control.Includes=new[]{Key.Shift,Key.F};two.RefreshKeyConflicts(b);
+            Check(two.ConflictAt(1)!=null,"chord is not the shared key");
+            binding.Control.Includes=new[]{Key.F};b.keys[0]=KeyCode.F;b.keys[1]=KeyCode.B;two.RefreshKeyConflicts(b);
+            Check(two.ConflictAt(0)!=null,"other target still warns");
+            binding.Control.Includes=new[]{Key.B};two.RefreshKeyConflicts(b);
+            Check(two.ConflictAt(1)!=null,"user rebind still warns");
             return checks;
         }
     }
