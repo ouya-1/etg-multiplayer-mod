@@ -113,7 +113,7 @@ namespace EtgMultiplayer
         }
 
         private void CancelSteamMembershipRecovery() { steamBridgeState.membershipRecovery.Cancel(); }
-        private void TickSteamMembershipRecovery() { steamBridgeState.membershipRecovery.Tick(SteamMembershipRecoveryPort); }
+        private void TickSteamMembershipRecovery() { steamBridgeState.membershipRecovery.ExpireIfDue(SteamMembershipRecoveryPort); }
         private void BeginSteamMembershipRecovery() { steamBridgeState.membershipRecovery.Begin(SteamMembershipRecoveryPort); }
 
         private sealed class SteamMembershipRecoveryPortAdapter : ISteamMembershipRecoveryPort<SteamLobbyCalls<LobbyEnter_t>.Slot>
@@ -1699,7 +1699,7 @@ namespace EtgMultiplayer
                 if (left) RefreshSteamMembership(update.m_ulSteamIDUserChanged);
                 RefreshSteamRoster();
                 if (left && steamLobby != null) steamLobby.ForgetPeer(changed);
-                if (left && lobbyHoldMask != 0 && !sessionStarted && !lobbyReturning && lobbyStage == 0
+                if (left && !sessionStarted && !lobbyReturning && lobbyStage == 0
                     && SteamIsHostSide() && changed != OwnSteamId()) SetSteamRoomJoinable(true, "lobby");
                 // 计划 7.3（c）：被移除（Kicked/Banned）要撤销准入并整局退出，**绝不**自动重连把
                 // 自己加回去；只有普通的 Left/Disconnected（掉线）才走 §7.1 的有限退避重连。
@@ -2362,6 +2362,12 @@ namespace EtgMultiplayer
             if (!steamLobby.ReconnectDue(now)) return;
             if (steamBridgeState.membershipRecovery.RequiresConfirmation || !IsActualSteamMember(OwnSteamId()))
             {
+                PeerHandle pending;
+                if (steamSocketsFlow != null && steamSocketsFlow.TryGetPeer(steamSocketsAttempt, out pending))
+                {
+                    steamSocketsFlow.Fail(steamSocketsAttempt, "membership-lost");
+                    steamSocketsTransport.Close(pending, DisconnectReason.LocalClose);
+                }
                 BeginSteamMembershipRecovery();
                 return;
             }

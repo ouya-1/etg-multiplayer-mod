@@ -53,11 +53,12 @@ namespace EtgMultiplayer
             }
         }
 
-        internal void Tick(ISteamMembershipRecoveryPort<TSlot> bridge)
+        internal bool ExpireIfDue(ISteamMembershipRecoveryPort<TSlot> bridge)
         {
-            if (steamMembershipRecovery != null && Time.unscaledTime >= steamMembershipRecoveryDeadline)
-                Retry(bridge, bridge.Text("Room membership recovery timed out; retrying.",
-                    "恢复房间成员关系超时，正在重试。"));
+            if (steamMembershipRecovery == null || Time.unscaledTime < steamMembershipRecoveryDeadline) return false;
+            Retry(bridge, bridge.Text("Room membership recovery timed out; retrying.",
+                "恢复房间成员关系超时，正在重试。"));
+            return true;
         }
 
         internal void Begin(ISteamMembershipRecoveryPort<TSlot> bridge)
@@ -89,6 +90,7 @@ namespace EtgMultiplayer
                 {
                     bool stale = steamMembershipRecovery != call || bridge.Session != session
                         || session.OperationGeneration != generation || bridge.Target != target || !bridge.Client;
+                    if (!stale) stale = ExpireIfDue(bridge);
                     bridge.Note(stale);
                     if (stale)
                     {

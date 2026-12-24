@@ -9,6 +9,9 @@ $state=$bridge.Members | Where-Object {$_.Identifier.ValueText -ceq 'SteamBridge
 $holder=$state.Members | Where-Object {$_.Declaration.Variables.Identifier.ValueText -in 'membershipRecovery','membershipRecoveryPort'}
 $members=$bridge.Members | Where-Object {$_.Identifier.ValueText -in 'SteamLobbyCalls','SteamMembershipRecoveryPort','SteamMembershipRecoveryPortAdapter','CancelSteamMembershipRecovery','BeginSteamMembershipRecovery','TickSteamMembershipRecovery','TickSteamReconnect' -or $_.Declaration.Variables.Identifier.ValueText -contains 'steamPendingJoins'}
 $cleanup=(Ast (Source 'Directory')).DescendantNodes() | Where-Object {$_.Kind() -eq 'MethodDeclaration' -and $_.Identifier.ValueText -ceq 'ReleaseStaleSteamLobby'}
+$chat=$bridge.Members | Where-Object {$_.Identifier.ValueText -ceq 'OnSteamLobbyChatUpdate'}
+$publication=@($chat.DescendantNodes() | Where-Object {$_.Kind() -eq 'IfStatement' -and $_.Statement.ToString().Contains('SetSteamRoomJoinable(')})
+if($publication.Count -ne 1){throw 'missing lobby departure publication'}
 $recovery=Source 'Recovery'
 if($recovery -match 'partial class EtgMultiplayerPlugin' -or !$holder -or !$cleanup){throw 'missing recovery ownership / projection'}
 $cs="using System.Collections.Generic;using System.Globalization;" + $recovery + @'
@@ -57,19 +60,40 @@ namespace EtgMultiplayer{
  bool ValidateSteamRoomAuthority(CSteamID t,string data,out bool recovering){recovering=retained;return auth;}
  static bool IsActualSteamMember(CSteamID t,string id){return SteamMatchmaking.member;}static string OwnSteamId(){return "76561198000000002";}
  bool IsActualSteamMember(string id){return SteamMatchmaking.member && (id==OwnSteamId() || SteamMatchmaking.owner==3);}
- void RefreshSteamMembership(){}bool SteamIsHostSide(){return false;}void LeaveLegacyPublicRoom(){throw new Exception("legacy");}
+ void RefreshSteamMembership(){}bool SteamIsHostSide(){return !IsClient;}void LeaveLegacyPublicRoom(){throw new Exception("legacy");}
+ int publications,lobbyStage=0,lobbyHoldMask=0,publishedHolds;bool sessionStarted=false,lobbyReturning=false;
+ void SetSteamRoomJoinable(bool open,string phase){if(!open||phase!="lobby")throw new Exception("wrong publication");publications++;publishedHolds=lobbyHoldMask;}
+ void MembershipChanged(bool left,string changed){
+'@ + $publication[0].ToString() + @'
+ }
  SteamBackendKind SelectedSteamBackendKind(){return SteamBackendKind.Sockets;}
- class Flow { public bool HasActiveAttempt { get { return false; } } public bool Accept(CSteamID id,out string error){throw new Exception("legacy");} }
- Flow steamSocketsFlow=new Flow(),steamTransport=new Flow();int connects;
+ class Flow { public bool Accept(CSteamID id,out string error){throw new Exception("legacy");} }
+ Flow steamTransport=new Flow();int connects;
+ SteamConnectFlow steamSocketsFlow=new SteamConnectFlow(10);long steamSocketsAttempt;
+ class Sockets { public int closed;public void Close(PeerHandle peer,DisconnectReason reason){if(peer.id!=7||reason!=DisconnectReason.LocalClose)throw new Exception("wrong close");closed++;} }
+ Sockets steamSocketsTransport=new Sockets();
  bool StartSteamClientConnect(ulong id,bool recovery){connects++;return true;}
  static string MenuText(string a,string b){return a;}void NoteSteamCallback(string s,bool v){stale=v;notes++;}
  void LeaveSteamLobby(string why){if(why!="membership-recovery-exhausted")throw new Exception(why);exhausted++;}
  static int n;static void Check(bool ok,string why){if(!ok)throw new Exception(why);n++;}
  static void Fire(ulong id,uint status,bool io){CallResult<LobbyEnter_t>.Fire(new LobbyEnter_t{m_ulSteamIDLobby=id,m_EChatRoomEnterResponse=status},io);}
  public static int Verify(){
+  var host=new EtgMultiplayerPlugin{IsClient=false};
+  host.MembershipChanged(true,"other");Check(host.publications==1,"leave before hold must republish the lobby");
+  host.lobbyHoldMask=2;host.MembershipChanged(true,"other");Check(host.publications==2&&host.publishedHolds==2,"leave after hold must republish the lobby");
+  host.MembershipChanged(false,"other");host.MembershipChanged(true,OwnSteamId());
+  host.lobbyStage=1;host.MembershipChanged(true,"other");host.lobbyStage=0;
+  host.lobbyReturning=true;host.MembershipChanged(true,"other");host.lobbyReturning=false;
+  host.sessionStarted=true;host.MembershipChanged(true,"other");
+  Check(host.publications==2,"no re-open on enter, self, countdown, return or run");
   var p=new EtgMultiplayerPlugin();Time.unscaledTime=20;Time.realtimeSinceStartup=87;
+  string error;SteamConnectFlow.AttemptRecord completed;
+  p.steamSocketsAttempt=p.steamSocketsFlow.Begin(3,1,true,out error);
+  Check(p.steamSocketsFlow.RecordPeer(p.steamSocketsAttempt,new PeerHandle{id=7},87,out error),"pending socket");
+  p.TickSteamReconnect(0);Check(p.steamSocketsFlow.HasActiveAttempt&&p.connects==0&&p.steamSocketsTransport.closed==0,"intact membership keeps the current attempt");
   p.member=false;SteamMatchmaking.owner=0;
   p.TickSteamReconnect(0);p.TickSteamReconnect(0);Check(SteamMatchmaking.joins==1&&p.steamPendingJoins.Count==1&&p.steamLobby.retries==0,"off-lobby client must request membership before seeing host");
+  Check(p.steamSocketsTransport.closed==1&&!p.steamSocketsFlow.CompleteOnce(p.steamSocketsAttempt,out completed,out error),"old socket cannot bind during membership recovery");
   p.member=true;SteamMatchmaking.owner=3;p.TickSteamReconnect(0);Check(p.connects==0,"roster cannot substitute for LobbyEnter");
   Time.unscaledTime=29.999f;p.TickSteamMembershipRecovery();Check(p.steamLobby.retries==0,"before 10s");
   Time.unscaledTime=30;p.TickSteamMembershipRecovery();Check(p.steamLobby.retries==1&&p.steamLobby.lastRetry==87&&p.steamPendingJoins.Count==1,"inclusive 10s leaves native callback alive");
@@ -93,11 +117,17 @@ namespace EtgMultiplayer{
   effects="";p.auth=false;p.BeginSteamMembershipRecovery();Fire(13,1,false);Check(p.steamLobby.retries==6&&effects=="","invalid authority cannot resume");
   p.auth=true;p.retained=false;int leaves=SteamMatchmaking.leaves.Count;
   p.BeginSteamMembershipRecovery();Fire(13,1,false);Check(p.steamLobby.retries==7&&effects==""&&SteamMatchmaking.leaves.Count==leaves+1&&SteamMatchmaking.leaves[leaves]==13,"newcomer permission cannot replace a lost reservation");
+  p.retained=true;p.BeginSteamMembershipRecovery();Time.unscaledTime+=10;Fire(13,1,false);p.TickSteamMembershipRecovery();
+  Check(p.stale&&p.steamLobby.retries==8&&p.steamBridgeState.membershipRecovery.RequiresConfirmation&&effects=="","callback at deadline before tick still expires once");
   SteamMatchmaking.reserved="76561198000000003";p.steamLobby.available=false;p.BeginSteamMembershipRecovery();Check(p.exhausted==1&&p.steamPendingJoins.Count==0&&p.steamRoomDisposition.error.StartsWith("Could not recover"),"missing reservation and retry exhaustion");
   return n;
  }
-}}
+}
+internal struct PeerHandle { public int id; }
+internal enum DisconnectReason { LocalClose }
+}
 '@
+$cs += (Ast (Source 'ConnectFlow')).Members[0].ToFullString()
 $cs += (Ast (Source 'RejoinRules')).Members[0].ToFullString()
 Add-Type -CompilerOptions '/langversion:5' -TypeDefinition $cs
 $count=[EtgMultiplayer.EtgMultiplayerPlugin]::Verify()
