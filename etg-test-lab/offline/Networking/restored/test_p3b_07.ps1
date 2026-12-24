@@ -51,6 +51,11 @@ $expect.Update = Once $expect.Update (Statement 'TickHudCorner();') $badgeTick
 $targets = Statement 'try { InstallTargetHooks(h); } catch (Exception e) { LogBoth("Target hooks failed: " + e); }'
 $bossRoom = Statement 'TryInstallStartupHook("InstallBossRoomTargetingHooks", () => InstallBossRoomTargetingHooks(h));'
 $expect.InstallStartupCombatHooks = Once $expect.InstallStartupCombatHooks $targets ($bossRoom + ' ' + $targets)
+$oldHunt = Statement 'TryInstallStartupHook("HuntProgressPostfix", () => h.Patch(AccessTools.Method(typeof(MonsterHuntProgress), "ProcessKill"), postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "HuntProgressPostfix")));'
+$hunt = Statement 'TryInstallStartupHook("HuntKillTranspiler", () => h.Patch(AccessTools.Method(typeof(MonsterHuntProgress), "ProcessKill"), transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "HuntKillTranspiler")));'
+$expect.InstallStartupProgressAndLifecycleHooks = Once $expect.InstallStartupProgressAndLifecycleHooks $oldHunt $hunt
+if ((Tokens (Member $now 'InstallStartupProgressAndLifecycleHooks').Body.Statements[0]) -cne $hunt) { throw 'drift:HuntKillTranspiler' }
+Write-Output 'Verified ProcessKill transpiler in the original first startup slot.'
 $expect.TickFrameActors = Once $expect.TickFrameActors (Statement 'TickEnemySync(dt);') $tick
 $destroy = Statement 'domainRoutes.Cleanup(EtgCleanupReason.Destroy);'
 $expect.OnDestroy = Once $expect.OnDestroy $destroyDirect $destroy
@@ -67,7 +72,8 @@ $cleanupType = Member $session 'SessionCleanupRoute'
 $expect.DestroyAdapter = '{ owner . ' + $destroyDirect.Replace('; ','; owner . ') + ' }'
 $actual.DestroyAdapter = Tokens (Member $cleanupType 'OnDestroy').Body
 function Verify($candidate) {
-    foreach ($key in $expect.Keys) { if ($expect[$key] -cne $candidate[$key]) { throw "drift:$key" } }
+    $drift = foreach ($key in $expect.Keys) { if ($expect[$key] -cne $candidate[$key]) { "drift:$key" } }
+    if ($drift) { throw ($drift -join '; ') }
 }
 Verify $actual
 function Negative($key,$from,$to) {

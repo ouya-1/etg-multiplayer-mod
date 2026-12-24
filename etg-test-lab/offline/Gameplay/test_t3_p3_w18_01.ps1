@@ -40,6 +40,16 @@ $preserve = @($oldOwner.Members[0].Members[0].Members) + @($before.Members[0].Me
 $members = $newOwner.Members[0].Members[0].Members
 foreach ($m in $preserve) {
     $same = @($members | Where-Object { (MemberKey $_) -ceq (MemberKey $m) })
+    if ((MemberKey $m) -ceq 'InstallPersonalGunSelectHooks') {
+        $wheel = [Microsoft.CodeAnalysis.CSharp.SyntaxFactory]::ParseStatement('TryInstallStartupHook("WeaponWheelSelect", delegate {
+            if (!TryInstallWeaponWheelGuard(harmony)) StartCoroutine(RetryWeaponWheelAfterStartup(harmony));
+        });')
+        $expected = $m.WithBody($m.Body.AddStatements($wheel))
+        if ($same.Count -ne 1 -or ![Microsoft.CodeAnalysis.CSharp.SyntaxFactory]::AreEquivalent($expected,$same[0])) {
+            throw 'Gun selection hook order or optional wheel guard changed'
+        }
+        continue
+    }
     if ($same.Count -ne 1 -or ($same[0].ToString() -replace '\r','') -cne ($m.ToString() -replace '\r','')) {
         throw ('Changed original registration, game selection or anchor adapter: ' + (MemberKey $m))
     }
@@ -69,8 +79,15 @@ using System;
 using System.Collections.Generic;
 using System.Reflection;
 using UnityEngine;
+namespace BepInEx {
+    public sealed class PluginInfo { public object Instance; public BepInPlugin Metadata; }
+    public sealed class BepInPlugin { public string GUID; public Version Version; }
+    namespace Bootstrap {
+        public static class Chainloader { public static readonly Dictionary<string,PluginInfo> PluginInfos = new Dictionary<string,PluginInfo>(); }
+    }
+}
 namespace HarmonyLib {
-    public sealed class Harmony { public void Patch(MethodInfo original, HarmonyMethod transpiler) {} }
+    public sealed class Harmony { public void Patch(MethodInfo original, HarmonyMethod prefix = null, HarmonyMethod transpiler = null) {} }
     public sealed class HarmonyMethod { public HarmonyMethod(Type type, string name) {} }
     public sealed class CodeInstruction { public object operand; public bool Calls(MethodInfo method) { return false; } }
     public static class AccessTools {
@@ -177,6 +194,7 @@ namespace EtgMultiplayer {
         private IEnumerator loop; private object wait;
         private bool LocalVitalsReady() { vitalsReads++;return vitals; }
         private static EtgMultiplayerPlugin Instance { get { return null; } }
+        private bool TryInstallStartupHook(string name, Action install) { throw new InvalidOperationException(name); }
         private void SetSteamNotice(string s,float t) {} private static string MenuText(string a,string b) { return a; }
         private void StartCoroutine(IEnumerator r) { starts++;loop=r;Check(r.MoveNext(),"start must yield");wait=r.Current; }
         private void SendWorldPacket(byte[] p,object target) { Check(ReferenceEquals(target,manualPeer),"manual uplink target");sent.Add(p); }

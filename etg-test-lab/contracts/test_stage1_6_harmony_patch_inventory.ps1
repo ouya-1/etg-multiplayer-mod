@@ -351,14 +351,81 @@ public static partial class Stage16PatchInventory
         readonly HashSet<string> reviewableDiagnostics=new HashSet<string>(StringComparer.Ordinal);
         public IEnumerable<string> HardErrors { get { return Errors.Except(reviewableDiagnostics,StringComparer.Ordinal); } }
         static string Tokens(SyntaxNode node) { return string.Join(" ",node.DescendantTokens().Select(t=>t.Text)); }
+        // Preserve effective type identities in their original lexical scope before
+        // discarding trivia. In particular, file/namespace aliases live outside m.
+        SyntaxNode MuncherBound(SyntaxNode n) {
+            return n.ReplaceNodes(n.DescendantNodesAndSelf().OfType<TypeOfExpressionSyntax>(),
+                (t,unused)=>t.WithType(SyntaxFactory.ParseTypeName(TypeText(t.Type,t))));
+        }
+        string MuncherGuards(SyntaxNode at) {
+            var path=new List<string>();
+            foreach(var a in at.Ancestors().Reverse()) {
+                var loop=a as ForEachStatementSyntax;
+                if(loop!=null)path.Add("each "+S(loop.Type)+" "+loop.Identifier.ValueText+" in "+S(MuncherBound(loop.Expression)));
+                var cycle=a as ForStatementSyntax;
+                if(cycle!=null) {
+                    Func<SyntaxNode,string> bound=n=>n==null?"":S(MuncherBound(n));
+                    path.Add("for "+bound(cycle.Declaration)+string.Join(",",cycle.Initializers.Select(x=>bound(x)))+
+                        ";"+bound(cycle.Condition)+";"+string.Join(",",cycle.Incrementors.Select(x=>bound(x))));
+                }
+                var pre=a as WhileStatementSyntax;
+                if(pre!=null)path.Add("while "+S(MuncherBound(pre.Condition)));
+                var post=a as DoStatementSyntax;
+                if(post!=null)path.Add("do while "+S(MuncherBound(post.Condition)));
+                var test=a as IfStatementSyntax;
+                if(test!=null)path.Add((test.Else!=null && test.Else.Span.Contains(at.Span)?"else ":"if ")+S(MuncherBound(test.Condition)));
+            }
+            return string.Join(" > ",path);
+        }
+        static bool MuncherLocal(string n) {
+            return n=="iterator"||n=="npcMuncherRoutineOwner"||n=="body"||n=="dispose";
+        }
+        static bool MuncherSlot(ExpressionSyntax e) {
+            while(e is ParenthesizedExpressionSyntax)e=((ParenthesizedExpressionSyntax)e).Expression;
+            var id=e as IdentifierNameSyntax;
+            if(id!=null)return MuncherLocal(id.Identifier.ValueText);
+            var member=e as MemberAccessExpressionSyntax;
+            return member!=null && member.Name.Identifier.ValueText=="npcMuncherRoutineOwner" &&
+                (member.Expression is ThisExpressionSyntax || S(member.Expression)=="EtgMultiplayerPlugin" ||
+                    S(member.Expression)=="EtgMultiplayer.EtgMultiplayerPlugin");
+        }
+        string MuncherProof(MethodDeclarationSyntax m) {
+            var rows=new List<string>();
+            // Walk each syntax node once: writes may hide inside arguments, initializers or guards.
+            int lastPatch=m.Body.DescendantNodes().OfType<InvocationExpressionSyntax>().Where(physical.Contains)
+                .Select(c=>c.Span.End).DefaultIfEmpty(-1).Max();
+            foreach(var st in m.Body.DescendantNodes()) {
+                var decl=st as LocalDeclarationStatementSyntax;
+                if(decl!=null)foreach(var v in decl.Declaration.Variables.Where(x=>MuncherLocal(x.Identifier.ValueText)))
+                    rows.Add(MuncherGuards(st)+": declare "+S(decl.Declaration.Type)+" "+v.Identifier.ValueText+
+                        (v.Initializer==null?"":S(MuncherBound(v.Initializer))));
+                // Stop/continue behavior belongs to the guarded selection; exception
+                // type, diagnostic wording, unrelated flags and logging do not.
+                if(st is ThrowStatementSyntax || st is ReturnStatementSyntax || st is BreakStatementSyntax || st is ContinueStatementSyntax)
+                    rows.Add(MuncherGuards(st)+": "+st.GetFirstToken().ValueText);
+                var set=st as AssignmentExpressionSyntax;
+                if(set!=null && set.SpanStart<lastPatch && MuncherSlot(set.Left))
+                    rows.Add(MuncherGuards(st)+": set "+S(MuncherBound(set)));
+                var arg=st as ArgumentSyntax;
+                if(arg!=null && arg.SpanStart<lastPatch && (arg.RefKindKeyword.IsKind(SyntaxKind.RefKeyword) ||
+                    arg.RefKindKeyword.IsKind(SyntaxKind.OutKeyword)) && MuncherSlot(arg.Expression))
+                    rows.Add(MuncherGuards(st)+": possible rebind "+S(MuncherBound(arg)));
+                var invoke=st as InvocationExpressionSyntax;
+                if(invoke!=null && physical.Contains(invoke))rows.Add(MuncherGuards(st)+": patch");
+            }
+            return string.Join("\n",rows);
+        }
         string AuditedRecord(InvocationExpressionSyntax call, bool uncalled)
         {
             var m=call.Ancestors().OfType<MethodDeclarationSyntax>().First();
             string decl=Owner(m)+"::"+string.Join(" ",m.DescendantTokens().TakeWhile(t=>t.SpanStart<m.Body.SpanStart).Select(t=>t.Text));
             int ordinal=1+m.Body.DescendantNodes().OfType<InvocationExpressionSyntax>().Where(physical.Contains).TakeWhile(c=>c!=call).Count();
             SortedSet<string> evidence;
-            string proof=uncalled?Tokens(m):reflectionReasons.TryGetValue(call,out evidence)?string.Join("\n",evidence):"";
-            return AuditRow(files[call.SyntaxTree],decl,ordinal,Tokens(call),AuditDigest(proof));
+            bool muncher=uncalled && Id(m)=="EtgMultiplayer.EtgMultiplayerPlugin.InstallNpcMuncherCycleHooks";
+            string proof=muncher?MuncherProof(m):uncalled?Tokens(m):reflectionReasons.TryGetValue(call,out evidence)?string.Join("\n",evidence):"";
+            if(!uncalled && Id(m)==PluginScope+"TryInstallWeaponWheelGuard")
+                proof+="\n"+WheelPolicyKey(call.SyntaxTree.GetCompilationUnitRoot());
+            return AuditRow(files[call.SyntaxTree],decl,ordinal,Tokens(muncher?MuncherBound(call):call),proof);
         }
         void RecordReflection(InvocationExpressionSyntax c,string reason,string report)
         {
@@ -1132,7 +1199,8 @@ public static partial class Stage16PatchInventory
             {
                 if(ps.Any(p=>p.Modifiers.Count!=0))return false;
                 var args=ps.Select(p=>TypeText(p.Type,p)).ToArray();
-                if(role==5)return ret=="System.Void" && args.SequenceEqual(new[]{"MonoMod.Cil.ILContext"});
+                if(role==5)return ret=="System.Void" && (args.SequenceEqual(new[]{"MonoMod.Cil.ILContext"}) ||
+                    args.SequenceEqual(new[]{"MonoMod.Cil.ILContext","System.Reflection.MethodBase"}));
                 const string seq="System.Collections.Generic.IEnumerable<HarmonyLib.CodeInstruction>";
                 return ret==seq && args.Count(x=>x==seq)==1 && args.Distinct().Count()==args.Length &&
                     args.All(x=>x==seq || x=="System.Reflection.Emit.ILGenerator" || x=="System.Reflection.MethodBase" || x=="System.Reflection.MethodInfo");
@@ -1396,176 +1464,336 @@ public static partial class Stage16PatchInventory
     // #2815 R2: reviewed source exceptions at b57e3718231dd762876c1db361d9f23c96f45a0c.
     // Identity is case-sensitive: src-relative path, qualified declaration, 1-based .Patch
     // ordinal within that declaration, and all non-trivia invocation tokens. Lines are for
-    // humans only. Proof binds sorted distinct path/ordinal/reason strings (LF, UTF-8);
+    // humans only. The readable oracle binds sorted distinct path/ordinal/reason strings;
     // uncalled sites instead bind all non-trivia enclosing-method tokens, since there
     // are no expanded rows or diagnostics of selector bindings to compare for them.
     static string AuditRow(string file,string method,int ordinal,string call,string proof)
     {
         return string.Join("\t",new[]{file,method,".Patch#"+ordinal,call,proof});
     }
-    static string AuditDigest(string text)
+    // Independent, reviewable exception contract. Compact paths expand to qualified
+    // installer edges; final # indexes the expanded call, not the physical Patch ordinal.
+    const string PluginScope = "EtgMultiplayer.EtgMultiplayerPlugin.";
+    static string Route(string shortPath) { return PluginScope + shortPath.Replace(":", ":"+PluginScope); }
+    // One physical Wheel site, reached immediately from the menu and once via
+    // the next-frame retry. Audited source intent, not an assertion about a loaded plugin.
+    const string WheelFile="Gameplay/ItemsAndOther/Weapons/EtgMultiplayerPersonalGunSelect.cs";
+    const string WheelStartup=@"TryInstallStartupHook(""WeaponWheelSelect"", delegate {
+                if (!TryInstallWeaponWheelGuard(harmony))
+                    StartCoroutine(RetryWeaponWheelAfterStartup(harmony));
+            });";
+    const string WheelOptionalMethods=@"
+        private System.Collections.IEnumerator RetryWeaponWheelAfterStartup(Harmony harmony)
+        {
+            yield return null;
+            TryInstallStartupHook(""WeaponWheelSelect (late)"", delegate { TryInstallWeaponWheelGuard(harmony); });
+        }
+        private const string WeaponWheelGuid = ""morphious86.etg.radialgunselect"";
+        private static bool TryInstallWeaponWheelGuard(Harmony harmony)
+        {
+            BepInEx.PluginInfo info;
+            if (!BepInEx.Bootstrap.Chainloader.PluginInfos.TryGetValue(WeaponWheelGuid, out info)
+                || info == null || info.Instance == null) return false;
+            if (info.Metadata == null || info.Metadata.GUID != WeaponWheelGuid
+                || info.Metadata.Version != new Version(1, 1, 0)) return true;
+            Assembly assembly = info.Instance.GetType().Assembly;
+            AssemblyName name = assembly.GetName();
+            if (name.Name != ""RadialGunSelect"" || name.Version != new Version(1, 0, 0, 0)) return true;
+            Type owner = assembly.GetType(""RadialGunSelect.HooksManager"", false, false);
+            if (owner == null || owner.Assembly != assembly) return true;
+            MethodInfo target = UniqueWeaponWheelFactory(owner.GetMethods(
+                BindingFlags.DeclaredOnly | BindingFlags.NonPublic | BindingFlags.Static));
+            if (target != null)
+                harmony.Patch(target, prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), ""WeaponWheelFactoryPrefix""));
+            return true;
+        }
+        private static bool ExactWheelParameter(ParameterInfo p, Type expected)
+        {
+            return p.ParameterType == expected && !p.IsIn && !p.IsOut && !p.IsOptional
+                && p.GetRequiredCustomModifiers().Length == 0 && p.GetOptionalCustomModifiers().Length == 0;
+        }
+        private static MethodInfo UniqueWeaponWheelFactory(MethodInfo[] methods)
+        {
+            MethodInfo target = null;
+            Type[] args = { typeof(Func<GameUIRoot, PlayerController, int, System.Collections.IEnumerator>),
+                typeof(GameUIRoot), typeof(PlayerController), typeof(int) };
+            foreach (MethodInfo method in methods)
+            {
+                if (method.Name != ""HandleMetalGearGunSelect"" || !method.IsStatic || !method.IsPrivate
+                    || method.IsGenericMethod || method.ContainsGenericParameters
+                    || method.CallingConvention != CallingConventions.Standard
+                    || !ExactWheelParameter(method.ReturnParameter, typeof(System.Collections.IEnumerator))) continue;
+                ParameterInfo[] p = method.GetParameters();
+                if (p.Length != args.Length || !ExactWheelParameter(p[0], args[0]) || !ExactWheelParameter(p[1], args[1])
+                    || !ExactWheelParameter(p[2], args[2]) || !ExactWheelParameter(p[3], args[3])) continue;
+                if (target != null) return null;
+                target = method;
+            }
+            return target;
+        }
+        private static bool WeaponWheelFactoryPrefix(Func<GameUIRoot, PlayerController, int, System.Collections.IEnumerator> __0,
+            GameUIRoot __1, PlayerController __2, int __3, ref System.Collections.IEnumerator __result)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted) return true;
+            __result = __0(__1, __2, __3);
+            return false;
+        }
+";
+    static string WheelTokens(SyntaxNode node) { return string.Join(" ",node.DescendantTokens().Select(t=>t.Text)); }
+    static string WheelPolicyKey(CompilationUnitSyntax root)
     {
-        using(var sha=System.Security.Cryptography.SHA256.Create())
-            return BitConverter.ToString(sha.ComputeHash(System.Text.Encoding.UTF8.GetBytes(text))).Replace("-","").ToLowerInvariant();
+        var methods=root.DescendantNodes().OfType<MethodDeclarationSyntax>().ToArray();
+        var fields=root.DescendantNodes().OfType<FieldDeclarationSyntax>()
+            .Where(f=>f.Declaration.Variables.Any(v=>v.Identifier.ValueText=="WeaponWheelGuid")).ToArray();
+        var startup=methods.Where(m=>m.Identifier.ValueText=="InstallPersonalGunSelectHooks" && m.Body!=null).ToArray();
+        if(fields.Length!=1 || startup.Length!=1 || startup[0].Body.Statements.Count<1)return "wheel policy missing/ambiguous";
+        var lines=root.Usings.Select(WheelTokens).OrderBy(x=>x,StringComparer.Ordinal)
+            .Concat(startup[0].Ancestors().OfType<NamespaceDeclarationSyntax>()
+                .SelectMany(n=>n.Usings.Select(WheelTokens))).ToList();
+        lines.Add(WheelTokens(startup[0].Body.Statements.Last()));
+        lines.Add(WheelTokens(fields[0]));
+        foreach(string id in new[]{"RetryWeaponWheelAfterStartup","TryInstallWeaponWheelGuard","ExactWheelParameter",
+            "UniqueWeaponWheelFactory","WeaponWheelFactoryPrefix"})
+        {
+            var matches=methods.Where(m=>m.Identifier.ValueText==id).ToArray();
+            if(matches.Length!=1)return "wheel policy missing/ambiguous: "+id;
+            lines.Add(WheelTokens(matches[0]));
+        }
+        return string.Join("\n",lines);
+    }
+    static string ReviewedWheelPolicy()
+    {
+        return WheelPolicyKey(Parse("ReviewedWheel.cs",
+            "using System; using System.Collections.Generic; using System.Reflection; using HarmonyLib; using UnityEngine; "+
+            "namespace EtgMultiplayer { partial class EtgMultiplayerPlugin { private void InstallPersonalGunSelectHooks(Harmony harmony) {"+
+            WheelStartup+"}"+WheelOptionalMethods+"}}"));
+    }
+    static string Evidence(string site)
+    {
+        var rows=new List<string>();
+        Action<string,string[]> add=(p,why)=>rows.AddRange(why.Select(x=>Route(p)+" "+x));
+        const string awake="Awake/", combat=awake+"6:InstallStartupCombatHooks/", room=awake+"7:InstallStartupRoomInteractionHooks/",
+            pres=awake+"8:InstallStartupPresentationHooks/", pickup=awake+"9:InstallStartupRulesAndPickupHooks/19:InstallPickupHooks",
+            life=awake+"10:InstallStartupProgressAndLifecycleHooks/", timer="AllocFrameBegin/1:AllocRecorderFrameBegin/1:InstallAllocRecorderProbes/1:InstallAllocMethodTimers/",
+            npc=room+"5:InstallNpcInteractionHooks/8:InstallNpcPersonalRewardHooks",nf="non-finite loop ;open iteration ",
+            u="unresolved original ", typ="open original type loaded assemblies: TypeByName(",
+            methods="BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic", declared=methods+"|BindingFlags.DeclaredOnly";
+        switch(site) {
+        case "TryPatchTimer:1":
+            foreach(var x in new[]{"5|Update","6|LateUpdate"}) {var a=x.Split('|');add(timer+a[0]+":TryPatchTimer#1",new[]{"non-finite loop ;OPEN(;open iteration types);!method==null;!method.ReturnType!=typeof(void);!method.ContainsGenericParameters",u+"DeclaredMethod(open iteration types,"+a[1]+",[])"});}break;
+        case "PatchOptionalBossMusicHook:1":
+            foreach(var x in new[]{"6|LichDeathController","7|MegalichIntroDoer","8|MegalichDeathController","9|InfinilichIntroDoer"}){var a=x.Split('|');add(room+"1:InstallNetworkRoomHooks/9:InstallBossMusicHooks/"+a[0]+":PatchOptionalBossMusicHook#1",new[]{typ+a[1]+")"});}break;
+        case "PatchCalls:1":
+            foreach(var item in new[]{4,5})foreach(var scope in new[]{1,2})
+                add(combat+"2:InstallProjectileHooks/4:InstallNativeCombatOwnerHooks/"+item+":DirectItemDamage.Install/"+scope+":DirectItemDamage.PatchCalls#1",new[]{nf+"AccessTools.GetDeclaredMethods(type);open iteration PatchProcessor.GetOriginalInstructions(method)",u+"open iteration AccessTools.GetDeclaredMethods(type)"});break;
+        case "InstallCultistSelectionHooks:9":add(life+"39:InstallCultistSelectionHooks#9",new[]{u+"open reflection return in EtgMultiplayer.EtgMultiplayerPlugin.FindArkHandleClockhairMoveNext: moveNext"});break;
+        case "InstallPastSceneHooks:1":add(life+"33:InstallPastSceneHooks#2",new[]{"AgunimDeathController","BossFinalMarineDeathController","BossFinalRobotDeathController","BossFinalRogueDeathController","InfinilichDeathController","LichDeathController","MegalichDeathController"}.Select(n=>typ+n+")").ToArray());break;
+        case "InstallPlayerInstantEffectDamageHooks:1":add(combat+"30:InstallPlayerInstantEffectDamageHooks#1",new[]{nf+"PatchProcessor.GetOriginalInstructions(moveNext)",u+"instruction.operand"});break;
+        case "InstallPickupHooks:12":add(pickup+"#14",new[]{nf+"typeof(PickupObject).Assembly.GetTypes()",u+"GetMethod(open iteration typeof(PickupObject).Assembly.GetTypes(),Pickup,[PlayerController])"});break;
+        case "InstallDrillRoomHooks:5":add(room+"26:InstallActiveItemHooks/6:InstallDrillRoomHooks#6",new[]{u+"Method(open reaching definition iterator=nested in typeof(PaydayDrillItem).GetNestedTypes(BindingFlags.NonPublic),MoveNext,)"});break;
+        case "InstallBlankHooks:11":{var e="typeof(TableFlipItem).GetMethods("+declared+")";add(room+"25:InstallBlankHooks#11",new[]{nf+e,u+"open iteration "+e});break;}
+        case "InstallDragunThunderAudio:1":add(pres+"20:InstallDragunThunderAudio#1",new[]{u+"open reaching definition entry=candidate in typeof(DraGunDeathController).GetMethods("+methods+")"});break;
+        case "InstallMeduziAnimationHooks:1":add(pres+"15:InstallMeduziPresentationHooks/4:InstallMeduziAnimationHooks#1",new[]{typ+"UnityEngine.AnimationClip)"});break;
+        case "InstallPlayerMeshHooks:4": case "InstallPlayerMeshHooks:5": case "InstallPlayerMeshHooks:6":{int n=Int32.Parse(site.Split(':')[1]);add(combat+"6:InstallPlayerMeshHooks#"+n,new[]{nf+"i<beamTypes.Count",u+"DeclaredMethod(index CollectConcreteBeamControllerTypes()[open iteration i<beamTypes.Count],"+new[]{"Start","DestroyBeam","OnDestroy"}[n-4]+",)"});break;}
+        case "InstallShadowPlayerHooks:11":add(life+"41:InstallShadowPlayerHooks#11",new[]{nf+"c<beamControllers.Count"}.Concat(new[]{"FrameUpdate","HandleBeamFrame","LateUpdatePosition","Update"}.Select(n=>u+"DeclaredMethod(index CollectConcreteBeamControllerTypes()[open iteration c<beamControllers.Count],"+n+",)")).ToArray());break;
+        case "InstallShadowPlayerHooks:15":case "InstallShadowPlayerHooks:16":add(life+"41:InstallShadowPlayerHooks#"+site.Split(':')[1],new[]{nf+"i<kbMethods.Length",u+"index typeof(KnockbackDoer).GetMethods("+declared+")[open iteration i<kbMethods.Length]"});break;
+        case "InstallShadowPlayerHooks:33":add(life+"41:InstallShadowPlayerHooks#33",new[]{nf+"i<pcMethods.Length",u+"index typeof(PlayerController).GetMethods(BindingFlags.Public|BindingFlags.Instance|BindingFlags.DeclaredOnly)[open iteration i<pcMethods.Length]"});break;
+        case "InstallNetworkChallengeRoomHooks:9":case "InstallNetworkChallengeRoomHooks:10":case "InstallNetworkChallengeRoomHooks:11":case "InstallNetworkChallengeRoomHooks:12":{
+            int n=Int32.Parse(site.Split(':')[1]);var expr=(n<11?"type":"controller")+".GetMethods("+declared+")";var it="open iteration "+expr;add(room+"1:InstallNetworkRoomHooks/2:InstallNetworkChallengeRoomHooks#"+n,new[]{nf+expr,u+(n%2==0?"EnumeratorMoveNext("+it+")":it)});break;}
+        case "InstallEnvironmentHooks:13":add(room+"15:InstallEnvironmentHooks#22",new[]{u+"Method(PitTrapController,BeginState,[external field type BasicTrapController::m_state])"});break;
+        case "InstallNpcPersonalRewardHooks:2":{var it="typeof(ArtfulDodgerRoomController).GetNestedTypes(BindingFlags.NonPublic|BindingFlags.Public)";add(npc+"#2",new[]{nf+it,u+"Method(open iteration "+it+",MoveNext,)"});break;}
+        case "InstallNpcMuncherPersonalRewardHook:1":add(npc+"/22:InstallNpcMuncherPersonalRewardHook#1",new[]{u+"Method(open reaching definition iterator=nested in typeof(GunberMuncherController).GetNestedTypes(BindingFlags.Public|BindingFlags.NonPublic),MoveNext,[])"});break;
+        case "InstallNpcRewardOriginHooks:2":add(room+"6:InstallNpcRewardOriginHooks#2",new[]{u+"return EtgMultiplayer.EtgMultiplayerPlugin.FindNpcRewardIterator: Method(open reaching definition found=nested in owner.GetNestedTypes(BindingFlags.Public|BindingFlags.NonPublic),MoveNext,[])"});break;
+        case "InstallPatch:1":add(pickup+"/19:InstallWorldLootHooks/4:InstallPatch#1",new[]{"non-finite loop ;OPEN(;open iteration AccessTools.GetDeclaredMethods(typeof(DebrisObject)));!target==null",u+"open iteration AccessTools.GetDeclaredMethods(typeof(DebrisObject))"});break;
+        case "TryInstallWeaponWheelGuard:1":{
+            const string menu=life+"36:InstallNetworkMenuHooks/9:InstallPersonalGunSelectHooks/";
+            var reason=u+"return "+PluginScope+"UniqueWeaponWheelFactory: open reaching definition target=method in methods";
+            add(menu+"3:TryInstallWeaponWheelGuard#1",new[]{reason});
+            add(menu+"4:RetryWeaponWheelAfterStartup/1:TryInstallWeaponWheelGuard#1",new[]{reason});
+            break;
+        }
+        case "InstallWorldLootHooks:1":{var it="typeof(LootEngine).GetMethods(BindingFlags.Public|BindingFlags.NonPublic|BindingFlags.Static|BindingFlags.Instance)";add(pickup+"/19:InstallWorldLootHooks#2",new[]{nf+it,u+"open iteration "+it});break;}
+        default:throw new InvalidOperationException("Unreviewed exception: "+site);
+        }
+        return string.Join("\n",rows.OrderBy(x=>x,StringComparer.Ordinal));
+    }
+    // Handwritten binding oracle: selected definitions and control-flow guards,
+    // not a second copy of the method or an oracle generated from its body.
+    static string MuncherBinding() {
+        const string nested="each Type nested in typeof(GunberMuncherController).GetNestedTypes(BindingFlags.Public|BindingFlags.NonPublic) > if nested.Name.StartsWith(\"<DoReward>\",StringComparison.Ordinal)";
+        const string field="each FieldInfo field in iterator.GetFields(BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic) > if field.FieldType==typeof(GunberMuncherController)";
+        const string method="each MethodInfo method in iterator.GetMethods(BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic) > if (method.Name==\"Dispose\"||method.Name==\"System.IDisposable.Dispose\")&&method.GetParameters().Length==0";
+        return string.Join("\n",new[]{": declare Type iterator=null",
+            nested+" > if iterator!=null: throw",nested+": set iterator=nested",
+            "if iterator==null||NpcMuncherFirst==null||NpcMuncherSecond==null: throw",
+            ": set npcMuncherRoutineOwner=null",field+" > if npcMuncherRoutineOwner!=null: throw",
+            field+": set npcMuncherRoutineOwner=field",": declare MethodInfo body=AccessTools.Method(iterator,\"MoveNext\",Type.EmptyTypes)",
+            ": declare MethodInfo dispose=null",method+": set dispose=method",
+            "if npcMuncherRoutineOwner==null||body==null||body.ReturnType!=typeof(System.Boolean)||dispose==null: throw",
+            ": patch",": patch",": patch"});
     }
     static readonly string[] ReviewedReflection={
         // EtgMultiplayerMethodTimers.cs:110
         AuditRow("Diagnostics/EtgMultiplayerMethodTimers.cs",
             "EtgMultiplayer.EtgMultiplayerPlugin::private void TryPatchTimer ( Harmony harmony , Type type , string name )", 1,
             "harmony . Patch ( method , prefix : new HarmonyMethod ( typeof ( EtgMultiplayerPlugin ) . GetMethod ( \"AllocMethodPrefix\" , BindingFlags . Static | BindingFlags . NonPublic ) ) , finalizer : new HarmonyMethod ( typeof ( EtgMultiplayerPlugin ) . GetMethod ( \"AllocMethodFinalizer\" , BindingFlags . Static | BindingFlags . NonPublic ) ) )",
-            "b2a8356668ba6b07b3591bf2ba3d85f28628e32bcd4cbfc28d4e0955ac7472a7"),
+            Evidence("TryPatchTimer:1")),
         // EtgMultiplayerBossMusic.cs:134
         AuditRow("Gameplay/Combat/EtgMultiplayerBossMusic.cs",
             "EtgMultiplayer.EtgMultiplayerPlugin::private static void PatchOptionalBossMusicHook ( Harmony harmony , string typeName , string methodName , string postfixName )", 1,
             "harmony . Patch ( target , postfix : new HarmonyMethod ( postfix ) )",
-            "2d8114c87f823d06f30d056984fe42938e3fa2d4405acf0c943567f59054686d"),
+            Evidence("PatchOptionalBossMusicHook:1")),
         // EtgMultiplayerCombat.cs:278
         AuditRow("Gameplay/Combat/EtgMultiplayerCombat.cs",
             "EtgMultiplayer.EtgMultiplayerPlugin.DirectItemDamage::private static void PatchCalls ( Harmony harmony , Type type )", 1,
             "harmony . Patch ( method , transpiler : new HarmonyMethod ( typeof ( DirectItemDamage ) , \"Transpiler\" ) )",
-            "51e5a5176da8dc0e29a9d236edb023b6e2aa8c766cb9b06f6aa209e33b78d5a3"),
+            Evidence("PatchCalls:1")),
         // EtgMultiplayerCultistSelection.cs:493
         AuditRow("Gameplay/ItemsAndOther/Coop/EtgMultiplayerCultistSelection.cs",
             "EtgMultiplayer.EtgMultiplayerPlugin::private void InstallCultistSelectionHooks ( Harmony harmony )", 9,
             "harmony . Patch ( arkClockhairMoveNext , ilmanipulator : new HarmonyMethod ( hooks , \"CultistArkHandleClockhairILManipulator\" ) )",
-            "b53e4e0f6c438748d32ae59d3869d7fb93cc40a206dd38f9e8d73ccc313a111b"),
+            Evidence("InstallCultistSelectionHooks:9")),
         // EtgMultiplayerPastScene.cs:386
         AuditRow("Gameplay/ItemsAndOther/Coop/EtgMultiplayerPastScene.cs",
             "EtgMultiplayer.EtgMultiplayerPlugin::private void InstallPastSceneHooks ( Harmony harmony )", 1,
             "harmony . Patch ( AccessTools . Method ( AccessTools . TypeByName ( name ) , \"OnBossDeath\" ) , prefix : new HarmonyMethod ( typeof ( EtgMultiplayerPlugin ) , \"PastSceneDeathPrefix\" ) , postfix : name == \"AgunimDeathController\" ? new HarmonyMethod ( typeof ( EtgMultiplayerPlugin ) , \"PastSceneAgunimDeathPostfix\" ) : null )",
-            "e533a78a9c9ae1ad5b00af76713b9eee79d5d124ecdbff317f7d4f144ce1e89b"),
+            Evidence("InstallPastSceneHooks:1")),
         // EtgMultiplayerPlayerInstantEffectDamage.cs:27
         AuditRow("Gameplay/ItemsAndOther/Items/EtgMultiplayerPlayerInstantEffectDamage.cs",
             "EtgMultiplayer.EtgMultiplayerPlugin::private void InstallPlayerInstantEffectDamageHooks ( Harmony harmony )", 1,
             "harmony . Patch ( callback , transpiler : transpiler )",
-            "28512aae3bdb9bc7a47962f116b7e80c51415c48c9994acc171c71520c1808d4"),
+            Evidence("InstallPlayerInstantEffectDamageHooks:1")),
         // EtgMultiplayerPickups.cs:339
         AuditRow("Gameplay/ItemsAndOther/Loot/EtgMultiplayerPickups.cs",
             "EtgMultiplayer.EtgMultiplayerPlugin::private void InstallPickupHooks ( Harmony harmony )", 12,
             "harmony . Patch ( pickup , prefix : new HarmonyMethod ( hooks . GetMethod ( \"EquipmentPickupPrefix\" ) ) )",
-            "22468a915730e115e4736ecbdf9d559ed3759e83cbceca704a5bd4f28ae90a49"),
+            Evidence("InstallPickupHooks:12")),
         // EtgMultiplayerDrillRooms.cs:147
         AuditRow("Gameplay/ItemsAndOther/Traversal/EtgMultiplayerDrillRooms.cs",
             "EtgMultiplayer.EtgMultiplayerPlugin::private void InstallDrillRoomHooks ( Harmony harmony )", 5,
             "harmony . Patch ( AccessTools . Method ( iterator , \"MoveNext\" ) , transpiler : new HarmonyMethod ( typeof ( EtgMultiplayerPlugin ) , \"DrillParticipantTranspiler\" ) )",
-            "423555aef28f8fe85942331aca69765d8c895b3c0d8dbb51c8acc7e229c536f0"),
+            Evidence("InstallDrillRoomHooks:5")),
         // EtgMultiplayerBlanks.cs:528
         AuditRow("Gameplay/ItemsAndOther/Weapons/EtgMultiplayerBlanks.cs",
             "EtgMultiplayer.EtgMultiplayerPlugin::private void InstallBlankHooks ( Harmony harmony )", 11,
             "harmony . Patch ( method , postfix : new HarmonyMethod ( typeof ( EtgMultiplayerPlugin ) , \"TableBlankRoutinePostfix\" ) )",
-            "162eb1770a7f7ff819bb7587fb34882083aa5fd8a3e0cbc56039d2d3df467c78"),
+            Evidence("InstallBlankHooks:11")),
         // EtgMultiplayerDragunThunderAudio.cs:44
         AuditRow("Presentation/EtgMultiplayerDragunThunderAudio.cs",
             "EtgMultiplayer.EtgMultiplayerPlugin::private void InstallDragunThunderAudio ( Harmony harmony )", 1,
             "harmony . Patch ( entry , prefix : new HarmonyMethod ( typeof ( EtgMultiplayerPlugin ) , \"DragunThunderPrefix\" ) )",
-            "999f886ebf4b28b83be66f45040a3a6c6e9e8969fc1ce162dd31eafabe8b1e98"),
+            Evidence("InstallDragunThunderAudio:1")),
         // EtgMultiplayerMeduziAnimation.cs:43
         AuditRow("Presentation/EtgMultiplayerMeduziAnimation.cs",
             "EtgMultiplayer.EtgMultiplayerPlugin::private void InstallMeduziAnimationHooks ( Harmony harmony )", 1,
             "harmony . Patch ( AccessTools . Method ( clipType , \"SampleAnimation\" , new Type [  ] { typeof ( GameObject ) , typeof ( float ) } ) , postfix : new HarmonyMethod ( GetType ( ) , \"MeduziUnityAnimationSamplePostfix\" ) )",
-            "04c8a9f5814d0fab83690d1bcb1fc7aae0347d513962165f0b5715080d8b8c76"),
+            Evidence("InstallMeduziAnimationHooks:1")),
         // EtgMultiplayerPlayerMeshes.cs:716
         AuditRow("Presentation/EtgMultiplayerPlayerMeshes.cs",
             "EtgMultiplayer.EtgMultiplayerPlugin::private void InstallPlayerMeshHooks ( Harmony harmony )", 4,
             "harmony . Patch ( startM , postfix : new HarmonyMethod ( beamStartPost ) )",
-            "026228ff7a8ec2cf775f72e743ac56167686b9d21f9ad40e220611cd84949afc"),
+            Evidence("InstallPlayerMeshHooks:4")),
         // EtgMultiplayerPlayerMeshes.cs:721
         AuditRow("Presentation/EtgMultiplayerPlayerMeshes.cs",
             "EtgMultiplayer.EtgMultiplayerPlugin::private void InstallPlayerMeshHooks ( Harmony harmony )", 5,
             "harmony . Patch ( destroyBeamM , prefix : new HarmonyMethod ( beamDestroyPre ) )",
-            "b99c730272ca20f27cf682a353fe46f13b1844aa4089ebffe436581d149fafff"),
+            Evidence("InstallPlayerMeshHooks:5")),
         // EtgMultiplayerPlayerMeshes.cs:726
         AuditRow("Presentation/EtgMultiplayerPlayerMeshes.cs",
             "EtgMultiplayer.EtgMultiplayerPlugin::private void InstallPlayerMeshHooks ( Harmony harmony )", 6,
             "harmony . Patch ( onDestroyM , prefix : new HarmonyMethod ( beamDestroyPre ) )",
-            "dd408479df2b3ac14979569d5798bf2ecc27a3e417e4bd4703e48a24da34928a"),
+            Evidence("InstallPlayerMeshHooks:6")),
         // EtgMultiplayerShadowPlayer.cs:485
         AuditRow("Presentation/EtgMultiplayerShadowPlayer.cs",
             "EtgMultiplayer.EtgMultiplayerPlugin::private void InstallShadowPlayerHooks ( Harmony harmony )", 11,
             "harmony . Patch ( beamMethod , prefix : new HarmonyMethod ( beamEnter ) , finalizer : new HarmonyMethod ( beamExit ) )",
-            "6715d95872a7b1987ede140f9dd6d4acba4d03156e8bc2ad1ac7d581337dfa59"),
+            Evidence("InstallShadowPlayerHooks:11")),
         // EtgMultiplayerShadowPlayer.cs:527
         AuditRow("Presentation/EtgMultiplayerShadowPlayer.cs",
             "EtgMultiplayer.EtgMultiplayerPlugin::private void InstallShadowPlayerHooks ( Harmony harmony )", 15,
             "harmony . Patch ( kbMethods [ i ] , prefix : new HarmonyMethod ( typeof ( EtgMultiplayerPlugin ) . GetMethod ( \"ShadowSourcedKnockbackPrefix\" ) ) )",
-            "568b6830db8f0c64c11585a5e8cb41acf122c032b66b6df23c0b0c680bde3271"),
+            Evidence("InstallShadowPlayerHooks:15")),
         // EtgMultiplayerShadowPlayer.cs:533
         AuditRow("Presentation/EtgMultiplayerShadowPlayer.cs",
             "EtgMultiplayer.EtgMultiplayerPlugin::private void InstallShadowPlayerHooks ( Harmony harmony )", 16,
             "harmony . Patch ( kbMethods [ i ] , prefix : new HarmonyMethod ( voidPrefix ) )",
-            "c351c30eb9219c68eb603a6600063fb5e117c8cb74dacb4b69cfebc1c1625d2c"),
+            Evidence("InstallShadowPlayerHooks:16")),
         // EtgMultiplayerShadowPlayer.cs:634
         AuditRow("Presentation/EtgMultiplayerShadowPlayer.cs",
             "EtgMultiplayer.EtgMultiplayerPlugin::private void InstallShadowPlayerHooks ( Harmony harmony )", 33,
             "harmony . Patch ( pcMethods [ i ] , prefix : new HarmonyMethod ( vibPrefix ) )",
-            "1547ddf1160ab6fd1a3224ebd2d952d3a86f4a9eb765d354c88234645a55a931"),
+            Evidence("InstallShadowPlayerHooks:33")),
         // EtgMultiplayerChallengeRooms.cs:151
         AuditRow("World/EtgMultiplayerChallengeRooms.cs",
             "EtgMultiplayer.EtgMultiplayerPlugin::private void InstallNetworkChallengeRoomHooks ( Harmony harmony )", 9,
             "harmony . Patch ( method , prefix : new HarmonyMethod ( hooks , \"RoomChallengeModifierCallPrefix\" ) , transpiler : new HarmonyMethod ( hooks , \"RoomChallengeBindingsTranspiler\" ) )",
-            "62d0d9e85e6126f366562a9763e9b5de2a53bc1fabfd0c991452bb927b754363"),
+            Evidence("InstallNetworkChallengeRoomHooks:9")),
         // EtgMultiplayerChallengeRooms.cs:154
         AuditRow("World/EtgMultiplayerChallengeRooms.cs",
             "EtgMultiplayer.EtgMultiplayerPlugin::private void InstallNetworkChallengeRoomHooks ( Harmony harmony )", 10,
             "harmony . Patch ( AccessTools . EnumeratorMoveNext ( method ) , transpiler : new HarmonyMethod ( hooks , \"RoomChallengeBindingsTranspiler\" ) )",
-            "01ae3f81001bc3b58484bb110b2c1a42ba2502bd52237c2856d761dd69fcc5d8"),
+            Evidence("InstallNetworkChallengeRoomHooks:10")),
         // EtgMultiplayerChallengeRooms.cs:164
         AuditRow("World/EtgMultiplayerChallengeRooms.cs",
             "EtgMultiplayer.EtgMultiplayerPlugin::private void InstallNetworkChallengeRoomHooks ( Harmony harmony )", 11,
             "harmony . Patch ( method , prefix : new HarmonyMethod ( hooks , \"RoomChallengeBossScopePrefix\" ) , transpiler : new HarmonyMethod ( hooks , \"RoomChallengeBindingsTranspiler\" ) )",
-            "193986b879fb59c697409a2953ca569f6dfdd39085c9958f66b5f374bcf5e930"),
+            Evidence("InstallNetworkChallengeRoomHooks:11")),
         // EtgMultiplayerChallengeRooms.cs:167
         AuditRow("World/EtgMultiplayerChallengeRooms.cs",
             "EtgMultiplayer.EtgMultiplayerPlugin::private void InstallNetworkChallengeRoomHooks ( Harmony harmony )", 12,
             "harmony . Patch ( AccessTools . EnumeratorMoveNext ( method ) , transpiler : new HarmonyMethod ( hooks , \"RoomChallengeBindingsTranspiler\" ) )",
-            "47218c2e95fa848f78d71b5e0a35eecd5e490ed2dd289e3aa829bb02dab690fc"),
+            Evidence("InstallNetworkChallengeRoomHooks:12")),
         // EtgMultiplayerEnvironment.cs:513
         AuditRow("World/EtgMultiplayerEnvironment.cs",
             "EtgMultiplayer.EtgMultiplayerPlugin::private void InstallEnvironmentHooks ( Harmony harmony )", 13,
             "harmony . Patch ( pitTrapBeginState , prefix : new HarmonyMethod ( hooks . GetMethod ( \"PitTrapBeginStateRescuePrefix\" ) ) )",
-            "4f6b5be7e5f0b3907c698c72146a9374b38c3c3f0acbf4ff3e86f95fdfe48fb4"),
+            Evidence("InstallEnvironmentHooks:13")),
         // EtgMultiplayerNpcPersonalRewards.cs:104
         AuditRow("World/EtgMultiplayerNpcPersonalRewards.cs",
             "EtgMultiplayer.EtgMultiplayerPlugin::partial void InstallNpcPersonalRewardHooks ( Harmony harmony )", 2,
             "harmony . Patch ( AccessTools . Method ( nested , \"MoveNext\" ) , transpiler : new HarmonyMethod ( hooks , \"NpcPersonalRewardSiteTranspiler\" ) )",
-            "d85a7d78e5ea444854b4df43c9b232a8dd09605894a62a8909782819cfee04ad"),
+            Evidence("InstallNpcPersonalRewardHooks:2")),
         // EtgMultiplayerNpcPersonalRewards.cs:179
         AuditRow("World/EtgMultiplayerNpcPersonalRewards.cs",
             "EtgMultiplayer.EtgMultiplayerPlugin::private static void InstallNpcMuncherPersonalRewardHook ( Harmony harmony , Type hooks )", 1,
             "harmony . Patch ( moveNext , prefix : new HarmonyMethod ( hooks , \"NpcMuncherPersonalRewardPrefix\" ) , finalizer : new HarmonyMethod ( hooks , \"NpcMuncherPersonalRewardFinalizer\" ) )",
-            "b59d43c9278f77447af99158f021537ae8ccafa0db1902dae1c714ddea3787ad"),
+            Evidence("InstallNpcMuncherPersonalRewardHook:1")),
         // EtgMultiplayerNpcRewardOrigin.cs:75
         AuditRow("World/EtgMultiplayerNpcRewardOrigin.cs",
             "EtgMultiplayer.EtgMultiplayerPlugin::private void InstallNpcRewardOriginHooks ( Harmony harmony )", 2,
             "harmony . Patch ( witch , transpiler : new HarmonyMethod ( typeof ( EtgMultiplayerPlugin ) , \"NpcRewardSiteTranspiler\" ) )",
-            "cc82fb961990f5176192fd7d8ecf97b2bec9aa76387076049ebedbb94d217ff7"),
+            Evidence("InstallNpcRewardOriginHooks:2")),
         // EtgMultiplayerWorldLoot.cs:268
         AuditRow("World/EtgMultiplayerWorldLoot.cs",
             "EtgMultiplayer.EtgMultiplayerPlugin::private static void InstallPatch ( Harmony harmony , string what , MethodInfo target , string prefixName , string postfixName )", 1,
             "harmony . Patch ( target , prefix : prefix , postfix : postfix )",
-            "d2acdb5418bb67773fdb0d598fb20232ab89df6dd9f6b9b0533ae587ebba957e"),
+            Evidence("InstallPatch:1")),
         // EtgMultiplayerWorldLoot.cs:319
         AuditRow("World/EtgMultiplayerWorldLoot.cs",
             "EtgMultiplayer.EtgMultiplayerPlugin::private void InstallWorldLootHooks ( Harmony harmony )", 1,
             "harmony . Patch ( method , prefix : new HarmonyMethod ( hooks . GetMethod ( personal ? \"PersonalCurrencySpawnPrefix\" : \"CurrencySpawnPrefix\" ) ) , transpiler : transpiler , finalizer : new HarmonyMethod ( hooks . GetMethod ( personal ? \"PersonalCurrencySpawnFinalizer\" : \"CurrencySpawnFinalizer\" ) ) )",
-            "a56dfbe5639dc211084245a5f72c96a2d3164213ebe1932f3d8bcd1fee41aeb3")
+            Evidence("InstallWorldLootHooks:1")),
+        AuditRow(WheelFile,PluginScope.TrimEnd('.')+"::private static bool TryInstallWeaponWheelGuard ( Harmony harmony )",1,
+            "harmony . Patch ( target , prefix : new HarmonyMethod ( typeof ( EtgMultiplayerPlugin ) , \"WeaponWheelFactoryPrefix\" ) )",
+            Evidence("TryInstallWeaponWheelGuard:1")+"\n"+ReviewedWheelPolicy())
     };
     static readonly string[] ReviewedUncalled={
         // EtgMultiplayerNpcMuncherCycles.cs:60
         AuditRow("World/EtgMultiplayerNpcMuncherCycles.cs",
             "EtgMultiplayer.EtgMultiplayerPlugin::partial void InstallNpcMuncherCycleHooks ( Harmony harmony )", 1,
-            "harmony . Patch ( AccessTools . Method ( typeof ( GunberMuncherController ) , \"DoReward\" , new Type [  ] { typeof ( PlayerController ) } ) , postfix : new HarmonyMethod ( typeof ( EtgMultiplayerPlugin ) , \"NpcMuncherCycleFactory\" ) )",
-            "b2e9f701e326f161d62768d32d8b400cf5b78ce06d2b7ed1381de0c9c4948392"),
+            "harmony . Patch ( AccessTools . Method ( typeof ( GunberMuncherController ) , \"DoReward\" , new Type [  ] { typeof ( PlayerController ) } ) , postfix : new HarmonyMethod ( typeof ( EtgMultiplayer . EtgMultiplayerPlugin ) , \"NpcMuncherCycleFactory\" ) )",
+            MuncherBinding()),
         // EtgMultiplayerNpcMuncherCycles.cs:62
         AuditRow("World/EtgMultiplayerNpcMuncherCycles.cs",
             "EtgMultiplayer.EtgMultiplayerPlugin::partial void InstallNpcMuncherCycleHooks ( Harmony harmony )", 2,
-            "harmony . Patch ( body , prefix : new HarmonyMethod ( typeof ( EtgMultiplayerPlugin ) , \"NpcMuncherCycleMovePrefix\" ) , finalizer : new HarmonyMethod ( typeof ( EtgMultiplayerPlugin ) , \"NpcMuncherCycleMoveFinalizer\" ) )",
-            "b2e9f701e326f161d62768d32d8b400cf5b78ce06d2b7ed1381de0c9c4948392"),
+            "harmony . Patch ( body , prefix : new HarmonyMethod ( typeof ( EtgMultiplayer . EtgMultiplayerPlugin ) , \"NpcMuncherCycleMovePrefix\" ) , finalizer : new HarmonyMethod ( typeof ( EtgMultiplayer . EtgMultiplayerPlugin ) , \"NpcMuncherCycleMoveFinalizer\" ) )",
+            MuncherBinding()),
         // EtgMultiplayerNpcMuncherCycles.cs:64
         AuditRow("World/EtgMultiplayerNpcMuncherCycles.cs",
             "EtgMultiplayer.EtgMultiplayerPlugin::partial void InstallNpcMuncherCycleHooks ( Harmony harmony )", 3,
-            "harmony . Patch ( dispose , prefix : new HarmonyMethod ( typeof ( EtgMultiplayerPlugin ) , \"NpcMuncherCycleDispose\" ) )",
-            "b2e9f701e326f161d62768d32d8b400cf5b78ce06d2b7ed1381de0c9c4948392")
+            "harmony . Patch ( dispose , prefix : new HarmonyMethod ( typeof ( EtgMultiplayer . EtgMultiplayerPlugin ) , \"NpcMuncherCycleDispose\" ) )",
+            MuncherBinding())
     };
     static readonly string[] Gates={
         "EtgMultiplayer.EtgMultiplayerPlugin.Awake",
@@ -1598,11 +1826,85 @@ public static partial class Stage16PatchInventory
         }
         return missing.Length==0 && extra.Length==0;
     }
-    static bool AuditBoth(string label,Wiring w)
+    // Validate each trust domain against the oracle before comparing the domains.
+    static bool AuditPair(IEnumerable<string> goldR,IEnumerable<string> goldU,
+        IEnumerable<string> pinR,IEnumerable<string> pinU,IEnumerable<string> liveR,IEnumerable<string> liveU,bool report)
     {
-        bool r=AuditMatches(label+" runtime-reflection",ReviewedReflection,w.ReflectionRecords,true);
-        bool u=AuditMatches(label+" uncalled",ReviewedUncalled,w.UncalledRecords,true);
-        return r && u;
+        return AuditMatches("pinned runtime-reflection",goldR,pinR,report)
+             & AuditMatches("pinned uncalled",goldU,pinU,report)
+             & AuditMatches("candidate runtime-reflection",goldR,liveR,report)
+             & AuditMatches("candidate uncalled",goldU,liveU,report)
+             & AuditMatches("reflection cross-check",pinR,liveR,report)
+             & AuditMatches("uncalled cross-check",pinU,liveU,report);
+    }
+    static bool FourRoles(IEnumerable<string> rows)
+    {
+        string[] selected=rows.Where(r=>r.Contains("DawnCombatOwnerPatch::Transpiler")||r.Contains("::BeforeShadowBeamDraw")||r.Contains("::SuperhotTimeTranspiler")).ToArray();
+        if(selected.Length!=5)return false;
+        string progress=Route("Awake/10:InstallStartupProgressAndLifecycleHooks/");
+        string combat=Route("Awake/6:InstallStartupCombatHooks/2:InstallProjectileHooks/4:InstallNativeCombatOwnerHooks");
+        string seq="System.Collections.Generic.IEnumerable<HarmonyLib.CodeInstruction>";
+        string[] paths={progress+"42:"+PluginScope+"InstallBeamImpactHooks#1",progress+"42:"+PluginScope+"InstallBeamImpactHooks#2",progress+"43:"+PluginScope+"InstallSuperhotHooks#1",combat+"#1",combat+"#2"};
+        string[] targets={"RaidenBeamController::LateUpdate","ReverseBeamController::LateUpdate","SuperhotItem::Update","HammerOfDawnController::Start","HammerOfDawnController::Update"};
+        for(int i=0;i<5;i++){
+            var f=selected[i].Split('\t');if(f.Length!=11 || f[0]!=paths[i] || f[5]!="Method:"+targets[i]+"(*)" || f[7]!=(i<2?"prefix":"transpiler"))return false;
+            string sig=i<2?"static System.Boolean "+PluginScope+"BeforeShadowBeamDraw(BeamController __instance)":
+                "static "+seq+" "+PluginScope+(i==2?"SuperhotTimeTranspiler":"DawnCombatOwnerPatch.Transpiler")+"("+seq+" instructions)";
+            if(f[9]!=sig)return false;
+        }
+        return true;
+    }
+    static void ReviewedRoleNegatives(Wiring w) {
+        var src=w.Rows.Where(r=>r.Contains("DawnCombatOwnerPatch::Transpiler")||r.Contains("::BeforeShadowBeamDraw")||r.Contains("::SuperhotTimeTranspiler")).ToArray();
+        Require(FourRoles(src),"reviewed four-role positive control");
+        var wrong=(string[])src.Clone();wrong[0]=wrong[0].Replace("::LateUpdate(*)","::LateUpdate(System.Int32)");
+        Require(!FourRoles(src.Skip(1))&&!FourRoles(src.Concat(new[]{src[0]}))&&!FourRoles(wrong) &&
+            !FourRoles(new[]{src[1],src[0],src[2],src[3],src[4]}) &&
+            !FourRoles(new[]{src[2],src[0],src[1],src[3],src[4]}),"role mutation escaped");
+        Console.WriteLine("REVIEWED ROLE NEGATIVES 5/5: deletion, duplicate, target signature, beam order, after Superhot");
+    }
+    static void MuncherRegistryControls(IDictionary<string,CompilationUnitSyntax> roots) {
+        var m=roots.Values.SelectMany(r=>r.DescendantNodes().OfType<MethodDeclarationSyntax>())
+            .Single(x=>x.Body!=null && x.Identifier.ValueText=="InstallNpcMuncherCycleHooks");
+        string body=m.ToFullString();
+        string fixture=string.Join("\n",m.SyntaxTree.GetCompilationUnitRoot().Usings.Select(u=>u.ToFullString()))+
+            "\nnamespace EtgMultiplayer { partial class EtgMultiplayerPlugin { "+body+" } }";
+        const string file="World/Muncher.cs", moved="Changed/PhysicalFile.cs";
+        Func<string,string,bool> matches=(path,src)=>AuditMatches("muncher fixture",ReviewedUncalled,
+            new Wiring(new Dictionary<string,CompilationUnitSyntax>{{path,Parse(path,src)}},new string[0]).UncalledRecords,false);
+        var diagnostic=m.Body.DescendantNodes().OfType<ThrowStatementSyntax>().SelectMany(t=>t.DescendantNodes())
+            .OfType<LiteralExpressionSyntax>().First(t=>t.IsKind(SyntaxKind.StringLiteralExpression)).Token.Text;
+        string wording=fixture.Replace(diagnostic,"\"different diagnostic wording\"");
+        string alias="using GunberMuncherController = System.Object;\n"+fixture;
+        Require(matches(file,fixture) && matches(moved,fixture) && wording!=fixture && matches(file,wording),
+            "Muncher binding baseline, physical relocation or diagnostic-only edit rejected");
+        Require(!matches(file,alias) && !matches(file,fixture.Replace("\"<DoReward>\"","\"<Other>\"")) &&
+            !matches(file,fixture.Replace("\"MoveNext\"","\"DifferentTarget\"")) &&
+            !matches(file,fixture.Replace("\"NpcMuncherCycleDispose\"","\"DifferentHandler\"")),
+            "Muncher alias, reflection guard, reaching target or handler drift escaped");
+        // Keep all three call identities and the original local initializers intact.
+        var last=m.Body.DescendantNodes().OfType<InvocationExpressionSyntax>().Single(c=>{
+            var a=c.Expression as MemberAccessExpressionSyntax;
+            return a!=null && a.Name.Identifier.ValueText=="Patch" && c.ArgumentList.Arguments[0].Expression.ToString()=="dispose";
+        });
+        string patch=((ExpressionStatementSyntax)last.Parent).ToString();
+        var edits=new[]{
+            new[]{"nested assignment","System.GC.KeepAlive(dispose = body); "+patch},
+            new[]{"ref argument","System.Threading.Interlocked.Exchange(ref dispose, body); "+patch},
+            new[]{"out argument","new System.Collections.Generic.Dictionary<int,MethodInfo>().TryGetValue(0,out dispose); "+patch},
+            new[]{"for registration","for(int repeat=0;repeat<2;repeat++){ "+patch+" }"},
+            new[]{"while registration","int repeat=0; while(repeat++<2){ "+patch+" }"},
+            new[]{"do registration","int repeat=0; do { "+patch+" } while(++repeat<2);"}
+        };
+        Func<string,string> identity=r=>string.Join("\t",r.Split('\t').Skip(1).Take(3));
+        foreach(var edit in edits) {
+            string mutant=ReplaceOnce(fixture,patch,edit[1],edit[0]);
+            var observed=new Wiring(new Dictionary<string,CompilationUnitSyntax>{{file,Parse(file,mutant)}},new string[0]).UncalledRecords;
+            Require(ReviewedUncalled.Select(identity).SequenceEqual(observed.Select(identity),StringComparer.Ordinal) &&
+                !AuditMatches(edit[0],ReviewedUncalled,observed,false),"Muncher binding mutant escaped or call identity changed: "+edit[0]);
+            Console.WriteLine("MUNCHER BINDING REJECT "+edit[0]);
+        }
+        Console.WriteLine("MUNCHER registry 3 PASS (baseline, physical path only, diagnostic text only); 10 REJECT (alias, guard, target, handler, nested write, ref, out, for, while, do).");
     }
     static int RegistryControls()
     {
@@ -1614,8 +1916,8 @@ public static partial class Stage16PatchInventory
         const string src="using HarmonyLib; namespace F { class H { static void Start() { var h=new Harmony(\"fixture\"); string n=\"Live\"; "+
             rcall+" ; } "+dead+" static void Hook(){} static void Run(){} } }";
         string[] r={AuditRow(file,"F.H::static void Start ( )",1,rcall,
-            AuditDigest("F.H.Start#1 open original type loaded assemblies: TypeByName(Live)"))};
-        string[] u={AuditRow(file,"F.H::static void Never ( Harmony h )",1,ucall,AuditDigest(dead))};
+            "F.H.Start#1 open original type loaded assemblies: TypeByName(Live)")};
+        string[] u={AuditRow(file,"F.H::static void Never ( Harmony h )",1,ucall,dead)};
         Func<string,Wiring> scan=code=>new Wiring(new Dictionary<string,CompilationUnitSyntax>{{file,Parse(file,code)}},new[]{"F.H.Start"});
         var good=scan(src);
         const string movedFile="Relocated/RegistryFixture.cs";
@@ -1647,6 +1949,11 @@ public static partial class Stage16PatchInventory
             Require(rejected,"registry mutation escaped or wrong reason: "+c[0]);
             Console.WriteLine("REGISTRY NEGATIVE REJECT "+c[0]);
         }
+        var lost=r.Select(x=>x.Replace(" open original type loaded assemblies: TypeByName(Live)","")).ToArray();
+        var wrong=u.Select(x=>x.Replace("typeof ( H ) ;","typeof ( string ) ;")).ToArray();
+        Require(!AuditPair(r,u,lost,u,lost,u,false) && !AuditPair(r,u,r,wrong,r,wrong,false),
+            "symmetric missing reason or wrong uncalled binding escaped");
+        Console.WriteLine("AUDIT PAIR NEGATIVES 2/2: same missing reason and same wrong dead binding");
         return mutants.Length;
     }
     static bool TypeContextsMatch(Wiring expected,Wiring actual,bool report)
@@ -1884,17 +2191,18 @@ namespace EtgMultiplayer
         public static IEnumerable<CodeInstruction> RoomAmmoEligibilityTranspiler(IEnumerable<CodeInstruction> original) { return original; }",worldLoot+".handler");
         reference[worldLoot]=Parse(worldLoot,lootText);
 
-        reference[hitCallbacks]=Parse(hitCallbacks,ReplaceOnce(reference[hitCallbacks].ToFullString(),"public partial class EtgMultiplayerPlugin\n    {",
+        string rack=ReplaceOnce(reference[hitCallbacks].ToFullString(),"using System.Reflection.Emit;",
+            "using OpCodes = Mono.Cecil.Cil.OpCodes;",hitCallbacks+".cecil");
+        reference[hitCallbacks]=Parse(hitCallbacks,ReplaceOnce(rack,"public partial class EtgMultiplayerPlugin\n    {",
             @"public partial class EtgMultiplayerPlugin
     {
         private static void MagazineRackDestroyedPostfix(MagazineRack __instance) {}
-        private static System.Collections.Generic.IEnumerable<CodeInstruction> MagazineRackKeyTranspiler(
-            System.Collections.Generic.IEnumerable<CodeInstruction> instructions, MethodBase __originalMethod) { return instructions; }
+        private static void MagazineRackKeyILManipulator(MonoMod.Cil.ILContext il, MethodBase original) {}
         private static void InstallMagazineRackOverrideHooks(Harmony harmony)
         {
-            var key = new HarmonyMethod(typeof(EtgMultiplayerPlugin), ""MagazineRackKeyTranspiler"");
+            var key = new HarmonyMethod(typeof(EtgMultiplayerPlugin), ""MagazineRackKeyILManipulator"");
             foreach (string name in new[] { ""Update"", ""LateUpdate"", ""OnDestroy"" })
-                harmony.Patch(AccessTools.Method(typeof(MagazineRack), name, Type.EmptyTypes), transpiler: key,
+                harmony.Patch(AccessTools.Method(typeof(MagazineRack), name, Type.EmptyTypes), ilmanipulator: key,
                     postfix: name == ""OnDestroy""
                         ? new HarmonyMethod(typeof(EtgMultiplayerPlugin), ""MagazineRackDestroyedPostfix"") : null);
         }",hitCallbacks+".rack"));
@@ -2054,6 +2362,110 @@ namespace EtgMultiplayer
             ILGenerator generator) { return instructions; }
         private void InstallPlayerShotHooks(",shots+".handler");
         reference[shots]=Parse(shots,text);
+
+        const string combat="Gameplay/Combat/EtgMultiplayerCombat.cs";
+        text=ReplaceOnce(reference[combat].ToFullString(),"private static void InstallNativeCombatOwnerHooks(Harmony harmony)\n        {",
+            @"private static class DawnCombatOwnerPatch
+        {
+            private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions) { return instructions; }
+        }
+        private static void InstallNativeCombatOwnerHooks(Harmony harmony)
+        {
+            HarmonyMethod dawnDamage = new HarmonyMethod(typeof(DawnCombatOwnerPatch), ""Transpiler"");
+            harmony.Patch(AccessTools.Method(typeof(HammerOfDawnController), ""Start""), transpiler: dawnDamage);
+            harmony.Patch(AccessTools.Method(typeof(HammerOfDawnController), ""Update""), transpiler: dawnDamage);",combat+".dawn");
+        reference[combat]=Parse(combat,text);
+        const string startup="Runtime/EtgMultiplayerMod.cs",beam="Presentation/EtgMultiplayerBeamImpact.cs";
+        const string superhot="TryInstallStartupHook(\"InstallSuperhotHooks\", () => InstallSuperhotHooks(h));";
+        reference[startup]=Parse(startup,ReplaceOnce(reference[startup].ToFullString(),superhot,
+            "TryInstallStartupHook(\"InstallBeamImpactHooks\", () => InstallBeamImpactHooks(h));\n            "+superhot,startup+".beam"));
+        reference.Add(beam,Parse(beam,@"using System; using System.Collections.Generic; using HarmonyLib; using UnityEngine;
+namespace EtgMultiplayer {
+    public partial class EtgMultiplayerPlugin {
+        private static void InstallBeamImpactHooks(Harmony harmony) {
+            HarmonyMethod beforeDraw = new HarmonyMethod(typeof(EtgMultiplayerPlugin), ""BeforeShadowBeamDraw"");
+            harmony.Patch(AccessTools.Method(typeof(RaidenBeamController), ""LateUpdate""), prefix: beforeDraw);
+            harmony.Patch(AccessTools.Method(typeof(ReverseBeamController), ""LateUpdate""), prefix: beforeDraw);
+        }
+        private static bool BeforeShadowBeamDraw(BeamController __instance) { return true; }
+    }
+}"));
+    }
+
+    // Compatibility wave: hand-authored deltas against the immutable reference, never
+    // generated from the candidate. Preserve all other targets, slots, and startup order.
+    static void IncludeReviewedCompatibilityHooks(Dictionary<string,CompilationUnitSyntax> reference)
+    {
+        const string npc="World/EtgMultiplayerNpcPersonalRewards.cs",
+            punch="Gameplay/ItemsAndOther/Quest/EtgMultiplayerPunchoutStars.cs",
+            blank="Gameplay/ItemsAndOther/Weapons/EtgMultiplayerBlanks.cs",
+            ghost="Gameplay/ItemsAndOther/Coop/EtgMultiplayerGhostForm.cs",
+            hunt="Gameplay/ItemsAndOther/Quest/EtgMultiplayerHuntProgress.cs",
+            death="Gameplay/Combat/EtgMultiplayerDeathSummary.cs",
+            startup="Runtime/EtgMultiplayerMod.cs";
+        string chest=ReplaceOnce(reference[npc].ToFullString(),
+            @"harmony.Patch(AccessTools.Method(typeof(Chest), ""SpewContentsOntoGround""),
+                transpiler: new HarmonyMethod(hooks, ""NpcPersonalRewardSiteTranspiler""));",
+            @"harmony.Patch(AccessTools.Method(typeof(Chest), ""SpewContentsOntoGround"", new Type[] { typeof(List<Transform>) }),
+                ilmanipulator: new HarmonyMethod(hooks, ""NpcPersonalChestSpewILManipulator""));",npc+".chest-selector");
+        chest=ReplaceOnce(chest,"public static IEnumerable<CodeInstruction> NpcPersonalRewardSiteTranspiler(",
+            "public static void NpcPersonalChestSpewILManipulator(MonoMod.Cil.ILContext il) {}\n        public static IEnumerable<CodeInstruction> NpcPersonalRewardSiteTranspiler(",npc+".chest-handler");
+        reference[npc]=Parse(npc,chest);
+        reference[punch]=Parse(punch,ReplaceOnce(reference[punch].ToFullString(),
+            "PunchoutDamageTranspiler(IEnumerable<CodeInstruction> instructions)",
+            "PunchoutDamageTranspiler(IEnumerable<CodeInstruction> instructions, ILGenerator generator)",punch+".abi"));
+        reference[blank]=Parse(blank,ReplaceOnce(reference[blank].ToFullString(),
+            "BlankRangeTranspiler(IEnumerable<CodeInstruction> instructions)",
+            "BlankRangeTranspiler(IEnumerable<CodeInstruction> instructions, ILGenerator generator)",blank+".abi"));
+        reference[ghost]=Parse(ghost,ReplaceOnce(reference[ghost].ToFullString(),
+            "GhostAnimationTranspiler(IEnumerable<CodeInstruction> original)",
+            "GhostAnimationTranspiler(IEnumerable<CodeInstruction> original, MethodBase __originalMethod)",ghost+".abi"));
+        reference[startup]=Parse(startup,ReplaceOnce(reference[startup].ToFullString(),
+            @"TryInstallStartupHook(""HuntProgressPostfix"", () => h.Patch(AccessTools.Method(typeof(MonsterHuntProgress), ""ProcessKill""),
+                postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), ""HuntProgressPostfix"")));",
+            @"TryInstallStartupHook(""HuntKillTranspiler"", () => h.Patch(AccessTools.Method(typeof(MonsterHuntProgress), ""ProcessKill""),
+                transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), ""HuntKillTranspiler"")));",startup+".hunt-role"));
+        string huntSource=ReplaceOnce(reference[hunt].ToFullString(),"using System.Text;",
+            "using System.Text;\nusing System.Reflection;\nusing System.Reflection.Emit;\nusing HarmonyLib;",hunt+".imports");
+        huntSource=ReplaceOnce(huntSource,"public partial class EtgMultiplayerPlugin\n    {",
+            @"public partial class EtgMultiplayerPlugin
+    {
+        public static IEnumerable<CodeInstruction> HuntKillTranspiler(IEnumerable<CodeInstruction> instructions, ILGenerator generator) { return instructions; }",hunt+".handler");
+        reference[hunt]=Parse(hunt,huntSource);
+        const string wheelAnchor="transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), \"PersonalPauseInputTranspiler\"));\n        }";
+        reference[WheelFile]=Parse(WheelFile,ReplaceOnce(reference[WheelFile].ToFullString(),wheelAnchor,
+            "transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), \"PersonalPauseInputTranspiler\"));\n            "+
+            WheelStartup+"\n        }\n"+WheelOptionalMethods,WheelFile+".optional-guard"));
+        reference[death]=Parse(death,ReplaceOnce(reference[death].ToFullString(),
+            "DeathSummaryPagePostfix(AmmonomiconPageRenderer __instance)",
+            "DeathSummaryPagePostfix(AmmonomiconPageRenderer __instance, bool __runOriginal)",death+".abi"));
+    }
+
+    static void ReviewedRoleFiveControls()
+    {
+        const string file="RoleFiveFixture.cs";
+        const string source=@"using System; using System.Reflection; using HarmonyLib; using MonoMod.Cil;
+namespace Fixture { class H {
+    static void Start() { var h=new Harmony(""role-five"");
+        h.Patch(AccessTools.Method(typeof(H),""Original"",Type.EmptyTypes),ilmanipulator:new HarmonyMethod(typeof(H),""Hook"")); }
+    static void Original() {}
+    static void Hook(ARGS) {}
+}}";
+        Func<string,Wiring> scan=args=>new Wiring(new Dictionary<string,CompilationUnitSyntax>{
+            {file,Parse(file,source.Replace("ARGS",args))}},new[]{"Fixture.H.Start"});
+        foreach(string positive in new[]{"ILContext il","ILContext il, MethodBase original"})
+        {
+            var w=scan(positive);
+            Require(w.Rows.Count==1 && w.RoleCounts[5]==1 && !w.Errors.Any(),"valid ILManipulator rejected: "+positive);
+        }
+        foreach(string negative in new[]{"","MethodBase original","ILContext il, ILContext other",
+            "ILContext il, MethodBase original, MethodBase duplicate","ILContext il, string wrong",
+            "MethodBase original, ILContext il","ILContext il, ref MethodBase original"})
+        {
+            var w=scan(negative);
+            Require(w.Errors.Any(e=>e.Contains("invalid ilmanipulator ABI")),"invalid ILManipulator escaped: "+negative);
+        }
+        Console.WriteLine("REVIEWED ILMANIPULATOR ABI 2 positive / 7 negative controls.");
     }
 
     static void ContractGate(IDictionary<string,CompilationUnitSyntax> roots,Dictionary<string,string> pinned,string startupError)
@@ -2063,14 +2475,17 @@ namespace EtgMultiplayer
         negatives++;
         int registryNegatives=RegistryControls();
         var audited=ReviewedReflection.Concat(ReviewedUncalled).Select(WithoutFile).ToArray();
-        Require(audited.Select(s=>s.Substring(0,s.LastIndexOf('\t'))).Distinct(StringComparer.Ordinal).Count()==audited.Length,
+        Require(audited.Select(s=>string.Join("\t",s.Split('\t').Take(3))).Distinct(StringComparer.Ordinal).Count()==audited.Length,
             "invalid audited registry: duplicate semantic patch identity");
         // Inputs are different trust domains: an immutable, named Git tree and
         // the working tree. Compare complete ordered records, never two totals.
         const string commit="b57e3718231dd762876c1db361d9f23c96f45a0c";
         var referenceRoots=pinned.ToDictionary(p=>p.Key,p=>Parse(p.Key,p.Value),StringComparer.Ordinal);
+        MuncherRegistryControls(referenceRoots);
         IncludeReviewedRoomHooks(referenceRoots);
         IncludeReviewedProjectileHooks(referenceRoots);
+        IncludeReviewedCompatibilityHooks(referenceRoots);
+        ReviewedRoleFiveControls();
         var expected=new Wiring(referenceRoots,Gates);
         SwapProductionFinders(referenceRoots,expected);
         negatives++;
@@ -2091,7 +2506,8 @@ namespace EtgMultiplayer
         foreach(string d in actual.Domains)Console.WriteLine("DOMAIN "+actual.DomainSummary(d));
         foreach(string row in missing)Console.WriteLine("MISSING "+row);
         foreach(string row in extra)Console.WriteLine("EXTRA "+row);
-        bool baselineAudit=AuditBoth("pinned",expected), candidateAudit=AuditBoth("candidate",actual);
+        ReviewedRoleNegatives(expected);
+        bool audit=AuditPair(ReviewedReflection,ReviewedUncalled,expected.ReflectionRecords,expected.UncalledRecords,actual.ReflectionRecords,actual.UncalledRecords,true) && FourRoles(actual.Rows);
         foreach(string row in actual.Errors)Console.WriteLine("WIRING-DIAGNOSTIC "+row);
         foreach(string row in actual.HardErrors)Console.WriteLine("WIRING-ERROR "+row);
         Console.WriteLine("PINNED {0} + reviewed #3281/#3285/#3296-#3309/#3340/#3342 rows={1} anomalies={2}; candidate rows={3}; missing={4} extra={5} orderedMultisetEqual={6}",
@@ -2106,7 +2522,7 @@ namespace EtgMultiplayer
             expected.Edges.Count,actual.Edges.Count,missingEdges.Length,extraEdges.Length);
         Console.WriteLine("AUDIT GATE baselineHardErrors={0} candidateHardErrors={1}; inventoryNegativeControls={2}/17 registryNegativeControls={3}/9",
             expected.HardErrors.Count(),actual.HardErrors.Count(),negatives,registryNegatives);
-        Require(startupError==null && baselineAudit && candidateAudit && !expected.HardErrors.Any() && !actual.HardErrors.Any() &&
+        Require(startupError==null && audit && !expected.HardErrors.Any() && !actual.HardErrors.Any() &&
             same && missingEdges.Length==0 && extraEdges.Length==0,
             "W0-B BLOCKED: unreviewed/drifted site, hard anomaly, startup, or source-contract difference.");
         Require(sameContext, "HARMONY_TYPE_CONTEXT_DRIFT: candidate lexical type contexts differ from the pinned source.");

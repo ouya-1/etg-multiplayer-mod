@@ -2718,6 +2718,25 @@
       "review": "Checks Mimic beam packet capacity and envelope validation."
     },
     {
+      "path": "offline/Gameplay/test_hunt_accepted_delta.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Checks changes accepted by the native Hunt path, reentrancy and exact in-memory event and ACK bytes."
+    },
+    {
+      "path": "offline/Gameplay/test_compat_weapon_wheel_guard.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Checks optional wheel factory identity, forwarding, and bounded retry with self-authored fixtures; no framework copy is passed by the neutral runner."
+    },
+    {
       "path": "offline/Gameplay/test_wf6_enemy_hit_pool.ps1",
       "capabilities": [
         "offline",
@@ -4603,6 +4622,16 @@
         "scratch"
       ],
       "review": "Verified offline pass during #3158 Batch 6 closeout."
+    },
+    {
+      "path": "offline/Presentation/test_death_page_ownership.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler",
+        "scratch"
+      ],
+      "review": "Checks right-page original ownership, independent left-page counters and absence of inventory and save writes in a managed fixture."
     },
     {
       "path": "offline/Presentation/test_track_h3_pose_regressions.ps1",

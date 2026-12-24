@@ -937,8 +937,8 @@ namespace EtgMultiplayer
 
         private void InstallStartupProgressAndLifecycleHooks(Harmony h)
         {
-            TryInstallStartupHook("HuntProgressPostfix", () => h.Patch(AccessTools.Method(typeof(MonsterHuntProgress), "ProcessKill"),
-                postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "HuntProgressPostfix")));
+            TryInstallStartupHook("HuntKillTranspiler", () => h.Patch(AccessTools.Method(typeof(MonsterHuntProgress), "ProcessKill"),
+                transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "HuntKillTranspiler")));
             TryInstallStartupHook("StatueHuntProgressPostfix", () => h.Patch(AccessTools.Method(typeof(MonsterHuntProgress), "ProcessStatuesKill"),
                 postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "StatueHuntProgressPostfix")));
             TryInstallStartupHook("EnemyKillStatTranspiler", () => h.Patch(AccessTools.Method(typeof(GameStatsManager), "RegisterStatChange"),

@@ -1,6 +1,6 @@
 using System;
 using System.Reflection;
-using System.Reflection.Emit;
+using OpCodes = Mono.Cecil.Cil.OpCodes;
 using Dungeonator;
 using HarmonyLib;
 using HutongGames.PlayMaker;
@@ -171,34 +171,37 @@ namespace EtgMultiplayer
             rackOverrideKeys.Remove(__instance.GetInstanceID());
         }
 
-        private static System.Collections.Generic.IEnumerable<CodeInstruction> MagazineRackKeyTranspiler(
-            System.Collections.Generic.IEnumerable<CodeInstruction> instructions, MethodBase __originalMethod)
+        private static void MagazineRackKeyILManipulator(MonoMod.Cil.ILContext il, MethodBase original)
         {
-            MethodInfo key = AccessTools.Method(typeof(EtgMultiplayerPlugin), "MagazineRackOverrideKey");
-            int count = 0;
-            foreach (CodeInstruction original in instructions)
+            string name = original.Name;
+            int expected = name == "Update" ? 4 : name == "LateUpdate" ? 1 : name == "OnDestroy" ? 2 : 0;
+            if (original.DeclaringType != typeof(MagazineRack) || expected == 0)
+                throw new InvalidOperationException("Unexpected MagazineRack target: " + original);
+
+            var sites = new System.Collections.Generic.List<Mono.Cecil.Cil.Instruction>(expected);
+            foreach (var ins in il.Instrs)
+                if (ins.OpCode == OpCodes.Ldstr && Equals(ins.Operand, "MagazineRack"))
+                    sites.Add(ins);
+            if (sites.Count != expected)
+                throw new InvalidOperationException("MagazineRack." + name + " override sites: expected "
+                    + expected + ", found " + sites.Count);
+
+            var key = il.Import(AccessTools.Method(typeof(EtgMultiplayerPlugin), "MagazineRackOverrideKey"));
+            var processor = il.Body.GetILProcessor();
+            foreach (var site in sites)
             {
-                if (original.opcode != OpCodes.Ldstr || !Equals(original.operand, "MagazineRack"))
-                {
-                    yield return original;
-                    continue;
-                }
-                CodeInstruction rack = new CodeInstruction(original);
-                rack.opcode = OpCodes.Ldarg_0;
-                rack.operand = null;
-                yield return rack;
-                yield return new CodeInstruction(OpCodes.Call, key);
-                count++;
+                // Keep the original instruction object for incoming labels and EH boundaries.
+                site.OpCode = OpCodes.Ldarg_0;
+                site.Operand = null;
+                processor.InsertAfter(site, processor.Create(OpCodes.Call, key));
             }
-            int expected = __originalMethod.Name == "Update" ? 4 : (__originalMethod.Name == "LateUpdate" ? 1 : 2);
-            if (count != expected) throw new InvalidOperationException("MagazineRack override sites: " + count);
         }
 
         private static void InstallMagazineRackOverrideHooks(Harmony harmony)
         {
-            var key = new HarmonyMethod(typeof(EtgMultiplayerPlugin), "MagazineRackKeyTranspiler");
+            var key = new HarmonyMethod(typeof(EtgMultiplayerPlugin), "MagazineRackKeyILManipulator");
             foreach (string name in new[] { "Update", "LateUpdate", "OnDestroy" })
-                harmony.Patch(AccessTools.Method(typeof(MagazineRack), name, Type.EmptyTypes), transpiler: key,
+                harmony.Patch(AccessTools.Method(typeof(MagazineRack), name, Type.EmptyTypes), ilmanipulator: key,
                     postfix: name == "OnDestroy"
                         ? new HarmonyMethod(typeof(EtgMultiplayerPlugin), "MagazineRackDestroyedPostfix") : null);
         }

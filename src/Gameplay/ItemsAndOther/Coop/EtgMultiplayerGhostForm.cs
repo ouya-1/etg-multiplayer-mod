@@ -112,31 +112,140 @@ namespace EtgMultiplayer
             return player.IsGhost && !IsNetworkGhost(player);
         }
 
-        public static bool GhostAnimationIsFlying(GameActor actor)
+        public static bool MaskGhostFlightAnimation(bool flying, PlayerController player)
         {
-            PlayerController player = actor as PlayerController;
-            return actor.IsFlying && (player == null || !IsNetworkGhost(player));
+            return flying && !IsNetworkGhost(player);
         }
 
-        public static IEnumerable<CodeInstruction> GhostAnimationTranspiler(IEnumerable<CodeInstruction> original)
+        public static IEnumerable<CodeInstruction> GhostAnimationTranspiler(IEnumerable<CodeInstruction> original,
+            MethodBase __originalMethod)
         {
-            FieldInfo ghost = AccessTools.Field(typeof(PlayerController), "IsGhost");
-            MethodInfo flying = AccessTools.PropertyGetter(typeof(GameActor), "IsFlying");
-            foreach (CodeInstruction instruction in original)
+            List<CodeInstruction> code = new List<CodeInstruction>(original);
+            int flightBranch = -1;
+            if (__originalMethod.DeclaringType == typeof(PlayerController) && __originalMethod.Name == "GetBaseAnimationName")
             {
-                CodeInstruction copy = new CodeInstruction(instruction);
+                MethodInfo flying = AccessTools.PropertyGetter(typeof(GameActor), "IsFlying");
+                for (int i = 0; i < code.Count; i++)
+                {
+                    if (code[i].opcode != OpCodes.Callvirt || !Equals(code[i].operand, flying)) continue;
+                    if (flightBranch >= 0 || i == 0 || i + 1 >= code.Count || code[i - 1].opcode != OpCodes.Ldarg_0
+                        || code[i].labels.Count != 0 || code[i].blocks.Count != 0
+                        || !IsGhostFlightAnimationBranch(code, i + 1))
+                        throw new InvalidOperationException("Ambiguous flying animation branch");
+                    flightBranch = i + 1;
+                }
+                if (flightBranch < 0) throw new InvalidOperationException("Flying animation branch not found");
+            }
+
+            FieldInfo ghost = AccessTools.Field(typeof(PlayerController), "IsGhost");
+            for (int i = 0; i < code.Count; i++)
+            {
+                if (i == flightBranch)
+                {
+                    yield return new CodeInstruction(OpCodes.Ldarg_0);
+                    yield return new CodeInstruction(OpCodes.Call,
+                        AccessTools.Method(typeof(EtgMultiplayerPlugin), "MaskGhostFlightAnimation"));
+                }
+                CodeInstruction copy = new CodeInstruction(code[i]);
                 if (copy.opcode == OpCodes.Ldfld && Equals(copy.operand, ghost))
                 {
                     copy.opcode = OpCodes.Call;
                     copy.operand = AccessTools.Method(typeof(EtgMultiplayerPlugin), "GhostAnimationIsGhost");
                 }
-                else if ((copy.opcode == OpCodes.Call || copy.opcode == OpCodes.Callvirt) && Equals(copy.operand, flying))
-                {
-                    copy.opcode = OpCodes.Call;
-                    copy.operand = AccessTools.Method(typeof(EtgMultiplayerPlugin), "GhostAnimationIsFlying");
-                }
                 yield return copy;
             }
+        }
+
+        private static bool IsGhostFlightAnimationBranch(List<CodeInstruction> code, int index)
+        {
+            CodeInstruction branch = code[index];
+            if ((branch.opcode != OpCodes.Brfalse && branch.opcode != OpCodes.Brfalse_S)
+                || branch.labels.Count != 0 || branch.blocks.Count != 0) return false;
+
+            // ETG's flying arm stores its jetpack animation and skips the entire
+            // ground arm, which starts by testing movement against Vector2.zero.
+            int ground = FindGhostAnimationBranchTarget(code, branch);
+            if (ground < index + 4 || ground + 3 >= code.Count
+                || code[ground - 3].opcode != OpCodes.Ldstr || !Equals(code[ground - 3].operand, "jetpack_right")
+                || code[ground - 2].opcode != OpCodes.Stloc_0
+                || code[ground].opcode != OpCodes.Ldarg_1
+                || !code[ground + 1].Calls(AccessTools.PropertyGetter(typeof(Vector2), "zero"))
+                || !code[ground + 2].Calls(AccessTools.Method(typeof(Vector2), "op_Equality",
+                    new Type[] { typeof(Vector2), typeof(Vector2) }))) return false;
+
+            CodeInstruction skipGround = code[ground - 1];
+            if (skipGround.opcode != OpCodes.Br && skipGround.opcode != OpCodes.Br_S) return false;
+            int join = FindGhostAnimationBranchTarget(code, skipGround);
+            CodeInstruction testMovement = code[ground + 3];
+            if (testMovement.opcode != OpCodes.Brtrue && testMovement.opcode != OpCodes.Brtrue_S
+                && testMovement.opcode != OpCodes.Brfalse && testMovement.opcode != OpCodes.Brfalse_S) return false;
+            int moving = FindGhostAnimationBranchTarget(code, testMovement);
+            return testMovement.labels.Count == 0 && testMovement.blocks.Count == 0
+                && moving > ground + 4 && moving < join
+                && join + 1 < code.Count && code[join - 1].opcode == OpCodes.Stloc_0
+                && code[join].opcode == OpCodes.Ldarg_0
+                && code[join + 1].Calls(AccessTools.PropertyGetter(typeof(PlayerController), "UseArmorlessAnim"))
+                && GhostFlightArmSelectsAnimation(code, index + 1, ground - 1, join);
+        }
+
+        private static bool GhostFlightArmSelectsAnimation(List<CodeInstruction> code, int start, int exit, int join)
+        {
+            // Stock direction branches are forward-only. Track just the jetpack literal
+            // (possibly carried to a shared store) and definite assignment of the animation local.
+            const byte Pending = 1, Literal = 2, Assigned = 4;
+            byte[] incoming = new byte[exit - start + 1];
+            incoming[0] = Pending;
+            MethodInfo renderHand = AccessTools.PropertyGetter(typeof(PlayerController), "RenderBodyHand");
+            for (int i = start; i < exit; ++i)
+            {
+                byte state = incoming[i - start];
+                if (state == 0) continue;
+                CodeInstruction instruction = code[i];
+                OpCode op = instruction.opcode;
+                if (instruction.blocks.Count != 0) return false;
+                bool jump = op == OpCodes.Br || op == OpCodes.Br_S;
+                if (jump || op.FlowControl == FlowControl.Cond_Branch)
+                {
+                    if (!jump && (state & Literal) != 0) return false;
+                    int target = FindGhostAnimationBranchTarget(code, instruction);
+                    if (target <= i) return false;
+                    if (target > exit)
+                    {
+                        if (!jump || target != join || state != Assigned) return false;
+                    }
+                    else incoming[target - start] |= state;
+                    if (jump) continue;
+                }
+                else if (op == OpCodes.Ldstr)
+                {
+                    string name = instruction.operand as string;
+                    if (name == null || !name.StartsWith("jetpack_", StringComparison.Ordinal)) return false;
+                    state = Literal;
+                }
+                else if (op == OpCodes.Stloc_0)
+                {
+                    if (state != Literal) return false;
+                    state = Assigned;
+                }
+                else if ((state & Literal) != 0 || (op != OpCodes.Nop && !instruction.IsLdarg(null)
+                    && !instruction.IsLdloc(null) && !instruction.Calls(renderHand))) return false;
+                incoming[i + 1 - start] |= state;
+            }
+            return incoming[exit - start] == Assigned;
+        }
+
+        private static int FindGhostAnimationBranchTarget(List<CodeInstruction> code, CodeInstruction branch)
+        {
+            if (!(branch.operand is Label)) return -1;
+            Label target = (Label)branch.operand;
+            int found = -1;
+            for (int i = 0; i < code.Count; ++i)
+            {
+                if (!code[i].labels.Contains(target)) continue;
+                if (found >= 0) return -1;
+                found = i;
+            }
+            return found;
         }
 
         public static bool GhostCameraManualControl(CameraController camera)

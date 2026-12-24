@@ -661,27 +661,42 @@ namespace EtgMultiplayer
             }
         }
 
-        private static IEnumerable<CodeInstruction> BlankRangeTranspiler(IEnumerable<CodeInstruction> instructions)
+        private static IEnumerable<CodeInstruction> BlankRangeTranspiler(IEnumerable<CodeInstruction> instructions, ILGenerator generator)
         {
             MethodInfo immunity = AccessTools.PropertyGetter(typeof(Projectile), "ImmuneToBlanks");
             MethodInfo reflect = AccessTools.Method(typeof(PassiveReflectItem), "ReflectBullet");
-            foreach (CodeInstruction instruction in instructions)
+            MethodInfo item = AccessTools.PropertyGetter(typeof(List<Projectile>), "Item");
+            List<CodeInstruction> code = new List<CodeInstruction>(instructions);
+            int call = code.FindIndex(delegate(CodeInstruction op) { return op.Calls(reflect); });
+            if (call < 7 || !code[call - 7].Calls(item) || !code[call - 5].IsLdarg(4)
+                || code.FindIndex(call + 1, delegate(CodeInstruction op) { return op.Calls(reflect); }) >= 0)
+                throw new InvalidOperationException("Unrecognized blank reflection call site.");
+            LocalBuilder projectile = generator.DeclareLocal(typeof(Projectile));
+            for (int i = 0; i < code.Count; i++)
             {
+                CodeInstruction instruction = code[i];
                 if (instruction.Calls(immunity))
                 {
                     instruction.opcode = OpCodes.Call;
                     instruction.operand = AccessTools.Method(typeof(EtgMultiplayerPlugin), "BlankSkipsProjectile");
                 }
-                else if (instruction.Calls(reflect))
-                    instruction.operand = AccessTools.Method(typeof(EtgMultiplayerPlugin), "ReflectBlankProjectile");
                 yield return instruction;
+                if (i == call - 7)
+                {
+                    yield return new CodeInstruction(OpCodes.Dup);
+                    yield return new CodeInstruction(OpCodes.Stloc, projectile);
+                }
+                else if (i == call)
+                {
+                    yield return new CodeInstruction(OpCodes.Ldloc, projectile);
+                    yield return new CodeInstruction(code[call - 5].opcode, code[call - 5].operand);
+                    yield return new CodeInstruction(OpCodes.Call, AccessTools.Method(typeof(EtgMultiplayerPlugin), "ObserveBlankReflection"));
+                }
             }
         }
 
-        private static void ReflectBlankProjectile(Projectile projectile, bool retarget, GameActor owner,
-            float speed, float scale, float damage, float spread)
+        private static void ObserveBlankReflection(Projectile projectile, GameActor owner)
         {
-            PassiveReflectItem.ReflectBullet(projectile, retarget, owner, speed, scale, damage, spread);
             EtgMultiplayerPlugin plugin = Instance;
             if (owner == null && plugin != null && plugin.hosting && plugin.sessionStarted
                 && projectile.Owner == null && !projectile.collidesWithPlayer && projectile.collidesWithEnemies)
