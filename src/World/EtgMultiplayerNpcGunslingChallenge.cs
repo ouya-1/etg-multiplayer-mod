@@ -35,6 +35,39 @@ namespace EtgMultiplayer
             plugin.npcGunslingTargetRoom.ObserveNetworkEntry(__instance);
         }
 
+        public static bool NpcGunslingLateUpdatePrefix(CheckGunslingChallengeComplete __instance, bool ___m_success)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            return !___m_success || plugin == null || !plugin.sessionStarted
+                || plugin.IsGunslingCombatCleared(__instance.ChallengeRoom);
+        }
+
+        private bool IsGunslingCombatCleared(RoomHandler target)
+        {
+            if (target == null || target.IsSealed || target.numberOfTimedWavesOnDeck > 0) return false;
+            if (!IsClient)
+            {
+                byte doorRevision;
+                return ghostExploredRooms.Contains(target) && target.m_hasGivenReward
+                    && (!remoteEntryDoorRevisions.TryGetValue(target, out doorRevision) || (doorRevision & 1) == 0)
+                    && !target.HasActiveEnemies(RoomHandler.ActiveEnemyType.RoomClear);
+            }
+
+            int key = NetworkRoomKey(target.area.basePosition);
+            NetworkRoom state;
+            if (!networkRooms.TryGetValue(key, out state) || (state.flags & 16) == 0) return false;
+            if (state.enemies != 0 || (state.flags & 1) != 0 || (state.remoteDoorRevision & 1) != 0) return false;
+
+            ClientRoomClearWitness witness;
+            if (!clientRoomClearWitnesses.TryGetValue(key, out witness) || witness.live != 0) return false;
+            if (witness.seenEnemyCount || witness.sawTerminal)
+                return witness.birthAfterSequence == 0 || unchecked((int)(state.sequence - witness.birthAfterSequence)) > 0;
+            if (witness.birthAfterSequence != 0 || witness.lastClearSequence == 0) return false;
+            foreach (NpcGunslingTask task in npcGunslingTasks)
+                if (task.target == key && unchecked((int)(witness.cycle - task.clearCycleAtEntry)) > 0) return true;
+            return false;
+        }
+
         private void AcceptNpcGunslingTarget(int targetKey)
         {
             if (targetKey == 0 || ChallengeManager.ChallengeModeType != ChallengeModeType.None) return;
@@ -115,13 +148,6 @@ namespace EtgMultiplayer
             {
                 if (challenge.ChallengeType == GunslingChallengeType.DAISUKE_CHALLENGES)
                     localNpcGunslingTarget = challenge.ChallengeRoom;
-            }
-
-            internal void RetireIfRoomCleared()
-            {
-                if (localNpcGunslingTarget != null
-                    && !localNpcGunslingTarget.HasActiveEnemies(RoomHandler.ActiveEnemyType.RoomClear))
-                    Clear();
             }
 
             internal void Clear()

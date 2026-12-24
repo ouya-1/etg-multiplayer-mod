@@ -546,8 +546,7 @@ namespace EtgMultiplayer
             ChallengeManager root = mode == (int)ChallengeModeType.None
                 ? null : ChallengeManager.Instance;
             if (!IsClient && root != null && root.ChallengeMode == ChallengeModeType.GunslingKingTemporary
-                && root.GunslingTargetRoom != null
-                && !root.GunslingTargetRoom.HasActiveEnemies(RoomHandler.ActiveEnemyType.RoomClear))
+                && IsGunslingCombatCleared(root.GunslingTargetRoom))
             {
                 UnityEngine.Object.Destroy(root.gameObject);
                 root = null;
@@ -671,7 +670,7 @@ namespace EtgMultiplayer
             {
                 challengeRoomCache.challengeProfileTimer = 0.1f;
                 PlayerController player = manager.PrimaryPlayer;
-                npcGunslingTargetRoom.RetireIfRoomCleared();
+                if (IsGunslingCombatCleared(localNpcGunslingTarget)) npcGunslingTargetRoom.Clear();
                 if (player.CurrentRoom != null)
                     SendWorldPacket(ChallengeRoomWire.WriteEvent(ChallengeRoomWire.OwnerProfile,
                         NetworkRoomKey(player.CurrentRoom.area.basePosition), 0, challengeClock.NextOwnerEvent(),
