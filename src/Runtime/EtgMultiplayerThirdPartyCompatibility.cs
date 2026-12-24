@@ -35,9 +35,11 @@ namespace EtgMultiplayer
             yield return null;
             var plugins = Chainloader.PluginInfos;
             BepInEx.PluginInfo info;
-            foreach (string engineId in new[] { "gungeononline.multiplayer", "gungeononline" })
+            foreach (string engineId in new[] {
+                "gungeononline.multiplayer", "gungeononline", "com.llamerrr.gungeontogether",
+                "etgcoop", "heartpulse.entertherounds" })
                 if (plugins.TryGetValue(engineId, out info) && info != null && info.Instance != null)
-                    Log.LogWarning("Gungeon Online (" + engineId + ") is also loaded. To avoid conflicting multiplayer hooks, use only one multiplayer mod at a time.");
+                    Log.LogWarning(info.Metadata.Name + " (" + engineId + ") is also loaded. To avoid conflicting multiplayer hooks, use only one multiplayer mod at a time.");
             if (plugins.TryGetValue(GungeonGoVroomCompatibility.PluginGuid, out info) && info != null && info.Instance != null
                 && GungeonGoVroomCompatibility.ReadOptimizeGoopUpdates(info.Instance.GetType().Assembly) == true)
                 Log.LogWarning("GGV Optimize Goop Updates is enabled; disable it on the host and every client for multiplayer. EtG Multiplayer does not change GGV configuration.");

@@ -2,9 +2,9 @@
 
 ## 兼容与武器
 
-[#3418 矩阵](mod-compat-matrix.md) · [限制](mod-compat-runtime-limits.md)：九批 249 包/159 直接托管条目，开放 4/5。#3475 告警扩展仅 E4，未含于 v0.414.0。停用其他联机、Coop Versus、AllFloorsSafety 及 GGV Goop；避开局中查种、AP 续局和 CC 重名。
+[#3418 矩阵](mod-compat-matrix.md) · [限制](mod-compat-runtime-limits.md)：十批 374 有载荷包/214 托管 DLL，另 2 空壳，开放 4/5。#3475–79 引擎提示、旧件退订、零伤请求、拖拽未随 414 发行。停其他联机、CoopBot、Versus、AllFloorsSafety、GGV Goop；避开 CC 重名。
 
-[#3470/#3472 原版机制 18 项](original-mechanics.md)：源码 0.414.0/compat414/wire255，各端同更。两波仅离线 E4；D4 待定。
+[#3470/72 原版机制](original-mechanics.md)：0.414.0/compat414/wire255 同更，仅离线 E4；D4 待定。
 
 **[复验](architecture-v2-handoff.md)**：#3412/14/15 武器、长帧与 Goop 仅离线，未定因。#3317 实发 374/379。#3315–16 快照、桌面报错及 196 保留。#3290 墙炮、#3280–83 蝙蝠/魅惑、#3285 易碎物已修，双倍宝箱停用。#3288 互捡未增发，挂点报错保留。#3274 核七项；#3276 摇杆 12/12、#3277 末帧。#3271/72 无头过；#3278 桌面 FAIL、手柄待验，#3275 墙王 RED。未部署、未用 WINDOW、未验 Steam/异地。#3232 仍 7/10，#3242 缺新消息、资源、Boss。
 

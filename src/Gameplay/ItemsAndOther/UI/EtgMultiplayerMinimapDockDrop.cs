@@ -1708,10 +1708,28 @@ namespace EtgMultiplayer
             SetControlGroupVisibility(__instance.SonyControlsPanel02Foreign, false);
         }
 
-        private static void MinimapSelectDockItemPostfix(MinimapUIController __instance)
+        private static void MinimapSelectDockItemPostfix(MinimapUIController __instance, bool __runOriginal)
         {
-            if (__instance == null || __instance.DropItemButton == null || __instance.DropItemButtonForeign == null) return;
-            __instance.DropItemButtonForeign.IsEnabled = __instance.DropItemButton.IsEnabled;
+            if (__instance == null) return;
+            if (__instance.DropItemButton != null && __instance.DropItemButtonForeign != null)
+                __instance.DropItemButtonForeign.IsEnabled = __instance.DropItemButton.IsEnabled;
+
+            if (!__runOriginal || minimapDockDragging || minimapDockDragController != __instance
+                || __instance.m_targetDockIndex != 0 || !Input.GetMouseButtonDown(0)) return;
+            int selected = __instance.m_selectedDockItemIndex;
+            if (selected < 0 || selected >= __instance.dockItems.Count) return;
+            Tuple<tk2dSprite, PassiveItem> entry = __instance.dockItems[selected];
+            if (entry == null || entry.First == null || entry.Second == null) return;
+            float hitRadius = 20f * Pixelator.Instance.CurrentTileScale / 2f * __instance.DockPanel.PixelsToUnits();
+            Vector2 cursorWorld = __instance.minimapCamera.ScreenToWorldPoint(Input.mousePosition).XY();
+            if (Vector2.Distance(entry.First.WorldCenter, cursorWorld) >= hitRadius) return;
+            minimapDockDragging = true;
+            minimapDockDragMoved = false;
+            minimapDockDraggedItem = entry.Second;
+            minimapDockDraggedSprite = entry.First;
+            minimapDockDragStartMouse = Input.mousePosition;
+            minimapDockDragOriginLocal = entry.First.transform.localPosition;
+            minimapDockDragWorldZ = entry.First.transform.position.z;
         }
 
         private static void MinimapUpdateDockDragPrefix(MinimapUIController __instance)
@@ -1751,27 +1769,8 @@ namespace EtgMultiplayer
 
             if (!minimapDockDragging)
             {
-                if (!Input.GetMouseButtonDown(0) || __instance.minimapCamera == null || __instance.DockPanel == null
-                    || !Pixelator.HasInstance || Pixelator.Instance == null) return;
-                float hitRadius = 20f * Pixelator.Instance.CurrentTileScale / 2f * __instance.DockPanel.PixelsToUnits();
-                Vector2 cursorWorld = __instance.minimapCamera.ScreenToWorldPoint(Input.mousePosition).XY();
-                for (int i = 0; i < items.Count; i++)
-                {
-                    Tuple<tk2dSprite, PassiveItem> entry = items[i];
-                    if (entry == null || entry.First == null || entry.Second == null) continue;
-                    if (Vector2.Distance(entry.First.WorldCenter, cursorWorld) < hitRadius)
-                    {
-                        minimapDockDragging = true;
-                        minimapDockDragMoved = false;
-                        minimapDockDraggedItem = entry.Second;
-                        minimapDockDraggedSprite = entry.First;
-                        minimapDockDragStartMouse = Input.mousePosition;
-                        minimapDockDragOriginLocal = entry.First.transform.localPosition;
-                        minimapDockDragWorldZ = entry.First.transform.position.z;
-                        minimapDockDragController = __instance;
-                        break;
-                    }
-                }
+                minimapDockDragController = Input.GetMouseButtonDown(0) && __instance.minimapCamera != null
+                    && __instance.DockPanel != null && Pixelator.HasInstance && Pixelator.Instance != null ? __instance : null;
                 return;
             }
 

@@ -880,12 +880,17 @@ namespace EtgMultiplayer
                 "An uncertain native inventory restore requires a fresh player instance.");
         }
 
-        private static bool IsReplacedItemListener(PlayerController player, Delegate callback)
+        private static IEnumerable<Delegate> ReplacedItemListeners(PlayerController player, Delegate listeners)
         {
-            object target = callback.Target;
-            return target is PickupObject && !callback.Method.IsStatic
-                && (player.passiveItems.Exists(item => ReferenceEquals(item, target))
-                    || player.activeItems.Exists(item => ReferenceEquals(item, target)));
+            if (listeners == null) yield break;
+            foreach (Delegate callback in listeners.GetInvocationList())
+            {
+                object target = callback.Target;
+                if (target is PickupObject && !callback.Method.IsStatic
+                    && (player.passiveItems.Exists(item => ReferenceEquals(item, target))
+                        || player.activeItems.Exists(item => ReferenceEquals(item, target))))
+                    yield return callback;
+            }
         }
 
         private void ApplyRecoveryInventory(PlayerController player, RecoveryInventory inventory,
@@ -932,18 +937,19 @@ namespace EtgMultiplayer
                     createdActives[i] = CreateRecoveryItem(inventory.actives[i], player);
                 if (player.CurrentGun != null) player.CurrentGun.CeaseAttack(false);
                 player.inventory.DestroyAllGuns();
-                if (player.OnAnyEnemyReceivedDamage != null)
-                {
-                    foreach (Action<float, bool, HealthHaver> callback in player.OnAnyEnemyReceivedDamage.GetInvocationList())
-                        if (IsReplacedItemListener(player, callback)) player.OnAnyEnemyReceivedDamage -= callback;
-                }
+                foreach (Action<float, bool, HealthHaver> callback in ReplacedItemListeners(player, player.OnAnyEnemyReceivedDamage))
+                    player.OnAnyEnemyReceivedDamage -= callback;
+                Delegate killListeners = PlayerOnKilledEnemyContextField == null ? null : (Delegate)PlayerOnKilledEnemyContextField.GetValue(player);
+                foreach (Action<PlayerController, HealthHaver> callback in ReplacedItemListeners(player, killListeners))
+                    player.OnKilledEnemyContext -= callback;
+                FieldInfo clearEvent = RecoveryItemField(typeof(PlayerController), "OnRoomClearEvent", typeof(Action<PlayerController>));
+                Delegate clearListeners = clearEvent == null ? null : (Delegate)clearEvent.GetValue(player);
+                foreach (Action<PlayerController> callback in ReplacedItemListeners(player, clearListeners))
+                    player.OnRoomClearEvent -= callback;
                 FieldInfo shotEvent = RecoveryItemField(typeof(PlayerController), "PostProcessProjectile", typeof(Action<Projectile, float>));
                 Delegate shotListeners = shotEvent == null ? null : (Delegate)shotEvent.GetValue(player);
-                if (shotListeners != null)
-                {
-                    foreach (Action<Projectile, float> callback in shotListeners.GetInvocationList())
-                        if (IsReplacedItemListener(player, callback)) player.PostProcessProjectile -= callback;
-                }
+                foreach (Action<Projectile, float> callback in ReplacedItemListeners(player, shotListeners))
+                    player.PostProcessProjectile -= callback;
                 foreach (PassiveItem item in player.passiveItems)
                 {
                     if (item == null || item.GetType() != typeof(PlatinumBulletsItem) || item.Owner != player) continue;
@@ -953,16 +959,11 @@ namespace EtgMultiplayer
                         typeof(Action<BeamController, SpeculativeRigidbody, float>), item, "HandlePostProcessBeamTick");
                     player.GunChanged -= (Action<Gun, Gun, bool>)Delegate.CreateDelegate(
                         typeof(Action<Gun, Gun, bool>), item, "HandleGunChanged");
-                    player.OnKilledEnemyContext -= (Action<PlayerController, HealthHaver>)Delegate.CreateDelegate(
-                        typeof(Action<PlayerController, HealthHaver>), item, "HandleEnemyKilled");
                 }
                 FieldInfo volleyEvent = RecoveryItemField(typeof(PlayerStats), "AdditionalVolleyModifiers", typeof(Action<ProjectileVolleyData>));
                 Delegate volleyListeners = volleyEvent == null ? null : (Delegate)volleyEvent.GetValue(player.stats);
-                if (volleyListeners != null)
-                {
-                    foreach (Action<ProjectileVolleyData> callback in volleyListeners.GetInvocationList())
-                        if (IsReplacedItemListener(player, callback)) player.stats.AdditionalVolleyModifiers -= callback;
-                }
+                foreach (Action<ProjectileVolleyData> callback in ReplacedItemListeners(player, volleyListeners))
+                    player.stats.AdditionalVolleyModifiers -= callback;
                 player.RemoveAllPassiveItems();
                 player.RemoveAllActiveItems();
                 player.ownerlessStatModifiers = new List<StatModifier>();

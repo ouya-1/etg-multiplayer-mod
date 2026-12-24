@@ -1305,8 +1305,7 @@ namespace EtgMultiplayer
             int id = EnvironmentId(kind, component);
             if (id <= 0) return;
             Vector2 position = component.transform.position;
-            if (!IsFinite(position.x) || !IsFinite(position.y)
-                || float.IsNaN(damage) || float.IsInfinity(damage)) return;
+            if (!IsFinite(position.x) || !IsFinite(position.y) || !IsFinite(damage) || damage <= 0f) return;
             uint txn = ResolveEnvironmentTransaction();
             byte[] packet = BuildEnvironmentRequestPacket(id, kind, damage, position, txn, sourceDirection,
                 isSourceEnemy, isExplosion, forceDamageOverride);

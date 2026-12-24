@@ -9,7 +9,7 @@ $index = New-TestInputIndex -SourceFiles @(
     (Join-Path $SourceRoot 'src/Gameplay/ItemsAndOther/Loot/EtgMultiplayerPickupState.cs'))
 $names = @'
 RecoveryEquipment RecoveryInventory CaptureRecoveryEquipment CaptureRecoveryInventory
-ResolveRecoveryPassive RecoveryItemField RecoveryEffectValue IsReplacedItemListener
+ResolveRecoveryPassive RecoveryItemField RecoveryEffectValue ReplacedItemListeners
 ExcludeRecoveryCompanionModifiers ExcludeRecoveryGunModifiers ExcludeRecoveryModifier
 ExcludeRecoveryActiveModifiers RequireRecovery RecoveryItemMounted MountRecoveryItem
 RecoveryPluginAssembly RecoveryPluginComponent ExcludeRecoveryPlayerModifiers TransferRecoveryGunGrowth MountRecoveryGun
@@ -330,6 +330,7 @@ class PlayerController : Component {
     public event Action<Projectile,float> PostProcessProjectile;
     public event Action<BeamController> PostProcessBeam;
     public event Action<PlayerController,HealthHaver> OnKilledEnemyContext;
+    public event Action<PlayerController> OnRoomClearEvent;
     public void Kill() { OnKilledEnemyContext?.Invoke(this,new HealthHaver()); }
     public event Action<Gun,Gun,bool> GunChanged;
     public string Listeners()=>string.Join("/",new Delegate[]{PostProcessProjectile,PostProcessBeam,PostProcessBeamTick,GunChanged,OnKilledEnemyContext}
@@ -386,6 +387,7 @@ namespace EtgMultiplayer {
         void ApplyTransformGunSynergyAmmo(Gun gun,int ammo) { throw new Exception(); }
         static bool IsFinite(float value)=>float.IsFinite(value);
         void LogBoth(string text) { Console.WriteLine(text); }
+        static readonly FieldInfo PlayerOnKilledEnemyContextField = typeof(PlayerController).GetField("OnKilledEnemyContext", BindingFlags.NonPublic | BindingFlags.Instance);
         __MEMBERS__
         static void Check(bool valid,string reason) { if(!valid) throw new Exception(reason); }
         static void Stat(PlayerController player,float expected,string phase,PlayerStats.StatType stat=PlayerStats.StatType.Damage) {

@@ -4,7 +4,7 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $SourceRoot 'tools/test_input_index.ps1')
 $index = New-TestInputIndex -SourceFiles (Join-Path $SourceRoot 'src/Session/EtgMultiplayerRecoveryState.cs')
 $names = 'RecoveryEquipment','RecoveryInventory','CaptureRecoveryEquipment','CaptureRecoveryInventory',
-    'ResolveRecoveryPassive','RecoveryItemField','RecoveryEffectValue','IsReplacedItemListener',
+    'ResolveRecoveryPassive','RecoveryItemField','RecoveryEffectValue','ReplacedItemListeners',
     'ExcludeRecoveryCompanionModifiers','ExcludeRecoveryGunModifiers',
     'ExcludeRecoveryModifier','ExcludeRecoveryActiveModifiers','RequireRecovery','RecoveryItemMounted','MountRecoveryItem',
     'RecoveryPluginAssembly','RecoveryPluginComponent','ExcludeRecoveryPlayerModifiers','TransferRecoveryGunGrowth','MountRecoveryGun'
@@ -76,6 +76,14 @@ class PassiveItem : PickupObject {
 class CompanionItem : PassiveItem { public GameObject ExtantCompanion; }
 class PlatinumBulletsItem : PassiveItem {
     private void UpdateContributions() { throw new Exception("Non-platinum passive entered native growth path"); }
+    void HandlePostProcessBeam(BeamController beam) {}
+    void HandlePostProcessBeamTick(BeamController beam, SpeculativeRigidbody body, float duration) {}
+    void HandleGunChanged(Gun previous, Gun current, bool newGun) {}
+    void HandleEnemyKilled(PlayerController player, HealthHaver enemy) { enemy.Add("platinum"); }
+    public override void Pickup(PlayerController player) {
+        base.Pickup(player);
+        player.OnKilledEnemyContext += HandleEnemyKilled;
+    }
 }
 namespace GunRev {
     class EnergyCell : PassiveItem {
@@ -277,12 +285,18 @@ class DamagePassive : PassiveItem {
     public override void Pickup(PlayerController player) {
         base.Pickup(player);
         player.OnAnyEnemyReceivedDamage += Dead;
+        player.OnKilledEnemyContext += Kill;
+        player.OnRoomClearEvent += Clear;
     }
+    public void Kill(PlayerController player, HealthHaver hit) { hit.Add(label); }
+    public void Clear(PlayerController player) { player.clears.Add(label); }
     public void Dead(float amount, bool fatal, HealthHaver target) { if (fatal) target.Add(label); }
     public void Other(float amount, bool fatal, HealthHaver target) { target.Add("other method"); }
 }
 class DamageActive : PlayerItem {
     public string label;
+    public void Kill(PlayerController player, HealthHaver hit) { hit.Add(label); }
+    public void Clear(PlayerController player) { player.clears.Add(label); }
     public void Modify(ProjectileVolleyData volley) { volley.Add(label); }
     public void Process(Projectile shot, float chance) { shot.Add(label); }
     public static int bosses;
@@ -294,6 +308,8 @@ class DamageActive : PlayerItem {
         player.activeItems.Add(this);
         player.OnAnyEnemyReceivedDamage -= KilledBoss;
         player.OnAnyEnemyReceivedDamage += KilledBoss;
+        player.OnKilledEnemyContext += Kill;
+        player.OnRoomClearEvent += Clear;
     }
     public void KilledBoss(float amount, bool fatal, HealthHaver target) {
         if (fatal) { bosses++; target.Add(label); }
@@ -366,7 +382,17 @@ class PlayerController : Component {
     public Action<BeamController> PostProcessBeam;
     public Action<BeamController,SpeculativeRigidbody,float> PostProcessBeamTick;
     public Action<Gun,Gun,bool> GunChanged;
-    public Action<PlayerController,HealthHaver> OnKilledEnemyContext;
+    public event Action<PlayerController,HealthHaver> OnKilledEnemyContext;
+    public event Action<PlayerController> OnRoomClearEvent;
+    public readonly List<string> clears = new List<string>();
+    public void CheckEvents(string expected) {
+        var hit = new HealthHaver();
+        clears.Clear();
+        OnKilledEnemyContext?.Invoke(this, hit);
+        OnRoomClearEvent?.Invoke(this);
+        if (string.Join(",", hit) != expected || string.Join(",", clears) != expected)
+            throw new Exception("kill=" + string.Join(",", hit) + "; clear=" + string.Join(",", clears) + "; expected=" + expected);
+    }
     public string Fire() {
         var shot = new Projectile();
         PostProcessProjectile?.Invoke(shot, 1f);
@@ -401,6 +427,7 @@ class PlayerController : Component {
 }
 static class NpcOxHeldItemRecovery { public static byte Capture(PlayerController player) { return 0; } }
 public class RecoveryEquipmentProbe {
+    static readonly FieldInfo PlayerOnKilledEnemyContextField = typeof(PlayerController).GetField("OnKilledEnemyContext", BindingFlags.NonPublic | BindingFlags.Instance);
     private class PickupState { public int pickupId,ammo; public byte kind = 2; public List<object> extra = new List<object>(); }
     static RecoveryEquipmentProbe Instance;
     void AssertNpcTradeInventoryCapture() {}
@@ -622,6 +649,36 @@ public class RecoveryEquipmentProbe {
             throw new Exception("retained damage callbacks: " + actual);
         probe.ReplaceItems(new PlayerController(), new RecoveryInventory());
     }
+    public static void KillAndRoomReplacement() {
+        foreach (bool observerFirst in new[] { true, false }) {
+            var probe = new RecoveryEquipmentProbe();
+            var player = new PlayerController();
+            var other = new PlayerController();
+            var old = new DamagePassive { label = "old" };
+            var foreign = new DamagePassive { label = "foreign" };
+            foreign.Pickup(other);
+            void ObserveEvents() {
+                player.OnKilledEnemyContext += foreign.Kill;
+                player.OnRoomClearEvent += foreign.Clear;
+                player.OnKilledEnemyContext += (owner, hit) => hit.Add("closure:" + old.label);
+                player.OnRoomClearEvent += owner => owner.clears.Add("closure:" + old.label);
+            }
+            if (observerFirst) ObserveEvents();
+            old.Pickup(player);
+            new PlatinumBulletsItem().Pickup(player);
+            new DamageActive { label = "old active" }.Pickup(player);
+            player.OnKilledEnemyContext += old.Kill;
+            player.OnRoomClearEvent += old.Clear;
+            if (!observerFirst) ObserveEvents();
+            for (int pass = 0; pass < 2; pass++) {
+                probe.ReplaceItems(player, DamageInventory());
+                player.CheckEvents("foreign,closure:old,new passive,new active");
+            }
+            probe.ReplaceItems(player, new RecoveryInventory());
+            player.CheckEvents("foreign,closure:old");
+            other.CheckEvents("foreign");
+        }
+    }
     public static void DamagePreparation() {
         var player = new PlayerController();
         var passive = new DamagePassive { label = "old passive" };
@@ -635,6 +692,7 @@ public class RecoveryEquipmentProbe {
             new RecoveryEquipmentProbe { failActive = true }.ReplaceItems(player, DamageInventory());
             throw new Exception("active creation failure ignored");
         } catch (InvalidDataException error) when (error.Message == "active creation failed") {}
+        player.CheckEvents("old passive,old active");
         player.stats.RecalculateStats(player, false, false);
         if (!ReferenceEquals(player.passiveItems.Single(), passive) || !ReferenceEquals(player.activeItems.Single(), active)
             || player.AllGuns.Single().modifiedVolley.Single() != "old active"
@@ -1151,7 +1209,7 @@ foreach ($slots in 1,2) {
 }
 foreach ($case in 'BankerPayment','AngelRevival','BankerModifier','TimedModifiers','KillStreak','GunGrowth','PlayerBuff',
     'FirstPickupReward','DerivedBonus','CompanionModifiers','GunAffixModifiers','DamageReplacement','DamageOwnership','DamagePreparation',
-    'ShotReplacement','ShotOwnership','VolleyReplacement','VolleyOwnership') {
+    'ShotReplacement','ShotOwnership','VolleyReplacement','VolleyOwnership','KillAndRoomReplacement') {
     try {
         [RecoveryEquipmentProbe]::$case()
         "PASS recovery $case"

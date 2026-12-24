@@ -19,7 +19,8 @@ using System.Reflection.Emit;
 $($index.Compilation.SyntaxTrees[0].ToString())
 namespace BepInEx
 {
-    class PluginInfo { public object Instance; }
+    class BepInPlugin { public string Name = "Gungeon Online"; }
+    class PluginInfo { public object Instance; public BepInPlugin Metadata = new BepInPlugin(); }
     namespace Bootstrap
     {
         static class Chainloader
@@ -65,6 +66,12 @@ namespace EtgMultiplayer
             var enabled = Config(true);
             var disabled = Config(false);
             var online = new BepInEx.PluginInfo { Instance = new object() };
+            var otherEngines = new Dictionary<string, string> {
+                { "com.llamerrr.gungeontogether", "Gungeon Together" },
+                { "etgcoop", "ETG Co-op" },
+                { "heartpulse.entertherounds", "Enter the Rounds" }
+            };
+            var engineIds = new[] { Online, OnlineCoop }.Concat(otherEngines.Keys).ToArray();
             var failed = new List<string>();
             void Check(string label, Action nextFrame, int goop, int engine, Action beforeAwake = null)
             {
@@ -78,11 +85,12 @@ namespace EtgMultiplayer
                 nextFrame();
                 if (plugin.pending != null && plugin.pending.MoveNext()) throw new Exception(label + ": polling");
                 int actualGoop = plugin.warnings.Count(text => text == GoopWarning);
-                var engineWarnings = plugin.warnings.Where(text => text.Contains("Gungeon Online") && text.Contains("loaded")).ToList();
+                var engineWarnings = plugin.warnings.Where(text => text.Contains("loaded") && text.Contains("use only one multiplayer mod")).ToList();
                 int actualEngine = engineWarnings.Count;
                 bool ok = actualGoop == goop && actualEngine == engine && plugin.warnings.Count == goop + engine
-                    && new[] { Online, OnlineCoop }.All(id => engineWarnings.Count(text => text.Contains("(" + id + ")"))
-                        == (loaded.TryGetValue(id, out var entry) && entry?.Instance != null ? 1 : 0))
+                    && engineIds.All(id => loaded.TryGetValue(id, out var entry) && entry?.Instance != null
+                        ? engineWarnings.Count(text => text.Contains(entry.Metadata.Name + " (" + id + ")")) == 1
+                        : !engineWarnings.Any(text => text.Contains("(" + id + ")")))
                     && awakeReads == 0 && Chainloader.Reads == 1;
                 Console.WriteLine((ok ? "PASS " : "FAIL ") + label + ": GGV=" + actualGoop + "/" + goop
                     + " online=" + actualEngine + "/" + engine + " reads(awake,total)=" + awakeReads + "," + Chainloader.Reads);
@@ -101,6 +109,26 @@ namespace EtgMultiplayer
             Check("Co-Op null entry", () => loaded[OnlineCoop] = null, 0, 0);
             Check("similar Co-Op identifiers", () => { loaded[OnlineCoop + ".extra"] = online;
                 loaded[OnlineCoop.ToUpperInvariant()] = online; }, 0, 0);
+            void Register(KeyValuePair<string, string> engine) => loaded[engine.Key] = new BepInEx.PluginInfo {
+                Instance = new object(), Metadata = new BepInEx.BepInPlugin { Name = engine.Value }
+            };
+            foreach (var engine in otherEngines)
+            {
+                Check("early " + engine.Value, () => {}, 0, 1, () => Register(engine));
+                Check("late " + engine.Value, () => Register(engine), 0, 1);
+                Check("removed " + engine.Value, () => loaded.Remove(engine.Key), 0, 0, () => Register(engine));
+                Check("missing " + engine.Value, () => loaded[engine.Key] = new BepInEx.PluginInfo(), 0, 0);
+                Check("similar " + engine.Value, () => { loaded[engine.Key + ".extra"] = online;
+                    loaded[engine.Key.ToUpperInvariant()] = online; }, 0, 0);
+            }
+            void LoadOthers()
+            {
+                foreach (var engine in otherEngines) Register(engine);
+            }
+            void LoadOriginals() { Both(); LoadCoop(); }
+            Check("all engines, new first", LoadOriginals, 1, 5, LoadOthers);
+            Check("all engines, new last", LoadOthers, 1, 5, LoadOriginals);
+            Check("local bot is not a network engine", () => loaded["com.coopbot.etg"] = online, 0, 0);
             Check("both early", () => {}, 1, 1, Both);
             Check("both late", Both, 1, 1);
             Check("removed during startup", loaded.Clear, 0, 0, Both);

@@ -3,7 +3,7 @@ $ErrorActionPreference = 'Stop'
 $root = Join-Path $PSScriptRoot '../../..'
 $source = & (Join-Path $root 'tools/extract_product_members.ps1') -Source (Join-Path $root 'src') -Domain Environment
 $members = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($source).GetRoot().Members.Members.Members
-$methods = foreach ($name in 'ApplyEnvironmentRequest','MinorBreakPrefix','MinorBreakPostfix') {
+$methods = foreach ($name in 'ApplyEnvironmentRequest','MinorBreakPrefix','MinorBreakPostfix','MajorDamagePrefix','SendEnvironmentRequest','EnvironmentObjectStarted') {
     $method = @($members | Where-Object { $_.Identifier.ValueText -ceq $name })
     if ($method.Count -ne 1) { throw "Expected one $name" }
     $method[0].ToString()
@@ -18,7 +18,10 @@ using HarmonyLib;
 using MonoMod.RuntimeDetour;
 #endif
 
-public class Component {}
+public class Component {
+    public Component transform { get { return this; } }
+    public Vector2 position;
+}
 public class MinorBreakable : Component {
     public bool IsBroken, Blocked, Disabled, Throws;
     public int Calls, Attempts;
@@ -41,11 +44,27 @@ public class MinorBreakable : Component {
         if (!Disabled) IsBroken = true;
     }
 }
-public struct Vector2 { public Vector2(float horizontal, float vertical) {} }
+public struct Vector2 {
+    public float x,y;
+    public Vector2(float horizontal, float vertical) { x=horizontal; y=vertical; }
+}
 public class MajorBreakable : Component {
     public bool IsDestroyed;
     public float HitPoints;
-    public void ApplyDamage(float damage, Vector2 direction, bool first, bool second, bool third) { throw new Exception(); }
+    public int Calls;
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public void ApplyDamage(float damage, Vector2 direction, bool first, bool second, bool third) {
+#if !FRAMEWORK
+        if (!EtgMultiplayerPlugin.MajorDamagePrefix(this, damage, direction, first, second, third)) return;
+#endif
+        Calls++;
+    }
+}
+public class FlippableCover : Component {
+    public float damage;
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public void Start() { damage=5; }
+    public static void Intercept(Action<FlippableCover> next, FlippableCover table) { next(table); table.damage=0; }
 }
 public class BreakableObject : Component { public void Break() { throw new Exception(); } }
 public class EtgMultiplayerPlugin {
@@ -54,6 +73,10 @@ public class EtgMultiplayerPlugin {
         EnvironmentAckApplied=1, EnvironmentAckTerminal=2, EnvironmentAckUnknown=3, EnvironmentAckBusy=4;
     enum ChestRejectReason { None, NotFound, Terminal }
     class EnvironmentState {
+        public HashSet<Component> environmentSceneObjects = new HashSet<Component>();
+        public List<Component> minorList = new List<Component>(), majorList = new List<Component>(),
+            breakableList = new List<Component>(), tableList = new List<Component>();
+        public Dictionary<int,float> environmentIndexMissingUntil = new Dictionary<int,float>();
         public bool destroyed = false, replayingEnvironment = false;
         public byte lastStatus = 0;
         public int environmentRequestsApplied;
@@ -79,7 +102,22 @@ public class EtgMultiplayerPlugin {
     byte ReplyEnvironmentTerminalState(int id, uint txn, PeerHandle peer) { throw new Exception(); }
     byte ApplyEnvironmentFlipRequest(byte[] packet, int id, int slot, uint txn, PeerHandle peer) { throw new Exception(); }
     bool EnvironmentSceneReady() { throw new Exception(); }
-    void SendEnvironmentRequest(Component item, byte kind, float amount) { throw new Exception(); }
+    class NpcPersonalRewardSource { public int variantRequest = 0; }
+    static NpcPersonalRewardSource NpcPersonalSource(MajorBreakable item) { return null; }
+    bool IsExcludedMajorEnvironmentView(MajorBreakable item) { return false; }
+    bool TransportReady=true, HasManualPeer=true;
+    int EnvironmentId(byte kind, Component item) { return 17; }
+    static bool IsFinite(float value) { return !float.IsNaN(value) && !float.IsInfinity(value); }
+    uint transactions;
+    int builds, sends;
+    uint ResolveEnvironmentTransaction() { return ++transactions; }
+    byte[] BuildEnvironmentRequestPacket(int id,byte kind,float damage,Vector2 position,uint txn,Vector2 direction,bool enemy,bool explosion,bool force) {
+        builds++;
+        return BitConverter.GetBytes(damage);
+    }
+    void DispatchEnvironmentRequest(byte[] packet,int id,uint txn) {
+        if (id != 17 || txn != ++sends || BitConverter.ToSingle(packet,0) != 2.5f) throw new Exception("unexpected damage request");
+    }
     void DropCursePotState(Component item) {}
     void CaptureKickableBreak(Component item) {}
     void PublishBreakable(Component item, byte kind, bool broken, float health) { published++; }
@@ -101,6 +139,36 @@ public class EtgMultiplayerPlugin {
                 " published="+published+" attempts="+target.Attempts+" native="+target.Calls+" errors="+errors);
     }
     static void Cases() {
+        Instance = new EtgMultiplayerPlugin { IsClient=true };
+        var table = new FlippableCover();
+#if FRAMEWORK
+        table.Start();
+#else
+        FlippableCover.Intercept(value => value.Start(), table);
+        EnvironmentObjectStarted(table);
+#endif
+        if (Instance.environmentState.tableList.Count != 1 || Instance.environmentState.tableList[0] != table)
+            throw new Exception("table not indexed");
+        var major = new MajorBreakable();
+        foreach (float damage in new[] {table.damage, -1f, float.NaN, float.PositiveInfinity})
+            major.ApplyDamage(damage, new Vector2(), false,false,false);
+        if (table.damage != 0 || Instance.transactions != 0 || Instance.builds != 0 || Instance.sends != 0 || major.Calls != 0)
+            throw new Exception("invalid request took transaction or ran native");
+        major.ApplyDamage(2.5f, new Vector2(), false,false,false);
+        if (Instance.transactions != 1 || Instance.builds != 1 || Instance.sends != 1 || major.Calls != 0)
+            throw new Exception("positive damage not exclusively sent to host");
+        Instance.environmentState.replayingEnvironment=true;
+        major.ApplyDamage(0, new Vector2(), false,false,false);
+        if (major.Calls != 1) throw new Exception("replay suppressed");
+        Instance.environmentState.replayingEnvironment=false;
+        Instance.IsClient=false;
+        major.ApplyDamage(0, new Vector2(), false,false,false);
+        if (major.Calls != 2) throw new Exception("host suppressed");
+        Instance.sessionStarted=false;
+        Instance.IsClient=true;
+        major.ApplyDamage(0, new Vector2(), false,false,false);
+        if (Instance.transactions != 1 || Instance.builds != 1 || Instance.sends != 1 || major.Calls != 3)
+            throw new Exception("positive damage, replay, host or offline path changed");
         Instance = new EtgMultiplayerPlugin();
         Instance.Check("permitted", EnvironmentAckApplied, 1, 1, 0);
         Instance = new EtgMultiplayerPlugin(); Instance.target.Blocked = true;
@@ -120,10 +188,15 @@ public class EtgMultiplayerPlugin {
 #if FRAMEWORK
         var harmony = new Harmony("fixture.etgm.minor.break");
         var original = typeof(MinorBreakable).GetMethod("Break");
-        Action patch = () => harmony.Patch(original, new HarmonyMethod(typeof(EtgMultiplayerPlugin), "MinorBreakPrefix"),
-            new HarmonyMethod(typeof(EtgMultiplayerPlugin), "MinorBreakPostfix"));
+        Action patch = () => {
+            harmony.Patch(original, new HarmonyMethod(typeof(EtgMultiplayerPlugin), "MinorBreakPrefix"),
+                new HarmonyMethod(typeof(EtgMultiplayerPlugin), "MinorBreakPostfix"));
+            harmony.Patch(typeof(MajorBreakable).GetMethod("ApplyDamage"), new HarmonyMethod(typeof(EtgMultiplayerPlugin), "MajorDamagePrefix"));
+            harmony.Patch(typeof(FlippableCover).GetMethod("Start"), postfix:new HarmonyMethod(typeof(EtgMultiplayerPlugin), "EnvironmentObjectStarted"));
+        };
         if (args[0] == "harmony-first") patch();
-        using (var hook = new Hook(original, typeof(MinorBreakable).GetMethod("Intercept"))) {
+        using (var hook = new Hook(original, typeof(MinorBreakable).GetMethod("Intercept")))
+        using (var slide = new Hook(typeof(FlippableCover).GetMethod("Start"), typeof(FlippableCover).GetMethod("Intercept"))) {
             if (args[0] == "detour-first") patch();
             Cases();
         }

@@ -1,10 +1,12 @@
 # 联机时的第三方 Mod 限制 · #3418
 
-适用于[第三方兼容性矩阵](mod-compat-matrix.md)列出的版本。源码继承 #3470/#3472 的 0.414.0 / compat414 / wire255，各端须同更。**v0.413.0 已含第五至八批修复；v0.414.0 发行包仍不含第九批 #3475 告警扩展。** 本批未部署，最高 E4。离线结果不能证明同装可启动（E5）或主客机奖励、进度和输入一致（E6）。
+适用于[第三方兼容性矩阵](mod-compat-matrix.md)列出的版本。源码继承 #3470/#3472 的 0.414.0 / compat414 / wire255，各端须同更。**v0.413.0 已含第五至八批修复；v0.414.0 发行包不含第九、十批 #3475–3479。** 本批未部署，最高 E4。离线结果不能证明同装可启动（E5）或主客机奖励、进度和输入一致（E6）。
 
 ## 开房前
 
-各端使用同一批联机源码、相同内容包与依赖。八批样本共 219 个 ZIP、152 个直接分发托管 DLL 条目。按 Thunderstore 包版本对齐，以实际程序集为准，GitHub/GitLab 只辅助核对。能对齐拾取物编号，不代表自定义角色、房间、商店或额外掉落有可共用的网络身份。
+**只启用一个联机引擎。各端启动前停用 Gungeon Online、GungeonOnlineCoOp、GungeonTogether_3Player、ETG_Coop_Online、Gungeon_PVPVE；另停用 CoopBot 和 Coop Versus。** 不要等连线失败再关。Steam 局另停用 Steamroller。详见[第十批](#第十批新样本的运行时边界)。
+
+各端使用同一批联机源码、相同内容包与依赖。十批共 374 个有载荷单包、214 个直接分发托管 DLL 条目，另核两个空壳。按 Thunderstore 包版本对齐，以实际程序集为准。拾取物编号相同，不代表自定义角色、房间、商店或额外掉落有可共用的网络身份。
 
 1. **主机和所有客机都关闭 Gungeon Go Vroom 1.7.2 的 `Optimize Goop Updates`。** 包括为 GungeonCraft 安装 GGV 的玩家。该选项能在跳过原方法之前直接增删地面液体，还能替换递归通电协程。拒绝原方法无法撤回这些写入。本批不改设置、不吞异常、不禁用 GGV；若检测到 GGV 已加载且开关为真，启动后下一帧只记录一次明确警告。
 2. **不要依赖 `Infinite Beam Ammo Fix` 给联机弹药架补弹。** 如需避开这条路径，各端关闭该选项。GGV 的 `InfiniteBeamAmmoFix` 仍以固定键 `"MagazineRack"` 查询无限弹药；本 Mod 联机按 `MagazineRack:<实例ID>` 分架，只有离线沿用原键。查询可能直接失败并早退。恢复全局键会让多个架互相影响，换加载顺序也不能修复这个问题。
@@ -25,6 +27,21 @@
 11. **联机前各端停用 Coop Versus Mod 1.0.1；只是不输入 `vs start` 不够。** 两套八色 Kirby、两种 Skeleton 分别只留一包。需要稳定续局时避开依赖外部角色存档、接触免伤或过坑飞行的组合。见[第八批矩阵](mod-compat-matrix.md#第八批新样本30-包)。
 
 12. **使用本 Mod 时，各端启动前停用 GungeonOnlineCoOp 和 Gungeon Online，不要等告警。** 局中不用 `gungeonseed`，包括 `checkseed`。要保持原生击退和白闪，先停用 Stronger Hit Feedback；需要原版鼠箱分配时停用 Configurable Rat Chests。详见[第九批矩阵](mod-compat-matrix.md#第九批新样本30-包)。
+
+## 第十批新样本的运行时边界
+
+[全量长尾清单](mod-compat-matrix.md#第十批新样本全量长尾)包括根依赖、短名、实发 DLL 和已排除的路径。以下限制按实际触发条件区分；换加载顺序不能分配主机权威。
+
+|先检查什么|如何处理、为什么|
+|---|---|
+|引擎和邀请|#3476 仅在启动下一帧按五个公开标识提示存活实例，不卸载、不检测热加载。Gungeon Together 即使未建房也可能处理 F8、Steam 邀请或先取旧 P2P 频道 0 的包；争读不适用于本仓默认 Sockets 或 UDP。ETG Co-op 另管切层、钱包、掉落和开箱，外部后置可在原体被拒时发事件。|
+|Boss、后台与本地副玩家|PVPVE 未开局也会写后台运行。比赛激活后可截房奖、封房和死亡；入场超时跳过与战斗期清锁不同，后者满足条件可清掉包括联机锁在内的整个禁输入表。CoopBot 不是网络引擎，但可占原生副玩家位，解散或续局还可能销毁非自建影子；换成敌人伙伴不等于关掉续局钩子。|
+|角色选择|CC 每个注册键只留一份。批内 Loch、Knight、Mario、Assist、Jamie、sammer、Webber、Calvin、EstélarG、Rat 重名；跨批另查 Knight、Pilgrim、Rat、Sonic、Hitman、Supporter。moonlightcomics 的 Jacket_CC 自带两份 Calvin；Novicegamedev 的 Another_Playable_Sonic 实写 Mario。Character Disabler 给所需角色留出路径，重启后再选；不要把 Rogue 或 SpaceRogue 当独立枚举。|
+|依赖和外观|16 个带角色配置的包未列 CC，另核 Chef 的 `kp:` 枪、Zazeco Sonic 的 `tailsmod:` 随从、Receiver 的 Alexandria。勿平铺覆盖，勿导入 Batter 附送的配置备份。两版 ShotgunKinSwapper 二选一；用 Law 黑红包时避开 Jazzy Jailbird 的 Black 和 Hunter Black and Red Alt 的 Black Red。两版 Poorly Translated、OOOOOOO、ABCAD 等英文替换只留一个。RandomFix 的目标不在 EtG，不装。|
+|奖励和续局|#3477 只撤旧装备直接挂在玩家上的击杀、清房监听。Looting 不再因旧件多投一次，不能保证币归属；Bonobother 的存活协程、场上实体不随退订撤销。不要依赖 TapePlayer 顺序、Batter 接触免伤或 Judge 的 Boss 限伤恢复。需要原版限伤时避开 Judge 的帽子。|
+|房间、商店和共享资源|需要一致收益时停用 RandomEnemies、MoreHPMod、CrowdControl 的相应玩法。随机换敌可污染按 GUID 的模板缓存，心商店可在同一货架换物；裸写共享钥匙会被拒，观众效果可能报成功。Gungeon Legacy 在正常非零局种下停用局内奖励，不能由此推断漏发；仅非种子条件下可能重试或提前记清房。Unfinish the Gun 不覆盖个人重抽；Schrodingers_box 的八房未证自然入池。不要代发钥匙或重播外部奖励。|
+|操作与结算|#3479 让拖拽跟随按下时的主栏选择，未改变 ItemDockFix 的快捷键、翻页或原生准丢条件；旧版图标重叠时避免拖丢。鼠机甲镜头避开 ZoomCamera，失焦时停用 Keep Running、NativeMouseAimAssist；各端统一翻滚、幼龙弹幕与常驻着火规则。要保彩虹局先关 FuckYouBowler，菜单被改时停用 GCC4 快启替代。Gungeon Register 的死亡统计不是团队结算。|
+|本地副作用|停用 AwesomeMod 的异常惩罚及受伤触发外设的 enter_the_pishock。前者可在异常时对存活玩家请求致命伤害，后者未按网络席位筛选；本次未连设备。#3478 只阻止主机必拒的非正环境伤害入队，不撤主机原生零伤回调，也不改变滑桌或翻桌规则。|
 
 ## 第九批新样本的运行时边界
 
