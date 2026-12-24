@@ -420,11 +420,13 @@ namespace EtgMultiplayer
                 meta.Joinable = joinable;
                 int totalMembers = port.OccupiedSeats();
                 bool midRunOpen = port.AllowMidRunJoin && (phase != "in_run" || port.AllowJoinHere());
+                bool open = SteamRejoinRules.SdkJoinable(joinable, phase, steamParticipantBindings.Count,
+                    midRunOpen, totalMembers, SteamLobbySession.Capacity);
+                if (!open && joinable && phase == "lobby" && steamParticipantBindings.Count > 0)
+                    open = RefreshSteamMembership() && steamParticipantBindings.HasAbsentMember(steamMembershipNames);
                 return SteamMatchmaking.SetLobbyData(port.LobbyId, SteamLobbyMetadata.Key, meta.Serialize())
                     && PublishSteamDiscovery(phase)
-                    && (!SteamRejoinRules.SdkJoinable(joinable, phase, steamParticipantBindings.Count,
-                        midRunOpen, totalMembers, SteamLobbySession.Capacity)
-                        || SteamMatchmaking.SetLobbyJoinable(port.LobbyId, true));
+                    && (!open || SteamMatchmaking.SetLobbyJoinable(port.LobbyId, true));
             }
             catch (Exception e) { port.Disposition.RecordError(e.Message); return false; }
         }
@@ -571,7 +573,7 @@ namespace EtgMultiplayer
                     && SteamRejoinRules.CanJoin(meta.Joinable, phase,
                     SteamMatchmaking.GetLobbyData(lobby, SteamRejoinRules.MetadataKey), port.OwnId(),
                     SteamMatchmaking.GetLobbyData(lobby, SteamRejoinRules.MidRunJoinMetadataKey) == "1", combinedCount, cap)
-                    && (combinedCount < cap || IsActualSteamMember(lobby, port.OwnId()))
+                    && (count < cap || IsActualSteamMember(lobby, port.OwnId()))
             };
         }
 

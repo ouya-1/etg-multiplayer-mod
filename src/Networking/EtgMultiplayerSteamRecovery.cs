@@ -17,6 +17,7 @@ namespace EtgMultiplayer
         void CancelSlot(TSlot call);
         void Note(bool stale);
         void Release(ulong lobby);
+        void LeaveUnverified(CSteamID target);
         void Restored();
         string Text(string english, string chinese);
         void Report(string reason);
@@ -27,6 +28,7 @@ namespace EtgMultiplayer
     {
         private TSlot steamMembershipRecovery;
         private float steamMembershipRecoveryDeadline;
+        internal bool RequiresConfirmation { get; private set; }
 
         internal void Cancel()
         {
@@ -34,11 +36,12 @@ namespace EtgMultiplayer
             // bounded pending callback alive to leave a late, obsolete success.
             steamMembershipRecovery = null;
             steamMembershipRecoveryDeadline = 0f;
+            RequiresConfirmation = false;
         }
 
         private void Retry(ISteamMembershipRecoveryPort<TSlot> bridge, string reason)
         {
-            Cancel();
+            steamMembershipRecovery = null;
             bridge.Report(reason);
             if (bridge.Session == null) return;
             double delay;
@@ -61,6 +64,7 @@ namespace EtgMultiplayer
         {
             if (steamMembershipRecovery != null || bridge.Session == null || !bridge.Client
                 || bridge.Target.m_SteamID == 0UL) return;
+            RequiresConfirmation = true;
             if (bridge.PendingJoins >= 4)
             {
                 Retry(bridge, bridge.Text("Waiting for pending Steam room requests.",
@@ -91,17 +95,16 @@ namespace EtgMultiplayer
                         bridge.Release(result.m_ulSteamIDLobby);
                         return;
                     }
-                    steamMembershipRecovery = null;
-                    steamMembershipRecoveryDeadline = 0f;
-                    if (io || result.m_ulSteamIDLobby != target.m_SteamID
-                        || result.m_EChatRoomEnterResponse != (uint)EChatRoomEnterResponse.k_EChatRoomEnterResponseSuccess
-                        || !bridge.Retained(target, session, false)
-                        || !bridge.Member(target))
+                    bool entered = !io && result.m_ulSteamIDLobby == target.m_SteamID
+                        && result.m_EChatRoomEnterResponse == (uint)EChatRoomEnterResponse.k_EChatRoomEnterResponseSuccess;
+                    if (!entered || !bridge.Retained(target, session, false) || !bridge.Member(target))
                     {
+                        if (entered) bridge.LeaveUnverified(target);
                         Retry(bridge, bridge.Text("Room membership recovery was refused; retrying.",
                             "恢复房间成员关系被拒绝，正在重试。"));
                         return;
                     }
+                    Cancel();
                     bridge.Restored();
                 });
                 steamMembershipRecovery = call;

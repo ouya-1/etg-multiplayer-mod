@@ -27,7 +27,7 @@
 本轮不改变既有验收。以下原队列等待当前 Review 门禁解除后按最新用户指令安排：
 
 1. #1901 检查点整份 Deflate、#1903 HUD/结算/Goop/隐藏楼层减负、#1905 射手本地接触提示、#1907 Steam 卡顿定因。[性能](steam-stutter-audit-20261120.md) · [动画反馈](enemy-animation-status-followups-20261114.md)
-2. #1909 房门、#1911 四人协作、#1913 运行时减负、#1916 韧性连接。[门与流程](level-flow-review-20261121.md) · [协作](team-signals.md) · [连接](connection-resilience.md)
+2. #1909 房门、#1911 四人协作、#1913 运行时减负、#1916 韧性连接。[门与流程](level-flow-review-20261121.md) · [协作](team-signals.md) · [连接与 #3424 保座（仅离线）](connection-resilience.md)
 3. Steam 官方能力 #1918/#1920/#1922/#1924；默认 Sockets #1926 已合入，显式 p2p 仍仅好友房，未部署。[既有发行](RELEASE-v0.383.0.md)
 
 v0.388.8 已包含 E/F、增量 `_Rooms` 索引、六层 MovingPlatform 清理与 Batch G；同机双开 1–6 层已有通过记录，公网跨机、四人满编、独立第五层 Boss 死亡帧耗与 Abbey Old Crest 全程仍缺复测。发行或源码合入不等于实机验收。全仓审查暂停，旧失败/缺证不改写。
