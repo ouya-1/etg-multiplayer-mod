@@ -955,6 +955,7 @@ namespace EtgMultiplayer
                         || status == EnvironmentChestMimicTransformed);
                 if (!affected) return;
                 if (old != null && (old.kind != kind || unchecked((int)(revision - old.revision)) <= 0)) return;
+                if (old != null) EnvironmentReplayEpisodeClear(id);
                 DeferEnvironmentReplay(id, packet);
                 environmentState.environmentStates[id] = new EnvironmentState {
                     id = id, kind = kind, revision = revision, position = position,

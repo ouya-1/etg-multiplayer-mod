@@ -639,11 +639,8 @@ namespace EtgMultiplayer
                 if (known != TransactionLedger.Unknown)
                 {
                     doorLockState.doorLockDuplicates++;
-                    if (want == DoorLockWire.WantKey)
-                    {
-                        foreach (PendingDoorLockApply queued in doorLockState.pendingDoorApplies)
-                            if (queued.ledger == ledger && queued.txn == txn) return;
-                    }
+                    foreach (PendingDoorLockApply queued in doorLockState.pendingDoorApplies)
+                        if (queued.ledger == ledger && queued.txn == txn) return;
                     // 重发的请求：把**当前**权威状态再回一条给这个请求者（那正是它的重发在等的东西）。
                     // 仅对先前已判定为鼠锁白付退款（门已开）或鼠锁被拒退款（门仍锁）的事务补带 StateFlagRefund，
                     // 避免首开者或状态已转开后的被拒请求重发误触退款，同时让丢包的退款单播可随重发补发。
@@ -743,6 +740,7 @@ namespace EtgMultiplayer
             }
             bool locked = DoorIsLocked(target);
             bool busted = DoorIsBusted(target);
+            bool paidRequest = pending.want == DoorLockWire.WantKey;
             if (pending.want == DoorLockWire.WantBusted)
             {
                 if (!locked && !busted)
@@ -760,15 +758,11 @@ namespace EtgMultiplayer
                     try { BreakDoorLock(target); }
                     catch (Exception error) { LogBoth("Door lock bust apply failed: " + error.Message); }
                     finally { doorStateApplyScope.EndApply(); }
-                    doorLockState.doorLockBustedApplied++;
                 }
-                PublishDoorState(pending.doorClass, pending.lockMode, DoorLockWire.StateBusted, pending.id, centre,
-                    DoorLockWire.NoUnlocker, pending.txn, pending.slot);
-                return;
             }
             // WantKey / WantUnlocked：都要把门打开。已经开着或锁已撬坏时不再执行 UnlockDoor，只回当前状态。
             // 鼠锁由客机先走原生扣费再上行 WantUnlocked，若门已开或已撬坏则单播带 StateFlagRefund 通知其退款。
-            if (!locked || busted)
+            else if (!locked || busted)
             {
                 if (busted)
                 {
@@ -796,8 +790,7 @@ namespace EtgMultiplayer
                     flags);
                 return;
             }
-            bool paidRequest = pending.want == DoorLockWire.WantKey;
-            if (!paidRequest)
+            else if (!paidRequest)
             {
                 // Rat keys and lockpick effects retain their existing native path.
                 doorStateApplyScope.BeginApply();
@@ -812,9 +805,27 @@ namespace EtgMultiplayer
                 SendDoorStateTo(pending.source, pending.doorClass, pending.lockMode, pending.id, centre, pending.txn, 0);
                 return;
             }
-            doorLockUnlocksApplied++;
-            byte unlockedBy = pending.want == DoorLockWire.WantKey ? (byte)pending.slot : DoorLockWire.NoUnlocker;
-            PublishDoorState(pending.doorClass, pending.lockMode, DoorLockWire.StateUnlocked, pending.id, centre,
+            if (!paidRequest && !busted)
+            {
+                busted = DoorIsBusted(target);
+                if (busted) doorLockState.doorLockBustedApplied++;
+                else if (DoorIsLocked(target))
+                {
+                    doorLockRejects++;
+                    doorStateById[pending.id] = DoorLockWire.StateLocked;
+                    doorLockState.doorUnlockerById[pending.id] = DoorLockWire.NoUnlocker;
+                    if (!doorLockState.doorRevisionById.ContainsKey(pending.id))
+                        doorLockState.doorRevisionById[pending.id] = 1;
+                    byte flags = RatRejectRefundFlags(pending.want, pending.doorClass, pending.lockMode,
+                        pending.id, pending.txn, pending.ledger);
+                    SendDoorStateTo(pending.source, pending.doorClass, pending.lockMode, pending.id, centre, pending.txn, flags);
+                    return;
+                }
+            }
+            if (!busted) doorLockUnlocksApplied++;
+            byte state = busted ? DoorLockWire.StateBusted : DoorLockWire.StateUnlocked;
+            byte unlockedBy = paidRequest ? (byte)pending.slot : DoorLockWire.NoUnlocker;
+            PublishDoorState(pending.doorClass, pending.lockMode, state, pending.id, centre,
                 unlockedBy, pending.txn, pending.slot);
         }
 
