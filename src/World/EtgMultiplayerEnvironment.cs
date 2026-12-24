@@ -1294,7 +1294,6 @@ namespace EtgMultiplayer
             ExtraTrapLookupCache.Clear();
             environmentState.pendingTableFlips.Clear();
             environmentState.replayQueue.ClearFloorReplay();
-            environmentState.mineCartSwitchRequestAt.Clear();
             environmentState.flamePipeRequestAt.Clear();
             environmentState.alarmMushroomRequestAt.Clear();
             environmentState.hostBabyDragunEatenPublished.Clear();

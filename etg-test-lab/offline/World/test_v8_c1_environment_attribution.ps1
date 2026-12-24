@@ -17,8 +17,15 @@ function Add-C1FloorTrapInputs([string[]]$Texts, [string]$SourceRoot) {
             'private sealed class EnvironmentState { public bool destroyed; public uint revision; }')
     }
     $requests = [IO.File]::ReadAllText((Get-C1Source $SourceRoot 'EtgMultiplayerEnvironmentRequests.cs'))
-    $rules = Get-C1Members $requests @('ModuleBlankInRange','ModuleRequestIsCurrent')
-    'using System; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {' + ($rules -join [Environment]::NewLine) + '} }'
+    $hooks = [IO.File]::ReadAllText((Get-C1Source $SourceRoot 'EtgMultiplayerEnvironmentNativeHooks.cs'))
+    $environment = [IO.File]::ReadAllText((Get-C1Source $SourceRoot 'EtgMultiplayerEnvironment.cs'))
+    $rules = @(
+        Get-C1Members $requests @('ModuleBlankInRange','ModuleRequestIsCurrent','SendEnvironmentTrapRequest','BuildEnvironmentTrapRequestPacket')
+        Get-C1Members $hooks 'MineCartSwitchCollisionPrefix'
+        Get-C1Members $environment @('MsgEnvironmentState','EnvironmentTrapRequest','ResolveEnvironmentTransaction')
+    )
+    [IO.File]::ReadAllText((Get-C1Source $SourceRoot 'EtgMultiplayerEnvTransactionCursor.cs'))
+    'using System; using UnityEngine; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {' + ($rules -join [Environment]::NewLine) + '} }'
 }
 function New-C1Assembly([string[]]$Texts, [string[]]$Defines = @(), [string]$Main = '') {
     if ($Main -ceq 'EtgMultiplayer.ChestCarrySessionResetEntry') {

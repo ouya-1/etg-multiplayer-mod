@@ -20,6 +20,10 @@ namespace EtgMultiplayer
         public bool Equals(PeerHandle other) { return Value == other.Value; }
     }
     public class PathMover { public bool IsUsingAlternateTargets; }
+    public class PlayerController { public bool Ghost; }
+    public class Projectile { public object Owner; }
+    public class CollisionData { public Body OtherRigidbody; }
+    public class Body { public Projectile projectile; }
     public class SimpleSecretRoomTrigger : Component { public SecretRoom referencedSecretRoom; }
     public class SecretRoom { public bool IsOpen; }
     public class InteractableDoorController : Component { }
@@ -70,6 +74,21 @@ namespace EtgMultiplayer
         private static bool TryStartCrushDoor(ForgeCrushDoorController target) { throw new NotSupportedException(); }
         private void PublishTrapTriggered(BraveBehaviour target) { throw new NotSupportedException(); }
         private MineCartSwitch publishedMineSwitch;
+        private readonly EtgMultiplayerEnvTransactionCursor environmentRequestCursor = new EtgMultiplayerEnvTransactionCursor();
+        private readonly Dictionary<Projectile, int> remoteProjectileIds = new Dictionary<Projectile, int>();
+        private EtgMultiplayerPlugin projectilesState { get { return this; } }
+        private const byte mySlot = 2;
+        private bool TransportReady = true, HasManualPeer = true;
+        private static bool IsNetworkGhost(PlayerController owner) { return owner.Ghost; }
+        private static bool IsFinite(float value) { return !float.IsNaN(value) && !float.IsInfinity(value); }
+        private readonly List<PendingEnvironmentRequest> dispatched = new List<PendingEnvironmentRequest>();
+        private void DispatchEnvironmentRequest(byte[] packet, int id, uint txn)
+        {
+            Check(packet[4] == MsgEnvironmentState && packet[24] == EnvironmentTrapRequest && packet[25] == EnvironmentTrap
+                && BitConverter.ToInt32(packet, 8) == id && BitConverter.ToUInt32(packet, 12) == txn, "trap request payload");
+            dispatched.Add(new PendingEnvironmentRequest { packet = packet, slot = packet[5], txn = txn,
+                receivedAt = Time.unscaledTime, source = new PeerHandle { Value = packet[5] } });
+        }
         private void PublishMineCartSwitchState(MineCartSwitch target, bool alternate) { publishedMineSwitch = target; }
         private static bool TryBurstFlamePipe(ForgeFlamePipeController target) { throw new NotSupportedException(); }
         private void PublishFlamePipeBurst(ForgeFlamePipeController target) { throw new NotSupportedException(); }
@@ -147,6 +166,47 @@ namespace EtgMultiplayer
             Time.unscaledTime += EnvironmentRequestTotalTimeout;
             Check(host.ApplyAdmittedTrapRequest(expired) && host.lastAck == EnvironmentAckUnknown
                 && host.testLedger.StatusOf(expired.txn) == EnvironmentAckUnknown, "expired miss leaves no permanent busy ledger row");
+        }
+
+        private static void TestMineCartVolley()
+        {
+            Scene scene = NewTrapFloor();
+            var root = new GameObject { scene = scene };
+            scene.Roots.Add(root);
+            var target = SpawnTrap<MineCartSwitch>(root, 501, 40f);
+            var mover = new PathMover();
+            target.room = new RoomHandler { components = new List<PathMover> { mover } };
+            var host = new EtgMultiplayerPlugin();
+            host.remotePlayers[2] = new Peer { hasPos = true, netPos = new Vector3(40f, 0f, 0f) };
+            var player = new PlayerController();
+            var collision = new CollisionData { OtherRigidbody = new Body { projectile = new Projectile { Owner = player } } };
+            var saved = Instance;
+            Instance = host;
+            Check(MineCartSwitchCollisionPrefix(target, collision), "host keeps native collision");
+            var client = Instance = new EtgMultiplayerPlugin { IsClient = true, hosting = false, sessionStarted = false };
+            Check(MineCartSwitchCollisionPrefix(target, collision), "offline keeps native collision");
+            client.sessionStarted = true;
+            client.remoteProjectileIds.Add(collision.OtherRigidbody.projectile, 1);
+            Check(!MineCartSwitchCollisionPrefix(target, collision), "replica does not toggle locally");
+            collision.OtherRigidbody.projectile = new Projectile { Owner = new PlayerController { Ghost = true } };
+            Check(!MineCartSwitchCollisionPrefix(target, collision), "ghost suppressed");
+            collision.OtherRigidbody.projectile = new Projectile { Owner = new object() };
+            Check(!MineCartSwitchCollisionPrefix(target, collision) && client.dispatched.Count == 0, "no unowned or replica uplink");
+            var seen = new HashSet<uint>();
+            foreach (float now in new[] { 22f, 22f, 22.05f, 22.1f })
+            {
+                Time.unscaledTime = now;
+                collision.OtherRigidbody.projectile = new Projectile { Owner = player };
+                Check(!MineCartSwitchCollisionPrefix(target, collision), "client waits for authoritative state");
+                Check(client.dispatched.Count == seen.Count + 1, "one uplink per real collision");
+                if (client.dispatched.Count <= seen.Count) continue;
+                PendingEnvironmentRequest request = client.dispatched[seen.Count];
+                Check(request.txn != 0 && seen.Add(request.txn), "different shots have different transaction IDs");
+                Check(host.ApplyAdmittedTrapRequest(request) && host.publishedMineSwitch == target
+                    && mover.IsUsingAlternateTargets == (seen.Count % 2 != 0), "host flips once per admitted hit");
+            }
+            Check(seen.Count == 4 && !mover.IsUsingAlternateTargets, "four rapid hits return to the original branch");
+            Instance = saved;
         }
 
         private static void TestNewMineCartSwitchNearCachedSwitch()
@@ -318,6 +378,7 @@ namespace EtgMultiplayer
                 "same ID still resolves to a surviving active candidate");
             TestHostTrapRefresh();
             TestNewMineCartSwitchNearCachedSwitch();
+            TestMineCartVolley();
 #endif
         }
 
