@@ -408,7 +408,7 @@ private static void ReplayCases() {
 }
 public static long[] Run() {
     checks=0;
-    Check(PacketSize==24 && ProtocolRevision==255 && WireProtocol.CompatibilityRevision==413
+    Check(PacketSize==24 && ProtocolRevision==255 && WireProtocol.CompatibilityRevision==414
         && MsgSpectrePhase==0x81 && BitConverter.IsLittleEndian,"canonical protocol");
     Check(PlayerPacketRules.IsCompleteSpectrePhasePacket(24,255,PacketSize)
         && !PlayerPacketRules.IsCompleteSpectrePhasePacket(23,255,PacketSize)
@@ -458,4 +458,4 @@ Add-Type -TypeDefinition $code -CompilerOptions '/langversion:5','/optimize+'
 $first = [Before3039.EtgMultiplayer.EtgMultiplayerPlugin]::Run()
 $last = [After3039.EtgMultiplayer.EtgMultiplayerPlugin]::Run()
 if ($first[0] -ne $last[0]) { throw 'Case count differs between baseline and extraction' }
-Write-Output ("PASS W18-04 C#5 in-memory baseline={0}/{0} extracted={1}/{1}; 0x81=24B wire=255 compat=413; idle 16384 host+client pairs={2}/{3}B" -f $first[0],$last[0],$first[1],$last[1])
+Write-Output ("PASS W18-04 C#5 in-memory baseline={0}/{0} extracted={1}/{1}; 0x81=24B wire=255 compat=414; idle 16384 host+client pairs={2}/{3}B" -f $first[0],$last[0],$first[1],$last[1])

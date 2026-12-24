@@ -380,7 +380,7 @@ public sealed class Probe {
         return bytes;
     }
     public static string Run() {
-        Check(WireProtocol.Revision==255 && WireProtocol.CompatibilityRevision==413,"protocol");
+        Check(WireProtocol.Revision==255 && WireProtocol.CompatibilityRevision==414,"protocol");
         new Probe(false).Host();
         new Probe(true).Headers();
         new Probe(true).Generations();

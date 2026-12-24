@@ -5,6 +5,7 @@ namespace EtgMultiplayer
     internal static class FreezeHitWire
     {
         internal const byte DirectGunStatus = 9;
+        internal const byte BeamTransmog = 10;
 
         private static bool IsFinite(float value)
         {
@@ -18,8 +19,14 @@ namespace EtgMultiplayer
                 return false;
             for (int offset = 32; offset < packetLength; offset += 20)
             {
-                if (packet[start + offset] > 7 && packet[start + offset] != DirectGunStatus) return false;
-                if (packet[start + offset] == 0)
+                if (packet[start + offset] == BeamTransmog)
+                {
+                    int source = BitConverter.ToUInt16(packet, start + offset + 1);
+                    if (source == 0 || source == ushort.MaxValue || packet[start + offset + 3] != 0
+                        || (BitConverter.ToUInt64(packet, start + offset + 4) | BitConverter.ToUInt64(packet, start + offset + 12)) == 0) return false;
+                }
+                else if (packet[start + offset] > 7 && packet[start + offset] != DirectGunStatus) return false;
+                else if (packet[start + offset] == 0)
                 {
                     if (packet[start + offset + 1] != 0 || packet[start + offset + 2] != 0 || packet[start + offset + 3] != 0) return false;
                 }

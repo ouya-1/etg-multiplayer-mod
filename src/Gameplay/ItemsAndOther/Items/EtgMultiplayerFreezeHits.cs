@@ -47,6 +47,7 @@ namespace EtgMultiplayer
         {
             public byte kind;
             public Guid target;
+            public ushort beamSource;
             public FreezeResources.FreezeEffectSource source;
             public float amount, partial;
             public byte stunFlags;
@@ -147,20 +148,31 @@ namespace EtgMultiplayer
                 plugin.LogBoth("Status hit source unresolved: " + effect.effectIdentifier);
                 return false;
             }
+            List<FreezeHitAction> effects = plugin.HeldHitEffects(id, enemy);
+            if (effects == null) return false;
+            byte kind = directShot != null ? DirectGunStatus : freeze != null ? (plugin.devolverScope.beam ? (byte)2 : (byte)1)
+                : (byte)((health is GameActorFireEffect ? 5 : 4) + (plugin.devolverScope.beam ? 2 : 0));
+            effects.Add(new FreezeHitAction { kind = kind,
+                source = source, amount = freeze != null ? freeze.FreezeAmount : 0f, partial = sourcePartialAmount });
+            return false;
+        }
+
+        private List<FreezeHitAction> HeldHitEffects(int id, EnemyState enemy)
+        {
             DevolverHit hit = null;
-            for (int index = plugin.devolverScope.hits.Count - 1; index >= 0; index--)
-                if (plugin.devolverScope.hits[index].id == id)
+            for (int index = devolverScope.hits.Count - 1; index >= 0; index--)
+                if (devolverScope.hits[index].id == id)
                 {
-                    hit = plugin.devolverScope.hits[index];
+                    hit = devolverScope.hits[index];
                     break;
                 }
             if (hit == null)
             {
-                int before = plugin.devolverScope.hits.Count;
-                plugin.QueueEnemyHit(id, enemy, 0f, Vector2.zero, CoreDamageTypes.None,
+                int before = devolverScope.hits.Count;
+                QueueEnemyHit(id, enemy, 0f, Vector2.zero, CoreDamageTypes.None,
                     DamageCategory.Normal, false, null, false, EnemyHitFreeze);
-                if (plugin.devolverScope.hits.Count == before) return false;
-                hit = plugin.devolverScope.hits[before];
+                if (devolverScope.hits.Count == before) return null;
+                hit = devolverScope.hits[before];
             }
             if (hit.effects == null)
             {
@@ -171,11 +183,7 @@ namespace EtgMultiplayer
                     hit.targets = null;
                 }
             }
-            byte kind = directShot != null ? DirectGunStatus : freeze != null ? (plugin.devolverScope.beam ? (byte)2 : (byte)1)
-                : (byte)((health is GameActorFireEffect ? 5 : 4) + (plugin.devolverScope.beam ? 2 : 0));
-            hit.effects.Add(new FreezeHitAction { kind = kind,
-                source = source, amount = freeze != null ? freeze.FreezeAmount : 0f, partial = sourcePartialAmount });
-            return false;
+            return hit.effects;
         }
 
         private static byte[] BuildFreezeHitPacket(DevolverHit hit, byte hitKind = EnemyHitFreeze)
@@ -188,7 +196,11 @@ namespace EtgMultiplayer
                 FreezeHitAction action = hit.effects[index];
                 int offset = 32 + index * 20;
                 packet[offset] = action.kind;
-                if (action.kind == 0 || action.kind == 8) Array.Copy(action.target.ToByteArray(), 0, packet, offset + 4, 16);
+                if (action.kind == 0 || action.kind == 8 || action.kind == FreezeHitWire.BeamTransmog)
+                {
+                    ProjectileWire.WriteUInt16(packet, offset + 1, action.beamSource);
+                    Array.Copy(action.target.ToByteArray(), 0, packet, offset + 4, 16);
+                }
                 else if (action.kind == 3)
                 {
                     packet[offset + 1] = action.stunFlags;
@@ -225,8 +237,9 @@ namespace EtgMultiplayer
             {
                 int offset = 32 + index * 20;
                 FreezeHitAction action = new FreezeHitAction { kind = packet[offset] };
-                if (action.kind == 0 || action.kind == 8)
+                if (action.kind == 0 || action.kind == 8 || action.kind == FreezeHitWire.BeamTransmog)
                 {
+                    action.beamSource = BitConverter.ToUInt16(packet, offset + 1);
                     byte[] guid = new byte[16];
                     Array.Copy(packet, offset + 4, guid, 0, 16);
                     action.target = new Guid(guid);
@@ -261,6 +274,10 @@ namespace EtgMultiplayer
                     AIActorDebuffEffect effect = ResolveWolfDebuff(action.target);
                     if (effect != null) actor.ApplyEffect(effect);
                     else LogBoth("Wolf debuff resource unresolved: " + action.target);
+                }
+                else if (action.kind == FreezeHitWire.BeamTransmog)
+                {
+                    ApplyBeamTransmog(actor, action, slot);
                 }
                 else if (action.kind == 0)
                 {

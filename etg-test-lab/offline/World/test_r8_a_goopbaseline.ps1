@@ -543,7 +543,7 @@ public partial class EtgMultiplayerPlugin {
         return allocated;
     }
     public static int Main() {
-        Check(ProtocolRevision==255 && WireProtocol.CompatibilityRevision==413,"protocol contract");
+        Check(ProtocolRevision==255 && WireProtocol.CompatibilityRevision==414,"protocol contract");
         Sweeps(); LostEnd(); Floor(); Friendly(); Custom();
         long bytes=Warm();
         Console.WriteLine("R8A checks={0} failures={1} warm=8192 allocatedBytes={2} wire={3} compat={4} nativeUnityExecution=false",

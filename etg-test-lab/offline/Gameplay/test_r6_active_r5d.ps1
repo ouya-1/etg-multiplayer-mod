@@ -6,7 +6,7 @@ try {
     [Console]::SetOut([IO.TextWriter]::Null)
     . (Join-Path $PSScriptRoot '../../offline/Gameplay/test_r3_active_remaining_sync.ps1')
 } finally { [Console]::SetOut($stdout) }
-if ($protocol -notmatch 'const byte Revision = 255;' -or $protocol -notmatch 'const int CompatibilityRevision = 413;') {
+if ($protocol -notmatch 'const byte Revision = 255;' -or $protocol -notmatch 'const int CompatibilityRevision = 414;') {
     throw 'Unexpected protocol revision'
 }
 # The shared projection now already binds these two exact World forwarders.
@@ -252,7 +252,7 @@ $cases = @'
         Cheese();
         Replays();
         Check(allocated==0,"waiter and skipped replay polling allocated "+allocated);
-        Console.WriteLine("SUMMARY checks="+checks+" failures=0 allocatedBytes="+allocated+" wire=255 compat=413 nativeUnityExecution=false");
+        Console.WriteLine("SUMMARY checks="+checks+" failures=0 allocatedBytes="+allocated+" wire=255 compat=414 nativeUnityExecution=false");
     }
 }}
 '@

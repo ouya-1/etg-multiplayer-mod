@@ -102,6 +102,7 @@ namespace EtgMultiplayer
         public int[] Pickups;
         public SharedKeyPurchase[] Purchases;
         public SharedKeyTxOutcome[] Settled;
+        public SharedKeyPacket[] Bottles = new SharedKeyPacket[0];
     }
 
     public sealed class SharedKeyLedger

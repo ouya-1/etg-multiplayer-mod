@@ -45,7 +45,7 @@ for ($dir = Get-Item ([IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../off
 CheckPath $src
 $proto = ReadText (Resolve-EtgmSrc $root 'EtgMultiplayerProtocol.cs')
 if ($proto -notmatch 'public const byte Revision\s*=\s*255;' -or
-    $proto -notmatch 'public const int CompatibilityRevision\s*=\s*413;') { throw 'Expected current wire 255/413' }
+    $proto -notmatch 'public const int CompatibilityRevision\s*=\s*414;') { throw 'Expected current wire 255/414' }
 $constants = [regex]::Matches($proto, '(?m)^ +public const (?:int|byte|uint) (?:Revision|CompatibilityRevision|EnvelopeSize|DatagramBudget|MaxInnerPayload|Magic|ScopeFloor) = [^;]+;').Value -join [Environment]::NewLine
 $m = ReadText (Resolve-EtgmSrc $root 'EtgMultiplayerPlayerMeshes.cs')
 $s = ReadText (Resolve-EtgmSrc $root 'EtgMultiplayerCompatShadowGuns.cs')
@@ -425,7 +425,7 @@ class EtgMultiplayerPlugin {
     }
     static int Main() {
         try {
-            Check(Wire403.Revision==255 && Wire403.CompatibilityRevision==403 && WireProtocol.Revision==255 && WireProtocol.CompatibilityRevision==413,"protocol epochs");
+            Check(Wire403.Revision==255 && Wire403.CompatibilityRevision==403 && WireProtocol.Revision==255 && WireProtocol.CompatibilityRevision==414,"protocol epochs");
             var method=typeof(GC).GetMethod("GetAllocatedBytesForCurrentThread",Type.EmptyTypes);
             Check(method!=null,"allocation counter required");
             var bytes=(Func<long>)Delegate.CreateDelegate(typeof(Func<long>),method);

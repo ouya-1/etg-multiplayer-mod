@@ -19,9 +19,9 @@ function Slice($source,$start,$stop) {
 $mod = Read-Unit Mod
 $wire = Read-Unit Protocol
 if ($wire -cnotmatch '(?m)^\s*public const byte Revision = 255;\s*$' -or
-    $wire -cnotmatch '(?m)^\s*public const int CompatibilityRevision = 413;\s*$' -or
-    $mod -cnotmatch '(?m)^\s*public const string PluginVersion = "0\.413\.0";\s*$') {
-    throw 'Expected wire 255, compatibility 413 and plugin 0.413.0'
+    $wire -cnotmatch '(?m)^\s*public const int CompatibilityRevision = 414;\s*$' -or
+    $mod -cnotmatch '(?m)^\s*public const string PluginVersion = "0\.414\.0";\s*$') {
+    throw 'Expected wire 255, compatibility 414 and plugin 0.414.0'
 }
 
 # Project the current production receive owner. As before, this scheduling fixture

@@ -4,26 +4,36 @@ $root = Join-Path $PSScriptRoot '../../..'
 . (Join-Path $PSScriptRoot '../Gameplay/helpers/GameplayOfflineCompilation.ps1')
 . (Join-Path $PSScriptRoot '../../support/t3/Session/HighLockSources.ps1') (Join-Path $root 'src')
 $units = @(
+    Join-Path $PSScriptRoot 'BottlePickupTests.cs'
+    Join-Path $PSScriptRoot 'OwnerGeneratedLootTests.cs'
+    Join-Path $PSScriptRoot 'GrappleKeyShopTests.cs'
     Source-File 'PickupWire.cs'
-    foreach ($unit in 'PickupGrantAndIdentityCore','SharedPickupSpawnScopeCore','SharedKeysCore','PersonalLootDedupRules') {
+    foreach ($unit in 'PickupGrantAndIdentityCore','SharedPickupSpawnScopeCore','SharedKeysCore','PersonalLootDedupRules','RecoveryPickupState','PickupOutcomeCapacityGateCore') {
         Get-T3Path $unit
     }
 )
 $source = @'
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
 using System.Text;
 using EtgMultiplayerMod;
 using Vector3 = EtgMultiplayer.Vector2;
+using BottleContents = EtgMultiplayer.EmptyBottleItem.EmptyBottleContents;
 namespace EtgMultiplayer {
 '@
 $source += Get-T3Members Protocol 'WireProtocol WireEnvelope EnvelopeCodec' ''
+$source += Get-T3Members SharedKeys 'SharedKeySettlement SharedKeyBottleBook' ''
+$source += 'static class PickupSharingService {' + (Get-T3Members Sharing 'PickupShareRadius WithinRadius Port Authorize Commit' PickupSharingService) + '}'
 $source += @'
 public class RunDifficultyRules { public int EvaluateRewardTier() { return 0; } }
 static class DoorLockWire { public const byte MsgDoorLockRequest = 160, MsgDoorLockState = 161; }
 public class RoomHandler {
+    public enum ActiveEnemyType { All }
+    internal List<AIActor> enemies = new List<AIActor>();
+    internal List<AIActor> GetActiveEnemies(ActiveEnemyType type) { return enemies; }
     public bool closed;
     public IntVector2 basePosition;
     public RoomHandler area { get { return this; } }
@@ -31,6 +41,8 @@ public class RoomHandler {
 }
 public struct IntVector2 { public int x, y; }
 public struct Vector2 {
+    public static Vector2 operator -(Vector2 left,Vector2 right) { return new Vector2(left.x-right.x,left.y-right.y); }
+    public float sqrMagnitude { get { return x*x+y*y; } }
     public float x, y;
     public Vector2(float horizontal,float vertical) { x=horizontal; y=vertical; }
     public static Vector2 zero { get { return new Vector2(); } }
@@ -57,12 +69,20 @@ static class Time { public static float unscaledTime; }
 static class Mathf { public static int FloorToInt(float value) { return (int)Math.Floor(value); } public static float Max(float left,float right) { return Math.Max(left,right); } }
 static class ArkController { public static bool IsResettingPlayers; }
 public class PlayerController {
+    public bool IsCapableOfStealing;
+    public Vector2 CenterPosition;
+    public RoomHandler CurrentRoom=new RoomHandler();
+    internal HeartDispenser dispenser;
+    internal object GetLastInteractable() { return dispenser; }
+    internal List<PlayerItem> activeItems=new List<PlayerItem>();
+    internal List<PassiveItem> passiveItems=new List<PassiveItem>();
     public bool IsGhost, IsDead, HasGottenKeyThisRun;
     public PlayerController healthHaver { get { return this; } }
 }
 public class SpeculativeRigidbody { public PlayerController player; public T GetComponent<T>() where T:class { return player as T; } }
-public class Transform { public Vector2 position; }
+public class Transform { public Vector2 position; public Transform parent; }
 public class GameObject {
+    public bool activeInHierarchy { get { return active; } }
     public PickupObject pickup;
     public bool active = true;
     public T GetComponent<T>() where T:class { return pickup as T; }
@@ -78,13 +98,22 @@ class RewardPedestal {
 }
 class RainbowLootGroup {}
 interface IPlayerInteractable {}
-class DebrisObject {
+public class DebrisObject {
+    public bool IsPickupObject=true;
+    public Transform transform { get { return gameObject.pickup.transform; } }
+    public T GetComponent<T>() where T:class { return gameObject.GetComponent<T>(); }
     public GameObject gameObject;
     public bool Static;
     public Action OnGrounded;
     public T GetComponentInChildren<T>() where T:class { return gameObject.GetComponent<T>(); }
 }
 public class PickupObject {
+    internal ShovelGunModifier shovel;
+    internal T GetComponent<T>() where T:class { return shovel as T; }
+    internal tk2dBaseSprite sprite;
+    public bool PreventSaveSerialization;
+    public virtual void Pickup(PlayerController player) { player.activeItems.Add((PlayerItem)this); }
+    internal T GetComponentInParent<T>() where T:class { return new DebrisObject { gameObject=gameObject } as T; }
     public int PickupObjectId;
     public bool IsBeingSold, HasBeenStatProcessed, HasProcessedStatMods, IgnoredByRat, ClearIgnoredByRatFlagOnPickup, CanBeSold, enabled;
     public Transform transform = new Transform();
@@ -106,13 +135,13 @@ class KeyBulletPickup : PickupObject {
     }
 }
 class HealthPickup : PickupObject { public float healAmount; public int armorAmount; }
-class AmmoPickup : PickupObject { public int mode; }
+class AmmoPickup : PickupObject { public enum AmmoPickupMode { FULL_AMMO, SPREAD_AMMO } public AmmoPickupMode mode; }
 class CurrencyPickup : PickupObject { public bool IsMetaCurrency; public int currencyValue; }
 class SilencerItem : PickupObject {}
 class FragileGunItemPiece : PickupObject {}
 class NPCCellKeyItem : PickupObject { public bool IsBeingDestroyed; }
-class PlayerStats { public enum StatType { Curse } }
-class StatModifier {
+public class PlayerStats { public enum StatType { Curse } }
+public class StatModifier {
     public enum ModifyMethod { ADDITIVE }
     public PlayerStats.StatType statToBoost;
     public ModifyMethod modifyType;
@@ -122,8 +151,10 @@ class PassiveItem : PickupObject { public bool picked; public StatModifier[] pas
 class CompanionItem : PassiveItem { public string CompanionGuid; }
 class SpawnItemOnRoomClearItem : PassiveItem { public int spawnItemId; }
 class MetronomeItem : PassiveItem {}
-class PlayerItem : PickupObject { public bool picked; public float CurrentTimeCooldown, CurrentDamageCooldown; public int CurrentRoomCooldown, numberOfUses; public StatModifier[] passiveStatModifiers; }
+public class PlayerItem : PickupObject { public bool picked,ForceAsExtant; public PlayerController LastOwner; public float CurrentTimeCooldown, CurrentDamageCooldown; public int CurrentRoomCooldown, numberOfUses; public StatModifier[] passiveStatModifiers; }
 class Gun : PickupObject {
+    public PlayerController CurrentOwner;
+    public int ClipCapacity; public bool CanBeDropped;
     public StatModifier[] passiveStatModifiers;
     public int ammo, ClipShotsRemaining;
     public bool HasBeenPickedUp, HasEverBeenAcquiredByPlayer, IsMinusOneGun;
@@ -131,7 +162,13 @@ class Gun : PickupObject {
     public DebrisObject DropGun(float force) { throw new Exception("unexpected gun"); }
     public void GetRidOfMinimapIcon() {}
 }
-static class UnityEngine { public static class Object { public static GameObject Instantiate(GameObject item,Vector2 position,object rotation) { throw new Exception(); } } }
+static class UnityEngine { public static class Object {
+    public static GameObject Instantiate(GameObject item,Vector2 position,object rotation) {
+        if (!(item.pickup is EmptyBottleItem)) throw new Exception("not bottle");
+        return new EmptyBottleItem { PickupObjectId=item.pickup.PickupObjectId }.gameObject;
+    }
+    public static void Destroy(GameObject item) { item.SetActive(false); }
+} }
 static class Quaternion { public static object identity; }
 static class PickupObjectDatabase {
     public static bool HasInstance = true;
@@ -144,7 +181,11 @@ class DogItemFindBehavior {
     public List<WeightedGameObject> items = new List<WeightedGameObject>();
     public List<WeightedGameObject> GetCompiledRawItems() { return items; }
 }
-class AIActor { public DogItemFindBehavior behaviorSpeculator = new DogItemFindBehavior(); }
+class AIActor {
+    public DogItemFindBehavior behaviorSpeculator = new DogItemFindBehavior();
+    public AIActor encounterTrackable, journalData;
+    public string PrimaryDisplayName;
+}
 static class EnemyDatabase { public static AIActor dog = new AIActor(); public static AIActor GetOrLoadByGuid(string guid) { return guid == "dog" ? dog : null; } }
 static class EnemyFormReplication { public static T FindBehavior<T>(object behavior) where T:class { return behavior as T; } }
 static class LootEngine {
@@ -154,6 +195,8 @@ static class LootEngine {
         calls++;
         PickupObject copy = (PickupObject)Activator.CreateInstance(item.pickup.GetType());
         copy.PickupObjectId = item.pickup.PickupObjectId;
+        if (copy is HealthPickup) ((HealthPickup)copy).healAmount=((HealthPickup)item.pickup).healAmount;
+        if (copy is AmmoPickup) ((AmmoPickup)copy).mode=((AmmoPickup)item.pickup).mode;
         copy.transform.position = position;
         KeyBulletPickup key = copy as KeyBulletPickup;
         if (key != null && !invalidUntilGrounded) {
@@ -178,12 +221,16 @@ class CompatPickupWireMap {
     public int FromWirePickupId(int id,bool gun=false) { return id; }
 }
 struct PeerHandle {}
-class Peer { public int assignedSlot=1,lastDropOperation; public Guid participantId; public uint originBinding=11; }
+class Peer { public int assignedSlot=1,lastDropOperation,loadedFloor=1,remoteGunId; public Guid participantId; public uint originBinding=11;
+    public PeerHandle handle; public float lastRx; public bool contentVerified=true,recoveryRequired; }
 public partial class EtgMultiplayerPlugin {
 '@
-$source += Get-T3Members WorldLoot 'OwnerRoomClear recentOwnerClears ClientWorldRewardGuard CompanionClearDrop PassiveClearDrop
+$source += Get-T3Members WorldLoot 'WorldLootSpawnPostfix OwnerRoomClear recentOwnerClears ClientWorldRewardGuard CompanionClearDrop PassiveClearDrop
     OwnerRoomClearDrop pendingRoomClearDrops SpawnOwnerRoomClearDrop RetryOwnerRoomClearDrops ResolveOwnerRoomClearDrop
     MatchesRoomClearReward IsNetworkGroundPickup WorldConsumableCollisionPrefix'
+$source += Get-T3Members WorldLoot 'ShovelDrop BottleReturn DispenserReturn diggingGun throwingBottle dispenserBottles DigBudget digBudgets
+    OwnerDigPostfix ObserveDig BottleThrowPrefix BottleThrowFinalizer RegisterGeneratedLoot CanReturnBottleContents ResolveGeneratedLoot QueueOwnerLootDrop'
+$source += Get-T3Members SharedKeys DispenserBottlePostfix
 $source += Get-T3Members Rooms 'NetworkRoom NetworkRoomKey observedPlayerRooms networkRooms remoteEntryDoorRevisions'
 $source += Get-T3Members Pickups 'MsgPickupDrop MsgPickupDropAck MsgPickupSpawn MsgPickupRemove MsgPickupClaim MsgPickupReject
     PickupHeaderSize PickupSpawnLength PickupRetryInterval PickupWaitTtl PickupSpawnRetryLimit PickupSpawnCapacity
@@ -198,6 +245,17 @@ $source += Get-T3Members Pickups 'MsgPickupDrop MsgPickupDropAck MsgPickupSpawn 
 $source += Get-T3Members PickupState 'MaxPickupStateBytes PickupStateMinimum PickupState EquipmentKind WasPlayerEquipment EquipmentModifiers AppendedCurse CapturePickupState
     CapturePickupStateCore PickupStateEncodedSize TryMetronomeLayout TryMetronomeGun EncodePickupStateCore DecodePickupStateCore'
 $source += Get-T3Members SharedKeys 'IsOrdinarySharedKey OrdinarySharedKey CreditSharedKeyPickup NoteSharedKeyCollected'
+$source += Get-T3Members Pickups 'RetireBottlePickup RecordHostPickupOutcome pickupOutcomeCapacityGate UnregisterPickup RegisterOwnedHostPickup'
+$source += Get-T3Members PickupState 'EncodePickupState ApplyPickupState pickupStateReplay PickupStateReplayScopeCore'
+$source += Get-T3Members RecoveryState 'RecoveryEquipment CaptureRecoveryEquipment WriteRecoveryEquipment ReadRecoveryEquipment
+    CreateRecoveryItem MountRecoveryItem DeserializeRecoveryItem RecoveryItemMounted RequireRecovery EncodeRecoveryPickupState DecodeRecoveryPickupState'
+$source += Get-T3Members HostCheckpointState 'SharedKeyCheckpointMagic WriteSharedKeyCheckpoint ReadSharedKeyCheckpoint ReadCheckpointBool ReadCheckpointBytes' HostCheckpointCodecAndState
+$source += Get-T3Members SharedKeys 'SharedKeyBottleDrinkPrefix SharedKeyBottleCopyPostfix ExportSharedKeyCheckpoint ImportSharedKeyCheckpoint'
+$source += Get-T3Members SharedKeys 'SharedKeyShopHooks SharedKeyStealing SharedKeyStock SharedKeyStockGen DescribeSharedKeyOrder
+    sharedKeyReplaying VerifySharedKeyStock CreditSharedKeyShop SettleSharedKeys ReserveSharedKeys'
+$source += Get-T3Members SharedKeys 'GroundBottleContents SharedKeyBottleFillPrefix BottleOrderPending CompleteBottleOrder SharedKeyOrder SharedKeyTransactionIdCore
+    sharedKeyTransactionIds QueueSharedKeyOrder sharedKeyOrders TryHandleSharedKeyPacketFromClient TryHandleSharedKeyPacketFromHost
+    SharedKeyLease sharedKeyLeases SharedKeyPaid SharedKeyCheckStock SharedKeyAvailability SharedKeyShelf'
 $source += Get-T3Members HeartStorageDrops 'HeartStorageDropSource IsHeartStorageDrop'
 $source += Get-T3Members HeartStorage 'CurrentHeartOrDropReceipt HeartDepositDecision'
 $source += Get-T3Members World 'WrapWithScope WrapRunPacket SendRunPacket'
@@ -257,18 +315,16 @@ $source += @'
     }
     void SendWorldPacket(byte[] packet,PeerHandle target) { claim=packet; }
     bool RemoteIdentityAdmitted(int slot,uint binding,Peer peer) { return false; }
-    bool HeartStorageOn() { return false; }
-    Dictionary<uint,int> HeartLedger(Peer peer,uint binding) { throw new Exception("heart ledger"); }
+    bool HeartStorageOn() { return paidHearts.Count>0; }
+    Dictionary<uint,int> HeartLedger(Peer peer,uint binding) { return binding==peer.originBinding ? paidHearts : null; }
     bool CanCreateEnemyDummies() { return ready; }
     bool HasHostPickupCapacity(bool replacing=false) { return true; }
     void DetachPickupInteraction(PickupObject item) {}
     bool LocalGameReclaimed(PickupObject item) { return false; }
     void SendPickupRetract(int net,int operation) { throw new Exception("retract"); }
-    void MarkClientRecoveryDirty() { throw new Exception("recovery escrow"); }
-    void DestroyGroundPickup(PickupObject item,string reason,DebrisObject debris=null) { throw new Exception(reason); }
-    void ApplyPickupState(PickupObject item,PickupState state,bool inventory) {
-        if (item is KeyBulletPickup) ((KeyBulletPickup)item).numberKeyBullets=state.clip;
-    }
+    int recoveryWrites;
+    void MarkClientRecoveryDirty() { recoveryWrites++; }
+    void DestroyGroundPickup(PickupObject item,string reason,DebrisObject debris=null) { item.gameObject.SetActive(false); }
     void AlignSharedPickup(NetPickup entry) {}
     bool IsSecretRoom(RoomHandler room) { return false; }
     void RecordClientSecretRoomSpawn(Vector2 position,int id) {}
@@ -285,7 +341,7 @@ $source += @'
     bool ContainsAnnouncedCoin(int id) { return false; }
     static bool IsOpenedSecretRoom(RoomHandler room) { return false; }
     static NpcPersonalRewardSource NpcPersonalSource(PickupObject item) { return null; }
-    bool CanUseLocalNpc(PlayerController player) { return false; }
+    bool CanUseLocalNpc(PlayerController player) { return player == GameManager.Instance.PrimaryPlayer && !player.IsDead; }
     void NpcRewardPickupGate(PickupObject item,ref bool blocked) {}
     void FilterAuthorizedNpcPickup(PickupObject item,PlayerController player,ref bool handled) {}
     void AuthorizeNpcNestedPickup(PickupObject item,PlayerController player,ref bool admitted) {}
@@ -304,10 +360,8 @@ $source += @'
     bool SharedKeyHostReady() { return hosting && ready; }
     void BroadcastSharedKeySnapshot() { credits++; }
     void NotifyHostPickupClaimedForRatTheft(NetPickup entry,byte slot) {}
-    void RecordHostPickupOutcome(int id,PickupOutcome outcome) { pickupOutcomes.Add(id,outcome); }
     void ApplySpreadAmmoTeammateShare() {}
     void CommitNpcRewardPickup(PickupObject item) {}
-    void UnregisterPickup(NetPickup entry,bool keep) { netPickupsById.Remove(entry.netId); netPickupsByObject.Remove(entry.groundObjectId); }
     void PlaySharedGroundKeyPickupChime() {}
     void BroadcastPickupOutcome(PickupOutcome outcome) {}
     void CommitRainbowChoice(NetPickup entry) {}
@@ -337,7 +391,7 @@ $source += @'
     public static void Run() {
         var key=(KeyBulletPickup)Add(new KeyBulletPickup(),67);
         var heart=Add(new HealthPickup { healAmount=.5f },73);
-        var ammo=Add(new AmmoPickup { mode=2 },78);
+        var ammo=Add(new AmmoPickup { mode=(AmmoPickup.AmmoPickupMode)2 },78);
         var coin=Add(new CurrencyPickup(),68);
         Add(new CompanionItem { CompanionGuid="dog" },300);
         Add(new CompanionItem { CompanionGuid="other" },301);
@@ -464,6 +518,10 @@ $source += @'
         ((KeyBulletPickup)canonical.pickup).Contact(player,true);
         Check(host.sharedKeyLedger.SharedKeyCount==2 && host.credits==2 && host.nativePickups==0,"host contact uses shared key authority");
         Console.WriteLine("PASS owner room-clear drops: admission, delivery, arbitration, shared credit and isolation");
+        TestBottlePickups();
+        TestKeyBottles();
+        TestGeneratedLoot();
+        TestGrappleKeyShop();
     }
 }
 }

@@ -64,9 +64,11 @@ namespace EtgMultiplayer
                 {
                     BulletStatusEffectItem status = item as BulletStatusEffectItem;
                     ChaosBulletsItem chaos = item as ChaosBulletsItem;
-                    if ((status != null && (status.AppliesFreeze || status.AppliesDamageOverTime || status.AppliesFire))
+                    if ((status != null && (status.AppliesFreeze || status.AppliesDamageOverTime || status.AppliesFire
+                            || status.AppliesTransmog))
                         || (chaos != null && (chaos.FreezeModifierWeight > 0f
-                            || chaos.PoisonModifierWeight > 0f || chaos.BurnModifierWeight > 0f)))
+                            || chaos.PoisonModifierWeight > 0f || chaos.BurnModifierWeight > 0f
+                            || chaos.TransmogrifyModifierWeight > 0f)))
                     {
                         capture = true;
                         break;

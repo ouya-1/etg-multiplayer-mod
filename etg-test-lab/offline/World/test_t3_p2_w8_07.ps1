@@ -1,5 +1,6 @@
 #requires -Version 7.0
 # #2719: production owner + real host-ready branch and queue reset, without Unity or disk assemblies.
+param([string]$DecompiledRoot)
 $ErrorActionPreference = 'Stop'
 $refs = @((Get-ChildItem (Join-Path $PSHOME 'ref') -Filter '*.dll' -File).FullName)
 $refs += [Microsoft.CodeAnalysis.SyntaxTree].Assembly.Location
@@ -223,3 +224,44 @@ public class W807Fixture
 $project = [W807Audit]::Project([IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../../src')),$harness)
 Add-Type -CompilerOptions '/langversion:5' -TypeDefinition $project
 [W807Fixture]::Run()
+
+$src = Join-Path $PSScriptRoot '../../../src'
+$members = @{
+    'Gameplay/ItemsAndOther/Coop/EtgMultiplayerSequentialPasts.cs' = 'SavedGunEntry PreArkLoadoutSnapshot SequentialPastPhase SequentialPastTransitionStateCore SequentialPastEntry pastTransition preArkLoadoutSnapshot CapturePreArkLoadoutSnapshot RestorePreArkLoadoutSnapshot IsSequentialPastEntryEligible HasEligibleQueuedSequentialPast NotifyHostCustomLevelLoadedForSequentialPast IsSequentialPastTransitionLocked RestorePastChargeCapacity TryAdvanceToNextQueuedPast AdvanceToNextQueuedPastCR'
+    'Gameplay/ItemsAndOther/Loot/EtgMultiplayerPickupState.cs' = 'PickupState PickupStateReplayScopeCore pickupStateReplay ActivePickedThisRun PassivePickedThisRun EquipmentKind EquipmentModifiers AppendedCurse WasPlayerEquipment CapturePickupStateCore ApplyPickupState'
+    'World/EtgMultiplayerFloors.cs' = 'ResetArkPlayer'
+    'World/EtgMultiplayerFloorArrivalHandoffCore.cs' = 'pendingArkReset ArkReset QueueArkReset'
+}
+$production = foreach ($path in $members.Keys) {
+    $names = $members[$path].Split(' ')
+    $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText((Join-Path $src $path)))
+    $tree.GetRoot().Members[0].Members[0].Members | Where-Object {
+        $_.Identifier.ValueText -in $names -or ($_.Declaration.Variables.Identifier.ValueText | Where-Object { $_ -in $names })
+    } | ForEach-Object ToString
+}
+$loadout = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'SequentialPastLoadoutTests.cs')
+if ($DecompiledRoot) {
+    $bottle = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText((Join-Path $DecompiledRoot 'EmptyBottleItem.cs'))).GetRoot().Members[0]
+    $contract = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($loadout).GetRoot().Members[0].Members | Where-Object {$_.Identifier.ValueText -eq 'BottleContract'}
+    foreach ($name in 'EmptyBottleContents','MidGameSerialize','MidGameDeserialize') {
+        $source = $bottle.Members | Where-Object {$_.Identifier.ValueText -eq $name}
+        $target = $contract.Members | Where-Object {$_.Identifier.ValueText -eq $name}
+        $loadout = $loadout.Replace($target.ToString(),$source.ToString())
+    }
+    $native = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText((Join-Path $DecompiledRoot 'PlayerItem.cs'))).GetRoot().Members[0]
+    $active = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($loadout).GetRoot().Members[0].Members | Where-Object {$_.Identifier.ValueText -eq 'PlayerItem'}
+    $pickup = ($native.Members | Where-Object {$_.Identifier.ValueText -eq 'Pickup'}).Body.Statements
+    $first = $pickup | Where-Object {$_.Condition -and $_.Condition.ToString() -eq '!m_pickedUpThisRun'}
+    $extant = $pickup | Where-Object {$_.Condition -and $_.Condition.ToString().Contains('ForceAsExtant')}
+    $mount = $extant.Statement.Statements | Where-Object {$_.ToString() -match '^(m_pickedUp|player.GetEquippedWith)'} | ForEach-Object ToString
+    $body = @($pickup[0].ToString(),"if ($($first.Condition)) $($first.Statement)",
+        ($pickup | Where-Object {$_.ToString().StartsWith('LastOwner =')}).ToString(),
+        ($pickup | Where-Object {$_.ToString().StartsWith('DebrisObject ')}).ToString(),
+        "if ($($extant.Condition)) { $($mount -join ' ') }") -join "`n"
+    $loadout = $loadout.Replace(($active.Members | Where-Object {$_.Identifier.ValueText -eq 'Pickup'}).Body.ToString(),"{ $body }")
+    $cache = ($native.Members | Where-Object {$_.Identifier.ValueText -eq 'Start'}).Body.Statements | Where-Object {$_.ToString().StartsWith('m_cachedNumberOfUses =')}
+    $loadout = $loadout.Replace(($active.Members | Where-Object {$_.Identifier.ValueText -eq 'Start'}).Body.ToString(),"{ $($cache.ToString()) }")
+    'Using original EmptyBottleItem serialization, PlayerItem.Pickup reward/extant branches and Start charge cache in memory'
+}
+Add-Type -CompilerOptions '/langversion:5','/nowarn:0649,0414,0169' -TypeDefinition ($loadout + "`npublic partial class PastLoadoutFixture {`n" + ($production -join "`n") + "`n}")
+[PastLoadoutFixture]::Run()

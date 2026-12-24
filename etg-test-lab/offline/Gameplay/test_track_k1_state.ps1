@@ -351,11 +351,11 @@ public class K1 {
         r.clientVisualRats[1]=new GameObject(); r.scratchRatTheftKeys.Add(2);
         activeHostRatThefts[2]=new HostRatTheftEntry { ratInstance=new GameObject() };
         var s = statusMorphKillSynergiesTailState;
-        Check(s.clientBeamTransmogFloor == int.MinValue && s.kills.Length == HitCapacity && Array.TrueForAll(s.kills, x => x == null), "mastery initial");
-        s.clientBeamTransmogFloor=1; s.kills[0]=new KillSynergyCollision(); s.kills[HitCapacity-1]=new KillSynergyCollision(); bloodthirstAccumulator.Reset(3); clientStatusEffectFloor=4;
+        Check(s.kills.Length == HitCapacity && Array.TrueForAll(s.kills, x => x == null), "mastery initial");
+        s.kills[0]=new KillSynergyCollision(); s.kills[HitCapacity-1]=new KillSynergyCollision(); bloodthirstAccumulator.Reset(3); clientStatusEffectFloor=4;
         float damage;
         Check(!bloodthirstAccumulator.TryAccumulate(1,.04f,1f,out damage), "bloodthirst pending");
-        clientBloodthirstHitAt[1]=3; s.clientBeamTransmogSentEnemies.Add(1); s.kills[HitCapacity / 2]=new KillSynergyCollision();
+        clientBloodthirstHitAt[1]=3; s.kills[HitCapacity / 2]=new KillSynergyCollision();
         s.clientCharmStatusLastSentAt[1]=2; clientSpeedStatusLastSentAt[1]=3;
         s.clientCheeseStatusLastSentAt[1]=4; clientCheesePartialAccum[1]=5;
         enemyBeamHolds[1]=new EnemyBeamHold(); enemyBeamHoldTailState.enemyBeamHoldEnrollTimer=6;
@@ -391,10 +391,9 @@ public class K1 {
             ClearEnemyBeamHolds(); ClearRatMaze(); ClearSilentBossIntros(); ClearGripMasterBanish();
             ClearAllCircleBurstChallenge(); ClearNetworkAdrenaline(); ResetBlankBossCapForNewRun();
             Check(r.ratRingTrackedFloor==-1 && r.clientVisualRats.Count==0 && r.scratchRatTheftKeys.Count==0 && activeHostRatThefts.Count==0,"rat");
-            Check(s.clientBeamTransmogFloor==int.MinValue &&
-                bloodthirstAccumulator.AuraFloor==int.MinValue && clientBloodthirstHitAt.Count==0 && bleed==pass+1 &&
+            Check(bloodthirstAccumulator.AuraFloor==int.MinValue && clientBloodthirstHitAt.Count==0 && bleed==pass+1 &&
                 !bloodthirstAccumulator.TryAccumulate(1,.04f,2f,out damage) &&
-                s.clientBeamTransmogSentEnemies.Count==0 && Array.TrueForAll(s.kills, x => x == null) &&
+                Array.TrueForAll(s.kills, x => x == null) &&
                 clientCheesePartialAccum.Count==0 && s.clientCheeseStatusLastSentAt.Count==0, "mastery");
             Check(ended==1 && enemyBeamHoldTailState.enemyBeamHoldEnrollTimer==0 && enemyBeamHoldTailState.enemyBeamHoldLogLines==9,"beam");
             Check(!maze.ratMazeNativeOcclusion && maze.ratMazePublishTimer==0 && maze.ratNoteContexts.Count==0 &&

@@ -1,0 +1,175 @@
+using System;
+using System.Collections.Generic;
+using System.Reflection;
+
+namespace EtgMultiplayer
+{
+    class GrapplingHookItem : PlayerItem { }
+    class GrappleModule { public GameObject sourceGameObject; }
+    class CollisionData
+    {
+        public ShopItemController shelf;
+        public CollisionData OtherRigidbody { get { return this; } }
+        public T GetComponent<T>() where T : class { return shelf as T; }
+    }
+    class BaseShopController
+    {
+        public enum AdditionalShopType { NONE, KEY }
+        public AdditionalShopType baseShopType;
+        public bool IsCapableOfBeingStolenFrom;
+        public int id = 47;
+    }
+
+    class ShopItemController
+    {
+        public enum ShopCurrencyType { COINS, KEYS }
+        public ShopCurrencyType CurrencyType;
+        public BaseShopController m_baseParentShop;
+        public bool Locked, Acquired;
+        public PickupObject item;
+        public int CurrentPrice = 1, ModifiedPrice = 1;
+        public Transform transform = new Transform();
+        public void Interact(PlayerController player) { throw new Exception("use observed grant"); }
+        public void ForceSteal(PlayerController player) { throw new Exception("use observed grant"); }
+    }
+
+    public partial class EtgMultiplayerPlugin
+    {
+        class NpcShopSlot { public Vector2 position; public int pickup = 67, currency, price = 1; public bool locked; }
+        class NpcShopSlotRuntime { public NpcShopSlot saved = new NpcShopSlot(); public ShopItemController item; public Transform anchor; }
+        class NpcShopRuntime { public BaseShopController shop; public List<NpcShopSlotRuntime> slots = new List<NpcShopSlotRuntime>(); }
+        readonly Dictionary<BaseShopController, NpcShopRuntime> npcShopRuntimes = new Dictionary<BaseShopController, NpcShopRuntime>();
+        static readonly FieldInfo SharedKeyShopParent = typeof(ShopItemController).GetField("m_baseParentShop");
+        bool npcShopRebuilding;
+        static int EnvironmentId(int kind, BaseShopController shop) { return shop.id; }
+        bool HostVerifiedInfiniteKey(int slot) { return false; }
+        bool ClientShopCreditReady() { return IsClient && myFloor == sharedKeyFloor; }
+        bool IncomeApplicationReady() { return !ClientRecoveryBlocked; }
+        static string MenuText(string english, string chinese) { return english; }
+        void ShowLayoutNotice(string message, float seconds) { throw new Exception(message); }
+
+        ShopItemController Stock()
+        {
+            var shop = new BaseShopController();
+            var view = new ShopItemController { m_baseParentShop = shop, item = PickupObjectDatabase.GetById(67) };
+            var shelf = new NpcShopSlotRuntime { item = view, anchor = new Transform() };
+            view.transform.parent = shelf.anchor;
+            npcShopRuntimes[shop] = new NpcShopRuntime { shop = shop, slots = { shelf } };
+            sharedKeysLocalState.sharedKeyStocks[shelf.anchor] = new SharedKeyStock { view = view, generation = 2 };
+            return view;
+        }
+
+        byte[] Hit(ShopItemController view, ShopItemController collision, GrapplingHookItem hook)
+        {
+            Instance = this;
+            claim = null;
+            SharedKeyShopHooks.GrappleImpactPostfix(new GrappleModule { sourceGameObject = hook.gameObject },
+                new CollisionData { shelf = collision }, view, GameManager.Instance.PrimaryPlayer);
+            return claim;
+        }
+
+        bool ShopAction(ShopItemController view, bool forced, bool delivered, bool paid = false,
+            PlayerController recipient = null, KeyBulletPickup item = null)
+        {
+            Instance = this;
+            var player = GameManager.Instance.PrimaryPlayer;
+            object state;
+            if (!SharedKeyShopHooks.SharedKeyShopPrefix(view, player,
+                typeof(ShopItemController).GetMethod(forced ? "ForceSteal" : "Interact"), out state)) return false;
+            directPrefabGrantDepth++;
+            SharedKeyShopHooks.SharedKeyShopGrantPostfix(item ?? (KeyBulletPickup)view.item, recipient ?? player, delivered);
+            directPrefabGrantDepth--;
+            SharedKeyShopHooks.SharedKeyPurchasePrefix(view, paid);
+            SharedKeyShopHooks.SharedKeyShopFinalizer(null, state);
+            return true;
+        }
+
+        byte[] HandleShop(byte[] request)
+        {
+            Instance = this;
+            claim = null;
+            Check(TryHandleSharedKeyPacketFromClient(request, 0, request.Length, peers[manualPeer]), "shop request recognized");
+            return claim;
+        }
+
+        static void TestGrappleKeyShop()
+        {
+            var client = new EtgMultiplayerPlugin { IsClient = true };
+            var host = new EtgMultiplayerPlugin { hosting = true, holderPosition = new Vector2(8, 0) };
+            host.sharedKeyLedger.ResetForNewRun(wireSessionId, 0);
+            host.playerVitals[1].equipText = "250";
+            var peer = host.peers[host.manualPeer] = new Peer { participantId = client.participantId };
+            var view = client.Stock();
+            var shelf = host.Stock();
+            var hook = new GrapplingHookItem { PickupObjectId = 250 };
+            var player = GameManager.Instance.PrimaryPlayer;
+            player.activeItems.Add(hook);
+            Check(client.Hit(view, shelf, hook) == null, "wrong collision");
+            view.Locked = true;
+            Check(client.Hit(view, view, hook) == null && !client.ShopAction(view, true, true), "locked shelf");
+            view.Locked = false;
+            byte[] hit = client.Hit(view, view, hook);
+            client.sharedKeysLocalState.sharedKeyStocks[view.transform.parent].generation++;
+            Check(!client.ShopAction(view, true, true), "stock replaced in flight");
+            client.sharedKeysLocalState.sharedKeyStocks[view.transform.parent].generation--;
+            hit = client.Hit(view, view, hook);
+            Check(host.HandleShop(hit) == null && host.sharedKeyLedger.SharedKeyCount == 0, "impact is not delivery");
+            client.claim = null;
+            Check(client.ShopAction(view, true, false) && client.claim == null, "no grant no order");
+            client.Hit(view, view, hook);
+            client.ShopAction(view, true, true, false, new PlayerController());
+            client.Hit(view, view, hook);
+            client.ShopAction(view, true, true, false, player, new KeyBulletPickup { PickupObjectId = 147 });
+            Check(client.sharedKeyOrders.Count == 0, "wrong buyer and wrong prefab");
+            hit = client.Hit(view, view, hook);
+            Check(client.ShopAction(view, true, true) && client.sharedKeyOrders.Count == 1, "delivered key queued");
+            byte[] request = client.claim;
+            Check(host.HandleShop(request) == null, "delivery cannot reuse previous hit");
+            host.playerVitals[1].equipText = "558";
+            host.HandleShop(hit);
+            Check(host.HandleShop(request) == null, "missing holder evidence");
+            host.playerVitals[1].equipText = "250";
+            host.HandleShop(hit);
+            SharedKeyPacket changed;
+            Check(SharedKeyWire.TryDecode(request, out changed), "decode delivery");
+            changed.StockGeneration++;
+            Check(host.HandleShop(SharedKeyWire.Encode(changed)) == null, "wrong generation");
+            changed.StockGeneration--;
+            changed.Draw++;
+            Check(host.HandleShop(SharedKeyWire.Encode(changed)) == null, "wrong shelf");
+            changed.Draw--;
+            changed.PlayerId = peer.participantId = Guid.NewGuid();
+            Check(host.HandleShop(SharedKeyWire.Encode(changed)) == null, "wrong purchaser");
+            peer.participantId = client.participantId;
+            peer.loadedFloor = 2;
+            Check(host.HandleShop(request) == null && host.sharedKeyLedger.SharedKeyCount == 0, "unsubmitted previous floor");
+            peer.loadedFloor = 1;
+            byte[] delayed = host.HandleShop(request);
+            Check(host.sharedKeyLedger.SharedKeyCount == 1 && delayed != null, "8-unit grapple paid on delivery");
+            host.holderPosition = new Vector2(6, 0);
+            Check(host.HandleShop(request) != null, "retry at six");
+            host.holderPosition = new Vector2(8, 0);
+            client.Confirm(host.HandleShop(request));
+            client.Confirm(delayed);
+            Check(host.credits == 1 && client.sharedKeyOrders.Count == 0 && client.sharedKeyBalance == 1, "late ACK, one credit");
+            player.IsCapableOfStealing = true;
+            client.ShopAction(view, false, false);
+            Check(client.sharedKeyOrders.Count == 0, "failed stealth");
+            player.IsCapableOfStealing = false;
+            client.sharedKeysLocalState.sharedKeyStocks[view.transform.parent].generation++;
+            client.ShopAction(view, false, true, true);
+            request = client.claim;
+            Check(host.HandleShop(request) == null && host.credits == 1, "ordinary still requires six");
+            host.holderPosition = new Vector2(6, 0);
+            client.Confirm(host.HandleShop(request));
+            Check(host.credits == 2, "ordinary at six");
+            host.ShopAction(shelf, true, true);
+            Check(host.sharedKeyLedger.SharedKeyCount == 3, "host direct steal");
+            shelf.CurrencyType = ShopItemController.ShopCurrencyType.KEYS;
+            shelf.m_baseParentShop.baseShopType = BaseShopController.AdditionalShopType.KEY;
+            host.ShopAction(shelf, false, false, true);
+            Check(host.sharedKeyLedger.SharedKeyCount == 2 && host.sharedKeyLedger.TotalReserved == 0, "paid Flynt reservation");
+            Console.WriteLine("PASS grapple shop: 8/6/8, actual shelf, buyer, stock, grant, replay, late ACK, floor, ordinary, host, Flynt");
+        }
+    }
+}

@@ -353,7 +353,7 @@ public partial class EtgMultiplayerPlugin {
     }
     static int Main(){
         try{
-            Check(ProtocolRevision==255 && WireProtocol.CompatibilityRevision==413,"protocol");
+            Check(ProtocolRevision==255 && WireProtocol.CompatibilityRevision==414,"protocol");
             var sim=Host();
             sim.Freeze();
             Blast(1,1,0,false); Blast(3,2,2,false); Blast(3,5,1,false); Blast(3,7,0,false);

@@ -56,7 +56,7 @@ if ($BeholsterOnly) { return }
 $p = Read-Source Projectiles
 $wire = Read-Source Protocol
 if (!$wire.Contains('public const byte Revision = 255;') -or
-    !$wire.Contains('public const int CompatibilityRevision = 413;')) { throw 'Unexpected protocol' }
+    !$wire.Contains('public const int CompatibilityRevision = 414;')) { throw 'Unexpected protocol' }
 # The capture owner index is now per-projectile-state, rather than a plug-in field.
 # Bind the declaration and all three capture/cleanup edges before projecting the wire constants.
 $stateOwner = Read-Source ProjectilesState
@@ -655,7 +655,7 @@ class Probe {
         long allocated=hostBytes+cacheBytes+Math.Max(0L,leaseBytes);
         if(allocated!=0) failures++;
         Console.WriteLine("R27A_FRAME_END checks={0}",frameChecks);
-        Console.WriteLine("R27A checks={0} failures={1} iterations={2} batchBytes={3} cacheBytes={4} leaseHookBytes={5} allocatedBytes={6} wire=255 compat=413 native=false",
+        Console.WriteLine("R27A checks={0} failures={1} iterations={2} batchBytes={3} cacheBytes={4} leaseHookBytes={5} allocatedBytes={6} wire=255 compat=414 native=false",
             checks,failures,Iterations,hostBytes,cacheBytes,leaseBytes,allocated);
         return failures==0 ? 0 : 1;
     }

@@ -684,7 +684,7 @@ public partial class EtgMultiplayerPlugin : ReflectionTransportFlow.IPort<EtgMul
     }
     static int Run(){
         // Retain strict equality with the explicitly upgraded compatibility of this baseline.
-        Check(WireProtocol.Revision==255 && WireProtocol.CompatibilityRevision==413,"protocol");
+        Check(WireProtocol.Revision==255 && WireProtocol.CompatibilityRevision==414,"protocol");
         var sim=new EtgMultiplayerPlugin();
         sim.Terrain();sim.Freeze();
         long cells=Measure(sim.WarmCell);

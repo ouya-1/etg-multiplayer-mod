@@ -11,7 +11,7 @@ $select=Segment $impact 'private static bool DescribeImpactSource' '// Pure visu
 $at=Segment $shots 'private static bool TryGunShotModule' 'private NetworkProjectile DescribeGunShot'
 $versions=Get-Content -Raw -LiteralPath (Join-Path $root 'src/Networking/EtgMultiplayerProtocol.cs')
 $plug=Get-Content -Raw -LiteralPath (Join-Path $root 'src/Runtime/EtgMultiplayerMod.cs')
-if($versions -notmatch 'const byte Revision = 255;' -or $versions -notmatch 'const int CompatibilityRevision = 413;' -or $plug -notmatch 'PluginVersion = "0\.413\.0"'){throw 'admission/version mismatch'}
+if($versions -notmatch 'const byte Revision = 255;' -or $versions -notmatch 'const int CompatibilityRevision = 414;' -or $plug -notmatch 'PluginVersion = "0\.414\.0"'){throw 'admission/version mismatch'}
 Add-Type -TypeDefinition @"
 using System;
 using System.Collections.Generic;
@@ -65,7 +65,7 @@ public class Regression {
    Check(CompatProjectileImpactVfxWire.TryReadRange(copy,3,51,255,out e),"slice");
    Projectile actual; Check(ResolveCompatImpactVfxPool(ref e,out actual)==p.hitEffects && actual==p,"wrong impact");
  }
- public static string Run(){var t=new Regression(); t.Test(); return "PASS checks="+t.checks+" failures=0; wire=255 compat=413; nativeGame=false"; }
+ public static string Run(){var t=new Regression(); t.Test(); return "PASS checks="+t.checks+" failures=0; wire=255 compat=414; nativeGame=false"; }
  void Test(){
    var low=new Projectile(); var high=new Projectile(); var ordinary=new Projectile(); var c=new ProjectileModule{shootStyle=ProjectileModule.ShootStyle.Charged};
    c.chargeProjectiles.Add(new ProjectileModule.Charge{Projectile=low});c.chargeProjectiles.Add(new ProjectileModule.Charge{Projectile=high});

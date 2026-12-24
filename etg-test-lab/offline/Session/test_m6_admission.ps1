@@ -15,10 +15,10 @@ function Resolve-Source([string]$leaf) {
 function Source($path) {
     if ($generation -ge 410) {
         $live = Resolve-Source ([IO.Path]::GetFileName($path))
-        if ($generation -eq 413) { return [IO.File]::ReadAllText($live) }
+        if ($generation -eq 414) { return [IO.File]::ReadAllText($live) }
         $path = [IO.Path]::GetRelativePath((Resolve-Path $repo).Path,$live).Replace('\','/')
     }
-    $revision = if ($generation -eq 412) { '6ebf78248' } elseif ($generation -eq 411) { '83d32649029da3411f43ab8a0eb33fefd4ee0f40' } elseif ($generation -eq 410) { 'd8493faa7c6b4450ca73ed84573b043982699157' } else { $prior }
+    $revision = if ($generation -eq 413) { 'c056176f6' } elseif ($generation -eq 412) { '6ebf78248' } elseif ($generation -eq 411) { '83d32649029da3411f43ab8a0eb33fefd4ee0f40' } elseif ($generation -eq 410) { 'd8493faa7c6b4450ca73ed84573b043982699157' } else { $prior }
     $lines = git --no-optional-locks -C $repo show --no-ext-diff --no-textconv "$($revision):$path"
     if ($LASTEXITCODE) { throw "Missing baseline: $revision $path" }
     $lines -join [Environment]::NewLine
@@ -38,7 +38,7 @@ function Constants($text,$names) {
 }
 
 $code = "using System; using System.Collections.Generic; using System.Runtime.InteropServices;" + [Environment]::NewLine
-foreach ($generation in 409,410,411,412,413) {
+foreach ($generation in 409..414) {
     $protocol = Source 'src/Networking/EtgMultiplayerProtocol.cs'
     $id = Source 'src/Session/EtgMultiplayerIdentity.cs'
     $session = Source 'src/Session/EtgMultiplayerSession.cs'
@@ -241,10 +241,17 @@ public static class M6Admission {
         Check(!peer413.Assigned(liveHost.Assign(hello413)) && !peer413.Pinned,"412 cannot assign 413");
         Check(!new M412.Gate().Assigned(host413.Assign(hello412)),"413 cannot assign 412");
         Check(slot413[7]==255 && BitConverter.ToInt32(slot413,48)==413 && peer413.Assigned(slot413) && peer413.Pinned,"413 pin");
+        M414.Gate host414=new M414.Gate(), peer414=new M414.Gate();
+        byte[] hello414=peer414.Hello(), slot414=host414.Assign(hello414);
+        Check(hello414[6]==255 && BitConverter.ToInt32(hello414,60)==414 && host414.Receive(hello414)==0,"414 Hello");
+        Check(host414.Receive(hello413)==4 && host413.Receive(hello414)==4,"413/414 Hello rejected");
+        Check(!peer414.Assigned(host413.Assign(hello414)) && !peer414.Pinned,"413 cannot assign 414");
+        Check(!new M413.Gate().Assigned(host414.Assign(hello413)),"414 cannot assign 413");
+        Check(slot414[7]==255 && BitConverter.ToInt32(slot414,48)==414 && peer414.Assigned(slot414) && peer414.Pinned,"414 pin");
         return checks;
     }
 }
 '@
 Add-Type -TypeDefinition $code -CompilerOptions '/langversion:5','/optimize+','/warn:0'
 $checks = [M6Admission]::Run()
-"M6_ADMISSION PASS checks=$checks baseline=$prior wire=255 adjacent 409..413 rejected; same-generation admitted (Hello + SlotAssign); offline C#5, native=false network=false"
+"M6_ADMISSION PASS checks=$checks baseline=$prior wire=255 adjacent 409..414 rejected; same-generation admitted (Hello + SlotAssign); offline C#5, native=false network=false"

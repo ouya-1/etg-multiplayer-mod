@@ -380,6 +380,7 @@ namespace EtgMultiplayer
             if (!sessionStarted) return true;
             if (ArkController.IsResettingPlayers || droppingGunSoulIntoPile) return true;
             if (item == null) { blockReason = "null-item"; return false; }
+            if (item is EmptyBottleItem && BottleOrderPending((EmptyBottleItem)item)) { blockReason = "bottle-pending"; return false; }
             if (localDowned) { blockReason = "local-downed"; return false; }
             if (settlementPending || settlementFinalized) { blockReason = "settlement"; return false; }
             if (CheckpointLocalBlocked) { blockReason = "checkpoint-blocked"; return false; }
@@ -750,6 +751,15 @@ namespace EtgMultiplayer
 
         private void TrackPickup(NetPickup entry)
         {
+            if (!IsClient && entry.state.bottleSource != 0)
+            {
+                long next = sharedKeyTransactionIds.Allocate();
+                if (next == entry.state.bottleTx) next = sharedKeyTransactionIds.Allocate();
+                if (sharedKeysLocalState.sharedKeyBottleBook.Drop(entry.state.bottleSource, entry.state.bottleTx, entry.owner, next))
+                    entry.state.bottleTx = next;
+                else entry.state.bottleSource = entry.state.bottleTx = 0;
+                if (entry.pickup is EmptyBottleItem) sharedKeysLocalState.sharedKeyBottles.Remove((EmptyBottleItem)entry.pickup);
+            }
             netPickupsById[entry.netId] = entry;
             MarkFloorLootSummaryDirty();
             // R6-P13: write the reverse direction once, on the entry itself.
@@ -1046,22 +1056,27 @@ namespace EtgMultiplayer
             SendWorldPacket(packet, manualPeer);
         }
 
-        // Bottle suction has a five-unit reach. Require the live, host-owned
-        // pickup plus a fresh holder snapshot before consuming the ground key.
-        private bool RetireSharedBottleKey(Peer connection, int id)
+        private bool RetireBottlePickup(Peer connection, int id, SharedKeyPacket packet)
         {
             int slot = connection.assignedSlot;
             NetPickup entry;
             PlayerVitals vitals;
             Vector2 position;
             if (!netPickupsById.TryGetValue(id, out entry) || entry.claimed || entry.pedestalVariant != 0
-                || entry.pickup == null || entry.pickup.IsBeingSold || !IsOrdinarySharedKey(entry.pickup)
+                || entry.pickup == null || entry.pickup.IsBeingSold || settlementPending || settlementFinalized
                 || (entry.owner != Guid.Empty && entry.owner != connection.participantId)
                 || !TryCoopPosition(slot, out position)
                 || !((position - (Vector2)entry.pickup.transform.position).sqrMagnitude < 25f)
                 || !PickupObjectDatabase.HasInstance || !playerVitals.TryGetValue(slot, out vitals)
                 || (vitals.flags & 1) != 0 || Time.unscaledTime - vitals.lastPacket > 3f
                 || string.IsNullOrEmpty(vitals.equipText)) return false;
+            if (packet.Reason == SharedKeyReason.Pickup)
+            {
+                EmptyBottleItem.EmptyBottleContents contents = GroundBottleContents(entry.pickup);
+                if (contents == EmptyBottleItem.EmptyBottleContents.NONE || contents == EmptyBottleItem.EmptyBottleContents.KEY
+                    || packet.Flags != (ushort)contents) return false;
+            }
+            else if (!IsOrdinarySharedKey(entry.pickup)) return false;
             foreach (string part in vitals.equipText.Split(','))
             {
                 int itemId;
@@ -1411,6 +1426,8 @@ namespace EtgMultiplayer
 
         private void UnregisterPickup(NetPickup entry, bool keepGroundObject)
         {
+            if (!IsClient && entry.state.bottleSource != 0)
+                sharedKeysLocalState.sharedKeyBottleBook.Award(entry.state.bottleSource, pickupOutcomes[entry.netId].winner);
             if (entry.pedestalVariant != 0)
             {
                 RetirePedestalView(entry);
@@ -1953,10 +1970,12 @@ namespace EtgMultiplayer
             }
             if (!CanCreateEnemyDummies() && hostCheckpointBarrier == null) return;
             PickupObject template = PickupObjectDatabase.GetById(state.pickupId);
-            int sourceTag = state.flags == 0 && state.extra.Count == 1 && state.extra[0] is int ? (int)state.extra[0] : 0;
-            bool clearDrop = sourceTag == CompanionClearDrop || sourceTag == PassiveClearDrop;
+            int sourceTag = state.flags == 0 && state.extra.Count > 0 && state.extra[0] is int ? (int)state.extra[0] : 0;
+            bool clearDrop = state.extra.Count == 1 && (sourceTag == CompanionClearDrop || sourceTag == PassiveClearDrop);
+            bool generated = sourceTag == ShovelDrop || sourceTag == BottleReturn || sourceTag == DispenserReturn;
             bool valid = template != null && EquipmentKind(template) == state.kind
-                && (heartDrop ? template is HealthPickup : clearDrop || (state.flags & 1) != 0)
+                && (heartDrop ? template is HealthPickup : clearDrop || generated
+                    || ((state.flags & 1) != 0 && (state.kind != 4 || state.extra.Count == 0)))
                 && BitConverter.ToUInt16(packet, 5) == hostFloorCounter;
             DungeonData data = GameManager.Instance.Dungeon.data;
             int cellX = Mathf.FloorToInt(position.x), cellY = Mathf.FloorToInt(position.y);
@@ -1966,6 +1985,12 @@ namespace EtgMultiplayer
             if (valid && clearDrop)
             {
                 if (!ResolveOwnerRoomClearDrop(connection, sourceTag, template, position, out state, out owner)) return;
+                valid = state != null;
+            }
+            Action commitGenerated = null;
+            if (valid && generated)
+            {
+                if (!ResolveGeneratedLoot(connection, state, sourceTag, template, position, out state, out owner, out commitGenerated)) return;
                 valid = state != null;
             }
             NetPickup created = null;
@@ -1985,6 +2010,7 @@ namespace EtgMultiplayer
                         ? id : HeartDropPaid;
                 }
                 netId = created != null ? id : 0;
+                if (created != null && commitGenerated != null) commitGenerated();
             }
             else netId = 0;
             if (heartDrop && netId == 0) return; // 尚未建成，保留已付凭据交给原请求重试。
@@ -1994,7 +2020,7 @@ namespace EtgMultiplayer
                 LogBoth("Room-clear drop source=" + (sourceTag == CompanionClearDrop ? "companion" : "passive")
                     + " slot=" + connection.assignedSlot + " item=" + (state != null ? state.pickupId : -1)
                     + " net=" + netId);
-            else if (created != null)
+            else if (created != null && !generated)
             {
                 if (!heartDrop && created.pickup.CanBeSold && state.kind >= 1 && state.kind <= 3)
                 {

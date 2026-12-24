@@ -2,6 +2,11 @@
   "schemaVersion": 1,
   "tests": [
     {
+      "path": "offline/Gameplay/test_beam_transmogrify.ps1",
+      "capabilities": ["offline", "source", "compiler", "scratch"],
+      "review": "Checks beam hit ordering, attribution during erasure, host morph eligibility and replay."
+    },
+    {
       "path": "offline/Diagnostics/restored/test_p3b_08.ps1",
       "capabilities": [
         "offline",

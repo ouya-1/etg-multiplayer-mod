@@ -41,6 +41,7 @@ namespace EtgMultiplayer
             public int uses;
             public float bonusCurse;
             public bool pedestalMimic;
+            public long bottleSource, bottleTx;
             public List<int> mergedGunIds = new List<int>();
             public List<object> extra = new List<object>();
 
@@ -172,6 +173,14 @@ namespace EtgMultiplayer
                 }
             }
             pickup.MidGameSerialize(state.extra);
+            EmptyBottleItem bottle = pickup as EmptyBottleItem;
+            SharedKeyPacket receipt;
+            if (bottle != null && bottle.Contents == EmptyBottleItem.EmptyBottleContents.KEY && Instance != null
+                && Instance.sharedKeysLocalState.sharedKeyBottles.TryGetValue(bottle, out receipt))
+            {
+                state.bottleSource = receipt.TargetId;
+                state.bottleTx = receipt.TxId;
+            }
             return state;
         }
 
@@ -182,6 +191,7 @@ namespace EtgMultiplayer
             if (state == null || state.kind < 1 || state.kind > 4 || (state.flags & ~31) != 0 || state.extra.Count > 64)
                 throw new InvalidDataException("Invalid equipment state.");
             int size = PickupStateMinimum + state.mergedGunIds.Count * 2;
+            if (state.bottleSource != 0) size += 16;
             if (state.pedestalMimic || state.bonusCurse != 0f) size += 5;
             for (int i = 0; i < state.extra.Count; i++)
             {
@@ -301,6 +311,11 @@ namespace EtgMultiplayer
                     // Payday cache-id strings may be null before StoreData.
                     else writer.Write((byte)5);
                 }
+                if (state.bottleSource != 0)
+                {
+                    writer.Write(state.bottleSource);
+                    writer.Write(state.bottleTx);
+                }
                 if (state.pedestalMimic || state.bonusCurse != 0f)
                 {
                     writer.Write(state.pedestalMimic);
@@ -415,6 +430,15 @@ namespace EtgMultiplayer
                     if (state.pickupId == NpcJailKeyId && (state.kind != 4 || state.extra.Count != 1
                         || !(state.extra[0] is int) || (int)state.extra[0] <= 0
                         || (int)state.extra[0] > ushort.MaxValue)) return null;
+                    long tail = stream.Length - stream.Position;
+                    if (tail == 16 || tail == 21)
+                    {
+                        if (state.kind != 3 || state.pickupId != 558 || count != 1 || !(state.extra[0] is int)
+                            || (int)state.extra[0] != 8) return null;
+                        state.bottleSource = reader.ReadInt64();
+                        state.bottleTx = reader.ReadInt64();
+                        if (state.bottleSource <= 0 || state.bottleTx <= 0) return null;
+                    }
                     if (stream.Position == stream.Length) return state;
                     if (stream.Length - stream.Position != 5) return null;
                     byte mimic = reader.ReadByte();
@@ -527,6 +551,9 @@ namespace EtgMultiplayer
                 try { pickup.MidGameDeserialize(new List<object>(state.extra)); }
                 finally { pickupStateReplay.RestoreReplay(previous); }
             }
+            if (inventory && state.bottleSource != 0 && pickup is EmptyBottleItem)
+                sharedKeysLocalState.sharedKeyBottles[(EmptyBottleItem)pickup] = new SharedKeyPacket {
+                    TargetId = state.bottleSource, TxId = state.bottleTx };
             if (inventory && acquired && pickup is ChestTeleporterItem)
                 TakeOverChestCarry((ChestTeleporterItem)pickup);
         }

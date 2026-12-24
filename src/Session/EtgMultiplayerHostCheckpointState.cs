@@ -399,6 +399,16 @@ namespace EtgMultiplayer
                 writer.Write(tx.ReservedCost); writer.Write(tx.Balance);
                 writer.Write((byte)tx.Phase); writer.Write((byte)tx.Category); writer.Write((byte)tx.Reason);
             }
+            if (keys.Bottles.Length == 0) return;
+            writer.Write(0x31544F42u);
+            writer.Write(keys.Bottles.Length);
+            foreach (SharedKeyPacket bottle in keys.Bottles)
+            {
+                writer.Write(bottle.PlayerId.ToByteArray());
+                writer.Write(bottle.TargetId);
+                writer.Write(bottle.TxId);
+                writer.Write(bottle.Flags);
+            }
         }
 
         private static SharedKeyCheckpoint ReadSharedKeyCheckpoint(BinaryReader reader, long optionalEnd, int destination)
@@ -441,6 +451,27 @@ namespace EtgMultiplayer
                 RequireRecovery(tx.ReservedCost >= 0 && tx.Category <= SharedKeyCategory.Direct
                     && tx.Reason <= SharedKeyReason.OublietteWaiver, "Invalid shared key receipt.");
                 keys.Settled[i] = tx;
+            }
+            if (optionalEnd - reader.BaseStream.Position >= 4)
+            {
+                if (reader.ReadUInt32() != 0x31544F42u) reader.BaseStream.Position -= 4;
+                else
+                {
+                    int count = reader.ReadInt32();
+                    RequireRecovery(count > 0 && count * 34L <= optionalEnd - reader.BaseStream.Position, "Invalid bottle count.");
+                    keys.Bottles = new SharedKeyPacket[count];
+                    HashSet<long> sources = new HashSet<long>();
+                    for (int index = 0; index < count; index++)
+                    {
+                        SharedKeyPacket receipt = new SharedKeyPacket { Category = SharedKeyCategory.Direct,
+                            PlayerId = new Guid(ReadCheckpointBytes(reader, 16)), TargetId = reader.ReadInt64(),
+                            TxId = reader.ReadInt64(), Flags = reader.ReadUInt16() };
+                        RequireRecovery(receipt.PlayerId != Guid.Empty && receipt.TxId > 0 && receipt.Flags <= SharedKeyBottleBook.Drink
+                            && receipt.TargetId >> 32 > 0 && receipt.TargetId >> 32 <= keys.FloorGeneration
+                            && (int)receipt.TargetId > 0 && sources.Add(receipt.TargetId), "Invalid bottle receipt.");
+                        keys.Bottles[index] = receipt;
+                    }
+                }
             }
             // Reuse the ledger's version, token and settled-transaction invariants without mutating live state.
             new SharedKeyLedger().ImportCheckpoint(keys);
