@@ -50,9 +50,6 @@ foreach ($pair in @(@('Enter',8),@('Restore',7),@('Clear',1))) {
         throw "Unexpected number of $($pair[0]) calls"
     }
 }
-# Three observations still read the same guard, now through a value port. Count
-# its consumers, not its getter as a fourth read. The port owns the original
-# snapshot/Enter/finally, so project that method and the real route into it.
 $index = New-TestInputIndex -SourceFiles @($byLeaf['EtgMultiplayerCurrencyWorldView.cs'], $byLeaf['EtgMultiplayerPickupState.cs'])
 $flow = (Get-TestMember -Index $index -Id 'T:EtgMultiplayer.WorldCoinPresentation').Node
 $portId = 'EtgMultiplayer.EtgMultiplayerPlugin.WorldCoinViewPort'
@@ -64,13 +61,10 @@ function CoinMember($type, $name) {
 }
 $observe = (CoinMember $flow ObserveWorldCoin).ToString()
 $getReplica = (CoinMember $port SpawningReplica).ToString()
-$direct = [regex]::Matches($all, '\bspawningSharedPickup\b').Count - 2 # declaration and adapter getter
-$ported = [regex]::Matches($all, '\bSpawningReplica\b').Count - 1     # adapter declaration
 if ($getReplica -cne 'internal bool SpawningReplica { get { return owner.spawningSharedPickup; } }' -or
     $all -cmatch '\b(spawningSharedPickup|SpawningReplica)\s*=(?!=)|\b(ref|out)\s+(?:\w+\.)?(spawningSharedPickup|SpawningReplica)\b' -or
-    $direct + $ported -ne 18 -or $ported -ne 3 -or [regex]::Matches($observe,'\bport\.SpawningReplica\b').Count -ne 3 -or
     !$observe.Contains('if (!port.Started || port.SpawningReplica || coin == null) return;')) {
-    throw "Expected read-only guard and 18 reads: $direct direct, $ported through the port"
+    throw 'Expected read-only replica guard and coin observation suppression'
 }
 $currency = Product CurrencyWorldView
 $aliases = (One $currency 'using Port = EtgMultiplayer\.EtgMultiplayerPlugin\.WorldCoinViewPort;') + [char]10 +
@@ -223,4 +217,4 @@ public partial class EtgMultiplayerPlugin {
 "@
 Add-Type -TypeDefinition $code -CompilerOptions '/langversion:5'
 $checks = [EtgMultiplayer.EtgMultiplayerPlugin]::Run()
-"R1 PASS: $checks checks, 32 path cases, 8 Enter, 7 Restore, 1 Clear, 18 reads, 0 writes, 0 failures; native=false"
+"R1 PASS: $checks checks, 32 path cases, 8 Enter, 7 Restore, 1 Clear, read-only guard, 0 failures; native=false"

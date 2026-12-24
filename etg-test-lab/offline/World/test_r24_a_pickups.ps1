@@ -177,6 +177,8 @@ $r24Transport = @(foreach($member in $r24TransportFirst.Parent.Members){
 $cs += Get-T3Members PlayerMeshes 'PlayerMeshIdCursorCore playerMeshIdCursor'
 $cs += Get-T3Members Session 'hostMeshLegacyWire'
 $cs += $r24Receipts
+$cs += Get-T3Members Pickups PickupWait
+$cs += Get-T3Members WorldLoot 'CompanionClearDrop PassiveClearDrop OwnerRoomClearDrop pendingRoomClearDrops'
 $cs += $r24Transport
 # This pickup fixture never constructs a Site7 borrow. Project the real retirement
 # path (also reached by ordinary transport resets), fail loudly on any Site7 ingress.
@@ -320,6 +322,9 @@ $cs += @'
         bool CanCreateEnemyDummies(){return true;} bool HasHostPickupCapacity(){return true;}
         static bool IsFinite(float v){return !float.IsNaN(v)&&!float.IsInfinity(v);}
         static byte EquipmentKind(PickupObject o){return (byte)(o is HealthPickup?4:1);}
+        bool ResolveOwnerRoomClearDrop(Peer peer,int source,PickupObject reward,Vector2 position,out PickupState state,out Guid owner){
+            throw new Exception("ordinary drop entered room-clear authorization");
+        }
         int published,destroyed,dropAckKeptLocal,sends;
         NetPickup CreateOwnedSharedPickup(int id,PickupState state,Vector2 position,Guid owner){
             var item=new NetPickup{netId=id,owner=owner,state=state,pickup=PickupObjectDatabase.GetById(state.pickupId)};

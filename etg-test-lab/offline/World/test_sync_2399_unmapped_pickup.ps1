@@ -116,6 +116,7 @@ public partial class EtgMultiplayerPlugin {
     bool IsOrdinarySharedKey(PickupObject p) { return p is KeyBulletPickup; }
     bool CanCollectWorldConsumable(PickupObject p, PlayerController player) { return true; }
     void SendPickupClaim(NetPickup entry) { throw new Exception("Unexpected claim"); }
+    void ReclaimUnsentDrop(int operation, PendingDrop drop, PlayerController player) { throw new Exception("Unexpected escrow reclaim"); }
     string ParticipantSlots() { return "0"; }
 
     PickupState captured, acquired;

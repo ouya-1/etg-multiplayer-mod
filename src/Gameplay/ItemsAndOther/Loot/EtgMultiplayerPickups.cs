@@ -1942,13 +1942,21 @@ namespace EtgMultiplayer
             }
             if (!CanCreateEnemyDummies() && hostCheckpointBarrier == null) return;
             PickupObject template = PickupObjectDatabase.GetById(state.pickupId);
+            int sourceTag = state.flags == 0 && state.extra.Count == 1 && state.extra[0] is int ? (int)state.extra[0] : 0;
+            bool clearDrop = sourceTag == CompanionClearDrop || sourceTag == PassiveClearDrop;
             bool valid = template != null && EquipmentKind(template) == state.kind
-                && (heartDrop ? template is HealthPickup : (state.flags & 1) != 0)
+                && (heartDrop ? template is HealthPickup : clearDrop || (state.flags & 1) != 0)
                 && BitConverter.ToUInt16(packet, 5) == hostFloorCounter;
             DungeonData data = GameManager.Instance.Dungeon.data;
             int cellX = Mathf.FloorToInt(position.x), cellY = Mathf.FloorToInt(position.y);
             valid &= data.CheckInBoundsAndValid(cellX, cellY) && (data[cellX, cellY].type == CellType.FLOOR
                 || (data[cellX, cellY].type == CellType.PIT && data[cellX, cellY].fallingPrevented));
+            Guid owner = connection.participantId;
+            if (valid && clearDrop)
+            {
+                if (!ResolveOwnerRoomClearDrop(connection, sourceTag, template, position, out state, out owner)) return;
+                valid = state != null;
+            }
             NetPickup created = null;
             if (valid && HasHostPickupCapacity())
             {
@@ -1958,7 +1966,7 @@ namespace EtgMultiplayer
                     ledger[transaction] = HeartDropCreating;
                 }
                 int id = pickupGrantAndIdentity.TakePickupNetId();
-                try { created = CreateOwnedSharedPickup(id, state, position, connection.participantId); }
+                try { created = CreateOwnedSharedPickup(id, state, position, owner); }
                 finally
                 {
                     // 原生创建可能重入；已经登记的掉落即使后续抛错也不能再兑一次。
@@ -1971,7 +1979,11 @@ namespace EtgMultiplayer
             if (heartDrop && netId == 0) return; // 尚未建成，保留已付凭据交给原请求重试。
             if (!old && !recorded) window.Record(operation, netId);
             connection.lastDropOperation = Math.Max(connection.lastDropOperation, window.highest);
-            if (created != null)
+            if (clearDrop)
+                LogBoth("Room-clear drop source=" + (sourceTag == CompanionClearDrop ? "companion" : "passive")
+                    + " slot=" + connection.assignedSlot + " item=" + (state != null ? state.pickupId : -1)
+                    + " net=" + netId);
+            else if (created != null)
             {
                 if (!heartDrop && created.pickup.CanBeSold && state.kind >= 1 && state.kind <= 3)
                 {
@@ -1991,8 +2003,8 @@ namespace EtgMultiplayer
                 GameObject sellObject = GameObject.FindGameObjectWithTag("SellCellController");
                 SellCellController sellCell = sellObject != null ? sellObject.GetComponent<SellCellController>() : null;
                 if (sellCell != null) sellCell.AttemptSellItem(created.pickup);
-                PublishPickupDefinition(created);
             }
+            if (created != null) PublishPickupDefinition(created);
             SendPickupDropReceipt(operation, netId, source, binding);
         }
 
@@ -2006,10 +2018,16 @@ namespace EtgMultiplayer
 
         private void HandlePickupDropAck(byte[] packet)
         {
+            if (!CurrentHeartOrDropReceipt()) return;
             int operation = BitConverter.ToInt32(packet, 8);
+            for (int index = 0; index < pendingRoomClearDrops.Count; index++)
+            {
+                if (pendingRoomClearDrops[index].operation != operation) continue;
+                pendingRoomClearDrops.RemoveAt(index);
+                return;
+            }
             PendingDrop pending;
             if (!pendingDrops.TryGetValue(operation, out pending) || pending.retractNetId > 0) return;
-            if (!CurrentHeartOrDropReceipt()) return;
             if (BitConverter.ToInt32(packet, 12) <= 0)
             {
                 if (!IsHeartStorageDrop(pending.state)) pending.rejected = true;
@@ -2141,6 +2159,7 @@ namespace EtgMultiplayer
                 DrainDeferredPickupOutcomes(DeferredPickupOutcomesPerFrame);
                 TickPendingDropRetracts();
                 TickPendingDrops();
+                RetryOwnerRoomClearDrops();
                 if (CanCreateEnemyDummies())
                     DrainPendingPickupSpawns();
                 foreach (NetPickup entry in netPickupsById.Values)
