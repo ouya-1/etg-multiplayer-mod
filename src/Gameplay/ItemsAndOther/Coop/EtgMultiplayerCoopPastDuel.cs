@@ -1495,6 +1495,7 @@ namespace EtgMultiplayer
             // 1. If another player blanked, clear OUR clearable local projectiles in range.
             if (localSlot != blankerSlot)
             {
+                List<Projectile> toRemove = null;
                 foreach (KeyValuePair<Projectile, PlayerShot> pair in localPlayerShots)
                 {
                     Projectile proj = pair.Key;
@@ -1504,10 +1505,10 @@ namespace EtgMultiplayer
                     if ((pos - centerPoint).sqrMagnitude > radiusSq) continue;
                     if (pair.Value != null && pair.Value.frame != null)
                         duelBlankTerminatedShots.Add(PlayerShotKey(localSlot, pair.Value.frame.id));
-                    proj.DieInAir(true, false, false, true);
+                    if (toRemove == null) toRemove = new List<Projectile>();
+                    toRemove.Add(proj);
                 }
 
-                List<Projectile> toRemove = null;
                 foreach (KeyValuePair<Projectile, DuelTrackedProjectile> pair in duelState.duelLocalProjectiles)
                 {
                     Projectile proj = pair.Key;
@@ -1521,12 +1522,16 @@ namespace EtgMultiplayer
                     Vector2 pos = proj.sprite != null ? proj.sprite.WorldCenter : proj.transform.position.XY();
                     if ((pos - centerPoint).sqrMagnitude > radiusSq) continue;
                     duelBlankTerminatedShots.Add(PlayerShotKey(localSlot, pair.Value.ShotId));
-                    proj.DieInAir(true, false, false, true);
                     if (toRemove == null) toRemove = new List<Projectile>();
                     toRemove.Add(proj);
                 }
                 if (toRemove != null)
-                    for (int i = 0; i < toRemove.Count; i++) duelState.duelLocalProjectiles.Remove(toRemove[i]);
+                    foreach (Projectile projectile in toRemove)
+                    {
+                        duelState.duelLocalProjectiles.Remove(projectile);
+                        if (projectile != null && projectile.gameObject.activeInHierarchy)
+                            projectile.DieInAir(true, false, false, true);
+                    }
             }
 
             // 2. Clear remote teammate shot visuals belonging to ownerSlot != blankerSlot and latch blank termination on both Host and Client.
