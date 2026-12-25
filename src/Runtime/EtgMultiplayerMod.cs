@@ -1905,6 +1905,9 @@ namespace EtgMultiplayer
 
         // ---------- UI ----------
 
+        private GUI.WindowFunction panelWindow;
+        private string panelTitle, panelPrefix, panelTag;
+
         private void OnGUI()
         {
             if (!GameManager.HasInstance) return;
@@ -1959,8 +1962,15 @@ namespace EtgMultiplayer
                     // （516..534）上半截——GUI.Window 总画在普通 OnGUI 之上，所以上限按角标上沿算。
                     Rect win = new Rect(12, 12, Mathf.Min(ScreenshotPanelMaxWidth, Screen.width - 24f),
                         Mathf.Min(520f, VersionBadge.PanelMaxHeightAboveBadge(Screen.height)));
-                    GUI.Window(WindowId, win, DrawPanel, MenuText("Co-op Panel  v", "联机面板  v") + PluginVersion +
-                               (tag.Length > 0 ? "  [" + tag + "]" : ""));
+                    if (panelWindow == null) panelWindow = DrawPanel;
+                    string prefix = MenuText("Co-op Panel  v", "联机面板  v");
+                    if (prefix != panelPrefix || tag != panelTag)
+                    {
+                        panelPrefix = prefix;
+                        panelTag = tag;
+                        panelTitle = prefix + PluginVersion + (tag.Length > 0 ? "  [" + tag + "]" : "");
+                    }
+                    GUI.Window(WindowId, win, panelWindow, panelTitle);
                 }
                 finally { GUI.skin = skin; }
             }

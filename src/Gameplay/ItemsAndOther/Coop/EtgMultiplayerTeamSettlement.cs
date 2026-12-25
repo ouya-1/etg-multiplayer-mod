@@ -65,6 +65,12 @@ namespace EtgMultiplayer
         // 承受伤害与倒地次数的最大值不是荣誉，不标。顺序与 BuildCardStats 的六格一致。
         private static readonly bool[] SettlementHighlightStat = { true, false, true, true, false, true };
         private readonly double[] settlementBest = new double[6];
+        private sealed class CardText
+        {
+            internal IRow row;
+            internal string character, caption, healthPrefix, footer;
+        }
+        private readonly CardText[] cardText = new CardText[PlayerNamePresentation.SlotLabels.Length];
 
         internal static int SettlementPx(float pixels, float scale)
         {
@@ -221,7 +227,7 @@ namespace EtgMultiplayer
                 self ? UiTheme.Brass : UiTheme.Border, s);
             UiTheme.Fill(SettlementRect(o, s, x + 4, y + 4, w - 8, 4), UiTheme.WithAlpha(slot, offline ? 0.4f : 1f));
 
-            UiTheme.Chip(SettlementRect(o, s, x + 14, y + 16, 34, 20), "P" + (row.Slot + 1), SettlementPx(12, s),
+            UiTheme.Chip(SettlementRect(o, s, x + 14, y + 16, 34, 20), PlayerNamePresentation.SlotLabels[row.Slot], SettlementPx(12, s),
                 UiTheme.WithAlpha(slot, offline ? 0.5f : 1f), UiTheme.Backdrop);
             if (self)
                 UiTheme.Chip(SettlementRect(o, s, x + 52, y + 16, 36, 20), view.Text("YOU", "你"), SettlementPx(12, s),
@@ -240,8 +246,14 @@ namespace EtgMultiplayer
             UiTheme.Label(SettlementRect(o, s, x + 12, y + 138, w - 24, 26), row.Label, SettlementPx(19, s),
                 offline ? UiTheme.Muted : self ? UiTheme.BrassBright : UiTheme.Ink, TextAnchor.MiddleCenter, true);
             string character = view.Character(row);
-            UiTheme.Label(SettlementRect(o, s, x + 12, y + 164, w - 24, 18),
-                character.Length > 0 ? character + "  ·  " + row.Badge : row.Badge,
+            CardText text = cardText[row.Slot];
+            if (text == null || text.row != row) cardText[row.Slot] = text = new CardText { row = row };
+            if (text.character != character)
+            {
+                text.character = character;
+                text.caption = character.Length > 0 ? character + "  ·  " + row.Badge : row.Badge;
+            }
+            UiTheme.Label(SettlementRect(o, s, x + 12, y + 164, w - 24, 18), text.caption,
                 SettlementPx(13, s), UiTheme.Muted, TextAnchor.MiddleCenter, false);
             UiTheme.Fill(SettlementRect(o, s, x + 16, y + 188, w - 32, 1), UiTheme.Line);
 
@@ -260,18 +272,23 @@ namespace EtgMultiplayer
 
             DrawSettlementCardItems(view, row, x + 12, y + 380, w - 24, 48, s, o);
 
-            string foot;
-            if (row.HasResources)
+            string healthPrefix = view.Text("HP ", "生命 ");
+            if (text.healthPrefix != healthPrefix)
             {
-                foot = "";
-                if (row.HealthLine.Length > 0) foot += view.Text("HP ", "生命 ") + row.HealthLine + "  ";
-                if (row.ArmorLine.Length > 0) foot += view.Text("Armor ", "护甲 ") + row.ArmorLine + "  ";
-                if (row.KeysLine.Length > 0) foot += view.Text("Keys ", "钥匙 ") + row.KeysLine + "  ";
-                if (row.CurrencyLine.Length > 0) foot += view.Text("Shells ", "金币 ") + row.CurrencyLine + "  ";
-                if (row.BlanksLine.Length > 0) foot += view.Text("Blanks ", "空白弹 ") + row.BlanksLine;
+                string foot = "";
+                if (row.HasResources)
+                {
+                    if (row.HealthLine.Length > 0) foot += healthPrefix + row.HealthLine + "  ";
+                    if (row.ArmorLine.Length > 0) foot += view.Text("Armor ", "护甲 ") + row.ArmorLine + "  ";
+                    if (row.KeysLine.Length > 0) foot += view.Text("Keys ", "钥匙 ") + row.KeysLine + "  ";
+                    if (row.CurrencyLine.Length > 0) foot += view.Text("Shells ", "金币 ") + row.CurrencyLine + "  ";
+                    if (row.BlanksLine.Length > 0) foot += view.Text("Blanks ", "空白弹 ") + row.BlanksLine;
+                }
+                else foot = view.Text("Active ", "参战 ") + row.Participation;
+                text.healthPrefix = healthPrefix;
+                text.footer = foot.Trim();
             }
-            else foot = view.Text("Active ", "参战 ") + row.Participation;
-            UiTheme.Label(SettlementRect(o, s, x + 12, y + h - 30, w - 24, 22), foot.Trim(), SettlementPx(12, s),
+            UiTheme.Label(SettlementRect(o, s, x + 12, y + h - 30, w - 24, 22), text.footer, SettlementPx(12, s),
                 UiTheme.Faint, TextAnchor.MiddleCenter, false);
         }
 

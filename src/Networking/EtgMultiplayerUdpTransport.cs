@@ -521,6 +521,11 @@ namespace EtgMultiplayer
             }
         }
 
+        internal void AppendReceivePressure(System.Text.StringBuilder output)
+        {
+            packetPool.AppendPressure(output.Append(", udpPeakMiss="));
+        }
+
         public void RecycleReceivedPacket(ReceivedPacket packet)
         {
             packetPool.RecycleReceivedPacket(packet);

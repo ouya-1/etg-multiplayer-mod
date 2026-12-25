@@ -36,6 +36,7 @@ namespace EtgMultiplayer
         private readonly Dictionary<int, PeerRecord> peersById = new Dictionary<int, PeerRecord>();
         private readonly Dictionary<ulong, string> failedPeers = new Dictionary<ulong, string>();
         private readonly byte[] probe = new byte[ProbeBufferBytes];
+        private ReceivedPacketPool packetPool;
         private TransportState state = TransportState.Closed;
         private int nextReceiveChannel;
 
@@ -209,25 +210,23 @@ namespace EtgMultiplayer
         //     计数照旧——**不**谎报成 `Rejected`，否则就是"没有进展还让调用方继续转"。
         public ReceiveResult Receive(out ReceivedPacket packet)
         {
-            packet = null;
             long drainedBefore = OversizeDrained;
             SteamPacket steam;
             CSteamID sender;
-            if (!TryReadSteamPacket(out steam, out sender))
+            if (!TryReadSteamPacket(out steam, out sender, false, out packet))
             {
                 if (state == TransportState.Closed || state == TransportState.Failed)
                     return ReceiveResult.Fatal;
                 if (OversizeDrained != drainedBefore) return ReceiveResult.Rejected;
                 return ReceiveResult.Empty;
             }
-            packet = new ReceivedPacket();
             // Steam 的业务来源只能是 ReadP2PPacket 返回的真实 sender。
             // `sender` 继续留空，避免把 SteamID 伪装成 IPEndPoint；调用方使用 `peer`。
-            packet.sender = null;
             if (sender.m_SteamID == 0UL)
             {
                 ReceiveErrors++;
                 LastReceiveError = "bad-sender-id";
+                packet.Release();
                 packet = null;
                 return ReceiveResult.Rejected;
             }
@@ -235,15 +234,12 @@ namespace EtgMultiplayer
             {
                 string ignored;
                 Reject(sender, out ignored);
+                packet.Release();
                 packet = null;
                 return ReceiveResult.Rejected;
             }
             packet.peer = HandleFor(sender, steam.senderSteamId);
-            packet.synthetic = false;
             packet.receivedAt = steam.receivedAt;
-            packet.buffer = steam.buffer;
-            packet.offset = steam.offset;
-            packet.count = steam.count;
             return ReceiveResult.Packet;
         }
 
@@ -251,11 +247,13 @@ namespace EtgMultiplayer
         public bool TryReceiveSteam(out SteamPacket packet)
         {
             CSteamID sender;
-            return TryReadSteamPacket(out packet, out sender);
+            ReceivedPacket unused;
+            return TryReadSteamPacket(out packet, out sender, true, out unused);
         }
 
-        private bool TryReadSteamPacket(out SteamPacket packet, out CSteamID sender)
+        private bool TryReadSteamPacket(out SteamPacket packet, out CSteamID sender, bool lobby, out ReceivedPacket lease)
         {
+            lease = null;
             packet = default(SteamPacket);
             sender = default(CSteamID);
             if (state == TransportState.Closed || state == TransportState.Failed)
@@ -329,15 +327,20 @@ namespace EtgMultiplayer
                     LastReceiveError = "read-size:" + read;
                     return false;
                 }
-                byte[] copy = new byte[read];
-                Array.Copy(probe, copy, (int)read);
+                if (lobby) packet.buffer = new byte[read];
+                else
+                {
+                    if (packetPool == null) packetPool = new ReceivedPacketPool();
+                    lease = packetPool.Rent((int)read);
+                    packet.buffer = lease.buffer;
+                }
+                Array.Copy(probe, packet.buffer, (int)read);
                 PhysicalReceives++;
                 LastReceiveError = "";
                 int knownId;
                 packet.senderSteamId = handleIds.TryGetValue(sender.m_SteamID, out knownId)
                     ? peersById[knownId].Text : sender.m_SteamID.ToString(CultureInfo.InvariantCulture);
                 packet.channel = (ChannelId)channel;
-                packet.buffer = copy;
                 packet.offset = 0;
                 packet.count = (int)read;
                 packet.receivedAt = Clock == null ? 0d : Clock();
@@ -445,7 +448,14 @@ namespace EtgMultiplayer
                 Close(handle, reason);
             }
             failedPeers.Clear();
+            if (packetPool != null) packetPool.Close();
+            packetPool = null;
             state = TransportState.Closed;
+        }
+
+        internal void AppendReceivePressure(System.Text.StringBuilder output)
+        {
+            if (packetPool != null) packetPool.AppendPressure(output.Append(", legacyPeakMiss="));
         }
 
         public string Diagnostics()
