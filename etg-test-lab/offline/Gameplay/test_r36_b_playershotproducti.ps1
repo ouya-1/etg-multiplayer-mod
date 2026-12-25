@@ -146,7 +146,7 @@ $cs+=@'
         Require(p.failedEnd<=32&&p.failedEnd>0&&p.retry[1]>0&&p.retry[2]>0,"failure not isolated");
         p.blocked=0;
         for(int i=0;i<80;i++)p.StepAt(1);
-        Console.WriteLine("blocked attempts={0} first={1}/{2} worstMs={3} hidden={4}",p.failedEnd,p.first,2*p.groups,p.worst*50,p.missed);
+        Console.WriteLine("R36B simulated destination backpressure: blocked attempts={0} first={1}/{2} worstMs={3} hidden={4}",p.failedEnd,p.first,2*p.groups,p.worst*50,p.missed);
         Require(p.first==2*p.groups&&p.retry[3]>0&&p.missed==0,"drain or lease");
     }
     static void Oldest(){

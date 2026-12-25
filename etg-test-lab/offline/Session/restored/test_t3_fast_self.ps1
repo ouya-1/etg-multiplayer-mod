@@ -19,7 +19,7 @@ foreach ($id in $actual.Keys) {
         if (!$route.Contains('/')) {
             if ($path) { throw "Blocked entry resolved as a script: $route" }
             $missing += $route
-            Write-Host "BLOCKED [$id] missing $route"
+            Write-Host "T3 route self-test [$id]: expected missing $route (BLOCKED, not executed)"
         } else {
             if (!$path -or [IO.Path]::GetRelativePath($lab,$path).Replace('\','/') -cne $route) {
                 throw "Missing or misrouted [$id] $route"
