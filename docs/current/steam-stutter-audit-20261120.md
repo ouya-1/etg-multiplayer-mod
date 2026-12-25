@@ -1,3 +1,9 @@
+## 2026-12-26 专题 C 最终离线收口（#3486、#3493）
+
+候选 K 为 `4b09b1d0c`，主线基线为 `eb8a713b7`。仅离线 E4，未启动游戏、部署、使用 WINDOW、打标签或发布。三套 Affected 使用显式路径和同一 K 串行执行，P1=`091b56828→8037a883d` 74 路，P2=`e33f0906e→bf05524e5` 40 路，D=`1975ad01e→4b09b1d0c` 79 路，均为 814 个唯一 ID。三套结果均为 808 PASS / 2 FAIL / 0 TIMEOUT / 0 MISSING / 4 BLOCKED / 0 NOT_RUN_FAILFAST，外层退出 1，逐 ID 状态无差异。两个 FAIL 是矿车入口缺 PlayerController.cs、环境救援入口缺 11 个 native 源。四个 BLOCKED 是未审离线入口。
+
+BuildOnly、Harmony 2692 对且 0 错警、Core 11/11、Stage1.6/6.16 通过。第一波 P 配对 12 场景两序 p50/p99 未升高。第二波 R19 中，196 B 编解码和固定 4 全链正反序方向相反，纯上传 4 的 20 操作块 p99 两序均升高。命中快路不退化未证，#3486 维持 3/4，#3493 维持 6/7，候选暂缓合入。原始 JSON、stdout 和对账见 `C:\workbase\orca-bot-runs\e4-f308\tmp\lead-C\affected-4b09b1d0c-02` 与 `closeout-4b09b1d0c-011`。
+
 # Steam 联机卡顿源码审查
 
 ## 2026-12-25 热路径第二波（#3493）

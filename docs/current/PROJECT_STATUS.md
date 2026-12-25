@@ -2,11 +2,11 @@
 
 ## 性能、架构、兼容
 
-[#3493 性能第二波](steam-stutter-audit-20261120.md) 6/7：Core 11/11、Harmony、两项 Stage、双进程五轮定向 E4 已跑。Affected 756 过、0 败、58 未准入；命中耗时有波动，未实机。
+[#3493 性能第二波](steam-stutter-audit-20261120.md) 6/7：候选 4b09b1d0c 的 P1/P2/D 三套 Affected 均为 808 PASS / 2 FAIL / 4 BLOCKED，退出 1。BuildOnly、Harmony 2692 对 0 错警、Core 11/11、Stage1.6/6.16 通过。196 B 与固定 4 全链正反序方向相反，命中不退化未证，暂缓合入，未实机。
+
+[#3486](steam-stutter-audit-20261120.md) 3/4：P 配对 12 场景两序 p50/p99 未升高，但实际 Affected 未全绿，保留 2 FAIL 与 4 未准入，继续开放。
 
 [#3490–92](architecture-v2-handoff.md) 二波 E4：定向 11/11；合入 #3486 后 Affected 753 过、R12-C 时序及分配失败、58 未准入。拖拽双序仅单跑过。未实机。
-
-[#3486](steam-stutter-audit-20261120.md) 一波定向 E4 过；749 过、60 未准入，R12-C 波动。
 
 [#3483–85](architecture-v2-handoff.md) 定向 E4 过；743 过、R12-C 败、60 未准入，未实机。
 
