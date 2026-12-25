@@ -1,67 +1,89 @@
 #requires -Version 7.0
 $ErrorActionPreference = 'Stop'
 $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
-
-$stormSource = Get-Content -LiteralPath (Join-Path $root 'src/World/EtgMultiplayerEnvironmentIdentityStormCore.cs') -Raw
-$rulesSource = Get-Content -LiteralPath (Join-Path $root 'src/World/EtgMultiplayerEnvironmentRefactorRules.cs') -Raw
-$indexSource = Get-Content -LiteralPath (Join-Path $root 'src/World/EtgMultiplayerEnvironmentIdentityIndex.cs') -Raw
-$reqSource = Get-Content -LiteralPath (Join-Path $root 'src/World/EtgMultiplayerEnvironmentRequests.cs') -Raw
-$envSource = Get-Content -LiteralPath (Join-Path $root 'src/World/EtgMultiplayerEnvironment.cs') -Raw
-
-# Static wiring checks
-if ($envSource -notmatch 'ResetEnvironmentIdentityStorm\(\);') {
-    throw 'Expected ResetEnvironmentIdentityStorm() in ClearEnvironmentState()'
-}
-if ($indexSource -notmatch 'MergeStaticMinorBreakables\(\)' -or $indexSource -notmatch 'MergeStaticMajorBreakables\(\)') {
-    throw 'Expected StaticReferenceManager breakable merge in EtgMultiplayerEnvironmentIdentityIndex.cs'
-}
-
-$stormBody = $stormSource -replace '(?m)^using [^\r\n]+;\r?\n?', ''
-$rulesBody = $rulesSource -replace '(?m)^using [^\r\n]+;\r?\n?', ''
+$world = Join-Path $root 'src/World'
+$network = Join-Path $root 'src/Networking'
+$environment = Join-Path $world 'EtgMultiplayerEnvironment'
 
 Add-Type -AssemblyName Microsoft.CodeAnalysis.CSharp
-$parseOpts = [Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default.WithLanguageVersion(
-    [Microsoft.CodeAnalysis.CSharp.LanguageVersion]::CSharp5)
-
-function Extract-PluginMembers([string]$source, [string[]]$names) {
-    $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($source, $parseOpts).GetRoot()
+function Get-Members([string]$path, [string[]]$names, [string]$owner = 'EtgMultiplayerPlugin') {
+    $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText($path)).GetRoot()
     if ($tree.ContainsDiagnostics) { throw "Parse error: $($tree.GetDiagnostics())" }
-    $plugin = $tree.DescendantNodes() | Where-Object {
-        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin'
+    $type = $tree.DescendantNodes() | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and $_.Identifier.ValueText -ceq $owner
     } | Select-Object -First 1
     foreach ($name in $names) {
-        $matches = @($plugin.Members | Where-Object {
+        $members = @($type.Members | Where-Object {
             if ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax]) {
                 $_.Declaration.Variables.Identifier.ValueText -ccontains $name
             } else {
                 $_.Identifier.ValueText -ceq $name
             }
         })
-        if ($matches.Count -lt 1) { throw "Member not found: $name" }
-        foreach ($m in $matches) { $m.ToString() }
+        if (!$members.Count) { throw "Missing $owner.$name in $path" }
+        foreach ($member in $members) { $member.ToString() }
     }
 }
 
-$reqMembers = Extract-PluginMembers $reqSource @(
-    'ReplyEnvironmentTerminalState', 'EnvironmentIndexedTerminal',
-    'DispatchEnvironmentRequest', 'RefillEnvironmentSendTokens', 'RegisterEnvironmentRequest',
-    'TickEnvironmentSends', 'HandleEnvironmentAck', 'RecordKnownUnknownBreakable',
-    'IsKnownUnknownBreakableRequest', 'IsBreakableEnvironmentKind', 'UnknownBreakableKey',
-    'ClassifyEnvironmentRequest', 'TickEnvironmentRequests',
-    'RecordClientBreakableFailureEscalation', 'ClearClientKnownUnknownBreakableOnAuthoritativeLive',
-    'EnvironmentRequestAnswersWithoutWork', 'BuildEnvironmentRequestPacket'
+$members = @(
+    Get-Members ($environment + '.cs') @(
+        'ResetEnvironmentIdentityStorm', 'MsgEnvironmentState', 'MsgEnvironmentAck', 'EnvironmentPacketSize',
+        'EnvironmentMinor', 'EnvironmentMajor', 'EnvironmentObject', 'EnvironmentTableSpawn', 'EnvironmentChest',
+        'EnvironmentTrap', 'EnvironmentColumn', 'EnvironmentPedestal', 'EnvironmentColumnCracked', 'ChestFuseDuration',
+        'EnvironmentAlive', 'EnvironmentBroken', 'EnvironmentSpawned', 'EnvironmentOpened', 'EnvironmentDamaged',
+        'EnvironmentTriggered', 'EnvironmentFlipRequest', 'EnvironmentTrapRequest', 'EnvironmentFlipDirectionOffset',
+        'EnvironmentAckApplied', 'EnvironmentAckTerminal', 'EnvironmentAckUnknown', 'EnvironmentAckBusy',
+        'EnvironmentSourceHostRequest', 'EnvironmentSourceState', 'EnvironmentRequestRetryInterval',
+        'EnvironmentRequestTotalTimeout', 'EnvironmentSendRatePerSecond', 'EnvironmentSendBurst',
+        'PendingEnvironmentSendsCapacity', 'EnvironmentMissingCacheSeconds', 'EnvironmentIndexRebuildSeconds',
+        'EnvironmentIndexCapacity', 'EnvironmentMissingCacheCapacity', 'UnknownBreakableCooldownSeconds',
+        'EnvironmentRequestWait', 'EnvironmentRequestResend', 'EnvironmentRequestExpire', 'EnvironmentFrozenIdCapacity',
+        'ChestRejectReason', 'ChestEnd', 'ChestEndFor', 'EnvironmentState', 'EnvironmentLedger', 'EnvironmentDue',
+        'ClientEnvironmentRequest', 'FrozenEnvironmentId', 'ResolveEnvironmentTransaction'
+    )
+    Get-Members ($environment + 'Requests.cs') @(
+        'SendEnvironmentRequest', 'ApplyEnvironmentRequest', 'ReplyEnvironmentTerminalState', 'EnvironmentIndexedTerminal',
+        'DispatchEnvironmentRequest', 'RefillEnvironmentSendTokens', 'RegisterEnvironmentRequest', 'SendEnvironmentAck',
+        'TickEnvironmentSends', 'HandleEnvironmentAck', 'RecordKnownUnknownBreakable', 'IsTerminalEnvironmentRequest',
+        'IsKnownUnknownBreakableRequest', 'IsBreakableEnvironmentKind', 'UnknownBreakableKey', 'BuildEnvironmentTrapRequestPacket',
+        'ClassifyEnvironmentRequest', 'TickEnvironmentRequests', 'ClearPendingEnvironmentRequestsForObject',
+        'EnvironmentRequestAnswersWithoutWork', 'BuildEnvironmentRequestPacket', 'EnvironmentChestFuseLit',
+        'EnvironmentChestFuseKilled', 'EnvironmentChestFuseExploded', 'EnvironmentChestMimicTransformed', 'IsChestFuseStatus'
+    )
+    Get-Members ($environment + 'IdentityIndex.cs') @(
+        'EnvironmentId', 'ComputeEnvironmentId', 'TableId', 'FrozenEnvironmentIdOf', 'FreezeEnvironmentId',
+        'PruneFrozenEnvironmentIds', 'EnvironmentObjectStarted', 'SeedEnvironmentKindIndex',
+        'SyncHostEnvironmentMissesOnEmptyCache', 'NoteHostEnvironmentResolveFound', 'NoteHostEnvironmentResolveMiss',
+        'FindEnvironmentObject', 'EnvironmentIndexRebuild', 'CollectEnvironmentSceneObjects', 'MergeStaticMinorBreakables',
+        'MergeStaticMajorBreakables', 'SearchEnvironmentLists', 'IsLiveEnvironmentTarget', 'IndexEnvironmentObject'
+    )
+    Get-Members ($environment + 'ReplayViews.cs') @(
+        'MinorBreakPrefix', 'MinorBreakPostfix', 'MajorDamagePostfix', 'BreakableObjectPrefix', 'BreakableObjectPostfix',
+        'PublishBreakable', 'PublishEnvironmentState', 'BuildEnvironmentStatePacket', 'HandleEnvironmentState', 'TryReplayMajorHitPoints'
+    )
+    Get-Members (Join-Path $world 'EtgMultiplayerChestCarrySource.cs') 'EnvironmentChestCarried'
+    Get-Members (Join-Path $PSScriptRoot 'EnvironmentTerminalReplayTests.cs') @(
+        'RatTrapdoorWire', 'RatMazeWire', 'RatBossRoomWire', 'CompatCustomChestWire', 'CompatChestReconnectWire',
+        'NpcBlocknerWire', 'BossRewardChestPacketSize', 'EnvironmentCursePot', 'MaxPeers', 'HandleRatTrapdoorState',
+        'HandleRatMazeState', 'HandleRatBossRoomPacket', 'HandleCustomChestVisualState', 'HandleCompatChestReconnectSnapshot',
+        'HandleNpcBlocknerState', 'HandleSellPitState', 'HandleCursePotState', 'HandlePressureDoorState',
+        'HandleFireplaceState', 'HandleKickableState', 'HandleCrestDoorState', 'TryReplayDragunBridge', 'TryReplayChestFuse', 'IsFinite'
+    ) 'EnvironmentTerminalReplayTests'
 )
-
-$indexMembers = Extract-PluginMembers $indexSource @(
-    'SyncHostEnvironmentMissesOnEmptyCache', 'NoteHostEnvironmentResolveFound',
-    'NoteHostEnvironmentResolveMiss', 'FindEnvironmentObject', 'EnvironmentIndexRebuild',
-    'CollectEnvironmentSceneObjects', 'MergeStaticMinorBreakables', 'MergeStaticMajorBreakables',
-    'SearchEnvironmentLists', 'IsLiveEnvironmentTarget', 'IndexEnvironmentObject'
-)
+$wire = Get-Members (Join-Path $network 'EtgMultiplayerProtocol.cs') @('Magic','Revision') 'WireProtocol'
+$writer = Get-Members (Join-Path $network 'EtgMultiplayerProjectileWire.cs') @('FloatBits','WriteUInt16','WriteUInt32','WriteSingle') 'ProjectileWire'
+$domain = foreach ($file in @(
+    ($environment + 'IdentityStormCore.cs'), ($environment + 'RefactorRules.cs'),
+    (Join-Path $world 'EtgMultiplayerEnvTransactionCursor.cs'), (Join-Path $world 'EtgMultiplayerTrapAndFuseRules.cs'),
+    (Join-Path $network 'EnvironmentWire.cs')
+)) {
+    [IO.File]::ReadAllText($file) -replace '(?m)^using [^\r\n]+;\r?\n?', ''
+}
 
 $harness = @"
 using System;
 using System.Collections.Generic;
+using System.Runtime.InteropServices;
 using Dungeonator;
 using UnityEngine;
 
@@ -79,7 +101,7 @@ namespace UnityEngine
     {
         public float x, y, z;
         public Vector3(float x, float y, float z) { this.x = x; this.y = y; this.z = z; }
-        public static explicit operator Vector2(Vector3 v) { return new Vector2(v.x, v.y); }
+        public static implicit operator Vector2(Vector3 v) { return new Vector2(v.x, v.y); }
         public RoomHandler GetAbsoluteRoom() { return RoomHandler.ForgeRoom; }
     }
     public class Transform
@@ -98,6 +120,7 @@ namespace UnityEngine
     {
         public Transform transform = new Transform();
         public bool enabled = true;
+        public T GetComponent<T>() where T : class { return this as T; }
     }
     public static class Time { public static float unscaledTime; }
     public static class Mathf
@@ -105,6 +128,8 @@ namespace UnityEngine
         public static float Min(float a, float b) { return Math.Min(a, b); }
         public static float Max(float a, float b) { return Math.Max(a, b); }
         public static float Pow(float a, float b) { return (float)Math.Pow(a, b); }
+        public static float Clamp(float value, float min, float max) { return Min(Max(value, min), max); }
+        public static int RoundToInt(float value) { return (int)Math.Round(value); }
         public static float Sqrt(float a) { return (float)Math.Sqrt(a); }
     }
 }
@@ -114,6 +139,8 @@ namespace Dungeonator
     public sealed class RoomHandler
     {
         public static readonly RoomHandler ForgeRoom = new RoomHandler();
+        public RoomHandler area { get { return this; } }
+        public IntVector2 basePosition = new IntVector2 { x = 20, y = 30 };
         public Transform hierarchyParent = new Transform();
     }
     public sealed class DungeonData { public List<RoomHandler> rooms = new List<RoomHandler>(); }
@@ -128,110 +155,87 @@ public static class StaticReferenceManager
     public static List<MajorBreakable> AllMajorBreakables = new List<MajorBreakable>();
 }
 
+public struct IntVector2
+{
+    public int x, y;
+    public static IntVector2 Zero;
+}
+public class RewardPedestal : Component { }
+public class Chest : Component { public string overrideOpenAnimName; }
+public class DraGunRoomPlaceable { }
+public class ShrineChestResult { public byte prefab, lootKind, chestType, identifier; public ushort flags; public float x, y, z; }
+static class BraveTime { public static float ScaledTimeSinceStartup; }
+
+// Unity callbacks are modeled at the native boundary. A rejected break cannot
+// notify the group, while a successful one can trigger an adjacent member.
 public sealed class MinorBreakable : Component
 {
-    public int envId;
-    public bool IsBroken;
-    public bool IsDecorativeOnly;
-    public bool OnlyBrokenByCode;
-    public bool explodesOnBreak;
-    public bool goopsOnBreak;
-    public bool dropCoins;
-    public bool canSpawnFairy;
-    public bool isKickable;
+    public bool IsBroken, IsDecorativeOnly, refuse;
     public int breakCalls;
+    public MinorBreakable groupPeer;
     public void Break()
     {
         if (IsBroken) return;
         breakCalls++;
-        IsBroken = true;
+        if (!refuse)
+        {
+            IsBroken = true;
+            if (groupPeer != null) groupPeer.Break();
+        }
+        EtgMultiplayer.EtgMultiplayerPlugin.MinorBreakPostfix(this);
     }
 }
-
 public sealed class MajorBreakable : Component
 {
-    public int envId;
     public bool IsDestroyed;
+    public float HitPoints = 100;
+    public void ApplyDamage(float amount, Vector2 direction, bool enemy, bool explosion, bool forced)
+    {
+        HitPoints -= amount;
+        EtgMultiplayer.EtgMultiplayerPlugin.MajorDamagePostfix(this);
+    }
 }
+public sealed class BreakableObject : Component
+{
+    public int breakCalls;
+    public void Break() { breakCalls++; EtgMultiplayer.EtgMultiplayerPlugin.BreakableObjectPostfix(this); }
+}
+public sealed class FlippableCover : Component { }
+public sealed class BasicTrapController : Component { }
+public sealed class HangingObjectController : Component { }
 
-public sealed class BreakableObject : Component { public int envId; }
-public sealed class FlippableCover : Component { public int envId; }
-public sealed class BasicTrapController : Component { public int envId; }
-public sealed class HangingObjectController : Component { public int envId; }
+$($domain -join "`n")
 
 namespace EtgMultiplayer
 {
-    public struct PeerHandle
-    {
-        public int Value;
-        public bool IsValid { get { return Value != 0; } }
-    }
+    public struct PeerHandle { public int Value; public bool IsValid { get { return Value != 0; } } }
+    static class WireProtocol { $($wire -join "`n") }
+    static class ProjectileWire { $($writer -join "`n") }
+    static class PressureDoorWire { public const byte EnvironmentKind = 8; }
+    static class FireplaceWire { public const byte EnvironmentKind = 9; }
+    static class KickableWire { public const byte EnvironmentKind = 10; }
+    static class CrestDoorWire { public const byte EnvironmentKind = 11; }
+    static class TorchWire { public const byte EnvironmentKind = 14; public static object Read(byte[] packet) { throw new NotSupportedException(); } }
+    static class DemonFaceWaterWire { public const byte EnvironmentKind = 15; public static object Read(byte[] packet) { throw new NotSupportedException(); } }
 
-    internal static class ProjectileWire
-    {
-        public static void WriteUInt32(byte[] buf, int off, uint val)
-        {
-            byte[] b = BitConverter.GetBytes(val);
-            Array.Copy(b, 0, buf, off, 4);
-        }
-        public static void WriteSingle(byte[] buf, int off, float val)
-        {
-            byte[] b = BitConverter.GetBytes(val);
-            Array.Copy(b, 0, buf, off, 4);
-        }
-    }
-}
-
-$rulesBody
-$stormBody
-
-namespace EtgMultiplayer
-{
     public partial class EtgMultiplayerPlugin
     {
-        const uint Magic = 0x4D475445;
-        const byte ProtocolRevision = 255;
-        const byte MsgEnvironmentState = 0x7D;
-        const byte MsgEnvironmentAck = 0x85;
-        const int EnvironmentPacketSize = 40;
-        const byte EnvironmentMinor = 1, EnvironmentMajor = 2, EnvironmentObject = 3, EnvironmentTableSpawn = 4, EnvironmentChest = 5, EnvironmentTrap = 6;
-        const byte EnvironmentAlive = 0, EnvironmentBroken = 1, EnvironmentDamaged = 2, EnvironmentOpened = 4, EnvironmentChestCarried = 7, EnvironmentTrapRequest = 6;
-        const byte EnvironmentAckApplied = 1, EnvironmentAckTerminal = 2, EnvironmentAckUnknown = 3, EnvironmentAckBusy = 4;
-        const byte EnvironmentSourceHostRequest = 4;
+        $($members -join "`n")
+        const uint Magic = WireProtocol.Magic;
+        const byte ProtocolRevision = WireProtocol.Revision;
+        const byte EnvironmentSellPit = EnvironmentWire.SellPit, EnvironmentDragunBridge = 7, EnvironmentTruthChestUnsealed = 8;
         const byte BigShotgunEnvironmentKind = 18;
-        const float EnvironmentRequestRetryInterval = 0.35f;
-        const float EnvironmentRequestTotalTimeout = 5f;
-        const float EnvironmentSendRatePerSecond = 20f;
-        const float EnvironmentSendBurst = 4f;
-        const int PendingEnvironmentSendsCapacity = 256;
-        const float EnvironmentMissingCacheSeconds = 0.5f;
-        const float EnvironmentIndexRebuildSeconds = 1.0f;
-        const int EnvironmentIndexCapacity = 4096;
-        const int EnvironmentMissingCacheCapacity = 512;
-        const float UnknownBreakableCooldownSeconds = 2.0f;
-        const int EnvironmentRequestWait = 0, EnvironmentRequestResend = 1, EnvironmentRequestExpire = 2;
-
-        enum ChestRejectReason : byte { None = 0 }
-
-        internal sealed class EnvironmentState
+        internal sealed class PendingEnvironmentRequest
         {
-            public int id;
-            public byte kind;
-            public uint revision;
-            public Vector2 position;
-            public bool destroyed;
-            public byte lastStatus;
-        }
-
-        internal sealed class ClientEnvironmentRequest
-        {
-            public byte[] packet;
-            public int id;
+            public PeerHandle source;
             public uint txn;
-            public float firstSentAt;
-            public float nextRetryAt;
-            public int attempts;
+            public byte trapAck;
+            public float receivedAt;
         }
+        sealed class Attribution { public void Set(int slot, float time) { } }
+        readonly Attribution environmentAttribution = new Attribution();
+        static EtgMultiplayerPlugin Instance;
+        bool TransportReady = true, HasManualPeer = true, sessionStarted = true, verboseLogs;
 
         internal sealed class WarmupStub { public bool RecordRebuild(byte kind) { return false; } }
 
@@ -241,12 +245,26 @@ namespace EtgMultiplayer
             public bool Replaying { get { return depth > 0; } }
             public void BeginEnvironmentReplay() { depth++; }
             public void EndEnvironmentReplay() { depth--; }
+            public void RecordColumnRegression() { throw new NotSupportedException(); }
             public void RecordPacedSend() { }
         }
 
         internal sealed class EnvStateStub
         {
-            public readonly Dictionary<int, EnvironmentState> environmentStates = new Dictionary<int, EnvironmentState>();
+            public readonly EnvironmentLedger environmentStates = new EnvironmentLedger();
+            public readonly EtgMultiplayerEnvTransactionCursor environmentRequestCursor = new EtgMultiplayerEnvTransactionCursor();
+            public readonly Dictionary<int, FrozenEnvironmentId> environmentFrozenIdByInstance = new Dictionary<int, FrozenEnvironmentId>();
+            public readonly Dictionary<int, int> chestFrozenIdByInstance = new Dictionary<int, int>();
+            public readonly Dictionary<int, int> environmentTableIdByInstance = new Dictionary<int, int>();
+            public readonly List<int> environmentFrozenIdKeyScratch = new List<int>();
+            public readonly List<uint> environmentAnsweredScratch = new List<uint>();
+            public readonly Dictionary<int, byte[]> pendingEnvironmentStates = new Dictionary<int, byte[]>();
+            public readonly Dictionary<int, byte[]> pendingEnvironmentReplays = new Dictionary<int, byte[]>();
+            public bool replayingEnvironment { get { return replayQueue.Replaying; } }
+            public int environmentFrozenIdHits, environmentFrozenIdOverflows, environmentFrozenIdPruned, environmentIdIndexSeeded;
+            public uint terminalAudience;
+            public PendingEnvironmentRequest resolvingEnvironmentTrap;
+            public int environmentAcksSent, environmentRequestsApplied;
             public readonly Dictionary<int, Component> environmentIndex = new Dictionary<int, Component>();
             public readonly Dictionary<int, float> environmentIndexMissingUntil = new Dictionary<int, float>();
             public readonly Dictionary<uint, ClientEnvironmentRequest> pendingEnvironmentRequests = new Dictionary<uint, ClientEnvironmentRequest>();
@@ -280,10 +298,9 @@ namespace EtgMultiplayer
         byte mySlot = 1;
         PeerHandle manualPeer = new PeerHandle { Value = 1 };
         bool allowScanBudget = true;
-        uint nextTxn;
 
         readonly List<byte[]> sentPackets = new List<byte[]>();
-        readonly List<byte> sentAcks = new List<byte>();
+        readonly List<byte[]> broadcasts = new List<byte[]>();
         readonly List<string> logs = new List<string>();
         readonly List<string> throttledLogs = new List<string>();
 
@@ -292,37 +309,50 @@ namespace EtgMultiplayer
         void ProfileLookup() { }
         void ProfileRetry() { }
         void LogBoth(string msg) { logs.Add(msg); }
+        string RoomName(RoomHandler room) { return "FixtureRoom"; }
         void EnvironmentLogThrottled(string channel, string msg) { throttledLogs.Add(channel + ":" + msg); }
-        string RoomName(RoomHandler room) { return "Forge_TestRoom"; }
         bool IsChestCarrySourceTerminal(int id) { return false; }
         bool IsExcludedMajorBreakable(MajorBreakable m) { return false; }
-        object FindKickable(Component c) { MinorBreakable m = c as MinorBreakable; return (m != null && m.isKickable) ? new object() : null; }
-        void FreezeEnvironmentId(byte kind, Component c) { }
-        void PruneFrozenEnvironmentIds(byte kind) { }
+        static bool IsNpcPersonalReward(Component target) { return false; }
+        static int KickableEnvironmentId(Component target) { return 0; }
+        bool IsExcludedMajorEnvironmentView(Component target) { return false; }
+        bool IsReplicaOrConvertedPedestal(RewardPedestal target) { return false; }
+        void CaptureKickableBreak(MinorBreakable target) { }
+        void DropCursePotState(MinorBreakable target) { }
         void DumpEnvironmentIds(bool skipped) { }
-        void SeedEnvironmentKindIndex(byte kind)
-        {
-            if (kind == EnvironmentMinor)
-                foreach (var mn in environmentState.minorList) if (mn != null) IndexEnvironmentObject(mn.envId, mn);
-            else if (kind == EnvironmentMajor)
-                foreach (var mj in environmentState.majorList) if (mj != null) IndexEnvironmentObject(mj.envId, mj);
-        }
         void LogEnvironmentResolveMiss(int id, byte kind, Vector2 pos) { }
-        void PublishEnvironmentState(EnvironmentState state, byte status) { }
-        void SendEnvironmentAck(PeerHandle source, byte status, uint txn, int id, float applied, byte rejectReason = 0, int resolvedId = 0)
+        void BroadcastWorldPacket(byte[] packet) { broadcasts.Add(packet); }
+        void SendSellPitSnapshot(EnvironmentState state, byte[] packet) { throw new NotSupportedException(); }
+        byte ApplyEnvironmentFlipRequest(byte[] packet, int id, int slot, uint txn, PeerHandle source) { throw new NotSupportedException(); }
+        byte OpenChestForClient(int id, Vector2 pos, bool paid, int slot, uint txn, PeerHandle source, out int resolvedId,
+            out ChestRejectReason reason) { throw new NotSupportedException(); }
+        bool HasChestKeyEscrow(uint txn) { return false; }
+        bool TryDecodeMineCartSwitchDirection(byte action, out bool alternate) { alternate = false; return false; }
+        bool BossRewardChestSpawning(Chest chest) { return false; }
+        ChestEnd CurrentChestEnd(Chest chest, int id) { throw new NotSupportedException(); }
+        bool TryReplayBossRewardChestBirth(int id) { throw new NotSupportedException(); }
+        bool TryReplayChestOpen(int id, Vector2 pos) { throw new NotSupportedException(); }
+        bool ReplayRetiredChestCarry(int id, Vector2 pos) { throw new NotSupportedException(); }
+        bool TrySpawnFoldingTable(EnvironmentState state) { throw new NotSupportedException(); }
+        bool ReadFoldingTableSource(EnvironmentState state, int source) { throw new NotSupportedException(); }
+        void HandleTorchState(object state) { throw new NotSupportedException(); }
+        void HandleDemonFaceWaterState(object state) { throw new NotSupportedException(); }
+        bool ClientRecoveryEnvironmentHeld() { return false; }
+        bool EnvironmentReplayAllowed() { return true; }
+        void EnvironmentReplayEpisodeClear(int id) { }
+        void ClearPendingEnvironmentReplay(int id) { }
+        void ConfirmEnvironmentApplied(byte[] packet) { }
+        void DeferEnvironmentReplay(int id, byte[] packet, bool readyForUpdate = false) { throw new Exception("unexpected deferral"); }
+        bool TryReplayEnvironmentState(byte[] packet, Component target = null, bool indexedOnly = false)
         {
-            sentAcks.Add(status);
-            byte[] ack = new byte[EnvironmentPacketSize];
-            ack[4] = MsgEnvironmentAck;
-            ack[6] = status;
-            ack[7] = ProtocolRevision;
-            ProjectileWire.WriteUInt32(ack, 8, txn);
-            ProjectileWire.WriteUInt32(ack, 12, unchecked((uint)id));
-            sentPackets.Add(ack);
+            if (packet[24] != EnvironmentBroken) throw new Exception("unexpected terminal state");
+            if (packet[25] == EnvironmentMinor) ((MinorBreakable)target).Break();
+            else if (packet[25] == EnvironmentObject) ((BreakableObject)target).Break();
+            else throw new NotSupportedException();
+            return true;
         }
         void SendWorldPacket(byte[] packet, PeerHandle peer) { sentPackets.Add((byte[])packet.Clone()); }
         bool TrySendQueuedEnvironmentRequest(byte[] packet) { SendWorldPacket(packet, manualPeer); return true; }
-        bool IsTerminalEnvironmentRequest(byte[] packet) { return false; }
         void CancelUnsentChestKeys(float now) { }
         void ApplyModuleRevisionAck(ClientEnvironmentRequest pending, byte[] ack) { }
         void ApplyChestAcquisition(byte[] packet, uint txn) { }
@@ -334,269 +364,297 @@ namespace EtgMultiplayer
         void ReplayRejectedModuleTrigger(ClientEnvironmentRequest pending) { }
         void ClearPredictedCheeseEat(byte[] packet, int id) { }
 
-        static int EnvironmentId(byte kind, Component c)
-        {
-            if (c is MinorBreakable) return ((MinorBreakable)c).envId;
-            if (c is MajorBreakable) return ((MajorBreakable)c).envId;
-            if (c is BreakableObject) return ((BreakableObject)c).envId;
-            if (c is FlippableCover) return ((FlippableCover)c).envId;
-            return 0;
-        }
-        static int TableId(FlippableCover c) { return c == null ? 0 : c.envId; }
-
-        partial void ResetEnvironmentIdentityStorm();
-        $($reqMembers -join "`n")
-        $($indexMembers -join "`n")
-
         static int checks;
-        static void Check(bool cond, string label)
+        static void Check(bool condition, string label)
         {
-            if (!cond) throw new Exception("FAIL: " + label);
+            if (!condition) throw new Exception("FAIL: " + label);
             checks++;
         }
 
-        byte[] TriggerClientBreak(int id, byte kind, float damage, float x, float y, bool forceOverride = false)
+        static int nextInstance;
+        static T Prop<T>(float x) where T : Component, new()
         {
-            uint txn = ++nextTxn;
-            byte[] pkt = BuildEnvironmentRequestPacket(id, kind, damage, new Vector2(x, y), txn, Vector2.zero, false, false, forceOverride);
-            int before = sentPackets.Count;
-            DispatchEnvironmentRequest(pkt, id, txn);
-            return sentPackets.Count > before ? sentPackets[sentPackets.Count - 1] : null;
+            var target = new T { instanceId = ++nextInstance, name = "Fixture_" + typeof(T).Name };
+            target.transform.position = new Vector3(x, 35f, 0f);
+            return target;
         }
 
-        byte ProcessHostRequest(byte[] pkt)
+        int Register(Component target, byte kind)
         {
-            int id = BitConverter.ToInt32(pkt, 8);
-            uint txn = BitConverter.ToUInt32(pkt, 12);
-            byte kind = pkt[25];
-            Vector2 pos = new Vector2(BitConverter.ToSingle(pkt, 16), BitConverter.ToSingle(pkt, 20));
-            if (EnvironmentRequestAnswersWithoutWork(id, kind))
-                return ReplyEnvironmentTerminalState(id, txn, manualPeer);
-            Component target = FindEnvironmentObject(id, kind, pos, EnvironmentSourceHostRequest);
-            if (target == null)
-                return ReplyEnvironmentTerminalState(id, txn, manualPeer);
-            if (kind == EnvironmentMinor) ((MinorBreakable)target).Break();
-            SendEnvironmentAck(manualPeer, EnvironmentAckApplied, txn, id, 1f);
-            return EnvironmentAckApplied;
+            Instance = this;
+            // Complete the empty scene's cold scan before delivering a dynamic Start.
+            if (!environmentState.environmentKindWarm[kind]) EnvironmentIndexRebuild(kind, 0f);
+            EnvironmentObjectStarted(target);
+            EnvironmentIndexRebuild(kind, 0f);
+            return EnvironmentId(kind, target);
+        }
+
+        byte[] Request(Component prop, byte kind = EnvironmentMinor, float damage = 100000f, bool force = false)
+        {
+            Instance = this;
+            int before = sentPackets.Count;
+            if (kind == EnvironmentMinor)
+            {
+                if (MinorBreakPrefix((MinorBreakable)prop)) throw new Exception("client permitted native break");
+            }
+            else if (kind == EnvironmentObject)
+            {
+                if (BreakableObjectPrefix((BreakableObject)prop)) throw new Exception("client permitted native break");
+            }
+            else SendEnvironmentRequest(prop, kind, damage, Vector2.zero, false, false, force);
+            return sentPackets.Count == before ? null : sentPackets[before];
+        }
+
+        byte[] Process(byte[] request, byte expected)
+        {
+            Instance = this;
+            int id = BitConverter.ToInt32(request, 8);
+            uint txn = BitConverter.ToUInt32(request, 12);
+            int before = sentPackets.Count;
+            if (EnvironmentRequestAnswersWithoutWork(id, request[25])) ReplyEnvironmentTerminalState(id, txn, manualPeer);
+            else ApplyEnvironmentRequest(request, request[5], txn, manualPeer);
+            byte[] ack = sentPackets[before];
+            Check(ack[4] == MsgEnvironmentAck && ack[6] == expected && BitConverter.ToUInt32(ack, 8) == txn
+                && BitConverter.ToInt32(ack, 12) == id, "host ACK status and transaction " + txn + " expected " + expected);
+            return ack;
+        }
+
+        void Receive(byte[] packet)
+        {
+            Instance = this;
+            if (packet[4] == MsgEnvironmentAck) HandleEnvironmentAck(packet);
+            else if (packet[4] == MsgEnvironmentState) HandleEnvironmentState(packet);
+            else throw new Exception("unexpected packet");
+        }
+
+        static void MissingAndLateDiscovery()
+        {
+            Time.unscaledTime = 10f;
+            var client = new EtgMultiplayerPlugin { IsClient = true };
+            var host = new EtgMultiplayerPlugin();
+            var prop = Prop<MinorBreakable>(24f);
+            var neighbor = Prop<MinorBreakable>(24.0625f);
+            int id = client.Register(prop, EnvironmentMinor);
+            int otherId = host.Register(neighbor, EnvironmentMinor);
+            Check(id != otherId, "one pixel separates otherwise identical props");
+            prop.transform.position.x += 0.5f;
+            Check(ComputeEnvironmentId(EnvironmentMinor, prop) != id && client.Register(prop, EnvironmentMinor) == id,
+                "rebuilding after drift retains the original frozen identity");
+            byte[] first = client.Request(prop);
+            Check(BitConverter.ToInt32(first, 8) == id && first[24] == EnvironmentDamaged && BitConverter.ToSingle(first, 16) == 24.5f,
+                "native client prefix sends the frozen identity with the current position");
+            for (int i = 0; i < 30; i++) client.Request(prop);
+            Check(client.sentPackets.Count == 1 && client.environmentState.pendingEnvironmentRequests.Count == 1
+                && client.environmentState.pendingEnvironmentSends.Count == 0, "continuous contact merges into one transaction");
+            client.Receive(host.Process(first, EnvironmentAckBusy));
+            Time.unscaledTime += 0.6f;
+            client.TickEnvironmentRequests();
+            client.Receive(host.Process(client.sentPackets[1], EnvironmentAckBusy));
+            Time.unscaledTime += 1.2f;
+            client.TickEnvironmentRequests();
+            byte[] rejected = host.Process(client.sentPackets[2], EnvironmentAckUnknown);
+            client.Receive(rejected);
+            client.Receive(rejected);
+            Check(client.environmentState.environmentRequestUnknown == 1 && client.environmentState.pendingEnvironmentRequests.Count == 0,
+                "only the pending transaction consumes an Unknown ACK");
+            long walks = host.environmentState.environmentListWalkItems;
+            host.Process(first, EnvironmentAckUnknown);
+            Check(walks == host.environmentState.environmentListWalkItems && host.environmentState.environmentNoWorkMissingCache > 0,
+                "recent confirmed misses avoid repeated list walks");
+            Check(host.logs.Exists(line => line.Contains("ENV-HOST-MISSING-CONFIRMED id=" + id)), "host reports the confirmed miss");
+            Check(client.logs.Exists(line => line.Contains("id=" + id + " kind=1 txn=" + BitConverter.ToUInt32(first, 12))
+                && line.Contains("name=" + prop.name + " room=FixtureRoom") && line.Contains("pos=(24") && line.Contains("reason=host-unknown")),
+                "first failure carries the available instance, position and transaction");
+            for (int i = 0; i < 120; i++)
+            {
+                Time.unscaledTime += 0.1f;
+                if (client.Request(prop) != null) throw new Exception("Unknown cooldown bypassed");
+            }
+            Check(!neighbor.IsBroken && prop.breakCalls == 0, "no nearest replacement or speculative client break");
+            var late = Prop<MinorBreakable>(24f);
+            StaticReferenceManager.AllMinorBreakables.Add(late);
+            Time.unscaledTime += 4f;
+            byte[] next = client.Request(prop);
+            Check(next != null && BitConverter.ToUInt32(next, 12) != BitConverter.ToUInt32(first, 12), "finite re-probe starts a new transaction");
+            client.Receive(host.Process(next, EnvironmentAckApplied));
+            Check(late.IsBroken && !neighbor.IsBroken && !prop.IsBroken && host.broadcasts.Count == 1,
+                "host rediscovers the exact static target and publishes, ACK alone leaves client intact");
+            client.Receive(host.broadcasts[0]);
+            client.Receive(host.broadcasts[0]);
+            Check(prop.breakCalls == 1 && client.Request(prop) == null && host.broadcasts[0][24] == EnvironmentBroken,
+                "only the authoritative Broken broadcast applies the terminal transition once");
+            StaticReferenceManager.AllMinorBreakables.Clear();
+        }
+
+        static void RecoveryAndRefusal()
+        {
+            Time.unscaledTime = 100f;
+            var client = new EtgMultiplayerPlugin { IsClient = true };
+            var host = new EtgMultiplayerPlugin { allowScanBudget = false };
+            var prop = Prop<MinorBreakable>(30f);
+            prop.IsDecorativeOnly = true;
+            var other = prop.groupPeer = Prop<MinorBreakable>(30.125f);
+            int id = client.Register(prop, EnvironmentMinor);
+            client.Register(other, EnvironmentMinor);
+            byte[] first = client.Request(prop);
+            client.Receive(host.Process(first, EnvironmentAckBusy));
+            Time.unscaledTime += 1.8f;
+            client.Receive(host.Process(first, EnvironmentAckBusy));
+            Check(host.environmentIdentityStorm.HostTrackedCount == 0, "blocked scans cannot confirm a miss");
+            host.allowScanBudget = true;
+            client.Receive(host.Process(first, EnvironmentAckBusy));
+            var found = Prop<MinorBreakable>(30f);
+            found.refuse = true;
+            StaticReferenceManager.AllMinorBreakables.Add(found);
+            Time.unscaledTime += 1.1f;
+            client.Receive(host.Process(first, EnvironmentAckUnknown));
+            Check(found.breakCalls == 1 && !found.IsBroken && host.broadcasts.Count == 0,
+                "late static target resolves during grace, native refusal produces Unknown without Broken");
+            Time.unscaledTime += 16f;
+            client.Receive(host.Process(client.Request(prop), EnvironmentAckUnknown));
+            Check(found.breakCalls == 2 && prop.breakCalls == 0 && other.breakCalls == 0 && client.Request(prop) == null,
+                "repeated host refusals do not trigger a client break or a group chain");
+            Check(client.logs.FindAll(line => line.Contains("ENV-REQUEST-FAILED id=" + id)).Count == 1,
+                "bounded first-failure detail while rejection counters remain live");
+            found.refuse = false;
+            Time.unscaledTime += 16f;
+            client.Receive(host.Process(client.Request(prop), EnvironmentAckApplied));
+            client.Receive(host.broadcasts[0]);
+            Check(prop.breakCalls == 1 && other.breakCalls == 1, "positive group control fires only after authorized publication");
+            StaticReferenceManager.AllMinorBreakables.Clear();
+        }
+
+        static void InterleavedTimeouts()
+        {
+            Time.unscaledTime = 200f;
+            var client = new EtgMultiplayerPlugin { IsClient = true };
+            var host = new EtgMultiplayerPlugin();
+            var prop = Prop<MinorBreakable>(32f);
+            int id = client.Register(prop, EnvironmentMinor);
+            int trapId = EnvironmentId(EnvironmentTrap, Prop<BasicTrapController>(33f));
+            uint trap = client.ResolveEnvironmentTransaction();
+            client.DispatchEnvironmentRequest(client.BuildEnvironmentTrapRequestPacket(trapId, Vector2.zero, trap), trapId, trap);
+            byte[] first = client.Request(prop);
+            uint txn = BitConverter.ToUInt32(first, 12);
+            host.SendEnvironmentAck(client.manualPeer, EnvironmentAckUnknown, trap, trapId, 0f);
+            client.Receive(host.sentPackets[0]);
+            host.SendEnvironmentAck(client.manualPeer, EnvironmentAckUnknown, txn, trapId, 0f);
+            client.Receive(host.sentPackets[1]);
+            Check(client.environmentState.pendingEnvironmentRequests.ContainsKey(txn)
+                && client.environmentState.environmentRequestUnknown == 1, "trap Unknown and wrong target ACK cannot settle a breakable");
+            Time.unscaledTime += 5.1f;
+            client.TickEnvironmentRequests();
+            Check(client.logs.Exists(line => line.Contains("id=" + id) && line.Contains("txn=" + txn) && line.Contains("reason=expired"))
+                && client.Request(prop) == null, "expiry keeps its own reason and short backoff");
+            Time.unscaledTime += 4.1f;
+            byte[] second = client.Request(prop);
+            host.SendEnvironmentAck(client.manualPeer, EnvironmentAckUnknown, txn, id, 0f);
+            client.Receive(host.sentPackets[2]);
+            Check(second != null && client.environmentState.pendingEnvironmentRequests.ContainsKey(BitConverter.ToUInt32(second, 12)),
+                "late Unknown for an expired transaction cannot close its successor");
+            Time.unscaledTime += 5.1f;
+            client.TickEnvironmentRequests();
+            Check(client.environmentState.environmentRequestExpired == 2 && client.environmentState.environmentRequestUnknown == 1
+                && prop.breakCalls == 0 && client.Request(prop) == null, "two expirations remain transport failures");
+            Time.unscaledTime += 4.1f;
+            byte[] third = client.Request(prop);
+            Check(third != null, "two timeouts recover without a synthetic Minor Alive");
+            client.Receive(host.Process(third, EnvironmentAckBusy));
+            var match = Prop<MinorBreakable>(32f);
+            StaticReferenceManager.AllMinorBreakables.Add(match);
+            Time.unscaledTime += 1.1f;
+            client.TickEnvironmentRequests();
+            byte[] retry = client.sentPackets[client.sentPackets.Count - 1];
+            byte[] ack = host.Process(retry, EnvironmentAckApplied);
+            Check(match.IsBroken && BitConverter.ToUInt32(retry, 12) == BitConverter.ToUInt32(third, 12),
+                "a late static spawn resolves within the same transaction's grace period");
+            client.Receive(host.broadcasts[0]);
+            client.Receive(ack);
+            Check(prop.breakCalls == 1 && client.environmentState.pendingEnvironmentRequests.Count == 0,
+                "Broken can arrive before ACK and settle the retry");
+            StaticReferenceManager.AllMinorBreakables.Clear();
+        }
+
+        static void MajorSnapshots()
+        {
+            Time.unscaledTime = 300f;
+            var client = new EtgMultiplayerPlugin { IsClient = true };
+            var host = new EtgMultiplayerPlugin();
+            var prop = Prop<MajorBreakable>(35f);
+            var match = Prop<MajorBreakable>(35f);
+            int id = client.Register(prop, EnvironmentMajor);
+            StaticReferenceManager.AllMajorBreakables.Add(match);
+            byte[] one = client.Request(prop, EnvironmentMajor, 5f);
+            byte[] two = client.Request(prop, EnvironmentMajor, 10f);
+            Check(one != null && two != null && client.environmentState.pendingEnvironmentRequests.Count == 2,
+                "distinct partial Major damage requests remain independent");
+            byte[] ack = host.Process(one, EnvironmentAckApplied);
+            client.Receive(host.broadcasts[0]);
+            Check(host.broadcasts[0][24] == EnvironmentAlive && prop.HitPoints == 95f
+                && client.environmentState.pendingEnvironmentRequests.Count == 2, "Major HP publication cannot settle damage requests");
+            client.Receive(ack);
+            host.SendEnvironmentAck(client.manualPeer, EnvironmentAckUnknown, BitConverter.ToUInt32(two, 12), id, 0f);
+            client.Receive(host.sentPackets[1]);
+            Check(client.Request(prop, EnvironmentMajor, 10f) == null, "cached Alive cannot lift a new cooldown");
+            client.Receive(host.broadcasts[0]);
+            Check(client.Request(prop, EnvironmentMajor, 10f) == null, "retransmitting the old Alive cannot lift cooldown");
+            Instance = host;
+            match.ApplyDamage(2f, Vector2.zero, false, false, false);
+            client.Receive(host.broadcasts[1]);
+            Check(prop.HitPoints == 93f && client.Request(prop, EnvironmentMajor, 10f) != null,
+                "new host damage publishes a newer Alive and restores delivery immediately");
+            Time.unscaledTime += 6f;
+            client.TickEnvironmentRequests();
+            client.Receive(host.broadcasts[0]);
+            Check(client.Request(prop, EnvironmentMajor, 10f) == null && prop.HitPoints == 93f,
+                "older reordered state cannot bypass timeout cooldown");
+            Time.unscaledTime += 4.1f;
+            Check(client.Request(prop, EnvironmentMajor, 100000f, true) != null
+                && client.Request(prop, EnvironmentMajor, 100000f, true) == null, "forced terminal Major requests coalesce");
+            StaticReferenceManager.AllMajorBreakables.Clear();
+        }
+
+        static void QueuedObjectAndStart()
+        {
+            Time.unscaledTime = 400f;
+            var client = new EtgMultiplayerPlugin { IsClient = true };
+            var host = new EtgMultiplayerPlugin();
+            var prop = Prop<BreakableObject>(38f);
+            int id = client.Register(prop, EnvironmentObject);
+            client.environmentState.environmentSendTokens = 0;
+            client.Request(prop, EnvironmentObject);
+            client.Request(prop, EnvironmentObject);
+            Check(client.environmentState.pendingEnvironmentSends.Count == 1 && client.sentPackets.Count == 0,
+                "only one queued Object break consumes the send budget");
+            Time.unscaledTime += 0.2f;
+            client.TickEnvironmentRequests();
+            client.Receive(host.Process(client.sentPackets[0], EnvironmentAckBusy));
+            Time.unscaledTime += 2f;
+            client.TickEnvironmentRequests();
+            client.Receive(host.Process(client.sentPackets[1], EnvironmentAckUnknown));
+            var match = Prop<BreakableObject>(38f);
+            Instance = host;
+            EnvironmentObjectStarted(match);
+            Check(host.FindEnvironmentObject(id, EnvironmentObject, match.transform.position, EnvironmentSourceHostRequest) == match,
+                "production Start makes a late object discoverable even during a cached miss");
+            Time.unscaledTime += 16f;
+            client.Receive(host.Process(client.Request(prop, EnvironmentObject), EnvironmentAckApplied));
+            client.Receive(host.broadcasts[0]);
+            Check(prop.breakCalls == 1 && host.broadcasts[0][24] == EnvironmentBroken,
+                "Object retries reach Broken without requiring an Alive publication");
+            host.ResetEnvironmentIdentityStorm();
+            client.ResetEnvironmentIdentityStorm();
+            Check(host.environmentIdentityStorm.HostTrackedCount == 0 && client.environmentIdentityStorm.TryConsumeClientFailureLog(
+                UnknownBreakableKey(EnvironmentObject, id)), "floor reset clears tracking and first-failure diagnostics");
         }
 
         public static string RunAll()
         {
-            checks = 0;
-            StaticReferenceManager.AllMinorBreakables.Clear();
-            StaticReferenceManager.AllMajorBreakables.Clear();
-
-            // ===== 1. Positive: Forge continuous trigger storm on missing decorative prop converges cleanly =====
-            Time.unscaledTime = 10f;
-            var host = new EtgMultiplayerPlugin { IsClient = false };
-            var client = new EtgMultiplayerPlugin { IsClient = true };
-
-            // Host floor warmed with an adjacent live prop B (id=777001) just 0.2 units away from missing prop A (523872722)
-            var hostNeighbor = new MinorBreakable { instanceId = 201, envId = 777001, name = "ForgeUrn_Neighbor" };
-            hostNeighbor.transform.position = new Vector3(10.2f, 5.0f, 0f);
-            host.environmentState.minorList.Add(hostNeighbor);
-            host.environmentState.environmentSceneObjects.Add(hostNeighbor);
-            host.environmentState.environmentKindWarm[EnvironmentMinor] = true;
-            host.SeedEnvironmentKindIndex(EnvironmentMinor);
-
-            var clientMissingDeco = new MinorBreakable { instanceId = 101, envId = 523872722, name = "ForgeDecoRubble", IsDecorativeOnly = true };
-            clientMissingDeco.transform.position = new Vector3(10.0f, 5.0f, 0f);
-            var clientNeighbor = new MinorBreakable { instanceId = 102, envId = 777001, name = "ForgeUrn_Neighbor", IsDecorativeOnly = true };
-            clientNeighbor.transform.position = new Vector3(10.2f, 5.0f, 0f);
-            client.environmentState.minorList.Add(clientMissingDeco);
-            client.environmentState.minorList.Add(clientNeighbor);
-            client.SeedEnvironmentKindIndex(EnvironmentMinor);
-
-            // First trigger at t=10.0 -> sends 1 packet
-            byte[] p1 = client.TriggerClientBreak(523872722, EnvironmentMinor, 100000f, 10.0f, 5.0f);
-            Check(p1 != null && client.environmentState.pendingEnvironmentRequests.Count == 1, "initial break request sent");
-
-            // Continuous native contact triggers 30 more times while txn #1 is in flight -> ALL coalesced!
-            for (int i = 0; i < 30; i++)
-            {
-                byte[] dup = client.TriggerClientBreak(523872722, EnvironmentMinor, 100000f, 10.0f, 5.0f);
-                Check(dup == null, "in-flight idempotent MinorBreak coalesced #" + i);
-            }
-            Check(client.environmentState.pendingEnvironmentRequests.Count == 1
-                && client.environmentState.pendingEnvironmentSends.Count == 0,
-                "zero parallel duplicate transactions queued");
-
-            // Host processes txn #1 at t=10.0 -> within transient grace window -> replies Busy (allows recovery!)
-            byte ack1 = host.ProcessHostRequest(p1);
-            Check(ack1 == EnvironmentAckBusy && host.environmentState.environmentResolveBusyReplies == 1
-                && !float.IsPositiveInfinity(host.environmentState.environmentIndexMissingUntil[523872722]),
-                "first warm miss stays Busy inside grace window");
-            client.HandleEnvironmentAck(host.sentPackets[host.sentPackets.Count - 1]);
-            Check(client.environmentState.pendingEnvironmentRequests.Count == 1, "Busy keeps txn alive for retry");
-
-            // Retry at t=10.6 -> still < 1.5s grace -> still Busy
-            Time.unscaledTime = 10.6f;
-            byte ack2 = host.ProcessHostRequest(p1);
-            Check(ack2 == EnvironmentAckBusy, "still Busy before 1.5s transient grace completes");
-
-            // Retry at t=11.8 -> > 1.5s grace AND fresh rebuild runs -> host CONFIRMS missing -> Unknown!
-            Time.unscaledTime = 11.8f;
-            byte ack3 = host.ProcessHostRequest(p1);
-            Check(ack3 == EnvironmentAckUnknown
-                && float.IsPositiveInfinity(host.environmentState.environmentIndexMissingUntil[523872722]),
-                "host confirms missing after grace window + fresh rebuild and replies Unknown");
-            Check(!hostNeighbor.IsBroken, "NEGATIVE CONTROL: host adjacent prop 0.2 units away untouched");
-
-            // Client handles 1st Unknown -> 4s backoff, NOT broken locally yet
-            client.HandleEnvironmentAck(host.sentPackets[host.sentPackets.Count - 1]);
-            Check(client.environmentState.pendingEnvironmentRequests.Count == 0
-                && !clientMissingDeco.IsBroken
-                && client.environmentState.environmentRequestUnknown == 1,
-                "first Unknown clears pending txn and enters 4s backoff without premature local break");
-
-            // Continuous triggers during 4s backoff -> all suppressed!
-            Time.unscaledTime = 14.0f;
-            Check(client.TriggerClientBreak(523872722, EnvironmentMinor, 100000f, 10.0f, 5.0f) == null,
-                "suppressed during 4s backoff");
-
-            // Confirmation attempt after 4s backoff (t=16.0) -> host fast-paths Unknown -> client converges!
-            Time.unscaledTime = 16.0f;
-            byte[] p2 = client.TriggerClientBreak(523872722, EnvironmentMinor, 100000f, 10.0f, 5.0f);
-            Check(p2 != null, "one confirmation attempt allowed after backoff");
-            Check(host.EnvironmentRequestAnswersWithoutWork(523872722, EnvironmentMinor),
-                "host fast-paths confirmed missing without queue work");
-            byte ack4 = host.ProcessHostRequest(p2);
-            Check(ack4 == EnvironmentAckUnknown, "host fast-path returns Unknown (not Busy)");
-            client.HandleEnvironmentAck(host.sentPackets[host.sentPackets.Count - 1]);
-
-            Check(float.IsPositiveInfinity(client.environmentState.clientKnownUnknownBreakables[UnknownBreakableKey(EnvironmentMinor, 523872722)]),
-                "client escalated to floor-scoped suppression after 2nd confirmed Unknown");
-            Check(clientMissingDeco.IsBroken && clientMissingDeco.breakCalls == 1,
-                "purely decorative missing MinorBreakable resolved locally once");
-            Check(!clientNeighbor.IsBroken && !hostNeighbor.IsBroken,
-                "NEGATIVE CONTROL: adjacent prop untouched on both host and client");
-
-            // Simulate next 20 minutes (1200s) of continuous triggers -> ZERO further packets!
-            int sendsBeforeLongRun = client.sentPackets.Count;
-            int hostBusyBeforeLongRun = (int)host.environmentState.environmentResolveBusyReplies;
-            for (int m = 1; m <= 60; m++)
-            {
-                Time.unscaledTime = 16.0f + m * 20f;
-                Check(client.TriggerClientBreak(523872722, EnvironmentMinor, 100000f, 10.0f, 5.0f) == null,
-                    "zero requests emitted over 20-minute floor lifetime step " + m);
-            }
-            Check(client.sentPackets.Count == sendsBeforeLongRun
-                && host.environmentState.environmentResolveBusyReplies == hostBusyBeforeLongRun,
-                "20-minute storm completely eliminated (total txns=2)");
-
-            // Adjacent prop B (777001) still breaks cleanly on both host and client!
-            byte[] neighborPkt = client.TriggerClientBreak(777001, EnvironmentMinor, 100000f, 10.2f, 5.0f);
-            Check(neighborPkt != null && host.ProcessHostRequest(neighborPkt) == EnvironmentAckApplied
-                && hostNeighbor.IsBroken,
-                "adjacent live prop resolves and breaks normally");
-            client.HandleEnvironmentAck(host.sentPackets[host.sentPackets.Count - 1]);
-            Check(client.environmentState.pendingEnvironmentRequests.Count == 0,
-                "adjacent live prop Applied ACK clears client pending");
-
-            // ===== 2. Negative Control: Non-decorative gameplay breakables NEVER locally broken on Unknown =====
-            Time.unscaledTime = 2000f;
-            var explosive = new MinorBreakable { instanceId = 103, envId = 555001, name = "RedBarrel", IsDecorativeOnly = true, explodesOnBreak = true };
-            var coinPot = new MinorBreakable { instanceId = 104, envId = 555002, name = "CoinPot", IsDecorativeOnly = true, dropCoins = true };
-            var kickable = new MinorBreakable { instanceId = 105, envId = 555003, name = "WaterBarrel", IsDecorativeOnly = true, isKickable = true };
-            var nonDeco = new MinorBreakable { instanceId = 106, envId = 555004, name = "GameplayProp", IsDecorativeOnly = false };
-            client.environmentState.minorList.AddRange(new[] { explosive, coinPot, kickable, nonDeco });
-            client.SeedEnvironmentKindIndex(EnvironmentMinor);
-
-            foreach (var prop in new[] { explosive, coinPot, kickable, nonDeco })
-            {
-                byte[] a = client.TriggerClientBreak(prop.envId, EnvironmentMinor, 100000f, 5f, 5f);
-                uint t1 = BitConverter.ToUInt32(a, 12);
-                host.SendEnvironmentAck(client.manualPeer, EnvironmentAckUnknown, t1, prop.envId, 0f);
-                client.HandleEnvironmentAck(host.sentPackets[host.sentPackets.Count - 1]);
-                Time.unscaledTime += 5f;
-                byte[] b = client.TriggerClientBreak(prop.envId, EnvironmentMinor, 100000f, 5f, 5f);
-                uint t2 = BitConverter.ToUInt32(b, 12);
-                host.SendEnvironmentAck(client.manualPeer, EnvironmentAckUnknown, t2, prop.envId, 0f);
-                client.HandleEnvironmentAck(host.sentPackets[host.sentPackets.Count - 1]);
-                Check(!prop.IsBroken && client.TriggerClientBreak(prop.envId, EnvironmentMinor, 100000f, 5f, 5f) == null,
-                    "non-decorative/gameplay prop suppresses storm without unauthorized local break: " + prop.name);
-            }
-
-            // ===== 3. Negative Control: Transient index not ready MUST recover cleanly! =====
-            // 3a: Cold (unwarmed) kind + budgetBlocked never confirms missing
-            Time.unscaledTime = 3000f;
-            var coldHost = new EtgMultiplayerPlugin { IsClient = false };
-            coldHost.allowScanBudget = false;
-            byte[] transientPkt = client.BuildEnvironmentRequestPacket(888001, EnvironmentMinor, 100000f, new Vector2(20f, 20f), 901);
-            Check(coldHost.ProcessHostRequest(transientPkt) == EnvironmentAckBusy, "budgetBlocked returns Busy");
-            Time.unscaledTime = 3005f;
-            Check(coldHost.ProcessHostRequest(transientPkt) == EnvironmentAckBusy, "repeated budgetBlocked still returns Busy");
-            coldHost.allowScanBudget = true;
-
-            // 3b: Warm host, object spawns dynamically 0.7s late via StaticReferenceManager -> recovers on retry!
-            Time.unscaledTime = 3010f;
-            coldHost.environmentState.environmentKindWarm[EnvironmentMinor] = true;
-            Check(coldHost.ProcessHostRequest(transientPkt) == EnvironmentAckBusy, "warm miss #1 returns Busy");
-            var lateSpawn = new MinorBreakable { instanceId = 301, envId = 888001, name = "LateSpawnedTabletopCandle" };
-            lateSpawn.transform.position = new Vector3(20f, 20f, 0f);
-            StaticReferenceManager.AllMinorBreakables.Add(lateSpawn);
-            Time.unscaledTime = 3011.2f; // past missingCache & rebuild cooldown, inside 1.5s grace!
-            Check(coldHost.ProcessHostRequest(transientPkt) == EnvironmentAckApplied && lateSpawn.IsBroken,
-                "NEGATIVE CONTROL: transient missing prop spawned under StaticReferenceManager recovers cleanly!");
-
-            // 3c: EnvironmentObjectStarted clears missing cache even after confirmed missing -> newly spawned prop recovers
-            Time.unscaledTime = 3100f;
-            byte[] lateIdPkt = client.BuildEnvironmentRequestPacket(888002, EnvironmentMinor, 100000f, new Vector2(25f, 25f), 902);
-            coldHost.ProcessHostRequest(lateIdPkt);
-            Time.unscaledTime = 3102.0f;
-            Check(coldHost.ProcessHostRequest(lateIdPkt) == EnvironmentAckUnknown, "confirmed missing before late spawn");
-            // Simulate EnvironmentObjectStarted clearing environmentIndexMissingUntil + adding new prop
-            var postConfirmSpawn = new MinorBreakable { instanceId = 302, envId = 888002, name = "PostConfirmSpawn" };
-            coldHost.environmentState.minorList.Add(postConfirmSpawn);
-            coldHost.environmentState.environmentIndexMissingUntil.Clear();
-            Check(coldHost.ProcessHostRequest(lateIdPkt) == EnvironmentAckApplied && postConfirmSpawn.IsBroken,
-                "clearing missing cache on EnvironmentObjectStarted allows later object recovery");
-
-            // ===== 4. Negative Control: Multi-hit MajorBreakable partial damage NOT coalesced =====
-            Time.unscaledTime = 3200f;
-            byte[] m1 = client.TriggerClientBreak(999001, EnvironmentMajor, 10f, 4f, 4f, false);
-            byte[] m2 = client.TriggerClientBreak(999001, EnvironmentMajor, 10f, 4f, 4f, false);
-            Check(m1 != null && m2 != null && client.environmentState.pendingEnvironmentRequests.Count == 2,
-                "NEGATIVE CONTROL: partial MajorBreakable hits remain distinct transactions");
-
-            // ===== 5. Positive: Repeated timeout expiry converges without local break; authoritative live state re-enables =====
-            Time.unscaledTime = 3300f;
-            var expiryDeco = new MinorBreakable { instanceId = 401, envId = 666001, name = "TimedOutDeco", IsDecorativeOnly = true };
-            client.environmentState.minorList.Add(expiryDeco);
-            byte[] e1 = client.TriggerClientBreak(666001, EnvironmentMinor, 100000f, 3f, 3f);
-            Check(e1 != null, "timeout test txn 1 sent");
-            Time.unscaledTime = 3306f;
-            client.TickEnvironmentRequests();
-            Check(client.environmentState.environmentRequestExpired >= 1 && !expiryDeco.IsBroken,
-                "first expiry enters backoff without local break");
-            Time.unscaledTime = 3308f;
-            Check(client.TriggerClientBreak(666001, EnvironmentMinor, 100000f, 3f, 3f) == null, "suppressed during expiry backoff");
-            Time.unscaledTime = 3311f;
-            byte[] e2 = client.TriggerClientBreak(666001, EnvironmentMinor, 100000f, 3f, 3f);
-            Check(e2 != null, "second attempt after expiry backoff");
-            Time.unscaledTime = 3317f;
-            client.TickEnvironmentRequests();
-            Check(!expiryDeco.IsBroken && client.TriggerClientBreak(666001, EnvironmentMinor, 100000f, 3f, 3f) == null,
-                "repeated expiry escalates to floor suppression without unauthorized local break");
-
-            // Authoritative live state from host clears suppression
-            client.environmentState.environmentStates[666001] = new EnvironmentState { id = 666001, kind = EnvironmentMinor, revision = 2, destroyed = false };
-            byte[] e3 = client.TriggerClientBreak(666001, EnvironmentMinor, 100000f, 3f, 3f);
-            Check(e3 != null, "authoritative live host state re-enables previously suppressed id");
-
-            // Floor reset clears all storm tracking
-            client.ResetEnvironmentIdentityStorm();
-            host.ResetEnvironmentIdentityStorm();
-            Check(client.environmentIdentityStorm.ClientTrackedCount == 0
-                && host.environmentIdentityStorm.HostTrackedCount == 0,
-                "floor reset clears all host and client storm tracking");
-
-            // Check diagnostic attribution logs were emitted cleanly (bounded)
-            Check(host.logs.Exists(l => l.Contains("ENV-HOST-MISSING-CONFIRMED id=523872722")),
-                "host emitted attributed ENV-HOST-MISSING-CONFIRMED log");
-            Check(client.logs.Exists(l => l.Contains("ENV-MISMATCH-CONVERGED id=523872722") && l.Contains("localDecorativeBreak=1")),
-                "client emitted attributed ENV-MISMATCH-CONVERGED log");
-
+            MissingAndLateDiscovery();
+            RecoveryAndRefusal();
+            InterleavedTimeouts();
+            MajorSnapshots();
+            QueuedObjectAndStart();
             return "ENV_IDENTITY_STORM_PASS checks=" + checks;
         }
     }
