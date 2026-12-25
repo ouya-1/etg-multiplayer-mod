@@ -132,12 +132,13 @@ namespace EtgMultiplayer
             byte[] packet = BuildEnvironmentTrapRequestPacket(customId, position, txn, direction);
             // For these effects @8 is the enemy; @32 identifies the pickup. Only C5/DE permit no source (-1).
             if (direction == AppliesGoopDoerTrapAction
-                || direction == SpikedArmorIgniteTrapAction || direction == PinkGuonCharmTrapAction || direction == GrappleHitEnemyTrapAction)
+                || direction == SpikedArmorIgniteTrapAction || direction == PinkGuonCharmTrapAction || direction == GrappleHitEnemyTrapAction
+                || direction == DecoySpawnTrapAction)
                 ProjectileWire.WriteUInt32(packet, 32, unchecked((uint)sourceWire));
             DispatchEnvironmentRequest(packet, customId, txn);
             // Dispatch may reject a terminal request before registering it or pacing it.
             if (direction == CheeseWheelEatEnemyTrapAction || direction == SupplyDropTrapAction || direction == RemoteMineDetonateTrapAction
-                || direction == ClientBleedStatusTrapAction)
+                || direction == ClientBleedStatusTrapAction || direction == DecoySpawnTrapAction)
                 return environmentState.pendingEnvironmentRequests.ContainsKey(txn) || environmentState.pendingEnvironmentSends.Contains(packet);
             return true;
         }

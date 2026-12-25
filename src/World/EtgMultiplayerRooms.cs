@@ -215,6 +215,7 @@ namespace EtgMultiplayer
             }
             harmony.Patch(AccessTools.Method(typeof(RoomHandler), "TriggerReinforcementLayer"),
                 postfix: new HarmonyMethod(hooks, "YellowChamberReinforcementPostfix"));
+            InstallRoomTilemapPhysicsHooks(harmony);
             LogBoth("Per-room authority and remote room activation hooks applied.");
         }
 
@@ -1278,6 +1279,7 @@ namespace EtgMultiplayer
             if (!sessionStarted || !CanCreateEnemyDummies()) return;
             if (!IsClient)
             {
+                TickRemoteNormalDoors();
                 roomObservationTimer -= dt;
                 if (roomObservationTimer <= 0f)
                 {
@@ -1451,6 +1453,7 @@ namespace EtgMultiplayer
             nativeCombatDeathOwners.Clear();
             networkRoomLedger.ResetHostSequence();
             roomStateTimer = roomObservationTimer = 0f;
+            ClearRemoteNormalDoorState();
         }
 
         // Only the host confirms party exploration. The host uses its own occupancy

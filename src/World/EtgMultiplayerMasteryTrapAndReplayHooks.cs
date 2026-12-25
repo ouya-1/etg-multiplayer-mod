@@ -136,6 +136,7 @@ namespace EtgMultiplayer
             {
                 harmony.Patch(tryReplayEnv, prefix: new HarmonyMethod(hooks, "TryReplayChestStateTrapPrefix"));
                 harmony.Patch(tryReplayEnv, prefix: new HarmonyMethod(hooks, "TryReplayShopStealableTrapPrefix"));
+                harmony.Patch(tryReplayEnv, prefix: new HarmonyMethod(hooks, "TryReplayDecoyEntityTrapPrefix"));
             }
             MethodInfo doorCollision = AccessTools.Method(typeof(DungeonDoorController), "OnRigidbodyCollision",
                 new Type[] { typeof(CollisionData) });

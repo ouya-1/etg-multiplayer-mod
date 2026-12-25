@@ -2639,6 +2639,142 @@ namespace Fixture { class H {
         Console.WriteLine("REVIEWED ILMANIPULATOR ABI 2 positive / 7 negative controls.");
     }
 
+    static void IncludeReviewed20261225Hooks(Dictionary<string,CompilationUnitSyntax> reference)
+    {
+        const string rooms="World/EtgMultiplayerRooms.cs",
+            tilemapPhysics="World/EtgMultiplayerRoomTilemapPhysics.cs",
+            loot="World/EtgMultiplayerWorldLoot.cs";
+        reference[rooms]=Parse(rooms,ReplaceOnce(reference[rooms].ToFullString(),
+            "LogBoth(\"Per-room authority and remote room activation hooks applied.\");",
+            "InstallRoomTilemapPhysicsHooks(harmony);\n            LogBoth(\"Per-room authority and remote room activation hooks applied.\");",
+            rooms+".tilemap-physics"));
+        string lootSrc=ReplaceOnce(reference[loot].ToFullString(),
+            "InstallPatch(harmony, \"DebrisObject.MaybeRespawnIfImportant\", maybeRespawn,\r\n                    \"ClientDebrisRespawnPrefix\", null);".Replace("\r\n","\n"),
+            "harmony.Patch(maybeRespawn,\n                    prefix: new HarmonyMethod(hooks.GetMethod(\"ClientDebrisRespawnPrefix\")),\n                    finalizer: new HarmonyMethod(hooks.GetMethod(\"ClientDebrisRespawnFinalizer\")));",
+            loot+".pitfall-hook");
+        lootSrc=ReplaceOnce(lootSrc,
+            "public static bool ClientDebrisRespawnPrefix(DebrisObject __instance)",
+            "public static Exception ClientDebrisRespawnFinalizer(Exception __exception, PersonalCoinRespawnGuard __state) { return __exception; }\n        public static bool ClientDebrisRespawnPrefix(DebrisObject __instance, out PersonalCoinRespawnGuard __state)",
+            loot+".pitfall-handlers");
+        reference[loot]=Parse(loot,lootSrc);
+        reference["Gameplay/ItemsAndOther/Economy/EtgMultiplayerPersonalCoinRules.cs"]=Parse(
+            "Gameplay/ItemsAndOther/Economy/EtgMultiplayerPersonalCoinRules.cs",
+            reference["Gameplay/ItemsAndOther/Economy/EtgMultiplayerPersonalCoinRules.cs"].ToFullString()
+            + "\nnamespace EtgMultiplayer { public struct PersonalCoinRespawnGuard {} }");
+        const string activeHooks="Gameplay/ItemsAndOther/Quest/EtgMultiplayerMasteryActiveItemHooks.cs",
+            sustained="Gameplay/ItemsAndOther/Items/EtgMultiplayerItemSustainedTxns.cs",
+            masteryTrap="World/EtgMultiplayerMasteryTrapAndReplayHooks.cs",
+            decoySync="Gameplay/ItemsAndOther/Items/EtgMultiplayerDecoySync.cs",
+            compAdmission="Gameplay/Combat/EtgMultiplayerCompanionAdmission.cs",
+            compWorldReady="Gameplay/Combat/EtgMultiplayerCompanionWorldReady.cs";
+        reference[compAdmission]=Parse(compAdmission,ReplaceOnce(reference[compAdmission].ToFullString(),
+            "h.Patch(target, transpiler: new HarmonyMethod(AccessTools.Method(\n                    typeof(EtgMultiplayerPlugin), \"CompanionCreationTranspiler\")));\n            }",
+            "h.Patch(target, transpiler: new HarmonyMethod(AccessTools.Method(\n                    typeof(EtgMultiplayerPlugin), \"CompanionCreationTranspiler\")));\n            }\n            InstallCompanionWorldReadyHooks(h);",
+            compAdmission+".companion-world-ready"));
+        reference[compWorldReady]=Parse(compWorldReady,@"using System;
+using System.Collections.Generic;
+using System.Reflection;
+using Dungeonator;
+using HarmonyLib;
+
+namespace EtgMultiplayer
+{
+    public partial class EtgMultiplayerPlugin
+    {
+        private void InstallCompanionWorldReadyHooks(Harmony harmony)
+        {
+            harmony.Patch(AccessTools.Method(typeof(CompanionSynergyProcessor), ""Update""),
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), ""CompanionSynergyProcessorUpdatePrefix""));
+            harmony.Patch(AccessTools.Method(typeof(CompanionItem), ""Update""),
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), ""CompanionItemUpdatePrefix""));
+            harmony.Patch(AccessTools.Method(typeof(OrbitalSynergyProcessor), ""Update""),
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), ""OrbitalSynergyProcessorUpdatePrefix""));
+            harmony.Patch(AccessTools.Method(typeof(CompanionItem), ""CreateCompanion""),
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), ""CompanionItemCreateCompanionPrefix""));
+            harmony.Patch(AccessTools.Method(typeof(CompanionItem), ""HandleNewFloor""),
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), ""CompanionItemHandleNewFloorPrefix""));
+            harmony.Patch(AccessTools.Method(typeof(CompanionSynergyProcessor), ""HandleNewFloor""),
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), ""CompanionSynergyHandleNewFloorPrefix""));
+        }
+
+        public static bool CompanionItemCreateCompanionPrefix(CompanionItem __instance) { return true; }
+        public static bool CompanionItemHandleNewFloorPrefix(CompanionItem __instance, PlayerController __0) { return true; }
+        public static bool CompanionSynergyHandleNewFloorPrefix(CompanionSynergyProcessor __instance, PlayerController __0) { return true; }
+        public static bool CompanionSynergyProcessorUpdatePrefix(CompanionSynergyProcessor __instance) { return true; }
+        public static bool CompanionItemUpdatePrefix(CompanionItem __instance) { return true; }
+        public static bool OrbitalSynergyProcessorUpdatePrefix() { return true; }
+    }
+}");
+        reference[activeHooks]=Parse(activeHooks,ReplaceOnce(reference[activeHooks].ToFullString(),
+            "MethodInfo decoyOnBreak =",
+            "harmony.Patch(AccessTools.Method(typeof(Decoy), \"HandlePreRigidbodyCollision\"), transpiler: new HarmonyMethod(hooks, \"DecoySynergyTranspiler\"));\n            MethodInfo decoyOnBreak =",
+            activeHooks+".decoy-collision"));
+        reference[activeHooks]=Parse(activeHooks,ReplaceOnce(reference[activeHooks].ToFullString(),
+            "harmony.Patch(decoyOnBreak, prefix: new HarmonyMethod(hooks, \"ClientMineOrDecoyAuthorityPrefix\"));",
+            "harmony.Patch(decoyOnBreak,\n                    prefix: new HarmonyMethod(hooks, \"ClientMineOrDecoyAuthorityPrefix\"),\n                    postfix: new HarmonyMethod(hooks, \"HostDecoyOnBreakPostfix\"), transpiler: new HarmonyMethod(hooks, \"DecoySynergyTranspiler\"));\n            }\n            MethodInfo decoyOnDestroy = AccessTools.Method(typeof(Decoy), \"OnDestroy\", Type.EmptyTypes);\n            if (decoyOnDestroy != null)\n            {\n                harmony.Patch(decoyOnDestroy, prefix: new HarmonyMethod(hooks, \"HostDecoyOnDestroyPrefix\"));",
+            activeHooks+".decoy-lifecycle"));
+        reference[masteryTrap]=Parse(masteryTrap,ReplaceOnce(reference[masteryTrap].ToFullString(),
+            "harmony.Patch(tryReplayEnv, prefix: new HarmonyMethod(hooks, \"TryReplayShopStealableTrapPrefix\"));",
+            "harmony.Patch(tryReplayEnv, prefix: new HarmonyMethod(hooks, \"TryReplayShopStealableTrapPrefix\"));\n                harmony.Patch(tryReplayEnv, prefix: new HarmonyMethod(hooks, \"TryReplayDecoyEntityTrapPrefix\"));",
+            masteryTrap+".decoy-replay"));
+        reference[sustained]=Parse(sustained,ReplaceOnce(reference[sustained].ToFullString(),
+            "private static bool ApplyDecoySpawnTrapPrefix(EtgMultiplayerPlugin __instance, int id, int slot,\n            uint txn, PeerHandle source, Vector2 position, byte direction)",
+            "private static bool ApplyDecoySpawnTrapPrefix(EtgMultiplayerPlugin __instance, int id, int slot,\n            uint txn, PeerHandle source, Vector2 position, byte direction, byte[] packet)",
+            sustained+".decoy-spawn-packet"));
+        reference[decoySync]=Parse(decoySync,@"using System;
+using System.Collections.Generic;
+using System.Reflection;
+using System.Reflection.Emit;
+using HarmonyLib;
+using UnityEngine;
+
+namespace EtgMultiplayer
+{
+    public partial class EtgMultiplayerPlugin
+    {
+        private static IEnumerable<CodeInstruction> DecoySynergyTranspiler(IEnumerable<CodeInstruction> instructions) { return instructions; }
+        private static void HostDecoyOnBreakPostfix(Decoy __instance) {}
+        private static void HostDecoyOnDestroyPrefix(Decoy __instance) {}
+        private static bool TryReplayDecoyEntityTrapPrefix(EtgMultiplayerPlugin __instance, byte[] packet, ref bool __result) { return true; }
+    }
+}");
+        reference[tilemapPhysics]=Parse(tilemapPhysics,@"using System;
+using Dungeonator;
+using HarmonyLib;
+
+namespace EtgMultiplayer
+{
+    public partial class EtgMultiplayerPlugin
+    {
+        public struct RoomTilemapQueryState {}
+        private void InstallRoomTilemapPhysicsHooks(Harmony harmony)
+        {
+            harmony.Patch(
+                AccessTools.Method(typeof(PhysicsEngine), ""GetTile"", new Type[] {
+                    typeof(int), typeof(int), typeof(tk2dTileMap), typeof(int), typeof(string), typeof(DungeonData) }),
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), ""RoomTilemapPhysicsGetTilePrefix""),
+                finalizer: new HarmonyMethod(typeof(EtgMultiplayerPlugin), ""RoomTilemapPhysicsGetTileFinalizer""));
+        }
+
+        public static void RoomTilemapPhysicsGetTilePrefix(
+            PhysicsEngine __instance,
+            int __0, int __1,
+            ref tk2dTileMap __2, ref int __3,
+            string __4, DungeonData __5,
+            out RoomTilemapQueryState __state)
+        {
+            __state = default(RoomTilemapQueryState);
+        }
+
+        public static Exception RoomTilemapPhysicsGetTileFinalizer(
+            PhysicsEngine __instance, Exception __exception, RoomTilemapQueryState __state)
+        {
+            return __exception;
+        }
+    }
+}");
+    }
+
     static void ContractGate(IDictionary<string,CompilationUnitSyntax> roots,Dictionary<string,string> pinned,string startupError)
     {
         int negatives=ContractControls();
@@ -2659,6 +2795,7 @@ namespace Fixture { class H {
         IncludeReviewedCombatAndRewardHooks(referenceRoots);
         IncludeReviewedMechanismHooks(referenceRoots);
         IncludeReviewedPickupAndScopeHooks(referenceRoots);
+        IncludeReviewed20261225Hooks(referenceRoots);
         ReviewedRoleFiveControls();
         var expected=new Wiring(referenceRoots,Gates);
         SwapProductionFinders(referenceRoots,expected);

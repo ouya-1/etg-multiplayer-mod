@@ -795,8 +795,7 @@ namespace EtgMultiplayer
                 {
                     WorldCoin coin = pair.Value;
                     if (MetaCoinRules.ShouldSkipHostExpiryScan(coin.isMeta, coin.localCollectedMeta)) continue;
-                    bool expiredPersonal = coin.personalOwnerSlot >= 0 && coin.personalLifespan > 0f
-                        && coin.personalElapsed >= coin.personalLifespan;
+                    bool expiredPersonal = WorldCoinPresentation.IsPersonalCoinExpired(coin);
                     if (ReferenceEquals(coin.pickup, null) || coin.pickup == null || expiredPersonal)
                     {
                         // Unity-lifetime null: the native world destroyed it.
@@ -918,6 +917,7 @@ namespace EtgMultiplayer
 
         private void WorldCoinReset()
         {
+            PersonalCoinPitfallRespawnScope.Reset();
             currencyState.coinIncomeProgress.ResetSpawnResend();
             currencyState.rejectedCoinObjects.Clear();
             currencyState.rejectedCoinRefs.Clear();

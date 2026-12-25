@@ -150,6 +150,7 @@ namespace EtgMultiplayer
                 h.Patch(target, transpiler: new HarmonyMethod(AccessTools.Method(
                     typeof(EtgMultiplayerPlugin), "CompanionCreationTranspiler")));
             }
+            InstallCompanionWorldReadyHooks(h);
         }
 
         private bool TryRetireCompanionEnemy(int id, EnemyState state)

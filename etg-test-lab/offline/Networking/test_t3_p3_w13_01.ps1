@@ -199,4 +199,4 @@ if ($hostGate.Receive($protocolBad) -ne 4 -or $hostGate.ProtocolRejects -ne 2 -o
 if ($hostGate.Receive($contentBad) -ne 2 -or $hostGate.ProtocolRejects -ne 2 -or $hostGate.ContentRejects -ne 1) { throw 'Manifest gate accounting' }
 if ($hostGate.Receive($hello) -ne 0 -or $hostGate.ProtocolRejects -ne 2 -or $hostGate.ContentRejects -ne 1) { throw 'Successful admission changed rejects' }
 if ($peerGate.ProtocolRejects -ne 0 -or $peerGate.ContentRejects -ne 0) { throw 'Shared gate counters' }
-"PASS T3-P3-W13-01: lifecycle=$life faultChecks=$faults M6=$compat gateAccounting=5; historical 409..414 and current cross-generation rejected; same-version Hello/SlotAssign admitted; offline C#5, no game/network."
+"PASS T3-P3-W13-01: lifecycle=$life faultChecks=$faults M6=$compat gateAccounting=5; historical 409..415 and current cross-generation rejected; same-version Hello/SlotAssign admitted; offline C#5, no game/network."

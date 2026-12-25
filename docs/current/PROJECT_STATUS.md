@@ -1,5 +1,7 @@
 # 当前项目状态
 
+[P0/P1 六项](player-feedback-412.md#六项返修) 0.416.0/compat416/wire255，仅离线。
+
 ## 性能、架构、兼容
 
 [#3493 性能第二波](steam-stutter-audit-20261120.md) 6/7：Core 11/11、Harmony、两项 Stage、双进程五轮定向 E4 已跑。Affected 756 过、0 败、58 未准入；命中耗时有波动，未实机。

@@ -375,12 +375,22 @@ namespace EtgMultiplayer
         private static void ClientSpawnObjectMineOrDecoyPostfix(SpawnObjectPlayerItem __instance, PlayerController __0)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || !plugin.IsClient || !plugin.sessionStarted || __instance == null) return;
+            if (plugin == null || !plugin.sessionStarted || __instance == null) return;
             GameObject spawned = __instance.spawnedPlayerObject;
             if (spawned == null) return;
             PlayerController primary = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
             bool isLocal = __0 != null && __0 == primary;
             if (!isLocal) return;
+            Decoy spawnedDecoy = spawned.GetComponent<Decoy>();
+            if (!plugin.IsClient)
+            {
+                if (plugin.hosting && spawnedDecoy != null && __instance.PickupObjectId > 0)
+                {
+                    byte hostVariant = ResolveLocalDecoyVariantFlags(__instance, spawnedDecoy, __0);
+                    plugin.RegisterAndBroadcastHostDecoy(spawned, __instance.PickupObjectId, hostVariant, 0);
+                }
+                return;
+            }
             if (__instance.PickupObjectId == 432 && spawned.GetComponent<ThrownGoopItem>() != null
                 && spawned.GetComponent<ClientBeeJar>() == null)
                 spawned.AddComponent<ClientBeeJar>();
@@ -399,13 +409,18 @@ namespace EtgMultiplayer
                     }
                 }
             }
-            else if (spawned.GetComponent<Decoy>() != null)
+            else if (spawnedDecoy != null)
             {
                 if (MasteryHiddenFloorRules.ShouldSendClientDecoySpawnRequest(
                     plugin.IsClient, plugin.sessionStarted, true, true, __instance.PickupObjectId))
                 {
-                    plugin.SendCustomEnvironmentTrapRequest(
-                        __instance.PickupObjectId, spawned.transform.position.XY(), DecoySpawnTrapAction);
+                    byte variantFlags = ResolveLocalDecoyVariantFlags(__instance, spawnedDecoy, __0);
+                    Vector2 spawnPos = spawnedDecoy.sprite != null
+                        ? spawnedDecoy.sprite.WorldCenter : spawned.transform.position.XY();
+                    bool sent = plugin.SendCustomEnvironmentTrapRequest(
+                        __instance.PickupObjectId, spawnPos, DecoySpawnTrapAction, variantFlags);
+                    if (!sent)
+                        plugin.LogBoth("Decoy spawn request could not be queued for item=" + __instance.PickupObjectId);
                     UnityEngine.Object.Destroy(spawned);
                 }
             }
@@ -452,7 +467,7 @@ namespace EtgMultiplayer
         }
 
         private static bool ApplyDecoySpawnTrapPrefix(EtgMultiplayerPlugin __instance, int id, int slot,
-            uint txn, PeerHandle source, Vector2 position, byte direction)
+            uint txn, PeerHandle source, Vector2 position, byte direction, byte[] packet)
         {
             if (__instance == null || !MasteryHiddenFloorRules.IsDecoySpawnTrapRequest(
                 !__instance.IsClient && __instance.hosting, __instance.sessionStarted,
@@ -470,23 +485,28 @@ namespace EtgMultiplayer
                 __instance.SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
                 return false;
             }
+            byte variantFlags = (packet != null && packet.Length >= 36)
+                ? (byte)(BitConverter.ToUInt32(packet, 32) & 0xFFu) : (byte)0;
             SpawnObjectPlayerItem spawnPrefab = __instance.EnvironmentPickupPrefab(id) as SpawnObjectPlayerItem;
-            GameObject decoyPrefab = null;
-            if (spawnPrefab != null)
+            GameObject decoyPrefab = ResolveDecoyPrefab(spawnPrefab, variantFlags);
+            if (decoyPrefab == null)
             {
-                if (spawnPrefab.objectToSpawn != null && spawnPrefab.objectToSpawn.GetComponent<Decoy>() != null)
-                    decoyPrefab = spawnPrefab.objectToSpawn;
-                else if (spawnPrefab.SynergyObjectToSpawn != null
-                    && spawnPrefab.SynergyObjectToSpawn.GetComponent<Decoy>() != null)
-                    decoyPrefab = spawnPrefab.SynergyObjectToSpawn;
+                __instance.SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
+                return false;
             }
-            if (decoyPrefab != null)
+            GameObject obj = UnityEngine.Object.Instantiate(decoyPrefab, position.ToVector3ZUp(), Quaternion.identity);
+            if (obj == null)
             {
-                GameObject obj = UnityEngine.Object.Instantiate(decoyPrefab, position.ToVector3ZUp(), Quaternion.identity);
-                tk2dBaseSprite sprite = obj != null ? obj.GetComponent<tk2dBaseSprite>() : null;
-                if (sprite != null) sprite.PlaceAtPositionByAnchor(position.ToVector3ZUp(sprite.transform.position.z),
-                    tk2dBaseSprite.Anchor.MiddleCenter);
+                __instance.SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
+                return false;
             }
+            tk2dBaseSprite sprite = obj.GetComponent<tk2dBaseSprite>();
+            if (sprite != null) sprite.PlaceAtPositionByAnchor(position.ToVector3ZUp(sprite.transform.position.z),
+                tk2dBaseSprite.Anchor.MiddleCenter);
+            obj.transform.position = obj.transform.position.Quantize(0.0625f);
+            Decoy decoy = obj.GetComponent<Decoy>();
+            ApplyDecoyVariantSprite(decoy, variantFlags);
+            __instance.RegisterAndBroadcastHostDecoy(obj, spawnPrefab.PickupObjectId, variantFlags, slot);
             __instance.SendEnvironmentAck(source, EnvironmentAckApplied, txn, id, 0f);
             return false;
         }
