@@ -2,7 +2,7 @@
 
 ## 冷区与兼容
 
-[冷区一波](coldspot-fixes.md) #3480–82、#2260、#1134/1158：12 项，0.415.0/compat415/wire255 须同更。仅离线，#710 未定因。
+[冷区两波](coldspot-fixes.md) #3480–82、#2260、#1134/1158：12 项；#3487–89 矿车、地图与快照 9 项，关联 #2283/#2359/#412。0.415.0/compat415/wire255 须同更。仅离线，#710 未定因。
 
 [#3418 矩阵](mod-compat-matrix.md) · [限制](mod-compat-runtime-limits.md)：374 包/214 DLL，另 2 空壳，开放 4/5。#3475–79 未随 414 发行。停其他联机、CoopBot、Versus、AllFloorsSafety、GGV Goop；避开 CC 重名。
 
