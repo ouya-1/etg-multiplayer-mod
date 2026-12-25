@@ -52,6 +52,7 @@ $fixture = @'
 namespace R19A.EtgMultiplayer {
 using System;
 using System.IO;
+using System.Diagnostics;
 using System.Collections.Generic;
 using Wire = MimicBeamWire;
 using Frame = MimicBeamWire.Frame;
@@ -419,15 +420,22 @@ public sealed class Probe {
     static void Profile(string label,int count,int rounds,bool strict,Action<int> action) {
         for(int warm=0;warm<1024;warm++) action(warm);
         var samples=new long[rounds];
+        var elapsed=new long[rounds];
+        Stopwatch.GetTimestamp();
         for(int trial=0;trial<rounds;trial++) {
             long start=GC.GetAllocatedBytesForCurrentThread();
+            long begin=Stopwatch.GetTimestamp();
             for(int index=0;index<count;index++) action(index);
+            elapsed[trial]=Stopwatch.GetTimestamp()-begin;
             samples[trial]=GC.GetAllocatedBytesForCurrentThread()-start;
         }
-        Console.WriteLine(label+" n="+count+" bytes="+String.Join(",",samples));
+        Array.Sort(elapsed);
+        Console.WriteLine(label+" n="+count+" bytes="+String.Join(",",samples)+" median_ns="
+            +Math.Round(elapsed[rounds/2]*1e9/Stopwatch.Frequency/count,2));
         if(strict) foreach(long bytes in samples) Check(bytes==0,label);
     }
     void HotPaths(int rounds,bool candidate) {
+        Profile("empty",16000,rounds,true,delegate(int index) {});
         var small=new Sample(7,4,6,"Default").f;
         var buffers=new Wire.ExactBuffers<byte>(2);
         Frame target=null;
