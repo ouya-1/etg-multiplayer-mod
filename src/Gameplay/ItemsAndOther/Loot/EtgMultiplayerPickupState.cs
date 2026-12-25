@@ -77,6 +77,9 @@ namespace EtgMultiplayer
                 return null;
             PickupState state = CapturePickupStateCore(pickup);
             if (state == null) return null;
+            // Native Drop copies the flask counter, but MidGameSerialize omits it.
+            if ((state.flags & 1) != 0 && pickup.GetType() == typeof(EstusFlaskItem))
+                state.extra.Add(((EstusFlaskItem)pickup).RemainingDrinks);
             bool external = false;
             if (Instance != null && Instance.pickupWireMap != null)
             {
@@ -541,6 +544,17 @@ namespace EtgMultiplayer
                     active.CurrentDamageCooldown = state.damageCooldown;
                     active.CurrentRoomCooldown = state.roomCooldown;
                     active.numberOfUses = state.uses;
+                    if (!inventory && (state.flags & 1) != 0 && state.extra.Count == 1
+                        && active.GetType() == typeof(EstusFlaskItem) && state.extra[0] is int)
+                    {
+                        EstusFlaskItem flask = (EstusFlaskItem)active;
+                        int remaining = (int)state.extra[0];
+                        if (remaining >= 0 && remaining <= flask.numDrinksPerFloor)
+                        {
+                            flask.m_remainingDrinksThisFloor = remaining;
+                            flask.sprite.SetSprite(remaining > 0 ? flask.HasDrinkSprite : flask.NoDrinkSprite);
+                        }
+                    }
                 }
             }
             // The ground state prevents first-pickup rewards from firing twice.

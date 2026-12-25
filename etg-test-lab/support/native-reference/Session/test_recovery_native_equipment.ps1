@@ -250,7 +250,15 @@ static class GlobalSparksDoer { public enum SparksType { BLACK_PHANTOM_SMOKE } p
 static class AkSoundEngine { public static void PostEvent(string name,object source) {} }
 static class BraveTime { public static float DeltaTime=.1f; }
 class tk2dSpriteAnimator { public tk2dBaseSprite sprite; public void PlayAndDestroyObject(string clip) {} }
-class tk2dBaseSprite { public object Collection; public int spriteId; public Vector2 WorldBottomLeft,WorldTopRight; public void SetSprite(object atlas,int index) {} }
+class tk2dBaseSprite {
+    public object Collection; public int spriteId; public Vector2 WorldBottomLeft,WorldTopRight;
+    public void SetSprite(object atlas,int index) {}
+    public void SetSprite(string name) { throw new Exception("unexpected flask"); }
+}
+class EstusFlaskItem : PlayerItem {
+    public int numDrinksPerFloor = 2, m_remainingDrinksThisFloor;
+    public string HasDrinkSprite, NoDrinkSprite;
+}
 class Bloodthirst {} class HealthHaver {} class BeamController {} class SpeculativeRigidbody {}
 class Projectile {
     public void AdjustPlayerProjectileTint(Color color,int priority) {}

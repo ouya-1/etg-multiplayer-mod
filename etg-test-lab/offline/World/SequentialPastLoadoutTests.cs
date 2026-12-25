@@ -135,6 +135,11 @@ public partial class PastLoadoutFixture
         public object Collection;
         public int spriteId;
         public void SetSprite(object collection, int id) { throw new Exception("unexpected orbital"); }
+        public void SetSprite(string name) { throw new Exception("unexpected flask"); }
+    }
+    class EstusFlaskItem : PlayerItem {
+        public int numDrinksPerFloor = 2, m_remainingDrinksThisFloor;
+        public string HasDrinkSprite, NoDrinkSprite;
     }
     class MetronomeItem : PassiveItem {}
     class ChestTeleporterItem : PlayerItem {}
