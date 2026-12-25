@@ -1,85 +1,34 @@
 #requires -Version 7.0
 # Strict C# 5. Real producer, model gates, wire, frame reader, receiver model and silence clock.
 # Unity, template catalog, capture setup and lossless synchronous transport are fixtures.
-param([switch]$R15Producer) # Optional negative control; the old producer should fail this test.
+param([switch]$R15Producer)
 $ErrorActionPreference = 'Stop'
 
-function Resolve-EtgmSrc([string]$Root, [string]$FileName) {
-    $hits = @(Get-ChildItem -LiteralPath (Join-Path $Root 'src') -Recurse -File -Force -Filter $FileName |
-        Where-Object Name -eq $FileName)
-    if ($hits.Count -ne 1) { throw "Expected one $FileName under src, found $($hits.Count)" }
-    $hits[0].FullName
-}
-
-function Resolve-EtgmGitSrc([string]$Root, [string]$Revision, [string]$FileName) {
-    $hits = @(git --no-pager --no-optional-locks --no-lazy-fetch -c core.quotePath=false -C $Root ls-tree -r --name-only --end-of-options $Revision -- src |
-        Where-Object { [IO.Path]::GetFileName($_) -ceq $FileName })
-    if ($LASTEXITCODE -or $hits.Count -ne 1) { throw "Expected one $FileName under src at $Revision, found $($hits.Count)" }
-    "${Revision}:$($hits[0])"
-}
-
-$root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
-function Read([string]$file) {
-    $path = if ([IO.Path]::GetDirectoryName($file)) { Join-Path $root $file } else { Resolve-EtgmSrc $root $file }
-    if ((Get-Item -LiteralPath $path).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Link: $file" }
-    [IO.File]::ReadAllText($path).Replace([string][char]13,'')
-}
-function Slice($source, $start, $stop) {
-    $a = $source.IndexOf($start, [StringComparison]::Ordinal)
-    if ($a -lt 0) { throw "Missing $start" }
-    $b = $source.IndexOf($stop, $a + $start.Length, [StringComparison]::Ordinal)
-    if ($b -lt 0) { throw "Missing $stop" }
-    $source.Substring($a, $b - $a)
-}
-function Member($source, $start) {
-    (Slice $source $start ([char]10 + '        }')) + [char]10 + '        }' + [char]10
-}
-$s = Read 'EtgMultiplayerPlayerShots.cs'
-$mod = Read 'EtgMultiplayerMod.cs'
-$l = Read 'EtgMultiplayerPlayerShotLease.cs'
-$net = Read 'EtgMultiplayerProjectiles.cs'
-$wire = Read 'EtgMultiplayerProtocol.cs'
-$stub = Read 'etg-test-lab/offline/Gameplay/PlayerShotProductionTests.cs'
+. (Join-Path $PSScriptRoot 'PlayerShotProductionFixture.ps1') -Model `
+    -Protocol 'EtgMultiplayerProtocol.cs' -Recovery 'EtgMultiplayerReconnect.cs' `
+    -NetworkUnits 'EtgMultiplayerProjectileWire.cs','PlayerShotShapeWire.cs','EtgMultiplayerCompatShotShellWire.cs'
 $r15 = Read 'etg-test-lab/offline/Gameplay/test_r15_c_playershotproducti.ps1'
-$producer = Read 'EtgMultiplayerPlayerShotProduction.cs'
 if ($R15Producer) {
-    $env:GIT_NO_LAZY_FETCH = '1'
-    $lines = git --no-optional-locks -C $root show (Resolve-EtgmGitSrc $root 'c857d2bd' 'EtgMultiplayerPlayerShotProduction.cs')
+    $lines = git --no-optional-locks --no-lazy-fetch -C $root show --no-ext-diff --no-textconv 'c857d2bd:src/EtgMultiplayerPlayerShotProduction.cs'
     if ($LASTEXITCODE) { throw 'R15C source unavailable' }
-    $producer = $lines -join [char]10
-    Write-Host 'NEGATIVE CONTROL: c857d2bd producer'
+    $start = 'if (!entry.ended && entry.modelLinear)'
+    $stop = 'return (!entry.ended || now < entry.replayUntil)'
+    $legacy = Slice (Member ($lines -join "`n") 'private static bool PlayerShotTargetDue(') $start $stop
+    $current = Slice (Member $production 'private static bool PlayerShotTargetDue(') $start $stop
+    $production = $production.Replace($current, $legacy.Replace('PlayerShotSendDecision.', 'Port.'))
+    Write-Host 'NEGATIVE CONTROL: c857d2bd model delivery predicate'
 }
-if (!$s.Contains('shot.frame.AdvanceSilence(BraveTime.DeltaTime, Time.frameCount) > 0.75f')) { throw 'Review receiver deadline' }
-
-$cs = 'using System.Text;' + [char]10 + (Slice $stub 'using System;' 'private SendResult TrySendTo(')
-$cs = $cs.Replace('float unscaledTime =', 'float timeScale = 1f, unscaledTime =')
-$cs = $cs.Replace('public class Projectile : Component' + [char]10 + '{',
-    'public class Projectile : Component { public void GetComponents<T>(List<T> output) { output.Clear(); }')
-$cs = $cs.Replace('public CoreDamageTypes damageTypes;', 'public CoreDamageTypes damageTypes;' +
-    (Slice $net 'public float silence;' 'public bool relocateFrame;'))
-$cs += Slice $stub 'private static Peer Member(' 'private static Projectile Shot('
-$cs += Slice $s 'private const byte MsgPlayerShots' 'private void MarkTeammateShotEnded('
-$cs += (Slice $mod 'private readonly Dictionary<PeerHandle, Peer> pendingTransportRecovery' ';') + ';' + [char]10
-$cs += Slice $s 'private const float PlayerShotReplayWindow' 'private float playerShotModelDiagAt'
-$cs += Slice $s 'private const float PlayerShotModelKeepaliveSeconds' 'private static class PlayerShotModel'
-$cs += Slice $s 'private enum PlayerShotSendDecision' 'private void PlayerShotModelDiagLog('
-$cs += Slice $s 'private static ulong PlayerShotKey(' 'private NetworkProjectile DescribeGunShot('
-foreach ($method in @('private Projectile ResolvePlayerShotPrefab(', 'private static void ReadLocalPlayerShot(',
-    'private byte[] BuildPlayerShotPacket(', 'private void ForgetLocalPlayerShot(', 'private static void ReadPlayerShotFrame(')) {
-    $cs += Member $s $method
-}
-$cs += Slice $l 'private const int PlayerShotHeaderSize' 'private bool TryPlayerShotOwner('
-$cs += Slice $l 'private bool PrepareLocalPlayerShotOwner(' 'private const int SourceClockTraceCapacity'
+$cs += Slice $shots 'private sealed class PlayerShotsState' 'private readonly PlayerShotLifecycleCountersCore'
+$cs += Slice $shots 'private bool PlayerShotModelModuleCharged(' 'private void PlayerShotModelDiagLog('
+$cs += Member $shots 'private Projectile ResolvePlayerShotPrefab('
+$cs += Member $shots 'private static void ReadPlayerShotFrame('
 
 # Reuse only C# setup text, never execute R15C or include its always-false model gate.
-$cs += Slice $r15 'private sealed partial class Peer {' 'sealed class PlayerShot {'
-$cs += Member $s 'private sealed class PlayerShot'
-$cs += Slice $r15 'readonly Dictionary<uint, float> pendingPlayerShotEnds' 'Projectile ResolvePlayerShotPrefab('
+$cs += Slice $r15 'internal sealed partial class Peer {' 'Projectile ResolvePlayerShotPrefab('
 $capture = Slice $r15 'static void Check(' 'const int N ='
 $cs += $capture.Replace('CaptureLocalPlayerShot(p);','p.specRigidbody.Velocity = new Vector2(0, 2); CaptureLocalPlayerShot(p);').Replace(
     'e.local.frame.kind = 1;', 'e.local.frame.kind = 1; e.local.frame.template = 38;')
 $cs += @'
-        sealed class ReplaySpriteMesh {}
         static readonly Gun catalog = new Gun { PickupObjectId = 38 };
         static Gun ResolveWireGun(ushort id) { return id == catalog.PickupObjectId ? catalog : null; }
 
@@ -98,7 +47,7 @@ $cs += @'
         SendResult TrySendTo(byte[] packet, PeerHandle target) {
             int slot = target.id - 100;
             if (++packets == 1) firstSlot = slot;
-            Check(packets <= 12 && slot >= 1 && slot <= 3 && playerShotWindowScratch.Count <= 256, "budget/slot");
+            Check(packets <= 12 && slot >= 1 && slot <= 3 && shotCapture.playerShotWindowScratch.Count <= 256, "budget/slot");
             if (slot == blocked) return SendResult.WouldBlock;
             WireEnvelope env; string reason;
             Check(EnvelopeCodec.TryRead(packet, packet.Length, out env, out reason) && packet.Length <= 1200
@@ -209,17 +158,24 @@ $cs += @'
                 && shared > prior && e.GetTarget(0).lastFrameSentAt == shared, "false renewal");
             h.blocked = 0;
             for (int i = 0; i < 3 && e.GetTarget(2).lastFrameSentAt == prior; i++) h.Step(20);
-            Check(h.packets == 1 && h.firstSlot == 3 && e.sendDecision == PlayerShotSendDecision.None
+            Check(h.packets == 1 && h.firstSlot == 3 && e.sendDecision == (byte)PlayerShotSendDecision.None
                 && e.GetTarget(2).lastFrameSentAt > shared && e.GetTarget(0).lastFrameSentAt == shared
                 && e.GetTarget(1).lastFrameSentAt == shared && h.overduePairs == 0, "retry starved");
             Console.WriteLine("PASS WouldBlock: no false renewal; independent retry with shared decision=None");
         }
+        static void SilenceClock() {
+            var replica = new NetworkProjectile();
+            Check(replica.AdvanceSilence(.75f, 1) == .75f && replica.AdvanceSilence(.1f, 1) == .75f,
+                "duplicate silence tick");
+            Check(replica.AdvanceSilence(0f, 2) == .75f && replica.AdvanceSilence(.01f, 3) > .75f,
+                "paused or overdue silence");
+        }
         public static int Run() {
-            Check(WireProtocol.Revision == 255 && WireProtocol.CompatibilityRevision == 403
+            Check(WireProtocol.Revision == 255 && WireProtocol.CompatibilityRevision == 415
                 && PlayerShotProductionScanBudget == 256 && PlayerShotSendBudget == 12 && Warm >= 5000, "contract");
             catalog.DefaultModule.projectiles.Add(new Projectile());
             int checks = 0, failures = 0;
-            foreach (Action test in new Action[] { delegate { Stress(20, Warm); }, IndependentRetry,
+            foreach (Action test in new Action[] { SilenceClock, delegate { Stress(20, Warm); }, IndependentRetry,
                     delegate { Stress(18, 360); }, delegate { Stress(17, 340); } }) {
                 checks++;
                 try { test(); } catch (Exception e) { failures++; Console.WriteLine("FAIL " + e.Message); }
@@ -231,30 +187,4 @@ $cs += @'
     }
 }
 '@
-$cs += [char]10 + (Slice $wire 'namespace EtgMultiplayer' 'public struct WireSessionKey')
-$cs += (Slice $wire 'public struct WireEnvelope' 'public sealed class RemotePoseGate') + '}' + [char]10
-$cs += $producer.Substring($producer.IndexOf('namespace EtgMultiplayer'))
-
-$csc = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
-$dir = Join-Path ([IO.Path]::GetTempPath()) ('.r18b-' + [guid]::NewGuid().ToString('N'))
-$source = Join-Path $dir 'Fixture.cs'
-$dll = Join-Path $dir 'Fixture.dll'
-$oldTemp, $oldTmp = $env:TEMP, $env:TMP
-New-Item -ItemType Directory -Path $dir -ErrorAction Stop | Out-Null
-try {
-    $env:TEMP = $env:TMP = $dir
-    [IO.File]::WriteAllText($source, $cs, [Text.UTF8Encoding]::new($true))
-    & $csc /nologo /langversion:5 /utf8output /target:library /optimize+ '/nowarn:0649,0414,0169' "/out:$dll" $source (Resolve-EtgmSrc $root 'EtgMultiplayerProjectileWire.cs') (Resolve-EtgmSrc $root 'EtgMultiplayerProjectileMotion.cs')
-    if ($LASTEXITCODE) { throw "csc exit $LASTEXITCODE" }
-    $assembly = [Reflection.Assembly]::Load([IO.File]::ReadAllBytes($dll))
-    $type = $assembly.GetType('EtgMultiplayer.EtgMultiplayerPlugin', $true)
-    $failures = $type::Run()
-    if ($failures) { throw "R18B failures=$failures" }
-} finally {
-    $env:TEMP, $env:TMP = $oldTemp, $oldTmp
-    if ((Get-Item -LiteralPath $dir -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'scratch replaced' }
-    foreach ($item in @($source,$dll)) {
-        if ([IO.File]::Exists($item)) { [IO.File]::Delete($item) }
-    }
-    [IO.Directory]::Delete($dir)
-}
+Invoke-ShotFixture 'R18B'
