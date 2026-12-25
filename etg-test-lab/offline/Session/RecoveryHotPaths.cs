@@ -529,6 +529,9 @@ namespace EtgMultiplayer
                 new EtgMultiplayerPlugin().Journal();
                 rows.Add("PASS behavior; managed room/native seams, prebuilt journal + world/watermark checks + synthetic NPC body, synchronous transport, real queue + memory file framing");
                 rows.Add("case\tround\toperations\traw_thread_B\tB/op\tp50_ns\tp99_ns\tmax_ns");
+                GC.Collect();
+                GC.WaitForPendingFinalizers();
+                GC.Collect();
                 foreach (var measure in cases) measure();
                 GC.KeepAlive(escaped); GC.KeepAlive(sink);
                 return rows.ToArray();
