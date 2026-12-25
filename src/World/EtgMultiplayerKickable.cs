@@ -39,6 +39,7 @@ namespace EtgMultiplayer
             public string breakAnimName;
             public bool destroyOnBreak, makeParallelOnBreak, explodesOnBreak;
             public Vector3 initialPosition;
+            public bool detachedFromHierarchy;
         }
 
         private sealed class KickableSnapshot
@@ -69,6 +70,8 @@ namespace EtgMultiplayer
         }
 
         private readonly KickableState kickableState = new KickableState();
+
+        static partial void DetachKickableFromRoomHierarchy(KickableBinding binding);
 
         // #642：这次请求来自哪个槽位（0 = 主机自己踢）。与 requestedKickable 同生共死，
         // 只在 `ApplyKickableRequest` 调用原生 Interact 的那一小段里有效。
@@ -439,6 +442,14 @@ namespace EtgMultiplayer
             if (binding.item.timerVFX != null && (!binding.minor.IsBroken || (value.Flags & KickableWire.Broken) != 0))
                 binding.item.timerVFX.SetActive((value.Flags & KickableWire.Fusing) != 0);
             if (binding.minor.IsBroken) { snapshot.applied = snapshot.value.Sequence; return; }
+            bool rolling = (value.Flags & KickableWire.Rolling) != 0;
+            bool moved = rolling || value.X != binding.initialPosition.x
+                || value.Y != binding.initialPosition.y || value.Z != binding.initialPosition.z;
+            if (moved && !binding.detachedFromHierarchy)
+            {
+                DetachKickableFromRoomHierarchy(binding);
+                binding.detachedFromHierarchy = true;
+            }
             PositionKickable(binding, new Vector3(value.X, value.Y, value.Z));
             if ((value.Flags & KickableWire.Broken) != 0)
             {
@@ -454,9 +465,11 @@ namespace EtgMultiplayer
             {
                 if (binding.item.spriteAnimator != null) binding.item.spriteAnimator.Stop();
                 binding.item.sprite.SetSprite(value.Sprite);
-                if ((value.Flags & KickableWire.Rolling) != 0) DeregisterRollingKickable(binding);
+                if (rolling) DeregisterRollingKickable(binding);
                 else
                 {
+                    if (moved && binding.placementRoom != null && binding.placementRoom.IsRegistered(binding.item))
+                        DeregisterRollingKickable(binding);
                     RoomHandler room = binding.item.transform.position.GetAbsoluteRoom();
                     if (room != null && !room.IsRegistered(binding.item)
                         && !RoomHandler.unassignedInteractableObjects.Contains(binding.item))

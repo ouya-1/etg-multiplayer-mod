@@ -6804,6 +6804,11 @@
       "path": "offline/Gameplay/test_decoy_authoritative_entity_sync.ps1",
       "capabilities": ["offline", "source", "compiler"],
       "review": "Authoritative Decoy spawn/visibility/shootable break sync for host and client casts, repeated same-spot unique IDs, shop steal restoration, and single attract/explosion/other-steal controls."
+    },
+    {
+      "path": "offline/World/test_normal_door_kickable_crossing.ps1",
+      "capabilities": ["offline", "source", "compiler"],
+      "review": "Host normal door opening for living remote players, client kickable room-hierarchy detachment and missed-rolling deregistration, spare barrel fireplace transit, and locked/sealed/boss/one-way/pressure/pit/wall negative controls."
     }
   ]
 }

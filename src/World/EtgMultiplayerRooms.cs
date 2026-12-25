@@ -1279,6 +1279,7 @@ namespace EtgMultiplayer
             if (!sessionStarted || !CanCreateEnemyDummies()) return;
             if (!IsClient)
             {
+                TickRemoteNormalDoors();
                 roomObservationTimer -= dt;
                 if (roomObservationTimer <= 0f)
                 {
@@ -1452,6 +1453,7 @@ namespace EtgMultiplayer
             nativeCombatDeathOwners.Clear();
             networkRoomLedger.ResetHostSequence();
             roomStateTimer = roomObservationTimer = 0f;
+            ClearRemoteNormalDoorState();
         }
 
         // Only the host confirms party exploration. The host uses its own occupancy
