@@ -128,7 +128,7 @@ public class GameManager
 public class BraveBehaviour : Component { public int EnvId; }
 public class ForgeCrushDoorController : BraveBehaviour { }
 public class ForgeFlamePipeController : BraveBehaviour { public bool m_hasBurst; }
-public class BrazierController : BraveBehaviour { public GameObjectBody specRigidbody; public bool m_flipped; }
+public class BrazierController : BraveBehaviour { public GameObjectBody specRigidbody; public bool m_flipped; public Vector2 m_cachedFlipVector; }
 public class GameObjectBody { public bool enabled; }
 public class BasicTrapController : BraveBehaviour { public int Triggers; public void Trigger() { Triggers++; } }
 public class HangingObjectController : BraveBehaviour { }

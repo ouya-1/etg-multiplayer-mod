@@ -315,7 +315,7 @@ class Probe {
     // The whole real frame-entry body runs. Only the unrelated gameplay, profiling,
     // presentation and transport boundaries below are inert or record their call phase.
     $lateUpdate
-    bool profileEnabled, auditFrame;
+    bool profileEnabled, auditFrame, useGUILayout, panelOpen;
     System.Diagnostics.Stopwatch profileClock;
     OfflineSteamFrame steamSocketsTransport;
     int latePhase;
@@ -431,13 +431,17 @@ class Probe {
         CheckFrame(sent==0 && scratchPlainRemoveIds.Count==1 && returned==1,"sub-capacity remove remains queued");
         auditFrame=true;
         steamSocketsTransport=new OfflineSteamFrame(this);
+        panelOpen=true;
         LateUpdate();
+        CheckFrame(useGUILayout,"panel opened");
         CheckFrame(latePhase==4 && Time.frameCount==frame && sent==1 && plainCount==1 &&
             scratchPlainRemoveIds.Count==0,"sub-capacity remove sent in the same LateUpdate");
         auditFrame=false;
         try {
             ++Time.frameCount;
+            panelOpen=false;
             LateUpdate();
+            CheckFrame(!useGUILayout,"panel closed");
             CheckFrame(Time.frameCount==frame+1 && sent==1 && plainCount==1 &&
                 scratchPlainRemoveIds.Count==0 && captureLedger.NeedsRemoveFlush(Time.frameCount),
                 "empty next frame must not resend the retired ID");
@@ -673,7 +677,7 @@ $null = New-Item -ItemType Directory -Path $dir
 try {
     $env:TMP=$env:TEMP=$dir
     [IO.File]::WriteAllText($cs,$fixture)
-    & "$fw\csc.exe" /nologo /noconfig /langversion:5 /optimize+ /codepage:65001 '/nowarn:0649,0414,0169' "/r:$fw\System.dll" "/r:$fw\System.Core.dll" "/out:$exe" $cs @refs
+    & "$fw\csc.exe" /nologo /noconfig /langversion:5 /optimize+ /utf8output /codepage:65001 '/nowarn:0649,0414,0169' "/r:$fw\System.dll" "/r:$fw\System.Core.dll" "/out:$exe" $cs @refs
     if ($LASTEXITCODE) { throw "R27A compile failed: $LASTEXITCODE" }
     & $exe
     if ($LASTEXITCODE) { throw "R27A test failed: $LASTEXITCODE" }

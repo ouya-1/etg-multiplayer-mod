@@ -321,10 +321,8 @@ public static class Stage15FrameTrace
         Require(flat.DescendantNodes().OfType<InvocationExpressionSyntax>().Count(c =>
             Tokens(c.Expression) == "TryInstallStartupHook") == 76, "Awake total hook count");
         var direct = flat.Statements.Select(Step).ToList();
-        int first = direct.IndexOf("steamSocketsRoomPolicy=newSteamSocketsRoomPolicy(Config)");
-        Require(first > 0 && direct[first-1] == "Application.runInBackground=true" &&
-            direct.IndexOf("chestCarryAuthorityEnabled=runtimeConfig.ChestCarryAuthority.Value") + 1 ==
-                direct.IndexOf("InitRoomVisibilityDiagnostics"), "Startup config placement");
+        Trace("Startup config placement", flat, "Application.runInBackground=true steamSocketsRoomPolicy=newSteamSocketsRoomPolicy(Config) " +
+            "chestCarryAuthorityEnabled=runtimeConfig.ChestCarryAuthority.Value InitRoomVisibilityDiagnostics ParseArgs");
         Require(flat.DescendantNodes().OfType<InvocationExpressionSyntax>().Count(c =>
             Tokens(c.Expression) == "Config.Bind") == 30, "Startup Config.Bind count");
         return flat;

@@ -139,6 +139,8 @@ $members = @(
         Get-Members 'EtgMultiplayerWeapons.cs' @('NoRemoteGun','PhaseIdle','PhaseFire','PhaseCharge','PhaseSlash','PhaseThrownOut','ShadowShotBit')
         Get-Members 'EtgMultiplayerPlayerMeshes.cs' @('ToWireGunId','FromWireGunId','ResolveWireGun','RemoteSecondarySample','RemoteWeaponDescriptor','ShadowShotPulse')
     }
+    if ($isBaseline) { Get-Members 'EtgMultiplayerShadowPlayer.cs' @('ShadowBeamEffectEnter','ShadowBeamEffectExit') }
+    else { Get-Members 'EtgMultiplayerShadowPlayer.cs' @('ShadowBeamHooks') }
     Get-Members 'EtgMultiplayerShadowPlayer.cs' @(
         'ShadowPlayerGunsEnabled','shadowPlayerSet','shadowProjectiles','shadowBeams',
         'shadowBeamSourceGunIds','BasicBeamReflectedBeamField','GunClearBeamsMethod','shadowDestroyBeamScratch','shadowDestroyBeamVisited',
@@ -146,7 +148,7 @@ $members = @(
         'shadowEffectDepth','ShadowPeerRig','shadowPeers',
         'IsShadowPlayer','IsShadowProjectile','IsShadowBeam',
         'ForceDestroyShadowBeamRecursive','ForceDestroyShadowGunBeams',
-        'ShadowBeamEffectEnter','ShadowBeamEffectExit','TickShadowPlayer','EquipShadowGun',
+        'TickShadowPlayer','EquipShadowGun',
         'primaryBeamMeshes','HiddenShadowPrimaryBeam','hiddenShadowPrimaryBeams','shadowDeadBeamsScratch',
         'PrimaryBeamKey','UpdatePrimaryBeamMesh','ReleasePrimaryBeamMesh',
         'SyncShadowPrimaryBeams','SyncShadowGunPrimaryBeams',
@@ -253,17 +255,20 @@ if (!$isBaseline) {
     Add-CandidateMember 'public Action<SpeculativeRigidbody, Vector2, IntVector2> OnPostRigidbodyMovement;' 'public Vector2 Velocity;'
     Add-CandidateMember 'public Projectile()' 'public bool HasDefaultTint; public Color DefaultTintColor; public SpeculativeRigidbody specRigidbody = null;'
     Add-CandidateMember 'public ushort template, spriteId;' 'public Projectile projectile; public Vector2 scale,velocity; public float angle;'
+    if (!$AssocHandoff) {
+        Add-CandidateMember 'private sealed class NetworkProjectile' 'private class ProjectileMotionHistory {} private struct SourceSampleClock {}'
+    }
     Add-CandidateMember 'private sealed class NetworkProjectile' @'
-private class ProjectileMotionHistory {} private struct SourceSampleClock {} private class ReplaySpriteMesh {} private class PlayerShotAfterImage {}
+private class ReplaySpriteMesh {} private class PlayerShotAfterImage {}
 private sealed class BeamScope {public object Lifetime=new object();public Guid Session=Guid.NewGuid();public uint Epoch=1,binding=1;public int Slot,Floor=1;public bool Client,Blocked;public uint LocalBinding(){return binding;}}
 private readonly BeamScope ShotLeasePort=new BeamScope();
 private bool LocalVitalsReady(){return GameManager.Instance!=null && GameManager.Instance.PrimaryPlayer!=null;}
 '@
     if ($AssocHandoff) {
-        $testTypes=$testTypes.Replace('private class ProjectileMotionHistory {}','private struct ProjectileMotionHistory { public int Count; public float NewestTime; public void Add(float x,float y,float z,float t,uint seq,float vx,float vy){if(Count==0 || t>NewestTime){Count++;NewestTime=t;}} }').Replace('struct SourceSampleClock {}','struct SourceSampleClock {public void Reset(){}}').Replace('class ReplaySpriteMesh {}','class ReplaySpriteMesh {public void Reset(){}}')
+        $testTypes=$testTypes.Replace('class ReplaySpriteMesh {}','class ReplaySpriteMesh {public void Reset(){}}')
         Add-CandidateMember 'public float lastPacket;' 'public uint sourceMillis;public float damage,receivedAt,createdAt,silence;public int clockCalibration,silenceFrame;public CoreDamageTypes damageTypes;'
         Add-CandidateMember 'public static Vector2 zero' 'public static Vector2 one{get{return new Vector2(1,1);}}'
-        $testTypes = (Add-AssocIngress77Types $testTypes).Replace('(byte)(ProtocolRevision + 1)','unchecked((byte)(ProtocolRevision+1))')
+        $testTypes = $testTypes.Replace('(byte)(ProtocolRevision + 1)','unchecked((byte)(ProtocolRevision+1))')
         $testTypes=$testTypes.Replace('private const uint Magic = 0x4554474Du;', 'private const uint Magic = WireProtocol.Magic;').Replace('private const byte ProtocolRevision = 5;', 'private const byte ProtocolRevision = WireProtocol.Revision;').Replace('mod.TestAssocHandoff(stockGun);','mod.TestAssocHandoff(stockGun);mod.TestP8Relay(stockGun);').Replace('public int assignedSlot;', 'public PeerHandle handle;public bool associatedMeshes,recoveryRequired,transportRecoveryPending;public uint highestPlayerMeshId;public int assignedSlot;').Replace('public int slot;', 'public int slot;').Replace('public uint binding;', 'public uint epoch=1;public Guid session=Guid.NewGuid();public uint binding;')
 
     }

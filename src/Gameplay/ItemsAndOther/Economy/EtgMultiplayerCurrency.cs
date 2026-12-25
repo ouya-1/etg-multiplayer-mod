@@ -477,11 +477,9 @@ namespace EtgMultiplayer
             return false;
         }
 
-        // 元货币的“原生拾取”后置：`CurrencyPickupPrefix` 对局外货币故意返回 true（走原生，
-        // 不进 team 账本），所以本体的拾取真的发生了——这里只负责让世界里的同一枚在四端撤除。
-        // 普通币走 claim/grant，前缀返回 false，本后置的元货币判定直接跳过。
-        public static void CurrencyPickupPostfix(CurrencyPickup __instance, PlayerController player)
+        public static void CurrencyPickupPostfix(CurrencyPickup __instance, PlayerController player, bool __runOriginal)
         {
+            if (!__runOriginal) return;
             try
             {
                 EtgMultiplayerPlugin plugin = Instance;

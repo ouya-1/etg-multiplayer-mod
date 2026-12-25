@@ -117,6 +117,34 @@ function New-TestInputIndex {
     }
 }
 
+function Get-TestInputConsumer {
+    param($Index, [string[]]$TestDirectories)
+    $inputs = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($tree in $Index.Compilation.SyntaxTrees) {
+        [void]$inputs.Add([IO.Path]::GetFileName($tree.FilePath))
+        foreach ($node in $tree.GetRoot().DescendantNodes()) {
+            if ($node -is [Microsoft.CodeAnalysis.CSharp.Syntax.BaseTypeDeclarationSyntax] -and $node.Identifier.ValueText -ne 'EtgMultiplayerPlugin') {
+                [void]$inputs.Add($node.Identifier.ValueText)
+            } elseif ($node.Parent -is [Microsoft.CodeAnalysis.CSharp.Syntax.TypeDeclarationSyntax] -and $node.Parent.Identifier.ValueText -eq 'EtgMultiplayerPlugin') {
+                if ($node -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax]) {
+                    foreach ($variable in $node.Declaration.Variables) { [void]$inputs.Add($variable.Identifier.ValueText) }
+                } elseif ($node.Identifier.ValueText) { [void]$inputs.Add($node.Identifier.ValueText) }
+            }
+        }
+    }
+    $references = [regex]'\b[\w]+\.cs\b|(?<=["''.:])\w+(?=["''(])'
+    foreach ($directory in $TestDirectories) {
+        $root = Get-TestInputPlainItem $directory
+        foreach ($file in Get-ChildItem -LiteralPath $root.FullName -Filter 'test_*.ps1' -File -Recurse -Force) {
+            if ($file.BaseName -match '(?:^|_)(?:probe|live|authorized|helper|library|e2e)(?:_|$)') { continue }
+            $script = Get-TestInputPlainItem $file.FullName
+            foreach ($match in $references.Matches([IO.File]::ReadAllText($script.FullName, [Text.Encoding]::UTF8))) {
+                if ($inputs.Contains($match.Value)) { $script.FullName; break }
+            }
+        }
+    }
+}
+
 function Get-TestMember {
     [CmdletBinding(DefaultParameterSetName='Id')]
     param(

@@ -694,7 +694,7 @@ $fixture = @'
         menu.networkMenuView=NetworkMenuView.Join;
         menu.networkAddressInput.Text="play.example.org";
         var join=menu.JoinDirect(UdpConnectTarget.Parse(menu.networkAddressInput.Text,menu.cfgRemotePort.Value),DirectJoinSource.Menu);
-        Check(join.MoveNext() && Dns.requested=="play.example.org" && menu.events.Count==0,"no connection while resolving");
+        Check(join.MoveNext() && Dns.requested=="play.example.org" && menu.events.Count==0 && menu.joinClock.ConnectStarted==0f,"no connection or clock while resolving");
         var original=Dns.lookup;
         Check(!menu.JoinDirect(UdpConnectTarget.Parse(menu.networkAddressInput.Text,menu.cfgRemotePort.Value),DirectJoinSource.Menu).MoveNext()
             && Dns.lookup==original,"same target submitted twice keeps the first lookup");
@@ -714,7 +714,7 @@ $fixture = @'
             if(cancelled) rejected.networkMenuView=NetworkMenuView.Choose;
             Dns.lookup.SetResult(host);
             Check(!pending.MoveNext() && rejected.udpTransport.last==null && rejected.sessionAdmission.ClientTeamEntryGranted
-                && !rejected.networkMenuJoinView.direct && rejected.ipField=="127.0.0.1" &&
+                && !rejected.networkMenuJoinView.direct && rejected.joinClock.ConnectStarted==0f && rejected.ipField=="127.0.0.1" &&
                 (cancelled ? rejected.events.Count==0 : rejected.events.Single().StartsWith("reject=") && rejected.networkMenuStatus.Text.Contains("IPv4")),
                 "failed or cancelled lookup does not replace session: "+host);
         }
@@ -744,8 +744,10 @@ $fixture = @'
         Check(retry.MoveNext(),"edited port starts new lookup");
         Dns.lookup.SetResult(Dns.requested);
         Check(!retry.MoveNext() && edit.udpTransport.last.Port==9999,"new target accepted");
+        float acceptedAt=edit.joinClock.ConnectStarted;
+        Time.unscaledTime+=1f;
         first.SetResult("play.example.org");
-        Check(!stale.MoveNext() && edit.udpTransport.last.Port==9999 && edit.grantAtPeerInstall.Count==1,"late DNS cannot replace new target");
+        Check(!stale.MoveNext() && edit.udpTransport.last.Port==9999 && edit.grantAtPeerInstall.Count==1 && edit.joinClock.ConnectStarted==acceptedAt,"late DNS cannot replace new target or restart clock");
     }
 '@
 $interaction = [IO.File]::ReadAllText((Join-Path $src 'Gameplay/ItemsAndOther/Coop/EtgMultiplayerCoopRecoveryInteractionCore.cs'))
