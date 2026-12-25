@@ -91,7 +91,7 @@ Assert-C6Call $resolver[0] 'harmony.Patch' '(target,prefix:prefix,postfix:postfi
 $prefix = Get-C6Member Currency $plugin CurrencyPickupPrefix
 $postfix = Get-C6Member Currency $plugin CurrencyPickupPostfix
 Assert-C6Text "$($prefix.Modifiers) $($prefix.ReturnType) $($prefix.ParameterList)" 'public static bool (CurrencyPickup __instance, PlayerController player, bool __runOriginal)' 'prefix ABI'
-Assert-C6Text "$($postfix.Modifiers) $($postfix.ReturnType) $($postfix.ParameterList)" 'public static void (CurrencyPickup __instance, PlayerController player)' 'postfix ABI'
+Assert-C6Text "$($postfix.Modifiers) $($postfix.ReturnType) $($postfix.ParameterList)" 'public static void (CurrencyPickup __instance, PlayerController player, bool __runOriginal)' 'postfix ABI'
 Assert-C6Call $prefix 'plugin.BeginLocalCoinClaim' '(coin,player)'
 Assert-C6Call $prefix 'plugin.GrantTeamIncome' '(coin,0,0u,default(PeerHandle))'
 Assert-C6Call $prefix 'plugin.GrantPersonalCoinReturn' '(coin,0,0u,default(PeerHandle))'
@@ -346,9 +346,15 @@ $matchesNamespace
         currencyState.coinIdByObject[91] = 19;
         Instance = this;
         sessionStarted = true;
-        CurrencyPickupPostfix(pickup, GameManager.Instance.PrimaryPlayer);
+        CurrencyPickupPostfix(pickup, GameManager.Instance.PrimaryPlayer, false);
+        Reject(currencyState.metaCoinsCollectedNative != 0 || currencyState.localCollectedMetaCoins.Count != 0
+            || !currencyState.coinIdByObject.ContainsKey(91) || currencyState.coinIdByObject[91] != 19
+            || !currencyState.worldCoins.ContainsKey(19) || currencyState.worldCoins[19].pickup != pickup
+            || currencyState.worldCoins[19].localCollectedMeta, "skipped native pickup preserves mapped meta coin");
+        CurrencyPickupPostfix(pickup, GameManager.Instance.PrimaryPlayer, true);
         Instance = null;
-        Check(currencyState.localCollectedMetaCoins.Contains(19) && !currencyState.worldCoins.ContainsKey(19), "personal meta removed locally");
+        Check(currencyState.metaCoinsCollectedNative == 1 && currencyState.localCollectedMetaCoins.Contains(19)
+            && !currencyState.coinIdByObject.ContainsKey(91) && !currencyState.worldCoins.ContainsKey(19), "personal meta removed locally");
         Check(!currencyState.coinTerminals.IsTerminal(19) && currencyState.incomeLedger.TotalCommitted == 0, "meta not team income");
         Check(!currencyState.personalCoinCreditDedup.TryClaimCredit(branch,branch,2,3,20,6), "nonowner refused");
         Check(currencyState.personalCoinCreditDedup.TryClaimCredit(branch,branch,2,2,20,6), "owner credited");
@@ -368,8 +374,8 @@ $matchesNamespace
         new EtgMultiplayerPlugin().Recovery();
         new EtgMultiplayerPlugin().Terminals();
         new EtgMultiplayerPlugin().Boundaries();
-        if (checks != 44 || negatives != 3) throw new Exception("C6 assertion/negative count incomplete");
-        Console.WriteLine("C6 C#5 PASS: {0}/44 assertions, {1}/3 negatives", checks, negatives);
+        if (checks != 45 || negatives != 4) throw new Exception("C6 assertion/negative count incomplete");
+        Console.WriteLine("C6 C#5 PASS: {0}/45 assertions, {1}/4 negatives", checks, negatives);
     }
 }
 }

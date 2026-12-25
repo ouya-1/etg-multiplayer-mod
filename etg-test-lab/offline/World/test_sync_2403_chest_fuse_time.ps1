@@ -34,6 +34,7 @@ $members = @(
     Member 'private static bool RepairChestView('
     Member 'private bool ReplayRetiredChestCarry('
     Member 'private byte[] BuildEnvironmentStatePacket('
+    Member 'private void EnvironmentReplayEpisodeClear('
 ) -join [Environment]::NewLine
 # Keep the actual size checks, state admission, recovery, revision gate and fuse dispatch.
 $reader = @(
@@ -47,7 +48,7 @@ $rootNode=[Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]:
 $core=@($rootNode.DescendantNodes()|Where-Object {$_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'EnvironmentReplayQueueCore'})
 $owner=@($rootNode.DescendantNodes()|Where-Object {$_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'EtgMultiplayerEnvironmentState'})
 if($core.Count -ne 1 -or $owner.Count -ne 1){throw 'Ambiguous environment state owner'}
-$fields=@('replayQueue','completedMimicChestSources','chestTerminalViews','environmentStates','pendingEnvironmentStates','pendingEnvironmentReplays','lightingClientChest','replayingChestFuse')
+$fields=@('replayQueue','completedMimicChestSources','chestTerminalViews','environmentStates','pendingEnvironmentStates','pendingEnvironmentReplays','pendingEnvironmentReplayAttempts','pendingEnvironmentReplayFirstAt','lightingClientChest','replayingChestFuse')
 $projection=foreach($f in $fields){$m=@($owner[0].Members|Where-Object {($_.PSObject.Properties['Identifier'] -and $_.Identifier.ValueText -ceq $f) -or ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and $_.Declaration.Variables.Identifier.ValueText -ccontains $f)});if($m.Count -ne 1){throw "Ambiguous environment state member $f"};$m[0].ToString()}
 $replays=[regex]::Match($src,'internal const int EnvironmentReplaysPerFrame = \d+;').Value
 if(!$replays){throw 'Environment replay budget missing'}

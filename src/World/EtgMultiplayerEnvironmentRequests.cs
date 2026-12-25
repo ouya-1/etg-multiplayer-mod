@@ -1041,11 +1041,17 @@ namespace EtgMultiplayer
                             if (wasEnabled && ApplyBrazierBreak(brazier))
                                 PublishBrazierState(brazier, BrazierActionBreak, true);
                         }
-                        else
+                        else if (!brazier.m_flipped)
                         {
-                            Vector2 dir = new Vector2(dx, dy);
-                            if (!brazier.m_flipped && ApplyBrazierFlip(brazier, dir, true))
-                                PublishBrazierState(brazier, EncodeBrazierFlipVector(dir.x, dir.y), false);
+                            try { ApplyBrazierFlip(brazier, new Vector2(dx, dy), true); }
+                            finally
+                            {
+                                if (brazier.m_flipped)
+                                {
+                                    Vector2 dir = brazier.m_cachedFlipVector;
+                                    PublishBrazierState(brazier, EncodeBrazierFlipVector(dir.x, dir.y), false);
+                                }
+                            }
                         }
                     }
                 }

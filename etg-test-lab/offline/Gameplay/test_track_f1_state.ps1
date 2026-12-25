@@ -15,7 +15,7 @@ $cases = @(
 )
 $methods = 'ResetJammedState','ClearJammedSessionEpochs','ClearJammedMirrors','NextJammedRunId',
     'ResetLordOfTheJammedState','NextLordOfTheJammedEpoch','ResetEnemyStatusState','ClearEnemyForm',
-    'EnemyFormSent','EnemyFormReceived','EnemyFormApplied','EnemyFormUnknown','EnemyFormInvalid'
+    'EnemyFormSent','EnemyFormReceived','EnemyFormApplied','EnemyFormUnknown','EnemyFormInvalid','ClientDawnCharge','TickClientDawnCharges'
 function Get-F1Types([string]$unit) {
     $found = @($sourceFiles | Where-Object Name -ieq "EtgMultiplayer$unit.cs")
     if ($found.Count -ne 1) { throw "Expected one EtgMultiplayer$unit.cs in src, found $($found.Count)" }
@@ -78,7 +78,22 @@ $code = @(
     class JammedMirror {} class JammedDecisionContext {} struct PendingJammedResend {}
     struct PendingLotJPulse {} class EnemyStatusSample {} class PendingEnemyStatus {}
     class EnemyFlashState { public float elapsed = -1; }
-    class EnemyState { public object actor = null; }
+    class EnemyState { public AIActor actor; public bool clientTerminal; }
+    class RuntimeGameActorEffectData { public float elapsed; }
+    class GameActorBleedEffect {
+        public int ticks;
+        public void EffectTick(AIActor actor, RuntimeGameActorEffectData data) { ticks++; }
+        public bool IsFinished(AIActor actor, RuntimeGameActorEffectData data, float elapsed) { return elapsed >= 1f; }
+    }
+    class AIActor {
+        public bool enabled, IsAlive=true;
+        public AIActor healthHaver { get { return this; } }
+        public List<GameActorBleedEffect> m_activeEffects=new List<GameActorBleedEffect>();
+        public List<RuntimeGameActorEffectData> m_activeEffectData=new List<RuntimeGameActorEffectData>();
+        public void RemoveEffect(GameActorBleedEffect effect) {
+            m_activeEffectData.RemoveAt(m_activeEffects.IndexOf(effect)); m_activeEffects.Remove(effect);
+        }
+    }
     class EnemyStatusVfx {} class Sprite {} class SpriteRenderer {} class GameActorEffect {}
     class EnemyFormWire { public struct Record {} } class Material {}
     readonly List<int> difficultyActors = new List<int>();
@@ -107,6 +122,23 @@ $code = @(
         Check(l.RunEpoch == 1 && l.MirrorCurseMean == -1f && l.ReaperKindInstance == int.MinValue, "lord init");
         Check(s.BaselineBindings.Length == MaxPeers+1 && s.PacketScratch.Length == EnemyStatusSendLimit+1 && s.RecordScratch.Length == 8 + 17*EnemyStatusSendLimit, "status init");
         Check(f.LoggedRecv == -1 && f.LoggedApplied == -1, "form init");
+        var actor=new AIActor { enabled=true };
+        var target=new EnemyState { actor=actor };
+        var effect=new GameActorBleedEffect();
+        var data=new RuntimeGameActorEffectData();
+        var charge=new ClientDawnCharge { Target=target, Effect=effect };
+        actor.m_activeEffects.Add(effect); actor.m_activeEffectData.Add(data); s.DawnCharges.Add(charge);
+        var other=new F1(); other.TickClientDawnCharges(); TickClientDawnCharges();
+        Check(other.enemyStatusState.DawnCharges.Count==0 && s.DawnCharges.Count==1 && effect.ticks==0,"native owner and instance isolation");
+        actor.enabled=false; TickClientDawnCharges();
+        Check(effect.ticks==1 && s.DawnCharges.Count==1,"tick inactive replica");
+        data.elapsed=1; TickClientDawnCharges(); TickClientDawnCharges();
+        Check(effect.ticks==2 && s.DawnCharges.Count==0 && actor.m_activeEffects.Count==0,"expired once");
+        actor.m_activeEffects.Add(effect); actor.m_activeEffectData.Add(data); s.DawnCharges.Add(charge);
+        target.clientTerminal=true; TickClientDawnCharges();
+        Check(s.DawnCharges.Count==0 && effect.ticks==2 && actor.m_activeEffects.Count==0,"no terminal tick");
+        target.clientTerminal=false; data.elapsed=0;
+        actor.m_activeEffects.Add(effect); actor.m_activeEffectData.Add(data); s.DawnCharges.Add(charge);
         j.RunEpoch = l.RunEpoch = 255;
         j.SnapshotIds.Add(3); j.SnapshotSet.Add(3); j.SnapshotRevision = 4;
         l.Present = true; l.PulseOutbox.Add(new PendingLotJPulse());
@@ -126,6 +158,7 @@ $code = @(
         f.Batch.Add(new EnemyFormWire.Record()); f.SeqSeen.Add(8,2); f.NextAt = 1; f.Sent = 77;
         for (int n=0; n<2; ++n) {
             ResetEnemyStatusState(); ClearEnemyForm();
+            TickClientDawnCharges(); Check(s.DawnCharges.Count==0 && effect.ticks==2,"no tick after session exit");
             Check(s.Sequence == 0 && s.LastSent.Count == 0 && s.BaselineBindings[1] == 0 && s.RefreshTimer == 0, "status clear");
             Check(s.VfxScratch.Count == 0 && enemyStatusVfxByEntity.Count == 0, "vfx clear");
             Check(f.Batch.Count == 0 && f.SeqSeen.Count == 0 && f.NextAt == 0 && EnemyFormSent == 77, "form clear and output");

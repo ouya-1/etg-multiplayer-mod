@@ -160,8 +160,8 @@ namespace EtgMultiplayer
                 new Type[] { typeof(DebrisObject) });
             if (thrownGoopBounce != null)
             {
-                harmony.Patch(thrownGoopBounce, prefix: new HarmonyMethod(hooks, "ClientThrownGoopBouncedPrefix"),
-                    postfix: new HarmonyMethod(hooks, "ClientThrownGoopBouncedPostfix"));
+                harmony.Patch(thrownGoopBounce, prefix: new HarmonyMethod(typeof(ClientBeeJarBounce), "ClientThrownGoopBouncedPrefix"),
+                    postfix: new HarmonyMethod(typeof(ClientBeeJarBounce), "ClientThrownGoopBouncedPostfix"));
             }
             MethodInfo passiveGoop = AccessTools.Method(typeof(PassiveGooperItem), "DoGoop", Type.EmptyTypes);
             if (passiveGoop != null)

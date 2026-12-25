@@ -62,16 +62,49 @@ $index = New-TestInputIndex -SourceFiles @($partialFiles + (Source-File 'EtgMult
 $plugin = $index.Compilation.GetTypeByMetadataName('EtgMultiplayer.EtgMultiplayerPlugin')
 if (!$plugin) { throw 'Missing EtgMultiplayerPlugin' }
 $partials = @($plugin.DeclaringSyntaxReferences | ForEach-Object { $_.GetSyntax([Threading.CancellationToken]::None) })
-$members = [ordered]@{}
+$byName = @{}
+foreach ($node in $partials.Members) {
+    $keys = if ($node -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax]) { $node.Declaration.Variables.Identifier.ValueText } else { $node.Identifier.ValueText }
+    foreach ($key in $keys) { if ($key) { $byName[$key] = @($byName[$key]) + $node } }
+}
+$members = [Collections.Specialized.OrderedDictionary]::new([StringComparer]::Ordinal)
 foreach ($file in $specifications.Keys) {
     foreach ($name in $specifications[$file]) {
         # Session declares an optional native partial hook. Keep that declaration
         # rather than pulling a game-specific implementation into this fixture.
-        $scope = if ($name -ceq 'ReleaseDrillRoomsOnDisconnect') {
-            (Read-Type (Source-File 'EtgMultiplayerSession.cs') 'EtgMultiplayerPlugin')
-        } else { $partials }
-        $members[$name] = (Read-Member $scope $name).ToString()
+        if ($name -ceq 'ReleaseDrillRoomsOnDisconnect') {
+            $members[$name] = (Read-Member (Read-Type (Get-T3Path Session) 'EtgMultiplayerPlugin') $name).ToString()
+        } elseif ($name -ceq 'midRunJoinWarpIntent') {
+            $members[$name] = Get-T3Members MidRunJoin $name MidRunJoinFlow
+        } else {
+            $matchesByName = $byName[$name].Where({ $_ -and ($_.Identifier.ValueText -ceq $name -or $_.Declaration.Variables.Identifier.ValueText -ccontains $name) })
+            if ($matchesByName.Count -ne 1) { throw "Missing or ambiguous $name" }
+            $members[$name] = $matchesByName[0].ToString()
+        }
     }
+}
+$sessionSource = [IO.File]::ReadAllText((Get-T3Path Session), [Text.Encoding]::UTF8)
+foreach ($key in @($members.Keys)) {
+    if ($members[$key].Contains('domainRoutes.Cleanup(')) { $members[$key] = Expand-SessionCleanup $members[$key] $sessionSource }
+}
+foreach ($unit in 'FoyerGate','FoyerLobby') {
+    $ownerType = if ($unit -eq 'FoyerGate') { 'FoyerGateDiagnosticCadenceCore' } else { 'LobbyRuleSnapshotCore' }
+    $type = Read-Type (Get-T3Path $unit) $ownerType
+    $members[$ownerType] = $type.ToString()
+    if ($unit -eq 'FoyerGate') { $members[$ownerType] = $members[$ownerType].Replace((Read-Member $type Restart).ToString(),'') }
+}
+$joinView = Read-Type (Get-T3Path NetworkMenuJoinViewCore) 'NetworkMenuJoinViewCore'
+$members['joinView'] = $joinView.ToString().Insert($joinView.OpenBraceToken.Span.End-$joinView.SpanStart, 'internal string Target { get { return steamJoinLobbyTarget; } }')
+$members['sessionFloor'] = 'class SessionFloorFollowStateCore {' + (Get-T3Members SessionFloorFollowStateCore 'pendingStartSeen startLoadTimer CancelPendingLoads ReleaseNativeLeave' SessionFloorFollowStateCore) + '}'
+$transportMembers = 'activeTransportKind Kind SelectUdp SelectSteam'
+if ($SteamPendingSuite) { $transportMembers += ' hybridHostTransport Hybrid ReturnToUdpAfterSteam' }
+$members['transport'] = 'class HostTransportSelectionCore {' +
+    ((Get-T3Members HostTransportSelectionCore $transportMembers HostTransportSelectionCore).Replace('IHostTransportBinding','EtgMultiplayerPlugin').Replace('ITransport steam','object steam').Replace('binding.Active','binding.activeTransport').Replace('binding.Udp','binding.udpTransport')) + '}'
+if ($SteamPendingSuite) {
+    $directory = Get-T3Members SteamDirectory 'IsExpectedSteamMember ExpectedSteamLobbyMember RefreshSteamMembership SteamMembershipRefreshSeconds steamMembershipSnapshot steamMembershipOrder steamMembershipNames steamMembershipLobby steamMembershipSession steamMembershipOperation steamMembershipPublishedVersion steamDirectoryVisibility' SteamDirectoryCoordinator
+    $members['membership'] = $directory.Replace('port.LobbyId','steamLobbyId').Replace('port.Lobby','steamLobby').Replace('port.Removed(','lobbyRemovedSteamIds.Contains(').
+        Replace('port.IsHostSide()', 'SteamIsHostSide()').Replace('port.Started','sessionStarted').Replace('port.Returning','lobbyReturning').Replace('port.Stage','lobbyStage').
+        Replace('port.AllowJoinHere()', 'MidRunJoinAllowedInCurrentScene()').Replace('port.OccupiedSeats()', 'OccupiedRunSeats()').Replace('RoomVisibility ==','steamRoomVisibility ==')
 }
 $identityFlow = Read-Type (Source-File 'EtgMultiplayerIdentity.cs') 'ParticipantIdentityFlow'
 foreach ($name in 'ProtocolRevision','IdentityWireBits') { $members[$name] = (Read-Member $identityFlow $name).ToString() }
@@ -214,6 +247,24 @@ if ($NegativeControl -eq 'prepare-before-leave') {
 $fixtureEndpoints = @"
 private readonly List<int> stateCoalescer = new List<int>(), personalGunSelectSources = new List<int>(), peerFloorMismatchSince = new List<int>(), hostCommittedRecoveryJournals = new List<int>();
 private Guid runId;
+internal Guid GameplayRunId() { return runId; }
+internal void ForwardPendingRecoveryHandshake(byte[] packet) { throw new InvalidOperationException("Unexpected pending handshake"); }
+private string steamJoinLobbyTarget { get { return networkMenuJoinView.Target; } }
+private Guid admissionAttemptId { get { return sessionAdmission.AdmissionAttemptId; } }
+private readonly HostCheckpointHandoffCore<SavedInput,object> checkpointHandoff = new HostCheckpointHandoffCore<SavedInput,object>(null,null);
+private SavedInput continuingHostCheckpoint { get { return checkpointHandoff.ContinuingHostCheckpoint; } }
+private SavedInput clientHostCheckpoint { get { return checkpointHandoff.ClientHostCheckpoint; } }
+private bool hostContinuationPending { get { return checkpointHandoff.HostContinuationPending; } }
+private bool hostContinuationPrepared { get { return checkpointHandoff.HostContinuationPrepared; } }
+private bool hostSelectingCharacter { get { return checkpointHandoff.HostSelectingCharacter; } }
+private object activeCheckpointNativeRestore { get { return checkpointHandoff.ActiveCheckpointNativeRestore; } }
+private object hostCheckpointNativeRestore { get { return checkpointHandoff.HostCheckpointNativeRestore; } }
+private object clientCheckpointNativeRestore { get { return checkpointHandoff.ClientCheckpointNativeRestore; } }
+private uint clientHostResumeCompletedEpoch { get { return checkpointHandoff.ClientHostResumeCompletedEpoch; } }
+private bool recoverySelectingCharacter { get { return clientRecoveryProgress.SelectingCharacter; } }
+private bool clientRecoveryArkFactoryReset { get { return clientRecoveryProgress.ArkFactoryReset; } }
+private readonly List<int> authoredAudioInbox = new List<int>();
+private void ReleasePersonalLootSlot(int slot) { events.Add("release-loot"); }
 private void ClearTimedOutFloorGate() {}
 private void ResetSequentialPastQueue() {}
 private static class PastSceneVisual { public static void ClearShaderCache() {} }
@@ -254,7 +305,7 @@ private void ClearLocalActiveItemBinding(int oldSlot, int newSlot, bool wireChan
 private bool TryMatchCrossTransportClientJournal() { return pendingClientJournal != null; }
 private bool lobbyGameplayBegun, lobbyGameplayBeginSeen, clientHotJoinWarpPending, pendingRuleEditMenu, leavingSession;
 private int lobbyLoadMembers, clientHotJoinWarpFloor;
-private sealed class FloorDescriptor { public int generation; public uint epoch; public byte lobbyMembers; }
+internal sealed class FloorDescriptor { public int generation; public uint epoch; public byte lobbyMembers; public bool restart,resume; }
 private FloorDescriptor currentFloorDescriptor, clientFloorWait;
 private PeerHandle clientFloorWaitHost;
 private const float RecoveryPersistSeconds = 3f;
@@ -313,7 +364,7 @@ if ($SteamPendingSuite) {
         (Read-Member $capabilities 'Sockets').ToString() + '}}'
 }
 $revival = Get-TestMember -Index $index -Id 'T:EtgMultiplayer.CoopRevivalKind'
-$generated += 'namespace EtgMultiplayer {' + $revival.Source + '}'
+$generated += 'namespace EtgMultiplayer {' + $revival.Source + '} class dfButton {} class MainMenuFoyerController {}'
 $protocol = Read-Type (Source-File 'EtgMultiplayerProtocol.cs') 'WireProtocol'
 $generated += 'namespace EtgMultiplayer { public static class WireProtocol {' +
     (Read-Member $protocol 'Revision').ToString() + (Read-Member $protocol 'CompatibilityRevision').ToString() +
@@ -346,6 +397,20 @@ try {
     # generated copy only; the field itself and all user-visible checks remain.
     $nativeFixture = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '../../support/CancelJoinRecoveryNativeStubs.cs'))
     $nativeFixture = Replace-Once $nativeFixture 'private sealed class Peer' 'internal sealed class Peer'
+    $nativeFixture = Replace-Once $nativeFixture 'public PeerHandle handle;' 'public PeerHandle handle, marker77Handle; public uint marker77Binding, marker77Generation, connectionGeneration; public Guid marker77Wire; public bool associatedMeshes;'
+    $nativeFixture = Replace-Once $nativeFixture ', wireSessionId = Guid.NewGuid(), admissionAttemptId = Guid.NewGuid()' ''
+    $nativeFixture = Replace-Once $nativeFixture 'wireSessionId = wire;' 'wireAdmission.AcceptClient(wire);'
+    $nativeFixture = Replace-Once $nativeFixture 'private TransportKind activeTransportKind;' ''
+    $nativeFixture = Replace-Once $nativeFixture 'private bool steamJoining, connectionFromBrowser, browserCreatingRoom;' 'private bool browserCreatingRoom;'
+    $nativeFixture = Replace-Once $nativeFixture 'private string steamJoinLobbyTarget;' ''
+    $nativeFixture = Replace-Once $nativeFixture 'continuingHostCheckpoint, clientHostCheckpoint, availableHostCheckpoint;' 'availableHostCheckpoint;'
+    $nativeFixture = Replace-Once $nativeFixture 'private bool hostContinuationPending, hostContinuationPrepared, hostSelectingCharacter;' ''
+    $nativeFixture = Replace-Once $nativeFixture 'private bool clientHostResumeRequired, clientHostResumePrepared,' 'private bool clientHostResumePrepared,'
+    $nativeFixture = Replace-Once $nativeFixture 'private uint clientRecoveryCompletedEpoch, clientHostResumeCompletedEpoch;' ''
+    $nativeFixture = Replace-Once $nativeFixture 'activeCheckpointNativeRestore, hostCheckpointNativeRestore, clientCheckpointNativeRestore, clientLoadingFloor;' 'clientLoadingFloor;'
+    $nativeFixture = Replace-Once $nativeFixture 'clientRecoveryInventoryPrepared, clientRecoveryArkFactoryReset;' 'clientRecoveryInventoryPrepared;'
+    $nativeFixture = Replace-Once $nativeFixture 'recoveryProtectedPlayer, coopProtectedPlayer;' 'coopProtectedPlayer;'
+    $nativeFixture = Replace-Once $nativeFixture 'teamEntryCommitted, clientTeamEntryGranted, teamRoomJoined;' 'teamEntryCommitted, teamRoomJoined;'
     # Use one production core. Adapt only the isolated legacy fixture declarations and staging calls.
     $nativeFixture = Replace-Once $nativeFixture 'private bool hosting, sessionStarted, HasManualPeer,' 'private bool HasManualPeer,'
     $nativeFixture = Replace-Once $nativeFixture 'private byte mySlot, lastSentIdentity' 'private byte lastSentIdentity'
@@ -358,12 +423,12 @@ try {
     $nativeFixture = Replace-Once $nativeFixture 'private string linkError;' ''
     $nativeFixture = Replace-Once $nativeFixture 'startLoadTimer, sinceLastRx, helloTimer' 'startLoadTimer, helloTimer'
     $nativeFixture = Replace-Once $nativeFixture 'ClientRecoveryJournal pendingClientJournal, availableClientJournal;' 'ClientRecoveryJournal availableClientJournal;'
-    $nativeFixture = Replace-Once $nativeFixture 'bool clientRecoveryRequired, clientRecoveryApplied,' 'bool clientRecoveryApplied,'
+    $nativeFixture = Replace-Once $nativeFixture 'private bool clientRecoveryRequired, clientRecoveryApplied, recoverySelectingCharacter;' ''
     $nativeFixture = Replace-Once $nativeFixture 'object clientRecoveryHandshake, clientHostReceiver, checkpointGenerationContext, clientInventoryPreparation;' 'object clientHostReceiver, checkpointGenerationContext; private ClientInventoryPreparation clientInventoryPreparation;'
     $nativeFixture = Replace-Once $nativeFixture 'private void ClearClientDisconnectExtras() { }' ''
     $nativeFixture = Replace-Once $nativeFixture 'mySlot = 0;' 'sessionAuthority.ReleaseSlot();'
     $nativeFixture = Replace-Once $nativeFixture 'sessionStarted = true;' 'sessionAuthority.PublishSessionStart();'
-    $nativeFixture = Replace-Once $nativeFixture 'private bool recoverySavedPreventDamage, localDowned, DebugModeEnabled, DebugGodModeSelected;' 'private bool recoverySavedPreventDamage, DebugModeEnabled, DebugGodModeSelected;'
+    $nativeFixture = Replace-Once $nativeFixture 'private bool recoverySavedPreventDamage, localDowned, DebugModeEnabled, DebugGodModeSelected;' 'private bool DebugModeEnabled, DebugGodModeSelected;'
     $nativeFixture = Replace-Once $nativeFixture 'public uint binding = 17;' 'public uint binding = 17, originBinding = 17; public bool checkpointDeflate, playerShotShell, stablePoof; public Guid incarnationId; public int lastDropOperation;'
     $nativeFixture = Replace-Once $nativeFixture 'coopLives = new Dictionary<int, int>(), ' ''
     $nativeFixture = Replace-Once $nativeFixture 'object crestConversation, clientFloorWait;' 'object crestConversation;'
@@ -372,8 +437,11 @@ try {
     [IO.File]::WriteAllText($nativeFixturePath, $nativeFixture, [Text.UTF8Encoding]::new($false))
     $menuFixture = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '../../support/ReplaceStopSessionNativeStubs.cs'))
     $menuFixture = Replace-Once $menuFixture 'private object networkMenu = new object();' 'private FixtureNetworkMenu networkMenu = new FixtureNetworkMenu();'
+    $menuFixture = Replace-Once $menuFixture 'private bool reopenNetworkMenuAfterLeave;' ''
+    $menuFixture = Replace-Once $menuFixture 'private string ipField = "original address";' 'public EtgMultiplayerPlugin(){ lobbyPanelInput.SetAddress("original address"); sessionAdmission.BeginAdmissionAttempt(); wireAdmission.AcceptClient(Guid.NewGuid()); }'
     [IO.File]::WriteAllText($menuFixturePath, $menuFixture, [Text.UTF8Encoding]::new($false))
     $suiteSources = @($nativeFixturePath, $menuFixturePath, (Source-File 'EtgMultiplayerSessionLeave.cs'), (Source-File 'EtgMultiplayerSteamNoticeCore.cs'))
+    $suiteSources += foreach ($unit in $coreUnits) { Get-T3Path $unit }
     if ($SteamPendingSuite) {
         $lobbySource = [IO.File]::ReadAllText((Source-File 'EtgMultiplayerSteamLobby.cs'))
         $lobbySource = Replace-Once $lobbySource 'Phase = SteamLobbyPhase.ValidatingMetadata;' `
@@ -389,6 +457,9 @@ try {
                 'private readonly List<string> steamMembershipSnapshot = new List<string>();' = ''
             }
             SteamPendingEntryTests = @{
+                'plugin.activeTransportKind = udp ? TransportKind.Udp : TransportKind.Steam;' = 'if(udp) plugin.hostTransportSelection.SelectUdp(plugin); else plugin.hostTransportSelection.SelectSteam(plugin,plugin.steamSocketsTransport);'
+                'plugin.steamJoining = true; plugin.steamJoinLobbyTarget = PendingLobby;' = 'plugin.networkMenuJoinView.SteamJoinAccepted(PendingLobby);'
+                'plugin.steamJoining = false; plugin.steamJoinLobbyTarget = "";' = 'plugin.networkMenuJoinView.ClearSteamJoin();'
                 'plugin.steamMembershipSnapshot.AddRange(plugin.actualSteamMembers);' = 'SteamMatchmaking.Members = new System.Collections.Generic.List<string>(plugin.actualSteamMembers);'
                 'plugin.pendingClientJournal = plugin.availableClientJournal;' = 'plugin.clientRecoveryGate.StageJournal(plugin.availableClientJournal);'
                 'plugin.hosting = role == "host"; plugin.sessionStarted = role == "session";' = 'plugin.SeedSessionAuthority(host:role == "host", started:role == "session");'
@@ -397,10 +468,20 @@ try {
     } else {
         $fixtures = @{
             CancelJoinRecoveryTests = @{
+                'client.connectionFromBrowser = browser; client.steamJoining = joining;' = 'if(browser) client.networkMenuJoinView.MarkDirectoryOrigin(); client.networkMenuJoinView.SteamJoinAccepted("old-lobby");'
+                'client.steamJoinLobbyTarget = "old-lobby";' = 'if(!joining) client.networkMenuJoinView.DirectJoinAccepted();'
                 'networkMenuView = NetworkMenuView.Connecting, link = LinkState.Connecting,' = 'networkMenuView = NetworkMenuView.Connecting,'
                 'steamLobby = new SteamLobby { Phase = SteamLobbyPhase.Idle }, linkError = "old error"' = 'steamLobby = new SteamLobby { Phase = SteamLobbyPhase.Idle }'
                 'Instance = plugin;' = 'plugin.connectionState.SetLinkWithError(LinkState.Connecting, "old error"); Instance = plugin;'
-                'clientRecoveryRequired = clientRecoveryApplied = recoverySelectingCharacter = true;' = 'clientRecoveryGate.RequireJournalRecovery(); clientRecoveryApplied = recoverySelectingCharacter = true;'
+                'continuingHostCheckpoint = availableHostCheckpoint;' = 'checkpointHandoff.BeginContinuation(availableHostCheckpoint);'
+                'clientHostCheckpoint = new SavedInput();' = 'checkpointHandoff.CompleteClientResume(37); checkpointHandoff.AcceptClientCheckpoint(new SavedInput());'
+                'hostContinuationPending = hostContinuationPrepared = hostSelectingCharacter = true;' = 'checkpointHandoff.MarkHostPrepared(); checkpointHandoff.RecordCharacterSelection(true);'
+                'clientHostResumeRequired = clientHostResumePrepared =' = 'coopRecoveryInteraction.RequireHostResume(); clientHostResumePrepared ='
+                'clientRecoveryRequired = clientRecoveryApplied = recoverySelectingCharacter = true;' = 'clientRecoveryGate.RequireJournalRecovery(); clientRecoveryProgress.AcceptJournalRestore(); clientRecoveryProgress.BeginCharacterSelection();'
+                'clientRecoveryInventoryPrepared = clientRecoveryArkFactoryReset = true;' = 'clientRecoveryInventoryPrepared = true; clientRecoveryProgress.RecordArkFactoryReset();'
+                'clientRecoveryCompletedEpoch = clientHostResumeCompletedEpoch = 37;' = 'clientRecoveryProgress.PublishCompletion(37);'
+                'activeCheckpointNativeRestore = hostCheckpointNativeRestore = clientCheckpointNativeRestore = new object();' = 'checkpointHandoff.EnterRestore(new object()); checkpointHandoff.HoldHostRestore(activeCheckpointNativeRestore); checkpointHandoff.HoldClientRestore(activeCheckpointNativeRestore);'
+                'recoveryProtectedPlayer = GameManager.Instance.PrimaryPlayer;' = 'clientRecoveryProgress.Protect(GameManager.Instance.PrimaryPlayer,null,false);'
                 'clientRecoveryHandshake = new object(); clientInventoryPreparation = new object();' = 'clientRecoveryGate.BindValidatedHandshake(new ClientRecoveryHandshake()); clientInventoryPreparation = new ClientInventoryPreparation { phase = ClientInventoryPreparationPhase.Prepared };'
                 'host.coopLives.Add(1, 9);' = 'host.coopLives.Add(1, new CoopLife { identity = seat.participantId, lifeRevision = 9u });'
                 'hosting = true; Foyer.DoMainMenu' = 'SeedSessionAuthority(host:true); Foyer.DoMainMenu'
@@ -410,13 +491,23 @@ try {
                 'client.mySlot = 1;' = 'client.SeedSessionAuthority(slot:1);'
             }
             ReplaceStopSessionTests = @{
+                'plugin.steamJoining = false; plugin.steamJoinLobbyTarget = "";' = 'plugin.networkMenuJoinView.ClearSteamJoin();'
+                'plugin.activeTransport = plugin.udpTransport; plugin.activeTransportKind = TransportKind.Udp;' = 'plugin.hostTransportSelection.SelectUdp(plugin);'
+                'plugin.activeTransportKind = TransportKind.Steam; plugin.activeTransport = new object();' = 'plugin.hostTransportSelection.SelectSteam(plugin,new object());'
+                'host.activeTransportKind = TransportKind.Steam; host.activeTransport = new object();' = 'host.hostTransportSelection.SelectSteam(host,new object());'
+                'plugin.clientTeamEntryGranted = true;' = 'plugin.sessionAdmission.ObserveTeamEntryGrant(1);'
                 'plugin.hosting = host; plugin.sessionStarted = started; plugin.sessionEpoch = 37;' = 'plugin.SeedSessionAuthority(host:host, started:started, epoch:37);'
                 'new EtgMultiplayerPlugin { hosting = true, sessionStarted = true };' = 'new EtgMultiplayerPlugin(); oldHost.SeedSessionAuthority(host:true, started:true);'
             }
         }
     }
     foreach ($name in $fixtures.Keys) {
-        $text = [IO.File]::ReadAllText((Join-Path $PSScriptRoot "$name.cs"))
+        $inputPath = switch ($name) {
+            'SteamPendingEntryNativeStubs' { '../../support/SteamPendingEntryNativeStubs.cs' }
+            'SteamPendingEntryTests' { '../Networking/SteamPendingEntryTests.cs' }
+            default { "$name.cs" }
+        }
+        $text = [IO.File]::ReadAllText((Join-Path $PSScriptRoot $inputPath), [Text.Encoding]::UTF8)
         foreach ($pair in $fixtures[$name].GetEnumerator()) { $text = Replace-Once $text $pair.Key $pair.Value }
         $path = Join-Path $output "$name.cs"
         $scratch += $path

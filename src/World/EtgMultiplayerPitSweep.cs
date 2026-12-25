@@ -16,7 +16,6 @@ namespace EtgMultiplayer
 {
     internal sealed class PitSweepFlow
     {
-        // #7: Pitfall floor-transition guard + authoritative floor loot sweep + cross-floor carryover.
         private const int PitSweepImmediateQuota = 24;
         private const int PitSweepDeferredPerFrame = 2;
         private const float PitSweepBounceCooldown = 0.35f;
@@ -59,7 +58,7 @@ namespace EtgMultiplayer
         {
             port.Sweep.cfgPitGuardMode = port.Config.Bind("Gameplay", "PitGuardMode", "Smart",
                 new ConfigDescription(
-                    "Pitfall floor-transition guard mode: Smart (bounce once when valuable loot remains), AlwaysConfirm (always bounce once), AutoCollectOnly (no bounce, sweep only).",
+                    "Pitfall confirmation: Smart (when valuable loot remains), AlwaysConfirm (always), AutoCollectOnly (legacy value: no local bounce or remote delay). No mode automatically collects floor loot.",
                     new AcceptableValueList<string>("Smart", "AlwaysConfirm", "AutoCollectOnly")));
         }
 
@@ -248,8 +247,8 @@ namespace EtgMultiplayer
             port.Sweep.hostPitGuard.noticeUntil = port.Sweep.hostPitGuard.confirmUntil;
             int lootCount = port.Sweep.cachedHighValueLootCount;
             port.Sweep.hostPitGuard.cachedNoticeText = Port.MenuText(
-                "Floor still has uncollected loot (" + lootCount + "). Jump in again within 3.5s to auto-collect & descend.",
-                "本层仍有未拾取战利品（" + lootCount + " 件），3.5 秒内再次跳入将自动回收并进入下一层");
+                "Uncollected loot: " + lootCount + ". Jump in again within 3.5s to descend without collecting it.",
+                "本层未拾取战利品：" + lootCount + " 件。3.5 秒内再次跳入可进入下一层，不会自动拾取。");
             ApplyAtomicPitReset(port, player, pitCenter, isFlying);
             port.LogBoth("PIT-GUARD-DEFER target=" + targetScene + " loot=" + lootCount
                 + " flying=" + isFlying + " pos=" + player.CenterPosition);

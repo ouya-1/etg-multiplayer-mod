@@ -4,7 +4,7 @@ param(
     [ValidateSet('Core','Affected','Full')][string]$Suite='Core',
     [string[]]$ChangedPaths=@(), [string[]]$Domain=@(),
     [ValidateRange(1,4)][int]$MaxParallel=4, [ValidateRange(1,86400)][int]$TimeoutSeconds=120,
-    [switch]$FailFast,[string]$JsonOut='',[string]$GameRoot=''
+    [switch]$FailFast,[string]$JsonOut='',[string]$GameRoot='', [switch]$ListOnly
 )
 $ErrorActionPreference='Stop'
 $lab=$PSScriptRoot; $repo=Split-Path -Parent $lab
@@ -89,6 +89,8 @@ if($Suite -eq 'Affected'){
     foreach($p in $ChangedPaths){$p=$p.Replace('\','/').Trim();if(!$p -or [IO.Path]::IsPathRooted($p) -or ($p.Split('/') -contains '..')){throw "Invalid changed path: $p"};$p=$p -replace '^\./','';$normalized+=@($p)
         if($p -match '^(?:src|etg-test-lab/offline)/([^/]+)/' -and $deps.ContainsKey($Matches[1])){$ds=$deps[$Matches[1]];$select.UnionWith([string[]]$ds);$reasons.Add("$p => $($ds -join ',') + Core")}
         else{$select.UnionWith([string[]]$domains);$reasons.Add("$p is shared or unmapped: widened to all domains")}
+        if($p -eq 'src/Presentation/EtgMultiplayerShadowPlayer.cs'){[void]$select.Add('Networking');$reasons.Add("$p => Networking (shadow beam)")}
+        if($p -eq 'src/Networking/EtgMultiplayerMovingHazardWire.cs'){[void]$select.Add('Gameplay');$reasons.Add("$p => Gameplay (moving hazards)")}
         if($p -match '^src/.*/EtgMultiplayer(CacheCensus|AllocAttribution|AllocHooks|CurrencyAnnounceRuntime|CoinAnnounceRingRules|Currency|CoinNamespace|PersonalLootDedup|Combat)\.cs$'){
             [void]$select.Add('Diagnostics');$reasons.Add("$p => Diagnostics (allocation and cache reports)")
         }
@@ -101,6 +103,24 @@ if($JsonOut){$outRoot=[IO.Path]::GetFullPath((Join-Path $lab 'runs/offline'));$r
 $admissions=[Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
 $admissions.UnionWith([string[]]$core)
 $paths=[Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+$sources = @($normalized | Where-Object { $_ -match '^src/.+\.cs$' })
+if ($sources.Count -and $select.Count -lt $domains.Count) {
+    $indexTool = Join-Path $repo 'tools/test_input_index.ps1'
+    Assert-PlainPath $indexTool
+    . $indexTool
+    $files = @($sources | Sort-Object -Unique | ForEach-Object { Join-Path $repo $_ })
+    if ($files.Where({ ![IO.File]::Exists($_) }).Count) {
+        $select.UnionWith([string[]]$domains)
+        $reasons.Add('Removed or unavailable source: widened to all domains')
+    } else {
+        $index = New-TestInputIndex -SourceFiles $files
+        $remaining = foreach ($domainName in $domains) { if (!$select.Contains($domainName)) { Join-Path $lab "offline/$domainName" } }
+        foreach ($consumer in Get-TestInputConsumer -Index $index -TestDirectories $remaining) {
+            [void]$paths.Add([IO.Path]::GetRelativePath($lab,$consumer).Replace('\','/'))
+        }
+        $reasons.Add("Additional source consumers: $($paths.Count)")
+    }
+}
 if($Suite -ne 'Core'){
     $registry=Join-Path $lab 'support/offline_manifest.json'
     Assert-PlainPath $registry
@@ -124,6 +144,7 @@ function Find-Cases([string]$dir){
 }
 if($Suite -eq 'Full'){Find-Cases (Join-Path $lab 'contracts')};foreach($d in $select){Find-Cases (Join-Path $lab "offline/$d")}
 $ordered=@($core)+@($paths|Where-Object{$_ -notin $core}|Sort-Object)
+if($ListOnly){return $ordered}
 $q=[Collections.Generic.Queue[string]]::new();foreach($p in $ordered){$q.Enqueue($p)}
 $rows=@{};$active=[Collections.Generic.List[object]]::new();$stop=$false
 
