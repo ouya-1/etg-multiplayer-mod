@@ -676,7 +676,7 @@ namespace EtgMultiplayer
             uploadMeshIndices.Clear();
             if (idxArr != null)
             {
-                for (int index = 0; index < idxArr.Length; index++) uploadMeshIndices.Add(idxArr[index]);
+                uploadMeshIndices.AddRange(idxArr);
             }
             else
             {

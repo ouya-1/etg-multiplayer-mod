@@ -103,4 +103,7 @@ $stream.Dispose()
 "source=$version; pid=$PID; CLR=$([Environment]::Version); arch=$([Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture); Roslyn=$([Microsoft.CodeAnalysis.CSharp.CSharpCompilation].Assembly.GetName().Version); C#5 Release; DOTNET_TieredCompilation=0; GC_server=$([Runtime.GCSettings]::IsServerGC)"
 $type::Behavior()
 'behavior PASS: envelope, generation, seat, floor, held/deferred, reentry, batch, relay, goop gap/replay, laser lifecycle/retry'
+[GC]::Collect()
+[GC]::WaitForPendingFinalizers()
+[GC]::Collect()
 $type::Measure()
