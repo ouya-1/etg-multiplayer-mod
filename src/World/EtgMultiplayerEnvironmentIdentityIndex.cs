@@ -103,6 +103,12 @@ namespace EtgMultiplayer
             return IsNpcPersonalReward(component) || IsExcludedMajorEnvironmentView(component);
         }
 
+        internal bool IsAuthoritativeDecoyMajor(Component component)
+        {
+            MajorBreakable major = component as MajorBreakable;
+            return major != null && decoyEntitySync.IsHostDecoyMajorInstance(major.GetInstanceID());
+        }
+
         private void FreezeEnvironmentId(byte kind, Component component)
         {
             if (component == null || component.transform == null) return;

@@ -17,6 +17,7 @@ namespace EtgMultiplayer
         public const byte VariantFlagSynergyPrefab = 1;
         public const byte VariantFlagGoopSprite = 2;
         public const byte VariantFlagFreezeSprite = 4;
+        public const byte VariantFlagOctopus = 8;
 
         private sealed class HostDecoyEntry
         {
@@ -29,6 +30,7 @@ namespace EtgMultiplayer
         private int nextHostSequence;
         private readonly Dictionary<int, HostDecoyEntry> hostDecoysByInstance = new Dictionary<int, HostDecoyEntry>();
         private readonly Dictionary<int, int> clientMajorInstanceByLifecycleId = new Dictionary<int, int>();
+        private readonly HashSet<int> clientKnownLifecycleIds = new HashSet<int>();
         private readonly HashSet<int> clientBrokenLifecycleIds = new HashSet<int>();
 
         public void AllocateDecoyIds(out int lifecycleId, out int majorId)
@@ -100,8 +102,38 @@ namespace EtgMultiplayer
             lifecycleId = entry.LifecycleId;
             majorId = entry.MajorId;
             majorInstanceId = entry.MajorInstanceId;
-            hostDecoysByInstance.Remove(decoyInstanceId);
             return true;
+        }
+
+        public bool IsHostDecoyMajorInstance(int majorInstanceId)
+        {
+            if (majorInstanceId == 0) return false;
+            foreach (HostDecoyEntry entry in hostDecoysByInstance.Values)
+                if (entry != null && entry.MajorInstanceId == majorInstanceId) return true;
+            return false;
+        }
+
+        public bool TryGetHostDecoyIds(int decoyInstanceId, out int majorId, out int majorInstanceId)
+        {
+            majorId = 0;
+            majorInstanceId = 0;
+            HostDecoyEntry entry;
+            if (decoyInstanceId == 0 || !hostDecoysByInstance.TryGetValue(decoyInstanceId, out entry) || entry == null)
+                return false;
+            majorId = entry.MajorId;
+            majorInstanceId = entry.MajorInstanceId;
+            return true;
+        }
+
+        public void CompleteHostDecoyBreak(int decoyInstanceId)
+        {
+            if (decoyInstanceId != 0) hostDecoysByInstance.Remove(decoyInstanceId);
+        }
+
+        public bool IsKnownClientMajorId(int majorId)
+        {
+            int lifecycleId = LifecycleIdFromMajorId(majorId);
+            return lifecycleId != 0 && clientKnownLifecycleIds.Contains(lifecycleId);
         }
 
         public bool IsClientLifecycleBroken(int lifecycleId)
@@ -117,6 +149,7 @@ namespace EtgMultiplayer
         public bool TryAdmitClientSpawn(int lifecycleId)
         {
             if (!IsDecoyLifecycleId(lifecycleId)) return false;
+            clientKnownLifecycleIds.Add(lifecycleId);
             if (clientBrokenLifecycleIds.Contains(lifecycleId)) return false;
             if (clientMajorInstanceByLifecycleId.ContainsKey(lifecycleId)) return false;
             return true;
@@ -144,6 +177,7 @@ namespace EtgMultiplayer
             nextHostSequence = 0;
             hostDecoysByInstance.Clear();
             clientMajorInstanceByLifecycleId.Clear();
+            clientKnownLifecycleIds.Clear();
             clientBrokenLifecycleIds.Clear();
         }
     }
@@ -165,6 +199,9 @@ namespace EtgMultiplayer
                     flags |= DecoyEntitySyncCore.VariantFlagGoopSprite;
                 if (decoy.HasFreezeAttackersSynergy && user.HasActiveBonusSynergy(decoy.FreezeAttackersSynergy))
                     flags |= DecoyEntitySyncCore.VariantFlagFreezeSprite;
+                if (decoy.HasDecoyOctopusSynergy
+                    && user.HasActiveBonusSynergy(CustomSynergyType.DECOY_OCTOPUS))
+                    flags |= DecoyEntitySyncCore.VariantFlagOctopus;
             }
             return flags;
         }
@@ -194,11 +231,30 @@ namespace EtgMultiplayer
                 decoy.sprite.SetSprite(decoy.FreezeAttackersSprite);
         }
 
+        private PlayerController ResolveDecoySpawningPlayer(int ownerSlot)
+        {
+            if (!GameManager.HasInstance || GameManager.Instance == null) return null;
+            int localSlot = IsClient ? mySlot : 0;
+            if (ownerSlot == localSlot) return GameManager.Instance.PrimaryPlayer;
+            ShadowPeerRig rig;
+            if (shadowPeers.TryGetValue(ownerSlot, out rig) && rig != null && rig.pc != null)
+                return rig.pc;
+            return null;
+        }
+
+        private void SetDecoySpawningPlayer(Decoy decoy, int ownerSlot)
+        {
+            if (decoy == null) return;
+            PlayerController owner = ResolveDecoySpawningPlayer(ownerSlot);
+            if (owner != null) decoy.SpawningPlayer = owner;
+        }
+
         private void RegisterAndBroadcastHostDecoy(GameObject obj, int localItemPickupId, byte variantFlags, int ownerSlot)
         {
             if (obj == null || !sessionStarted || IsClient || !hosting) return;
             Decoy decoy = obj.GetComponent<Decoy>();
             if (decoy == null) return;
+            SetDecoySpawningPlayer(decoy, ownerSlot);
             int wirePickupId = EnvironmentWirePickupId(localItemPickupId);
             if (wirePickupId <= 0) return;
 
@@ -254,6 +310,7 @@ namespace EtgMultiplayer
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
             if (gm == null || gm.IsLoadingLevel) return;
             plugin.PublishHostDecoyBreak(__instance);
+            plugin.CompleteHostDecoyBreak(__instance);
         }
 
         private void PublishHostDecoyBreak(Decoy decoy)
@@ -262,9 +319,6 @@ namespace EtgMultiplayer
             int lifecycleId, majorId, majorInstanceId;
             if (!decoyEntitySync.TryTakeHostDecoyBreak(decoy.GetInstanceID(), out lifecycleId, out majorId, out majorInstanceId))
                 return;
-            if (majorId > 0) environmentState.environmentIndex.Remove(majorId);
-            if (majorInstanceId != 0) environmentState.environmentFrozenIdByInstance.Remove(majorInstanceId);
-
             EnvironmentState state;
             if (!environmentState.environmentStates.TryGetValue(lifecycleId, out state))
             {
@@ -284,6 +338,17 @@ namespace EtgMultiplayer
             PublishEnvironmentState(state, EnvironmentTriggered, DecoyEntitySyncCore.DecoyEntityBreakTrapAction);
         }
 
+        private void CompleteHostDecoyBreak(Decoy decoy)
+        {
+            if (decoy == null) return;
+            int majorId, majorInstanceId;
+            if (!decoyEntitySync.TryGetHostDecoyIds(decoy.GetInstanceID(), out majorId, out majorInstanceId))
+                return;
+            if (majorId > 0) environmentState.environmentIndex.Remove(majorId);
+            if (majorInstanceId != 0) environmentState.environmentFrozenIdByInstance.Remove(majorInstanceId);
+            decoyEntitySync.CompleteHostDecoyBreak(decoy.GetInstanceID());
+        }
+
         private static bool TryReplayDecoyEntityTrapPrefix(EtgMultiplayerPlugin __instance, byte[] packet, ref bool __result)
         {
             if (__instance == null || !__instance.IsClient || !__instance.sessionStarted
@@ -298,7 +363,7 @@ namespace EtgMultiplayer
             byte kind = packet[25];
             int id = BitConverter.ToInt32(packet, 8);
 
-            if (kind == EnvironmentMajor && DecoyEntitySyncCore.IsDecoyMajorId(id))
+            if (kind == EnvironmentMajor && decoyEntitySync.IsKnownClientMajorId(id))
             {
                 int majorLifecycleId = DecoyEntitySyncCore.LifecycleIdFromMajorId(id);
                 if (status == EnvironmentBroken)
@@ -336,6 +401,7 @@ namespace EtgMultiplayer
 
             if (action == DecoyEntitySyncCore.DecoyEntityBreakTrapAction)
             {
+                // The terminal trap can arrive before the spawn it supersedes.
                 TerminateClientDecoyProxy(id);
                 result = true;
                 return false;
@@ -346,7 +412,6 @@ namespace EtgMultiplayer
                 result = true;
                 return false;
             }
-
             uint packedMeta = BitConverter.ToUInt32(packet, 36);
             int wirePickupId, ownerSlot;
             byte variantFlags;
@@ -355,14 +420,14 @@ namespace EtgMultiplayer
             GameObject decoyPrefab = ResolveDecoyPrefab(spawnPrefab, variantFlags);
             if (decoyPrefab == null)
             {
-                result = true;
+                result = false;
                 return false;
             }
 
             Vector2 position = new Vector2(BitConverter.ToSingle(packet, 16), BitConverter.ToSingle(packet, 20));
             if (!IsFinite(position.x) || !IsFinite(position.y))
             {
-                result = true;
+                result = false;
                 return false;
             }
 
@@ -381,6 +446,7 @@ namespace EtgMultiplayer
             proxy.transform.position = proxy.transform.position.Quantize(0.0625f);
 
             Decoy decoy = proxy.GetComponent<Decoy>();
+            SetDecoySpawningPlayer(decoy, ownerSlot);
             ApplyDecoyVariantSprite(decoy, variantFlags);
 
             // Prevent the local player body from colliding with the proxy while keeping
@@ -426,7 +492,7 @@ namespace EtgMultiplayer
             int majorInstanceId;
             bool hadProxy = decoyEntitySync.TryTerminateClientProxy(lifecycleId, out majorInstanceId);
             int majorId = DecoyEntitySyncCore.MajorIdFromLifecycleId(lifecycleId);
-            if (majorId > 0)
+            if (hadProxy && majorId > 0)
             {
                 environmentState.environmentIndex.Remove(majorId);
                 ClearPendingEnvironmentReplay(majorId);

@@ -138,7 +138,8 @@ namespace UnityEngine
                     GoopSynergySprite = decoy.GoopSynergySprite,
                     HasFreezeAttackersSynergy = decoy.HasFreezeAttackersSynergy,
                     FreezeAttackersSynergy = decoy.FreezeAttackersSynergy,
-                    FreezeAttackersSprite = decoy.FreezeAttackersSprite
+                    FreezeAttackersSprite = decoy.FreezeAttackersSprite,
+                    HasDecoyOctopusSynergy = decoy.HasDecoyOctopusSynergy
                 };
             }
             return g;
@@ -147,7 +148,7 @@ namespace UnityEngine
     public class WaitForSeconds { public WaitForSeconds(float s) {} }
 }
 
-public enum CustomSynergyType { NONE, GOOP_DECOY, FREEZE_DECOY, SYNERGY_OVERRIDE }
+public enum CustomSynergyType { NONE, GOOP_DECOY, FREEZE_DECOY, SYNERGY_OVERRIDE, DECOY_OCTOPUS }
 public class ProximityMine : Component {}
 public class ThrownGoopItem : Component {}
 public class ClientBeeJar : Component {}
@@ -206,6 +207,8 @@ public class Decoy : Component
     public bool HasFreezeAttackersSynergy;
     public CustomSynergyType FreezeAttackersSynergy;
     public string FreezeAttackersSprite;
+    public bool HasDecoyOctopusSynergy;
+    public PlayerController SpawningPlayer;
     public tk2dBaseSprite sprite { get { return gameObject.sprite; } }
     public tk2dSpriteAnimator spriteAnimator { get { return gameObject.spriteAnimator; } }
     public bool revealed;
@@ -273,7 +276,8 @@ namespace EtgMultiplayer
         public const byte EnvironmentTriggered = 5;
         public const int EnvironmentFlipDirectionOffset = 26;
         public const byte EnvironmentAckApplied = 1;
-        public const byte EnvironmentAckUnknown = 2;
+        public const byte EnvironmentAckUnknown = 3;
+        public int mySlot;
 
         internal sealed class FrozenEnvironmentId { public byte kind; public int id; }
         internal sealed class EnvironmentState
@@ -296,6 +300,7 @@ namespace EtgMultiplayer
             public readonly Dictionary<int, EnvironmentState> environmentStates = new Dictionary<int, EnvironmentState>();
         }
         internal sealed class Peer { public bool hasPos; public Vector3 netPos; public int floor; }
+        private sealed class ShadowPeerRig { public PlayerController pc; }
 
         public bool sessionStarted = true;
         public bool IsClient;
@@ -303,6 +308,7 @@ namespace EtgMultiplayer
         public int hostFloorCounter = 6;
         internal readonly EnvStateStore environmentState = new EnvStateStore();
         internal readonly Dictionary<int, Peer> remotePlayers = new Dictionary<int, Peer>();
+        private readonly Dictionary<int, ShadowPeerRig> shadowPeers = new Dictionary<int, ShadowPeerRig>();
         internal readonly Dictionary<int, PickupObject> pickupDb = new Dictionary<int, PickupObject>();
         internal readonly List<byte[]> publishedPackets = new List<byte[]>();
         internal readonly List<byte> sentAcks = new List<byte>();
@@ -378,7 +384,8 @@ namespace EtgMultiplayer
                 GoopSynergySprite = "decoy_goop_sprite",
                 HasFreezeAttackersSynergy = true,
                 FreezeAttackersSynergy = CustomSynergyType.FREEZE_DECOY,
-                FreezeAttackersSprite = "decoy_freeze_sprite"
+                FreezeAttackersSprite = "decoy_freeze_sprite",
+                HasDecoyOctopusSynergy = true
             };
             return p;
         }
@@ -389,6 +396,7 @@ namespace EtgMultiplayer
             PlayerController hostPlayer = new PlayerController();
             PlayerController clientPlayer = new PlayerController();
             clientPlayer.synergies.Add(CustomSynergyType.GOOP_DECOY);
+            clientPlayer.synergies.Add(CustomSynergyType.DECOY_OCTOPUS);
             GameManager.Instance = new GameManager { PrimaryPlayer = clientPlayer, AllPlayers = new PlayerController[] { clientPlayer } };
 
             SpawnObjectPlayerItem normalDecoyItem = new SpawnObjectPlayerItem
@@ -411,6 +419,7 @@ namespace EtgMultiplayer
             host.pickupDb[1443] = explosiveDecoyItem;
             client.pickupDb[1071] = normalDecoyItem;
             client.pickupDb[1443] = explosiveDecoyItem;
+            host.shadowPeers[1] = new ShadowPeerRig { pc = clientPlayer };
             host.remotePlayers[1] = new Peer { hasPos = true, netPos = new Vector3(12f, 8f, 0f), floor = 6 };
 
             ShopStealModel hostShop = new ShopStealModel();
@@ -431,12 +440,13 @@ namespace EtgMultiplayer
             Check(localClientTemp.destroyed && client.sentCustomRequests == 1
                 && client.lastSentCustomAction == DecoySpawnTrapAction
                 && client.lastSentCustomItemId == 1071
-                && client.lastSentCustomVariant == DecoyEntitySyncCore.VariantFlagGoopSprite,
-                "client destroys non-authoritative spawn and sends decoy spawn request with synergy variant");
+                && client.lastSentCustomVariant == (DecoyEntitySyncCore.VariantFlagGoopSprite | DecoyEntitySyncCore.VariantFlagOctopus),
+                "client destroys non-authoritative spawn and sends decoy request with Goop and octopus variants");
 
             // Host handles client's DecoySpawnTrapAction request.
             Instance = host;
             GameManager.Instance.PrimaryPlayer = hostPlayer;
+            GameManager.Instance.AllPlayers = new PlayerController[] { hostPlayer };
             byte[] reqPacket = new byte[EnvironmentPacketSize];
             BitConverter.GetBytes((uint)client.lastSentCustomVariant).CopyTo(reqPacket, 32);
             bool fallThrough = ApplyDecoySpawnTrapPrefix(host, client.lastSentCustomItemId, 1, 99u, new PeerHandle { Value = 1 },
@@ -444,6 +454,7 @@ namespace EtgMultiplayer
             Check(!fallThrough && host.sentAcks.Count == 1 && host.sentAcks[0] == EnvironmentAckApplied,
                 "host applies decoy spawn request and replies Applied");
             Check(host.publishedPackets.Count == 1, "host broadcasts DecoyEntitySpawnTrapAction");
+            Check(EnvironmentAckUnknown == 3, "negative control: decoy uses production EnvironmentAckUnknown value");
 
             byte[] spawnPacket = host.publishedPackets[0];
             int lifecycleId1 = BitConverter.ToInt32(spawnPacket, 8);
@@ -451,9 +462,17 @@ namespace EtgMultiplayer
             Check(DecoyEntitySyncCore.IsDecoyLifecycleId(lifecycleId1)
                 && spawnPacket[EnvironmentFlipDirectionOffset] == DecoyEntitySyncCore.DecoyEntitySpawnTrapAction,
                 "spawn packet carries unique decoy lifecycle ID and Spawn action");
+            int decodedWirePickupId, decodedOwnerSlot;
+            byte decodedVariantFlags;
+            DecoyEntitySyncCore.UnpackMeta(BitConverter.ToUInt32(spawnPacket, 36), out decodedWirePickupId,
+                out decodedVariantFlags, out decodedOwnerSlot);
+            Check(decodedWirePickupId == 1071 && decodedVariantFlags == (DecoyEntitySyncCore.VariantFlagGoopSprite | DecoyEntitySyncCore.VariantFlagOctopus)
+                && decodedOwnerSlot == 1,
+                "authoritative spawn packet round-trips pickup, synergy flags, and remote owner slot");
             MajorBreakable hostMajor1 = host.environmentState.environmentIndex[majorId1] as MajorBreakable;
-            Check(hostMajor1 != null && hostMajor1.gameObject.decoy.sprite.currentSprite == "decoy_goop_sprite",
-                "host decoy MajorBreakable indexed under paired majorId with variant sprite applied");
+            Check(hostMajor1 != null && hostMajor1.gameObject.decoy.sprite.currentSprite == "decoy_goop_sprite"
+                && ReferenceEquals(hostMajor1.gameObject.decoy.SpawningPlayer, clientPlayer),
+                "host decoy MajorBreakable indexed under paired majorId with variant sprite and remote SpawningPlayer");
 
             // Host native Decoy.Start runs ONCE: attracts enemies once and marks host shop stealable with "Decoy", synced to client.
             hostEnemyAttracts++;
@@ -465,6 +484,8 @@ namespace EtgMultiplayer
             // Client replays DecoyEntitySpawnTrapAction -> visible, shootable proxy!
             Instance = client;
             GameManager.Instance.PrimaryPlayer = clientPlayer;
+            GameManager.Instance.AllPlayers = new PlayerController[] { clientPlayer };
+            client.mySlot = 1;
             bool replayResult = false;
             bool replayFallthrough = TryReplayDecoyEntityTrapPrefix(client, spawnPacket, ref replayResult);
             Check(!replayFallthrough && replayResult && client.clientDecoyProxyObjects.ContainsKey(lifecycleId1),
@@ -497,6 +518,9 @@ namespace EtgMultiplayer
             hostMajor1.ApplyDamage(15f);
             Check(hostMajor1.IsDestroyed && !hostShop.IsCapableOfBeingStolenFrom && !clientShop.IsCapableOfBeingStolenFrom,
                 "client shots break host decoy and restore normal buying on both peers");
+            Check(host.environmentState.environmentFrozenIdByInstance.ContainsKey(hostMajor1.GetInstanceID())
+                && ReferenceEquals(host.environmentState.environmentIndex[majorId1], hostMajor1),
+                "Decoy.OnBreak publication keeps frozen identity through the generic MajorBreakable callback");
             Check(host.publishedPackets.Count == 2
                 && host.publishedPackets[1][EnvironmentFlipDirectionOffset] == DecoyEntitySyncCore.DecoyEntityBreakTrapAction,
                 "host publishes DecoyEntityBreakTrapAction once on break");
@@ -505,6 +529,16 @@ namespace EtgMultiplayer
             Instance = host;
             HostDecoyOnDestroyPrefix(hostMajor1.gameObject.decoy);
             Check(host.publishedPackets.Count == 2, "OnDestroy after OnBreak does not double-publish break");
+            Check(!host.environmentState.environmentFrozenIdByInstance.ContainsKey(hostMajor1.GetInstanceID())
+                && !host.environmentState.environmentIndex.ContainsKey(majorId1), "destroy retires the frozen major");
+            var lateClient = new EtgMultiplayerPlugin { IsClient = true };
+            lateClient.pickupDb[1071] = normalDecoyItem;
+            bool accepted = false;
+            Check(!TryReplayDecoyEntityTrapPrefix(lateClient, host.publishedPackets[1], ref accepted) && accepted,
+                "terminal trap before spawn is consumed");
+            accepted = false;
+            Check(!TryReplayDecoyEntityTrapPrefix(lateClient, spawnPacket, ref accepted) && accepted
+                && lateClient.clientDecoyProxyObjects.Count == 0, "reordered spawn stays retired");
 
             // Client replays DecoyEntityBreakTrapAction -> plays reveal animation and destroys proxy (no explosion, no attract).
             Instance = client;
@@ -529,6 +563,17 @@ namespace EtgMultiplayer
             bool majorBrokenRes = false;
             bool majorBrokenFall = TryReplayDecoyEntityTrapPrefix(client, majorBrokenPkt, ref majorBrokenRes);
             Check(!majorBrokenFall && majorBrokenRes, "EnvironmentBroken for already-broken decoy majorId completes cleanly");
+
+            // A normal EnvironmentMajor ID that happens to share the old 0x5F shape must
+            // continue through generic replay because no authoritative decoy was registered.
+            byte[] ordinaryCollisionPkt = new byte[EnvironmentPacketSize];
+            BitConverter.GetBytes(0x5F0BC7B5).CopyTo(ordinaryCollisionPkt, 8);
+            ordinaryCollisionPkt[24] = EnvironmentBroken;
+            ordinaryCollisionPkt[25] = EnvironmentMajor;
+            bool ordinaryCollisionResult = false;
+            bool ordinaryCollisionFallThrough = TryReplayDecoyEntityTrapPrefix(client, ordinaryCollisionPkt, ref ordinaryCollisionResult);
+            Check(ordinaryCollisionFallThrough,
+                "ordinary EnvironmentMajor 0x5F collision is not intercepted as a decoy");
 
             // --- POSITIVE 2 & 3: Host uses Explosive Decoy at the EXACT SAME spot, plus OTHER steal source active ("Box")! ---
             hostShop.SetCapableOfBeingStolenFrom(true, "Box");
