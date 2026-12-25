@@ -544,8 +544,11 @@ namespace EtgMultiplayer
             Instance = client;
             GameManager.Instance.PrimaryPlayer = clientPlayer;
             GameManager.Instance.AllPlayers = new PlayerController[] { clientPlayer };
-            client.mySlot = 1;
-            bool replayResult = false;
+            client.pickupDb.Remove(1071);
+            bool replayResult = true;
+            Check(!TryReplayDecoyEntityTrapPrefix(client, spawnPacket, ref replayResult) && !replayResult
+                && client.clientDecoyProxyObjects.Count == 0, "missing prefab keeps the authoritative spawn pending");
+            client.pickupDb[1071] = normalDecoyItem;
             bool replayFallthrough = TryReplayDecoyEntityTrapPrefix(client, spawnPacket, ref replayResult);
             Check(!replayFallthrough && replayResult && client.clientDecoyProxyObjects.ContainsKey(lifecycleId1),
                 "client spawns visible decoy proxy from authoritative spawn packet");
@@ -691,7 +694,7 @@ namespace EtgMultiplayer
                 && clientExplosions == 0 && hostExplosions == 1,
                 "negative control: explosive decoy explodes strictly once (host only, 0 client explosions)");
 
-            // --- NEGATIVE CONTROL 4: Missing decoy prefab replies Unknown (NOT Applied) ---
+            // The host may receive the cast before it has a shadow for that slot.
             Instance = host;
             host.shadowPeers.Clear();
             foreach (byte flags in new byte[] { 14, 4, 0 })
@@ -706,6 +709,7 @@ namespace EtgMultiplayer
                 HostDecoyOnDestroyPrefix(noRig);
                 Check(noRig.HandlePreRigidbodyCollision() == 0 && !noRig.OnBreak(), "destroy clears remote flags");
             }
+            // Missing decoy prefab replies Unknown.
             int packetsBefore = host.publishedPackets.Count;
             int acksBefore = host.sentAcks.Count;
             ApplyDecoySpawnTrapPrefix(host, 9999, 1, 100u, new PeerHandle { Value = 1 },

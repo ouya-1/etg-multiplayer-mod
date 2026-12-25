@@ -2672,6 +2672,8 @@ namespace Fixture { class H {
             "h.Patch(target, transpiler: new HarmonyMethod(AccessTools.Method(\n                    typeof(EtgMultiplayerPlugin), \"CompanionCreationTranspiler\")));\n            }\n            InstallCompanionWorldReadyHooks(h);",
             compAdmission+".companion-world-ready"));
         reference[compWorldReady]=Parse(compWorldReady,@"using System;
+using System.Collections.Generic;
+using System.Reflection;
 using Dungeonator;
 using HarmonyLib;
 
@@ -2720,8 +2722,10 @@ namespace EtgMultiplayer
             "private static bool ApplyDecoySpawnTrapPrefix(EtgMultiplayerPlugin __instance, int id, int slot,\n            uint txn, PeerHandle source, Vector2 position, byte direction, byte[] packet)",
             sustained+".decoy-spawn-packet"));
         reference[decoySync]=Parse(decoySync,@"using System;
-using HarmonyLib;
 using System.Collections.Generic;
+using System.Reflection;
+using System.Reflection.Emit;
+using HarmonyLib;
 using UnityEngine;
 
 namespace EtgMultiplayer
