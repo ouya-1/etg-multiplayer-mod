@@ -114,6 +114,12 @@ public class HotF {
         Check(players[0]==snapshot[0]&&players[1]==snapshot[1]);
         for(int i=0;i<4;i++)Check(positions[i].x==42&&positions[i].y==i&&flags[i]==(i%2==0));
         Check(ds[0]==3&&ds[1]==0&&ds[2]==0.35f&&expected[0]==seg&&expected[1]==null&&expected[2]==seg);
+        Tick(false,43);
+        Check(positions==g.ZonePositions && flags==g.ZoneOccupied);
+        for(int index=0;index<4;index++)
+            Check(g.ZonePositions[index].x==43 && g.ZonePositions[index].y==index && g.ZoneOccupied[index]==(index%2!=0));
+        PublishZoneSample(g,TakeZoneScratch(g));
+        Check(g.ZonePositions.Length==0 && g.ZoneOccupied.Length==0);
         long before=Measure(true),after=Measure(false);
         Check(before>after&&after==0);
         Console.WriteLine("PASS 10000 modeled ticks (zone + activation + settings), bytes before={0} after={1}",before,after);

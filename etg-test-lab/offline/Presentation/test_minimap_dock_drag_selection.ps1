@@ -1,21 +1,16 @@
 #requires -Version 7.0
-param([string]$CoreDir = $env:ETGM_BEPINEX_CORE)
+param([string]$CoreDir, [switch]$ProjectionOnly)
 $ErrorActionPreference = 'Stop'
+if (!$ProjectionOnly -and !$CoreDir) { throw 'Explicit -CoreDir required for both Harmony patch orders' }
 $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
 $ui = Join-Path $root 'src/Gameplay/ItemsAndOther/UI'
 . (Join-Path $root 'tools/test_input_index.ps1')
 $index = New-TestInputIndex -SourceFiles (Join-Path $ui 'EtgMultiplayerMinimapDockDrop.cs')
 $methods = $index.Compilation.SyntaxTrees[0].GetRoot().DescendantNodes() | Where-Object {
     $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and
-    $_.Identifier.ValueText -in 'MinimapUpdateDockDragPrefix','MinimapSelectDockItemPostfix','ClearMinimapDockDragState','ContainDockItem'
+    $_.Identifier.ValueText -in 'MinimapUpdateDockDragPrefix','MinimapSelectDockItemPostfix','ClearMinimapDockDragState','ContainDockItem','ConsumeMinimapDockTeleportSuppression'
 } | ForEach-Object ToString
-$fixture = @"
-using System;
-using System.Collections.Generic;
-using System.Reflection;
-using System.Runtime.CompilerServices;
-using HarmonyLib;
-namespace EtgMultiplayer {
+$dockTypes = @'
 struct Vector2 {
     public float x,y;
     public static implicit operator Vector2(Vector3 point) { return new Vector2 { x=point.x,y=point.y }; }
@@ -43,26 +38,22 @@ class tk2dSprite {
     public tk2dSprite transform { get { return this; } }
     public Vector2 WorldCenter { get { return position; } }
 }
-class PassiveItem {
+public class PassiveItem {
     public PlayerController Owner;
     public bool allowed=true;
     public bool CanActuallyBeDropped(PlayerController player) { return allowed && Owner==player; }
 }
-class PlayerController {
+public partial class PlayerController {
     public bool IsGhost,IsInputOverridden;
     public List<PassiveItem> passiveItems=new List<PassiveItem>();
     public PassiveItem dropped;
     public void DropPassiveItem(PassiveItem item) { dropped=item; passiveItems.Remove(item); }
 }
-class GameManager {
-    public static bool HasInstance=true;
-    public static GameManager Instance=new GameManager();
+public partial class GameManager {
     public bool IsPaused;
-    public PlayerController PrimaryPlayer;
 }
-class Minimap {
+public partial class Minimap {
     public static bool HasInstance=true;
-    public static Minimap Instance=new Minimap();
     public bool IsFullscreen=true,HeldOpen=true;
 }
 class Pixelator {
@@ -77,19 +68,19 @@ class BraveInput {
 }
 static class Screen { public static float height=1000; }
 class Tuple<TFirst,TSecond> { public TFirst First; public TSecond Second; }
-class MinimapUIController {
-    public View minimapCamera=new View(),DockPanel=new View(),DropItemButton,DropItemButtonForeign;
+public partial class MinimapUIController {
+    internal View minimapCamera=new View(),DockPanel=new View(),DropItemButton,DropItemButtonForeign;
     public bool m_active=true;
     public int m_targetDockIndex,m_selectedDockItemIndex=-1;
-    public List<Tuple<tk2dSprite,PassiveItem>> dockItems=new List<Tuple<tk2dSprite,PassiveItem>>();
-    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal List<Tuple<tk2dSprite,PassiveItem>> dockItems=new List<Tuple<tk2dSprite,PassiveItem>>();
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
     public void SelectDockItem(int index,int panel) { m_selectedDockItemIndex=index; m_targetDockIndex=panel; }
 }
-class EtgMultiplayerPlugin {
-    static EtgMultiplayerPlugin Instance;
-    bool localDowned,personalPauseActive;
+'@
+$dockMembers = @"
+    bool personalPauseActive;
     static FieldInfo minimapUiActiveField=typeof(MinimapUIController).GetField("m_active"),
-        minimapUiDockItemsField=typeof(MinimapUIController).GetField("dockItems"),
+        minimapUiDockItemsField=typeof(MinimapUIController).GetField("dockItems",BindingFlags.Instance|BindingFlags.NonPublic),
         minimapUiSelectedIndexField=typeof(MinimapUIController).GetField("m_selectedDockItemIndex"), minimapUiIsPanningField;
     static MethodInfo minimapUiDeselectMethod;
     static bool minimapDockDragging,minimapDockDragMoved,minimapDockSuppressTeleport;
@@ -106,6 +97,25 @@ class EtgMultiplayerPlugin {
     static void ArrangeDockItemsAfterDrop(MinimapUIController map) {}
     static float DockTopScreenY(MinimapUIController map) { return 0; }
     $($methods -join "`n")
+"@
+if ($ProjectionOnly) { return [pscustomobject]@{ Types=$dockTypes; Members=$dockMembers } }
+$fixture = @"
+using System;
+using System.Collections.Generic;
+using System.Reflection;
+using HarmonyLib;
+$dockTypes
+public partial class GameManager {
+    public static bool HasInstance=true;
+    public static GameManager Instance=new GameManager();
+    public PlayerController PrimaryPlayer;
+}
+public partial class Minimap { public static Minimap Instance=new Minimap(); }
+namespace EtgMultiplayer {
+class EtgMultiplayerPlugin {
+    static EtgMultiplayerPlugin Instance;
+    bool localDowned;
+    $dockMembers
     static bool nearest,skip;
     public static bool SelectPrefix(ref int index) {
         if (nearest && Input.mousePosition.x>9) index=1;
@@ -134,6 +144,8 @@ class EtgMultiplayerPlugin {
         Input.phase=2;
         MinimapUpdateDockDragPrefix(map);
         if (player.dropped!=(blocked || click ? null : intended) || minimapDockDragging) throw new Exception(label+": wrong release");
+        if (ConsumeMinimapDockTeleportSuppression()!=(intended!=null && !click) || ConsumeMinimapDockTeleportSuppression())
+            throw new Exception(label+": release suppression not single-use");
     }
     static int Main(string[] args) {
         try { Run(args); return 0; }
@@ -163,7 +175,8 @@ class EtgMultiplayerPlugin {
 $scratch = [IO.Directory]::CreateTempSubdirectory('dock-selection-').FullName
 try {
     foreach ($library in '0Harmony','MonoMod.RuntimeDetour','MonoMod.Utils','Mono.Cecil') {
-        Copy-Item -LiteralPath (Join-Path $CoreDir "$library.dll") -Destination $scratch
+        $inputFile = Get-TestInputPlainItem (Join-Path $CoreDir "$library.dll")
+        [IO.File]::Copy($inputFile.FullName, (Join-Path $scratch "$library.dll"))
     }
     $source = Join-Path $scratch 'Dock.cs'
     $exe = Join-Path $scratch 'Dock.exe'

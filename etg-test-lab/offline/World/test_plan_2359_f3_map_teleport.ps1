@@ -22,6 +22,7 @@ function Member([string]$source, [string]$from) {
 }
 $rooms = Read-Unit Rooms
 $wire = Read-Unit MapTeleportWire
+$dock = & (Join-Path $PSScriptRoot '../Presentation/test_minimap_dock_drag_selection.ps1') -ProjectionOnly
 $clientLoop = Section $rooms 'private void TickNetworkRooms(' 'private void ClearNetworkRooms('
 $cs = @(
     'using System.Runtime.InteropServices;'
@@ -34,6 +35,9 @@ $cs = @(
         $source.Substring($source.IndexOf('namespace EtgMultiplayer'))
     }
     $wire.Substring($wire.IndexOf('namespace EtgMultiplayer'))
+    $dragRules = Read-Unit MinimapDockDragRules
+    $dragRules.Substring($dragRules.IndexOf('namespace EtgMultiplayer'))
+    $dock.Types
     @'
 namespace HarmonyLib {
     public static class AccessTools {
@@ -134,7 +138,7 @@ namespace Dungeonator {
     }
 }
 public enum PlayerInputState { AllInput, NoInput }
-public class PlayerController {
+public partial class PlayerController {
     public float RealtimeEnteredCurrentRoom;
     public RoomHandler CurrentRoom;
     public bool IsInMinecart, IsInCombat, CanReturnTeleport, silent;
@@ -152,7 +156,7 @@ public class PlayerController {
 }
 public class DungeonData { public List<RoomHandler> rooms = new List<RoomHandler>(); }
 public class Dungeon { public DungeonData data = new DungeonData(); }
-public class GameManager {
+public partial class GameManager {
     public static GameManager Instance;
     public static bool HasInstance { get { return Instance != null; } }
     public Dungeon Dungeon = new Dungeon();
@@ -161,11 +165,11 @@ public class GameManager {
     public bool IsLoadingLevel, InTutorial;
 }
 public class GameUIRoot { public static GameUIRoot Instance; public bool DisplayingConversationBar; }
-public class MinimapUIController {
+public partial class MinimapUIController {
     public RoomHandler m_currentTeleportTarget;
     private bool AttemptTeleport() { return true; }
 }
-public class Minimap {
+public partial class Minimap {
     public static Minimap Instance;
     public bool PreventAllTeleports, TemporarilyPreventMinimap, deferReveal;
     public int reveals, refreshes;
@@ -191,6 +195,7 @@ namespace EtgMultiplayer {
 '@
     (Member (Read-Unit MinimapCoopRules) 'public static bool ShouldBlockClientRemoteTeleporterByNetworkState(')
     '} public partial class EtgMultiplayerPlugin {'
+    $dock.Members
     (Member (Read-Unit GhostExploration) 'private static bool IsPermanentSecretRoom(')
     (Section $rooms 'private readonly List<Dictionary<int, int>> roomPageOffsets' 'private sealed class ClientRoomClearWitness')
     (Member (Read-Unit NpcGunslingChallenge) 'private sealed class NpcGunslingTargetRoomCore')
@@ -219,7 +224,6 @@ namespace EtgMultiplayer {
         bool ClientRecoveryBlocked, gunSoulWorldRecovering, localDowned, clientBossIntro;
         object gunSoulReset;
         int LocalCartKey() { return cart; }
-        static bool ConsumeMinimapDockTeleportSuppression() { return false; }
         void InstallMinimapDockDropHooks(Harmony h) {}
         void InstallMinimapCoopHooks(Harmony h) {}
         void LogBoth(string s) { if (!s.StartsWith("Map teleport hooks applied")) throw new Exception(s); }
@@ -316,6 +320,32 @@ namespace EtgMultiplayer {
             if (IsClient) ClientRoomPass();
         }
         bool Click() { return MapTeleportAttemptPrefix(new MinimapUIController { m_currentTeleportTarget = shop }); }
+        static void DockRelease(bool moved, bool allowed, bool interrupted) {
+            var plugin = New();
+            plugin.Receive(16);
+            var controller = new MinimapUIController { m_currentTeleportTarget=plugin.shop };
+            var item = new PassiveItem { Owner=plugin.one, allowed=allowed };
+            plugin.one.passiveItems.Add(item);
+            controller.dockItems.Add(new Tuple<tk2dSprite,PassiveItem> { First=new tk2dSprite(), Second=item });
+            Input.phase=0; Input.mousePosition=new Vector3(0,0,0);
+            MinimapUpdateDockDragPrefix(controller);
+            controller.SelectDockItem(0,0);
+            MinimapSelectDockItemPostfix(controller,true);
+            Check(minimapDockDragging,"dock press recognized");
+            Input.phase=1; Input.mousePosition=new Vector3(0,moved ? 90 : 0,0);
+            MinimapUpdateDockDragPrefix(controller);
+            Input.phase=2;
+            MinimapUpdateDockDragPrefix(controller);
+            Check(!minimapDockDragging && plugin.one.dropped==(allowed && moved ? item : null),"dock release outcome");
+            plugin.map.PreventAllTeleports=interrupted;
+            Check(!MapTeleportAttemptPrefix(controller),"client must intercept release");
+            if (moved) {
+                Check(plugin.sent.Count==0,"drop or cancel leaked a teleport");
+                plugin.map.PreventAllTeleports=false;
+                Check(!MapTeleportAttemptPrefix(controller),"next click must be handled by client");
+            }
+            Check(plugin.sent.Count==1 && plugin.SentRequest(0,1),"only one click reaches host");
+        }
         bool SentRequest(int index, uint expectedTxn) {
             byte slot;
             uint txn;
@@ -747,6 +777,8 @@ namespace EtgMultiplayer {
         }
         public static int RunF3() {
             checks = 0;
+            DockRelease(true,true,false); DockRelease(true,false,false);
+            DockRelease(true,true,true); DockRelease(false,true,false);
             DormantPadRepair(); Pads(); RepeatedRoomPasses(); FallbackReplacement();
             DeferredRefreshAndMisses(); ResetAndDestroyedObjects(); DisabledProfiler();
             Eligibility(); Host(); RetryAndReplacement(); TimingAndArrival();
@@ -757,6 +789,6 @@ namespace EtgMultiplayer {
 '@
 ) -join [Environment]::NewLine
 
-Add-Type -TypeDefinition $cs -CompilerOptions '/langversion:5'
+Add-Type -TypeDefinition $cs -CompilerOptions '/langversion:5','/nowarn:0649'
 $count = [EtgMultiplayer.EtgMultiplayerPlugin]::RunF3()
 Write-Host "PASS #2359 F3: $count checks (C# 5; pads/reveal, host, guards, retries and arrival)"
