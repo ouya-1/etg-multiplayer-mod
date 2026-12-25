@@ -3596,6 +3596,11 @@
       "review": "Compares corpse blast send-loop bytes, batching and warm allocation with a substituted transport."
     },
     {
+      "path": "offline/Networking/test_enemy_snapshot_delivery.ps1",
+      "capabilities": ["offline", "source", "compiler", "scratch"],
+      "review": "Exercises composite congestion with fake Steam and local UDP, and three in-memory world recipients through coalescing, removal, tombstone and first effect position."
+    },
+    {
       "path": "offline/Networking/test_h2_transport_reconnect.ps1",
       "capabilities": [
         "offline",
@@ -4784,7 +4789,7 @@
         "source",
         "compiler"
       ],
-      "review": "Checks when the minecart prefix suppresses native actions and which diagnostics it records."
+      "review": "Projects native input gates and exercises cart authority, retries, passenger release, personal pause and appearance diagnostics in memory."
     },
     {
       "path": "offline/Session/test_outage_hold.ps1",

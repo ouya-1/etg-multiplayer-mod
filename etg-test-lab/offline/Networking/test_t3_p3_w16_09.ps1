@@ -1,7 +1,7 @@
 #requires -Version 7
 # #3020: run the production send path and its real coalescer against an in-memory transport.
 # -Baseline exercises the original partial with the exact same behavioural cases.
-param([switch]$Baseline)
+param([switch]$Baseline, [switch]$DeliveryFixture)
 $ErrorActionPreference = 'Stop'
 $root = ([IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..')))
 $base = '6264553faa31b79068d6c4a5274fdc3d30db4887'
@@ -90,6 +90,7 @@ $code = @(
     (Unit 'Networking/EtgMultiplayerStateCoalesce.cs').Members[0].ToString()
     (Unit 'Networking/EtgMultiplayerTransportPolicy.cs').Members[0].ToString()
     (Unit 'Networking/EtgMultiplayerEnemyTransmogrifyWire.cs').Members[0].ToString()
+    (Unit 'Networking/EtgMultiplayerActorPacketWire.cs').Members[0].ToString()
     'namespace EtgMultiplayer {'
     foreach ($n in 'ChannelId','DeliveryKind','SendResult','TransportSendPolicy','SteamSocketSend','IPeerConnectionProbe',
         'IPeerCongestionProbe','IReadySendBatch','ITransport','TransportState','ReceiveResult','DisconnectReason','PeerHandle') {
@@ -197,6 +198,8 @@ $code = @(
             internal readonly byte[][] byId = new byte[16][];
             internal readonly SendResult[] batchResults = new SendResult[16];
             internal SendResult result;
+            internal Action<PeerHandle,byte[],int,int,SendResult> observed;
+            internal int rejectStateId;
             internal TransportSendPolicy lastPolicy;
             internal bool throwInBatch, repeatSingle;
             internal TransportState state = TransportState.Connected;
@@ -209,7 +212,9 @@ $code = @(
                 singles++; lastId = handle.id; lastPolicy = policy; lastCount = count; lastOffset = offset;
                 byId[handle.id] = buffer;
                 if (repeatSingle) { repeatSingle = false; return SendResult.NotAttempted; }
-                return result;
+                var outcome = rejectStateId == handle.id && policy.Channel == ChannelId.State ? SendResult.WouldBlock : result;
+                if (observed != null) observed(handle,buffer,offset,count,outcome);
+                return outcome;
             }
             public void Close(PeerHandle handle, DisconnectReason reason) {
                 if (reason != DisconnectReason.ProtocolError) throw new Exception("disconnect reason");
@@ -224,7 +229,8 @@ $code = @(
                 if (throwInBatch) throw new InvalidOperationException("test batch exception");
                 for (int i = 0; i < count; i++) {
                     SteamSocketSend e = entries[i]; byId[e.Peer.id] = e.Buffer;
-                    entries[i].Result = batchResults[e.Peer.id];
+                    entries[i].Result = rejectStateId == e.Peer.id && e.Policy.Channel == ChannelId.State ? SendResult.WouldBlock : batchResults[e.Peer.id];
+                    if (observed != null) observed(e.Peer,e.Buffer,e.Offset,e.Count,entries[i].Result);
                 }
             }
         }
@@ -463,6 +469,7 @@ $code = @(
 namespace UnityEngine { public static class Time { public static float unscaledTime; } }
 '@
 ) -join [Environment]::NewLine
+if ($DeliveryFixture) { return $code }
 Add-Type -TypeDefinition $code -CompilerOptions '/langversion:5','/nowarn:0649,0414'
 if ($Baseline) { 'BASELINE original partial:' } else { 'CANDIDATE production domain and adapters:' }
 [EtgMultiplayer.EtgMultiplayerPlugin]::RunTicket()
