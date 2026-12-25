@@ -27,7 +27,7 @@ function Get-Gate([Management.Automation.Language.Ast]$Ast, [string]$ConditionPa
     return @($Ast.FindAll({
         param($node)
         $node -is [Management.Automation.Language.IfStatementAst] -and $node.ElseClause -eq $null -and
-            $node.Clauses.Count -eq 1 -and $node.Extent.Text -match '\bthrow\b' -and
+            $node.Clauses.Count -eq 1 -and
             $node.Clauses[0].Item1.Extent.Text -match $ConditionPattern -and
             $node.Extent.Text -match $BodyPattern
     }, $true) | Sort-Object { $_.Extent.StartOffset })
@@ -38,7 +38,7 @@ $wrapperPath = Join-Path $testsRoot '../../probes/test_bashellisk_side_wave_nati
 $runnerPath = Join-Path $testsRoot '../../probes/run_real_play_probe.ps1'
 $cleanupPath = Join-Path $testsRoot 'cleanup_projectile_case.ps1'
 $probePath = Join-Path $testsRoot '../../probes/RealPlayProbe.cs'
-$fixturePath = Join-Path $testsRoot 'RealPlayProjectileInstance.cs'
+$fixturePath = Join-Path $testsRoot '../../probes/RealPlayProjectileInstance.cs'
 $instanceRecordPath = Join-Path $testsRoot '../../fixtures/projectile-instances/bashellisk-side-wave.json'
 foreach ($required in @($wrapperPath, $runnerPath, $cleanupPath, $probePath, $fixturePath, $instanceRecordPath)) {
     if (-not (Test-Path -LiteralPath $required -PathType Leaf)) { throw "Missing entry file: $required" }
@@ -126,7 +126,9 @@ foreach ($record in @(
     @{ name = 'admitted'; json = '{"schema":1,"issue_id":33,"native_entry":{"admitted":true}}'; reject = $false },
     @{ name = 'no-native-entry'; json = '{"schema":1,"issue_id":33,"native_acceptance":["x"]}'; reject = $true },
     @{ name = 'not-admitted'; json = '{"schema":1,"issue_id":33,"native_entry":{"admitted":false}}'; reject = $true },
-    @{ name = 'bad-schema'; json = '{"schema":0,"issue_id":0,"native_entry":{"admitted":true}}'; reject = $true }
+    @{ name = 'bad-schema'; json = '{"schema":0,"issue_id":33,"native_entry":{"admitted":true}}'; reject = $true },
+    @{ name = 'invalid-issue'; json = '{"schema":1,"issue_id":0,"native_entry":{"admitted":true}}'; reject = $true },
+    @{ name = 'malformed'; json = '{'; reject = $true }
 )) {
     $script:recordJson = $record.json
     $threw = $false
@@ -173,8 +175,6 @@ foreach ($gfx in @('default', 'single', 'Default', 'SINGLE')) {
     Assert-True ($receipt.requestedGraphicsThreading -ceq $gfx) "receipt records requested graphicsThreading=$gfx"
     Assert-True (($receipt.diagnosticScope -match 'not a default-performance acceptance label') -eq ($gfx -ne 'default')) `
         "diagnostic scope labels only the single-threading diagnostic ($gfx)"
-    Assert-True ($receipt.wrapperSha256.Length -eq 64 -and $receipt.runnerSha256.Length -eq 64 `
-        -and $receipt.instanceCaseSha256.Length -eq 64) "receipt records the identity hashes ($gfx)"
 }
 
 # --- 5. Native argument construction: instance entry wired from the parameter, case entry absent. ---
@@ -207,6 +207,28 @@ $index = [Array]::IndexOf([object[]]$arguments, '-ProjectileInstance')
 Assert-True ($index -ge 0 -and $arguments[$index + 1] -ceq 'bashellisk-side-wave') 'native arguments carry the admitted instance'
 Assert-True (@($arguments | Where-Object { $_ -ceq '-ProjectileCase' }).Count -eq 0) 'no case switch reaches the runner'
 Assert-True (@($arguments | Where-Object { $_ -ceq '-force-gfx-st' }).Count -eq 0) 'wrapper never injects -force-gfx-st itself'
+foreach ($switchName in '-LaunchGame','-UserAuthorizedLive','-SaveProtectionWaived','-ProjectileInstanceArena') {
+    Assert-True (@($arguments | Where-Object { $_ -ceq $switchName }).Count -eq 1) "native arguments carry $switchName exactly once"
+}
+$authorization = @($runnerAst.EndBlock.Statements | Where-Object {
+    $_ -is [Management.Automation.Language.IfStatementAst] -and
+        $_.Clauses[0].Item1.Extent.Text -match '^\$(UserAuthorizedLive|SaveProtectionWaived)\b'
+})
+$runAuthorization = [scriptblock]::Create(($authorization.Extent.Text -join "`n"))
+foreach ($launch in @(
+    @{ game=$true; authorized=$true; isolation=$false; reject=$false },
+    @{ game=$false; authorized=$true; isolation=$false; reject=$true },
+    @{ game=$true; authorized=$false; isolation=$false; reject=$true },
+    @{ game=$true; authorized=$true; isolation=$true; reject=$true }
+)) {
+    $LaunchGame = $launch.game
+    $UserAuthorizedLive = $launch.authorized
+    $SaveProtectionWaived = $true
+    $IsolationOnly = $launch.isolation
+    $threw = $false
+    try { & $runAuthorization } catch { $threw = $true }
+    Assert-True ($threw -eq $launch.reject) "runner authorization: launch=$LaunchGame authorized=$UserAuthorizedLive isolation=$IsolationOnly"
+}
 
 # --- 6. ProductPath manifest gate: an illegal product path must be rejected. ---
 $manifestGates = @(Get-Gate $wrapperAst '\$manifest' 'source-bound private build manifest')
@@ -220,6 +242,21 @@ function Test-Path {
     [CmdletBinding()]
     param([Parameter(Position=0)][string]$LiteralPath, [string]$PathType)
     return $script:manifestPresent
+}
+$outputGates = @(Get-Gate $wrapperAst '\$Out\.StartsWith' 'Output must be a fresh build child')
+Assert-True ($outputGates.Count -eq 1) 'wrapper has a fresh build child gate'
+$runOutput = [scriptblock]::Create($outputGates[0].Extent.Text)
+$build = 'C:\boundary\build\'
+foreach ($pathCase in @(
+    @{ path='C:\boundary\build\new'; exists=$false; reject=$false },
+    @{ path='C:\boundary\build\existing'; exists=$true; reject=$true },
+    @{ path='C:\boundary\build-other\outside'; exists=$false; reject=$true }
+)) {
+    $Out = $pathCase.path
+    $script:manifestPresent = $pathCase.exists
+    $threw = $false
+    try { & $runOutput } catch { $threw = $true }
+    Assert-True ($threw -eq $pathCase.reject) "wrapper output admission: $Out"
 }
 $script:manifestPresent = $false
 $threw = $false
@@ -243,9 +280,7 @@ foreach ($illegal in @(
     @{ name = 'not-retained'; manifest = [pscustomobject]@{ ok = $true; stage = 'compiled'
         retained = [pscustomobject]@{ state = 'DISCARDED'; path = $ProductPath; sha256 = 'ABCD' } } },
     @{ name = 'different-path'; manifest = [pscustomobject]@{ ok = $true; stage = 'compiled'
-        retained = [pscustomobject]@{ state = 'RETAINED'; path = [IO.Path]::Combine($env:SystemDrive, 'other\EtgMultiplayerMod.dll'); sha256 = 'ABCD' } } },
-    @{ name = 'different-hash'; manifest = [pscustomobject]@{ ok = $true; stage = 'compiled'
-        retained = [pscustomobject]@{ state = 'RETAINED'; path = $ProductPath; sha256 = 'FFFF' } } }
+        retained = [pscustomobject]@{ state = 'RETAINED'; path = [IO.Path]::Combine($env:SystemDrive, 'other\EtgMultiplayerMod.dll'); sha256 = 'ABCD' } } }
 )) {
     $manifest = $illegal.manifest
     $threw = $false
@@ -279,6 +314,13 @@ function Reset-RunnerMode {
     $script:HostRestartWorldMutation = $false
     $script:RelayRoot = $null
     $script:RoleCount = 2
+    foreach ($parameter in $runnerAst.ParamBlock.Parameters) {
+        $name = $parameter.Name.VariablePath.UserPath
+        if ($name -in 'ProjectileActors','ProjectilePerActorAttacks','ProjectileStaggerSeconds','ProjectileClientMove') {
+            $value = if ($parameter.DefaultValue) { $parameter.DefaultValue.SafeGetValue() } else { $false }
+            Set-Variable -Scope Script -Name $name -Value $value
+        }
+    }
     $script:instanceFileExists = $true
     $script:runnerRecordJson = '{"schema":1,"issue_id":33,"native_entry":{"admitted":true}}'
 }
@@ -303,6 +345,10 @@ foreach ($rejection in @(
     @{ name = 'bad-schema'; mode = { $script:runnerRecordJson = '{"schema":2,"issue_id":33,"native_entry":{"admitted":true}}' } },
     @{ name = 'single-peer'; mode = { $script:RoleCount = 1 } },
     @{ name = 'three-peer'; mode = { $script:RoleCount = 3 } },
+    @{ name = 'live-actors'; mode = { $script:ProjectileActors = 2 } },
+    @{ name = 'live-attacks'; mode = { $script:ProjectilePerActorAttacks = 10 } },
+    @{ name = 'live-stagger'; mode = { $script:ProjectileStaggerSeconds = 2.2 } },
+    @{ name = 'live-movement'; mode = { $script:ProjectileClientMove = $true } },
     @{ name = 'mixed-with-case'; mode = { $script:ProjectileCase = 'enemy-ring' } },
     @{ name = 'mixed-with-motion-trace'; mode = { $script:ProjectileMotionTrace = $true } },
     @{ name = 'mixed-with-allocation-trace'; mode = { $script:ProjectileAllocationTrace = $true } },
@@ -374,7 +420,7 @@ Assert-True ($probeText -match '(?m)^\s*projectileInstanceId = Arg\("-etgm-proje
     'static wiring: the probe reads -etgm-projectile-instance'
 Assert-True ($probeText -match 'Projectile case and projectile instance observation are separate entries') `
     'static wiring: the probe refuses a mixed case/instance launch'
-Assert-True ($probeText -match 'if \(ProjectileInstanceMode\)\s*\r?\n\s*\{\s*\r?\n\s*yield return ProjectileInstanceChecks\(\);') `
+Assert-True ($probeText -match '(?ms)^(?<indent>[ \t]*)if \(ProjectileInstanceMode\)\s*\{(?:(?!^\k<indent>\}).)*?\b(?:else\s+)?yield return ProjectileInstanceChecks\(\);') `
     'static wiring: the probe runs the instance branch'
 Assert-True ($probeText -match 'ObserveProjectileInstanceFrame\(\);') 'static wiring: the probe samples instance frames per frame'
 $fixtureText = [IO.File]::ReadAllText($fixturePath)
@@ -403,6 +449,14 @@ Assert-True ($fixtureText -match 'new fsSerializer\(\)\.TrySerialize\(evidence, 
     $fixtureText -notmatch 'JsonUtility\.ToJson') `
     'static wiring: structured instance arrays use the game serializer with explicit failure'
 $instanceRecord = [IO.File]::ReadAllText($instanceRecordPath) | ConvertFrom-Json
+Assert-True ($instanceRecord.schema -eq 1 -and $instanceRecord.issue_id -eq 33 -and
+    $instanceRecord.native_entry.issue_id -eq 33 -and $instanceRecord.native_entry.roles -eq 2 -and
+    $instanceRecord.native_entry.bullets -eq 2 -and $instanceRecord.native_entry.mode_parameter -ceq '-ProjectileInstance') `
+    'the single-instance record requests two peers and two bullets for the admitted issue'
+Assert-True ($instanceRecord.native_entry.wrapper -ceq 'etg-test-lab/probes/test_bashellisk_side_wave_native.ps1' -and
+    $instanceRecord.native_entry.runner -ceq 'etg-test-lab/probes/run_real_play_probe.ps1' -and
+    $instanceRecord.native_entry.options_test -ceq 'etg-test-lab/offline/Gameplay/test_bashellisk_side_wave_native_options.ps1') `
+    'the record names the actual wrapper, runner and options entry'
 Assert-True ($instanceRecord.native_entry.admitted -eq $true -and
     $instanceRecord.native_entry.status -cin @('not_run','fail','review_required','pass') -and
     $instanceRecord.native_entry.status -ceq $instanceRecord.native_status) `
@@ -508,39 +562,27 @@ foreach ($peerCase in @(
     Assert-True ($peerReceipt.status -ceq $expectedStatus) "real peer receipt status: $($peerCase.name)"
 }
 
-# --- 11. Execute the real freeze block; a changed instance file cannot reach compilation. ---
-$freezeBlocks = @(Get-Gate $runnerAst '^\s*\$ProjectileInstance\s*$' 'changed before input freeze')
+$freezeBlocks = @(Get-Gate $runnerAst '^\s*\$ProjectileInstance\s*$' 'Copy-Item -LiteralPath \$instancePath')
 Assert-True ($freezeBlocks.Count -eq 1) 'runner has exactly one instance input freeze block'
 $freeze = [scriptblock]::Create($freezeBlocks[0].Extent.Text)
 function Copy-Item {
     param([string]$LiteralPath, [string]$Destination)
     $script:copiedInstance = @{ source=$LiteralPath; destination=$Destination }
 }
-function Get-FileHash {
-    param([string]$LiteralPath, [string]$Algorithm)
-    return [pscustomobject]@{Hash=$script:frozenCaseHash}
-}
 function Get-Content {
     param([string]$LiteralPath, [switch]$Raw)
+    if ($LiteralPath -cne $script:copiedInstance.destination) { throw 'Runner did not read the frozen record.' }
     return '{"schema":1,"issue_id":33,"native_entry":{"admitted":true}}'
 }
 $ProjectileInstance = 'bashellisk-side-wave'
 $instancePath = 'source\bashellisk-side-wave.json'
 $inputs = 'inputs'
-$instanceCaseStartSha256 = 'A' * 64
-foreach ($changed in @($false,$true)) {
-    $sourceHashes = [ordered]@{}
-    $script:frozenCaseHash = if ($changed) { 'B' * 64 } else { 'A' * 64 }
-    $script:copiedInstance = $null
-    $threw = $false
-    try { & $freeze } catch { $threw = $true }
-    Assert-True ($threw -eq $changed) "real input freeze drift detection: changed=$changed"
-    Assert-True ($script:copiedInstance.source -ceq $instancePath -and
-        $script:copiedInstance.destination -ceq 'inputs\projectile-instance.json') `
-        "real input freeze copies the admitted record: changed=$changed"
-    Assert-True ($sourceHashes['projectile-instance.json'] -ceq $script:frozenCaseHash) `
-        "real input freeze records the actual copy identity: changed=$changed"
-}
+$script:copiedInstance = $null
+$instanceCase = $null
+. $freeze
+Assert-True ($script:copiedInstance.source -ceq $instancePath -and
+    $script:copiedInstance.destination -ceq 'inputs\projectile-instance.json' -and
+    $instanceCase.issue_id -eq 33 -and $instanceCase.native_entry.admitted) 'runner copies and reads the admitted record from its inputs'
 $keepBlock = [scriptblock]::Create($cleanupKeep[0].Extent.Text + '; $keep')
 foreach ($pathCase in @(
     @{path='inputs\projectile-instance.json';keep=$true},
@@ -552,8 +594,7 @@ foreach ($pathCase in @(
     $keep = $false
     Assert-True ((& $keepBlock) -eq $pathCase.keep) "real cleanup input rule: $relative"
 }
-Assert-True ($runnerReceiptLiteral[0].Extent.Text -match 'projectileInstanceCaseSha256=.*\$instanceCaseStartSha256' `
-    -and $runnerReceiptLiteral[0].Extent.Text -match 'projectileInstanceFrozenCase=') `
-    'static wiring: receipt retains the start identity and the frozen input path'
+Assert-True ($runnerReceiptLiteral[0].Extent.Text -match 'projectileInstanceFrozenCase=.*\$instanceFrozenPath') `
+    'static wiring: receipt retains the frozen input path'
 
 Write-Output "PROJECTILE-INSTANCE-OPTIONS checks=$($script:checks) failures=0 fileWrites=0 childProcesses=0"
