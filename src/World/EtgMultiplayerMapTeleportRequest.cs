@@ -14,6 +14,11 @@ namespace EtgMultiplayer
         internal uint Id { get; private set; }
         internal int Attempts { get; private set; }
 
+        internal bool IsPendingOn(int currentFloor)
+        {
+            return Id != 0u && floor == currentFloor;
+        }
+
         internal void Begin(int currentFloor)
         {
             Id = ++sequence;

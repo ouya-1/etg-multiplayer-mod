@@ -1734,7 +1734,8 @@ namespace EtgMultiplayer
 
         private static void MinimapUpdateDockDragPrefix(MinimapUIController __instance)
         {
-            if (!Input.GetMouseButtonUp(0)) minimapDockSuppressTeleport = false;
+            bool released = Input.GetMouseButtonUp(0);
+            if (!released) minimapDockSuppressTeleport = false;
 
             if (__instance == null || minimapUiActiveField == null || minimapUiDockItemsField == null
                 || !Minimap.HasInstance || Minimap.Instance == null || !Minimap.Instance.IsFullscreen
@@ -1782,16 +1783,13 @@ namespace EtgMultiplayer
             }
 
             Vector2 mousePos = Input.mousePosition;
-            if (Input.GetMouseButton(0) && !Input.GetMouseButtonUp(0))
+            bool held = !released && Input.GetMouseButton(0);
+            if (!minimapDockDragMoved && (released || held))
+                minimapDockDragMoved = MinimapDockDragRules.HasEnteredDrag(
+                    mousePos.x - minimapDockDragStartMouse.x, mousePos.y - minimapDockDragStartMouse.y, Screen.height);
+            if (held)
             {
                 if (minimapUiIsPanningField != null) minimapUiIsPanningField.SetValue(__instance, false);
-                if (!minimapDockDragMoved && MinimapDockDragRules.HasEnteredDrag(
-                    mousePos.x - minimapDockDragStartMouse.x,
-                    mousePos.y - minimapDockDragStartMouse.y,
-                    Screen.height))
-                {
-                    minimapDockDragMoved = true;
-                }
                 if (minimapDockDragMoved && __instance.minimapCamera != null)
                 {
                     Vector3 world = __instance.minimapCamera.ScreenToWorldPoint(new Vector3(mousePos.x, mousePos.y, 0f));
