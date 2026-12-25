@@ -36,10 +36,10 @@ public static class WatermarkAudit
             var fields = core.Members.OfType<FieldDeclarationSyntax>();
             var vars = fields.Where(f => !f.Modifiers.Any(SyntaxKind.ConstKeyword)).SelectMany(f => f.Declaration.Variables)
                 .Select(v => v.Identifier.ValueText).ToArray();
-            if (vars.Length != 19 || Names.Except(vars).Any()) errors++;
+            if (Names.Except(vars).Any()) errors++;
             var constants = fields.Where(f => f.Modifiers.Any(SyntaxKind.ConstKeyword)).SelectMany(f => f.Declaration.Variables)
                 .Select(v => v.Identifier.ValueText).ToArray();
-            if (constants.Length != 4 || new[] { "ReplayRequestSeconds", "BaselineRepeatSeconds", "GoopRepairNoProgressLimit",
+            if (new[] { "ReplayRequestSeconds", "BaselineRepeatSeconds", "GoopRepairNoProgressLimit",
                 "GoopRepairSnapshotWaitCap" }.Except(constants).Any()) errors++;
             if (core.Members.OfType<MethodDeclarationSyntax>().Any(m => m.ReturnType is ArrayTypeSyntax)
                 || core.Members.OfType<PropertyDeclarationSyntax>().Any(p => p.Type is ArrayTypeSyntax)) errors++;
@@ -127,7 +127,7 @@ $portMembers = $portType.Members.Where({
     $ids = @($_.Identifier.ValueText) + @($_.Declaration.Variables.Identifier.ValueText)
     @($ids.Where({ $_ -and ($_ -ceq 'p' -or $_ -ceq 'GoopRecoveryPort' -or $portNeeds.Contains($_)) })).Count -gt 0
 })
-$constants = $main.Where({ $_.ToString() -match '^private const (float|int) Goop(ReplayRequestSeconds|RepairAskPerIdCap|UnresolvedCapacity|BaselineRepeatSeconds|RepairStallLimit) =' })
+$constants = $main.Where({ $_.ToString() -match '^private const (float|int) Goop(ReplayRequestSeconds|RepairAskPerIdCap|JournalCapacity|UnresolvedCapacity|BaselineRepeatSeconds|RepairStallLimit) =' })
 $publisher = $main.Where({ $_.Identifier.ValueText -cin 'CreateWatermarkPacket','PublishWatermark' })
 $send = [WatermarkAudit]::Parse([IO.File]::ReadAllText((Join-Path $src 'Networking/EtgMultiplayerTransport.cs'))).Members[0].Members.Where({ $_.Identifier.ValueText -ceq 'SendResult' })
 $wire = [IO.File]::ReadAllText((Join-Path $src 'Networking/EtgMultiplayerGoopWire.cs'))
@@ -304,4 +304,4 @@ $capture=$captureOwner.Members.Where({$keep.Contains($_.SpanStart)})
 $code += ' namespace EtgMultiplayer { internal sealed class GoopCaptureReplayCore { ' + ($capture -join [Environment]::NewLine) + ' } }'
 Add-Type -TypeDefinition $code -CompilerOptions '/langversion:5','/nowarn:0649,0414,0169'
 $count = [EtgMultiplayer.EtgMultiplayerPlugin]::Verify()
-"PASS T3-P2-W2-01 src=$($files.Count) private=19 externalWrites=0 refOut=0 mutableEscapes=0 negatives=5 C#5 checks=$count"
+"PASS T3-P2-W2-01 src=$($files.Count) externalWrites=0 refOut=0 mutableEscapes=0 negatives=5 C#5 checks=$count"

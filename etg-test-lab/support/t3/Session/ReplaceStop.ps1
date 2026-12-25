@@ -26,7 +26,7 @@ function Get-ReplaceStopAuthority {
 # The selector uses actual partial declarations, not a second hardcoded member-to-file map.
 # Parse this suite's runtime slice; validation still looks across every partial in the slice.
 $partialFiles = @($t3Leaves.Keys | Where-Object {
-    $_ -match '^EtgMultiplayer(?:Mod\w*|Session\w*|Menu|Restart|HostContinuation|Reconnect|RecoveryState|RecoveryCompletion|Lifecycle|HeroSacrifice|Identity|SteamBridge|SteamDirectory|TeamEntry|FoyerLobby|FoyerGate)\.cs$'
+    $_ -match '^EtgMultiplayer(?:Mod\w*|Session\w*|Menu|Restart|HostContinuation|Reconnect|RecoveryState|RecoveryCompletion|Lifecycle|HeroSacrifice|Identity|SteamBridge|SteamDirectory|TeamEntry|FoyerLobby|FoyerGate|Floors|PlayerMeshes|MidRunJoin|Pickups)\.cs$'
 } | ForEach-Object { Source-File $_ })
 
 $specifications = [ordered]@{
@@ -56,17 +56,27 @@ $specifications = [ordered]@{
         'CancelLobbyStart', 'RequestLobbyStart', 'LobbyExclusiveWorkClear', 'LobbyBindingsValid', 'LobbyMissingMembers',
         'TickFoyerLobby', 'AcceptFoyerReady', 'AcceptLobbyAck')
     EtgMultiplayerFoyerGate = @('IsMainFoyerDoor', 'FoyerAssemblyPoint', 'ObserveFoyerSlot', 'FoyerAssemblyMask')
+    Owners = @('networkMenuJoinView','steamJoining','connectionFromBrowser','MsgPlayerState','ClientRecoveryPersistInterval','sessionAdmission','runIdentityHello','lobbyPanelInput','wireAdmission','wireSessionId',
+        'ipField','reopenNetworkMenuAfterLeave','clientTeamEntryGranted','clientRecoveryGate','clientRecoveryRequired',
+        'pendingClientJournal','clientRecoveryHandshake','clientRecoveryProgress','clientRecoveryApplied','clientRecoveryCompletedEpoch',
+        'recoveryProtectedPlayer','recoverySavedPreventDamage','coopRecoveryInteraction','clientHostResumeRequired',
+        'rosterAnnouncements','HeartbeatIdentityAnnouncementCore','heartbeatIdentity','hostTransportSelection','activeTransportKind',
+        'teamEntry','lobbyMembership','lobbyReadiness','lobbyRuleSnapshot','foyerLobbySelection','foyerGateDiagnostics',
+        'floorArrival','floorReadyCore','pickupOutcomeCapacityGate','midRunJoinWarpIntent','sessionFloorFollow',
+        'AdmittedMeshAssignment','disabledMeshAssignmentWire','disabledMeshAssignmentBinding','PlayerMeshIdCursorCore',
+        'playerMeshIdCursor','PublishLobbyHoldChange')
 }
+$coreUnits = @('SessionAdmissionTransitionsCore','RunIdentityHelloStateCore','FloorArrivalHandoffCore',
+    'LobbyPanelInputSessionCore','WireSessionAdmissionIdentityCore','ClientRecoveryProgressCore','CoopRecoveryInteractionCore',
+    'HostCheckpointHandoffCore','RosterAnnouncementLedgerCore','FoyerTeamEntryStateCore','FoyerLobbyMembershipCore',
+    'LobbyReadinessCore','FoyerLobbyNavigationCore','FloorReadyCore','PickupOutcomeCapacityGateCore','MidRunJoinWarpIntentCore')
 if ($SteamPendingSuite) {
     $specifications['EtgMultiplayerMod'] += 'UseSteamTransport'
     $specifications['EtgMultiplayerModNetworkHeartbeat'] += @('boundPort', 'hybridHostTransport')
     $specifications['EtgMultiplayerMenu'] += @('BeginUnifiedHostSession', 'StartHostSession')
     $specifications['EtgMultiplayerSteamBridge'] += @('LeaveSteamLobby', 'CloseSteamTransportSessions',
         'SteamIsHostSide', 'StartSteamClientConnect', 'FailSteamConnectAttempt', 'HandleSteamSocketsEvent',
-        'CompleteSteamClientBinding', 'SteamIdText', 'SetSteamNotice', 'pendingSteamRemovedReturnToMenu',
+        'CompleteSteamClientBinding', 'SteamIdText', 'SetSteamNotice', 'steamRoomDisposition','steamBoundPeerHandle','SteamBoundPeerHandleCore',
         'OwnSteamId', 'OwnSteamIdValue', 'cachedOwnSteamId', 'cachedOwnSteamIdText')
-    $specifications['EtgMultiplayerSteamDirectory'] = @('IsExpectedSteamMember', 'ExpectedSteamLobbyMember',
-        'RefreshSteamMembership', 'SteamMembershipRefreshSeconds', 'steamMembershipSnapshot', 'steamMembershipOrder',
-        'steamMembershipNames', 'steamMembershipRefreshAt', 'steamMembershipLobby', 'steamMembershipSession',
-        'steamMembershipOperation', 'steamMembershipPublishedVersion')
+    $coreUnits += 'SteamRoomDispositionCore','SteamRoomDirectoryVisibilityCore'
 }

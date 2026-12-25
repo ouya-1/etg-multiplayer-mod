@@ -309,20 +309,23 @@ $scenario=@(
     void Ack(Peer peer,uint id,uint hash=Hash,ushort floor=1){
         HandleGoopBaselineApplied(GoopWire.BuildBaselineApplied(id,floor,2,hash,ProtocolRevision),peer.handle);
     }
+    const int FirstPrune = 768 + 64 + 1;
     static void Gap(){
         var burst=new EtgMultiplayerPlugin();var requester=burst.Connect(1);
         Time.unscaledTime=8;
-        burst.Journal(577);burst.HandleGoopRequest(Ask(64),requester);
+        burst.Journal(FirstPrune);burst.HandleGoopRequest(Ask(64),requester);
         Check(!burst.GoopBaselineCutSelect() && burst.goopHostRequests[1].hasBaseline,"burst discarded request");
         Time.unscaledTime=8.375f;
         Check(!burst.GoopBaselineCutSelect() && burst.cuts==0,"burst deadline early");
         Time.unscaledTime=8.5f;
         Check(burst.GoopBaselineCutSelect() && burst.goopCutRequesterPeer==requester && burst.cuts==1,"scaled pause starved cut");
         var h=new EtgMultiplayerPlugin();var p=h.Connect(1);var q=h.Connect(2);
-        h.Journal(577);
+        h.Journal(FirstPrune-1);
+        Check(h.goopJournal.Count==832 && h.goopJournal[0].opId==1,"retain through 832");
+        h.Journal(1);
         var c=new EtgMultiplayerPlugin();
-        for(ulong i=1;i<=577;i++)if(i!=65)c.MarkGoopOpApplied(i);else c.NoteGoopUnresolved(i,true);
-        Check(h.goopJournal[0].opId==66 && c.GoopCut()==64 && c.goopCutApplied==577,"real prune 65/577");
+        for(ulong i=1;i<=FirstPrune;i++)if(i!=65)c.MarkGoopOpApplied(i);else c.NoteGoopUnresolved(i,true);
+        Check(h.goopJournal.Count==768 && h.goopJournal[0].opId==66 && c.GoopCut()==64 && c.goopCutApplied==FirstPrune,"real prune 65/833");
         Time.unscaledTime=10;h.goopBaselineServedAt=9.5f;
         h.HandleGoopRequest(Ask(c.GoopCut()),p);
         Check(!h.GoopBaselineCutSelect() && !h.goopHostRequests[1].hasBaseline,"2s throttle");
@@ -335,27 +338,27 @@ $scenario=@(
         h.ClearGoopHostRequestSlots();h.goopCutStage=GoopCutStageIdle;
         h.Open(p,10,64,true); h.Ack(p,10);
         Check(h.goopLiveCoverage[1].debtThrough==65,"old cut cannot pay debt");
-        h.Open(p,11,577,false);
+        h.Open(p,11,FirstPrune,false);
         h.Ack(p,11);
         h.baselineTransfers.NoteAccepted(1,10);
         h.Ack(q,11);h.Ack(p,11,Hash+1);h.Ack(p,11,Hash,2);h.Ack(p,10);
         Check(h.goopLiveCoverage[1].debtThrough==65 && h.baselineTransfers.IsUnconfirmed(1),"only matched finished transfer");
         h.HandleGoopBaselineApplied(GoopWire.BuildBaselineRefused(11,1,Hash,ProtocolRevision),p.handle);
         Check(h.CanOpenBaselineTransfers(p) && h.goopLiveCoverage[1].debtThrough==65,"refusal retries");
-        h.Open(p,12,577,true);h.baselineTransfers.Expire(41);
+        h.Open(p,12,FirstPrune,true);h.baselineTransfers.Expire(41);
         Time.unscaledTime=14;h.PrepareGoopLiveBatch();
         Check(h.goopHostRequests[1].freshCut && h.goopLiveCoverage[1].debtThrough==65,"lost Applied retries");
-        h.ClearGoopHostRequestSlots();h.Open(p,13,577,true);h.Ack(p,13);h.PrepareGoopLiveBatch();
+        h.ClearGoopHostRequestSlots();h.Open(p,13,FirstPrune,true);h.Ack(p,13);h.PrepareGoopLiveBatch();
         Check(!h.goopLiveDebtPending && h.goopLiveCoverage[1].debtThrough==0
-            && h.goopLiveCoverage[1].confirmed==577 && h.goopLiveCoverage[2].confirmed==0,"matching Applied");
-        c.clientGoopBaselineId=13;c.PublishGoopBaselineCut(577);
-        Check(c.GoopCut()==577 && c.goopUnresolvedOpIds.Count==0 && c.goopBaselineTailPending,"publish only at real cut");
+            && h.goopLiveCoverage[1].confirmed==FirstPrune && h.goopLiveCoverage[2].confirmed==0,"matching Applied");
+        c.clientGoopBaselineId=13;c.PublishGoopBaselineCut(FirstPrune);
+        Check(c.GoopCut()==FirstPrune && c.goopUnresolvedOpIds.Count==0 && c.goopBaselineTailPending,"publish only at real cut");
         h.HandleGoopRequest(Ask(64),p);
         Check(!h.goopLiveDebtPending && !h.goopHostRequests[1].hasBaseline,"delayed duplicate request");
     }
     static void Roll(){
         var h=new EtgMultiplayerPlugin();var p=h.Connect(1);var q=h.Connect(2);
-        h.Journal(576);h.HandleGoopRequest(Ask(64),p);h.Journal(1);
+        h.Journal(FirstPrune-1);h.HandleGoopRequest(Ask(64),p);h.Journal(1);
         h.TickGoopResend();
         Check(h.goopUncoverableReroutes==1 && h.broadcasts==0 && h.goopLiveCoverage[1].debtThrough==65,"prune before replay job");
         h.ClearGoopHostRequestSlots();
@@ -367,7 +370,7 @@ $scenario=@(
         h.Journal(65);h.HandleGoopRequest(Ask(64),p);h.Ack(p,21);
         Check(h.goopLiveCoverage[1].debtThrough==130 && h.goopLiveCoverage[2].debtThrough==65,"extended debt survives earlier receipt");
         h.workGovernor.paused=true;
-        var list=new List<byte[]>{GoopWire.BuildBaselineBegin(22,0,1,123UL,2,ProtocolRevision,642)};
+        var list=new List<byte[]>{GoopWire.BuildBaselineBegin(22,0,1,123UL,2,ProtocolRevision,FirstPrune+65)};
         Check(h.OpenBaselineTransfers(p,22,1,list)==0 && h.goopLiveCoverage[1].debtThrough==130,"backpressure");
         h.workGovernor.paused=false;
         var replacement=h.Connect(1);h.PrepareGoopLiveBatch();
@@ -400,7 +403,7 @@ $scenario=@(
         a.m_goopedCells[X].eternal=mode!=6;a.m_goopedCells[X].frameGooped=990;
         SetFriendlyGoopCell(a,X,true);
         b.rejectAdd=mode==1;a.rejectRemove=mode==2;b.throwAfterAdd=mode==3;
-        clientGoopBaselineId=23;clientGoopBaselineOpCut=577;
+        clientGoopBaselineId=23;clientGoopBaselineOpCut=FirstPrune;
         clientGoopBaselineSnapshotTick=100;clientGoopBaselineBeginTick=125;
         var part=new List<GoopCellRecord>();
         byte flags=(byte)((active?GoopCellFlags.Electrified:0)|(freeze>0?GoopCellFlags.Frozen:0));
@@ -445,7 +448,7 @@ $scenario=@(
         uint id,hash;ushort floor;int cells;GoopWireError error;
         Check(GoopWire.ValidateBaselineApplied(fail?refusal:sent,ProtocolRevision,out id,out floor,out cells,out hash,out error)
             && hash==Hash && id==23 && cells==(fail?-1:count) && (fail?sent==null:refusal==null)
-            && GoopCut()==(fail?0:577) && !goopNativeInstalling && !applyingNetworkGoop && goopCellReplayGuard==0,"actual receipt and cut "+mode);
+            && GoopCut()==(fail?0:FirstPrune) && !goopNativeInstalling && !applyingNetworkGoop && goopCellReplayGuard==0,"actual receipt and cut "+mode);
     }
     static void Deadline(ushort life,ushort charge,ushort freeze,bool active,float seconds){
         var c=new EtgMultiplayerPlugin();
@@ -491,7 +494,7 @@ $scenario=@(
         manager.goopDefinition.fadePeriod=1;
     }
     static void Warm(){
-        var h=new EtgMultiplayerPlugin();var p=h.Connect(1);h.Journal(577);
+        var h=new EtgMultiplayerPlugin();var p=h.Connect(1);h.Journal(FirstPrune);
         byte[] request=Ask(64);
         h.goopBaselineServedAt=Time.unscaledTime;
         var c=new EtgMultiplayerPlugin();c.PrepareInstall(0,2);

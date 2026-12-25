@@ -118,6 +118,19 @@ public class SpeculativeRigidbody {
     public PixelCollider HitboxPixelCollider=new PixelCollider();
     public List<PixelCollider> PixelColliders=new List<PixelCollider> {new PixelCollider()};
 '@)
+    $head = $head.Replace('public static float Abs(float x)', @'
+        public static float InverseLerp(float start, float end, float value) {
+            return start==end ? 0f : Math.Max(0f, Math.Min(1f, (value-start)/(end-start)));
+        }
+        public static float LerpAngle(float start, float end, float fraction) {
+            float delta=(end-start)%360f;
+            if(delta<0) delta+=360f;
+            if(delta>180f) delta-=360f;
+            return start+delta*Math.Max(0f, Math.Min(1f, fraction));
+        }
+        public static float Abs(float x)
+'@)
+    $head = $head.Replace('return beam && typeof(T)', 'foreach(var component in fixtureComponents) if(component is T) return component as T; return beam && typeof(T)')
     $head = $head.Replace('public class Projectile : Component',@'
 public class RobotechProjectile : Projectile {}
 public class ProjectileData {
@@ -130,7 +143,7 @@ public class Projectile : Component
 '@)
     $head = $head.Replace('public bool SkipDistanceElapsedCheck,',@'
     public ProjectileData baseData;
-    public bool ManualControl,IsBulletScript;
+    public bool ManualControl,IsBulletScript,shouldRotate;
     public object PreMoveModifiers,ModifyVelocity;
     public enum ProjectileDestroyMode { Destroy }
     public ProjectileDestroyMode DestroyMode;
@@ -361,6 +374,30 @@ public class Projectile : Component
             Advance(.01f);t.TickTeammateShots(0);PixelCollider.touch=true;t.TickChallengeFriendlyFire(0);
             Require(t.sends==0 && PixelCollider.probes==1,"terminal pose contact");
         }
+        static void Homing(bool rotate) {
+            var prefab=gun.DefaultModule.projectiles[0];
+            prefab.shouldRotate=rotate;
+            prefab.fixtureComponents=new Component[]{new HomingModifier()};
+            var plugin=Start();
+            var shot=plugin.teammateShots[Key];
+            Require(shot.smoothHomingAngle==rotate,"prefab rotation permission");
+            float midpoint=Time.unscaledTime-ProjectileMotionHistory.Delay;
+            shot.motion=new ProjectileMotionHistory();
+            shot.clock.Reset();
+            shot.previousAngleTime=midpoint-.05f;
+            shot.motion.Add(0,0,0,shot.previousAngleTime,1);
+            shot.motion.Add(0,0,0,midpoint+.05f,2);
+            shot.previousAngle=350f; shot.frame.angle=10f;
+            plugin.TickTeammateShots(.01f);
+            Require(Math.Abs(shot.visual.transform.rotation.angle-(rotate?360f:10f))<.001f,"short arc across zero");
+            shot.frame.flags|=PlayerShotTerminalReplay;
+            plugin.TickTeammateShots(.01f);
+            Require(shot.visual.transform.rotation.angle==10f,"terminal angle not interpolated");
+            plugin.Expire();
+            prefab.fixtureComponents=new Component[0];
+            plugin.Show(10);
+            Require(!plugin.teammateShots[Key].smoothHomingAngle,"homing leaked after loss and reacquire");
+        }
         static void WarmResume() {
             var p=Start(); var v=Pose(8,10); var e=Arm();
             var sprite=p.teammateShots[Key].visual;
@@ -392,6 +429,8 @@ public class Projectile : Component
             Case("expired silence history",History);
             Case("real end, hidden end, stop, local final Arm",Ends);
             Case("capacity hide, terminal replay",NoCallback);
+            Case("homing wrap, terminal, loss",delegate{Homing(true);});
+            Case("rotation disabled",delegate{Homing(false);});
             Case("pooled recovery GC",WarmResume);
             Console.WriteLine("R33B friendly cases={0} failures={1}",checks,failures);
             return failures;

@@ -3,18 +3,13 @@
 $ErrorActionPreference='Stop'
 $repo=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
 . (Join-Path $PSScriptRoot 'helpers/GameplayOfflineCompilation.ps1')
-$path='src/Gameplay/ItemsAndOther/EtgMultiplayerPickup'
 $names='Highlight','Sources','HighlightScanCore'
 $queries='Scans','DebrisSeen','GroundSeen','PedestalSeen','ShopSeen','PedestalHits','ShopHits','ChildGunHits'
 $oldPattern='\bpickupHighlight('+($queries -join '|')+')\b'
 $owner='private readonly PickupHighlightScanCore pickupHighlightScanCore = new PickupHighlightScanCore();'
 function Check-Sites($text,$where){
     if($text -cmatch $oldPattern){throw "Q2 legacy field or proxy: $where"}
-    # Every owner occurrence is accounted for by the exact declaration, calls and reads below.
-    $expected=switch($where){ Highlight {11} Sources {0} default {0} }
-    $types=switch($where){ Highlight {2} Sources {5} HighlightScanCore {1} default {0} }
-    if([regex]::Matches($text,'\bpickupHighlightScanCore\b').Count -ne $expected -or
-       [regex]::Matches($text,'\bPickupHighlightScanCore\b').Count -ne $types){throw "Q2 external access: $where"}
+    if($where -notin $names -and $text -match '\bpickupHighlightScanCore\b'){throw "Q2 external access: $where"}
 }
 $src=@{}
 $all=Get-H2UnitIndex (Join-Path $repo 'src')
@@ -93,135 +88,11 @@ function Check-Core($text){
     foreach($n in $queries+$methods){if(!(Member $c $n).StartsWith('public ')){throw "Q2 API $n"}}
     $c
 }
-$core=Check-Core $src.HighlightScanCore
-# Compare executable tokens after ONLY the seven source-site substitutions and scan/log migration.
-function Tokens($node){ ($node.DescendantTokens() | Where-Object { $_.Text.Length } | ForEach-Object Text) -join ' ' }
-# Pin every declaration and method body to the pre-extraction file, including all writers.
-$corePath='src/Gameplay/ItemsAndOther/Loot/EtgMultiplayerPickupHighlightScanCore.cs'
-$preExit=git --no-optional-locks -C $repo show "d8c6f3fe46ab721f47dd7dc696bab1e705dba400:$corePath"
-if($LASTEXITCODE){throw 'Missing pre-extraction Q2 core'}
-$preExit=$preExit -join [char]10
-$nested=(Plugin $preExit).Members[0]
-if($nested.Identifier.ValueText -cne $core.Identifier.ValueText -or
-   ($nested.Modifiers.Text -join ' ') -cne 'private sealed' -or
-   (($nested.Members | ForEach-Object {Tokens $_}) -join '|') -cne
-   (($core.Members | ForEach-Object {Tokens $_}) -join '|')){throw 'Q2 pre-extraction core drift'}
-# Independent physical API substitutions on the historical executable token stream.
-# Only these owner, signature and argument changes are permitted; method bodies stay pinned.
-function Snippet-Tokens([string]$text) {
-    if(!$text){return ''}
-    (([Microsoft.CodeAnalysis.CSharp.SyntaxFactory]::ParseTokens($text) | Where-Object {$_.Text.Length} | ForEach-Object Text) -join ' ')
-}
-function Wire-Expected([string]$value,[string]$old,[string]$new) {
-    $from=Snippet-Tokens $old
-    $to=Snippet-Tokens $new
-    if(!$value.Contains($from)){throw "W8 historical pattern missing: $from"}
-    $value.Replace($from,$to)
-}
-function Expected-W8($a,$key) {
-    if($key -ceq 'Highlight'){
-        $a=Wire-Expected $a 'private const bool PickupHighlightIncludeCurrency' 'internal const bool PickupHighlightIncludeCurrency'
-        $a=Wire-Expected $a 'private const float PickupHighlightMinAlpha' 'internal const float PickupHighlightMinAlpha'
-        $a=Wire-Expected $a 'private struct PickupHighlightCandidate' 'internal struct PickupHighlightCandidate'
-        $a=Wire-Expected $a 'private sealed class PickupHighlightLocalState
-        {' 'private sealed class PickupHighlightLocalState
-        {
-            public readonly NativePickupSourceScanner Sources = new NativePickupSourceScanner();'
-        $a=Wire-Expected $a 'private void CollectPickupHighlightCandidates(Vector2 position, RoomHandler room)' 'internal static bool NativePickupRoomsMatch(RoomHandler playerRoom, RoomHandler pickupRoom)
-        {
-            return PickupShareRoomMatch(playerRoom, pickupRoom);
-        }
-
-        private void CollectPickupHighlightCandidates(Vector2 position, RoomHandler room)'
-        $a=Wire-Expected $a 'int hits = 0;' ''
-        $a=Wire-Expected $a 'CollectGroundPickupCandidates(position, room, reach, ref hits);
-            CollectRoomPickupCandidates(position, room, reach, ref hits);
-            DedupePickupHighlightCandidates();' 'pickupHighlightLocalState.Sources.Collect(position, room, reach, pickupHighlightCandidates, pickupHighlightScanCore);'
-        $a=Wire-Expected $a 'PickupHighlightDrawn(' 'NativePickupSourceScanner.PickupHighlightDrawn('
-    } else {
-        $a=Wire-Expected $a 'public partial class EtgMultiplayerPlugin {' 'internal sealed class NativePickupSourceScanner
-    {
-
-        internal void Collect(Vector2 position, RoomHandler room, float reach,
-            List<PickupHighlightCandidate> candidates, PickupHighlightScanCore counters)
-        {
-            int hits = 0;
-            CollectGroundPickupCandidates(position, room, reach, ref hits, candidates, counters);
-            CollectRoomPickupCandidates(position, room, reach, ref hits, candidates, counters);
-            DedupePickupHighlightCandidates(candidates);
-        }'
-        $a=Wire-Expected $a 'private void CollectGroundPickupCandidates' 'private static void CollectGroundPickupCandidates'
-        $a=Wire-Expected $a 'private void CollectRoomPickupCandidates' 'private static void CollectRoomPickupCandidates'
-        $a=Wire-Expected $a 'private void CollectPedestalPickup' 'private static void CollectPedestalPickup'
-        $a=Wire-Expected $a 'private void CollectShopPickup' 'private static void CollectShopPickup'
-        $a=Wire-Expected $a 'ref int hits)
-        {' 'ref int hits, List<PickupHighlightCandidate> candidates, PickupHighlightScanCore counters)
-        {'
-        $a=Wire-Expected $a 'position, room, reach, ref hits);' 'position, room, reach, ref hits, candidates, counters);'
-        $a=Wire-Expected $a 'pickupHighlightScanCore.' 'counters.'
-        $a=Wire-Expected $a '!PickupHighlightIncludeCurrency' '!EtgMultiplayerPlugin.PickupHighlightIncludeCurrency'
-        $a=Wire-Expected $a 'sprite.color.a > PickupHighlightMinAlpha' 'sprite.color.a > EtgMultiplayerPlugin.PickupHighlightMinAlpha'
-        $a=Wire-Expected $a 'private static bool PickupHighlightDrawn' 'internal static bool PickupHighlightDrawn'
-        $a=Wire-Expected $a 'private static bool HasDrawnChildRenderer' 'internal static bool HasDrawnChildRenderer'
-        $a=Wire-Expected $a 'return PickupShareRoomMatch(room, pickupRoom);' 'return EtgMultiplayerPlugin.NativePickupRoomsMatch(room, pickupRoom);'
-        $a=Wire-Expected $a 'private void AddPickupHighlightCandidate(PickupObject pickup, tk2dBaseSprite sprite,' 'private static void AddPickupHighlightCandidate(List<PickupHighlightCandidate> candidates, PickupObject pickup, tk2dBaseSprite sprite,'
-        $a=Wire-Expected $a 'AddPickupHighlightCandidate(pickup,' 'AddPickupHighlightCandidate(candidates, pickup,'
-        $a=Wire-Expected $a 'AddPickupHighlightCandidate(contents,' 'AddPickupHighlightCandidate(candidates, contents,'
-        $a=Wire-Expected $a 'AddPickupHighlightCandidate(item,' 'AddPickupHighlightCandidate(candidates, item,'
-        $a=Wire-Expected $a 'private void DedupePickupHighlightCandidates()' 'private void DedupePickupHighlightCandidates(List<PickupHighlightCandidate> candidates)'
-        $a=Wire-Expected $a 'pickupHighlightCandidates' 'candidates'
-    }
-    ($a -replace ' +',' ').Trim()
-}
+$null=Check-Core $src.HighlightScanCore
+$null=Scanner $src.Sources
 $acqText=[IO.File]::ReadAllText($all.get_Item('EtgMultiplayerPickupAcquisition.cs'))
 $acq=Plugin $acqText
-function Check-Migration($old,$now,$key,$hostNode=$acq){
-    $a=Tokens $old
-    if($key -eq 'Highlight'){
-        $a=$a.Replace('private long pickupHighlightScans , pickupHighlightDebrisSeen ;','private readonly PickupHighlightScanCore pickupHighlightScanCore = new PickupHighlightScanCore ( ) ;')
-        $a=$a.Replace('pickupHighlightDebrisSeen = 0 ; pickupHighlightScans ++ ;','pickupHighlightScanCore . BeginScan ( ) ;')
-        $a=$a.Replace('pickupHighlightGroundSeen = pickupHighlightPedestalSeen = pickupHighlightShopSeen = 0 ; pickupHighlightPedestalHits = pickupHighlightShopHits = pickupHighlightChildGunHits = 0 ; ','')
-        foreach($q in $queries){$a=$a.Replace('+ pickupHighlight'+$q,'+ pickupHighlightScanCore . '+$q)}
-    }else{
-        $a=$a.Replace('private long pickupHighlightGroundSeen , pickupHighlightPedestalSeen , pickupHighlightShopSeen ; private long pickupHighlightPedestalHits , pickupHighlightShopHits , pickupHighlightChildGunHits ; ','')
-        $a=$a.Replace('pickupHighlightDebrisSeen = debris . Count','pickupHighlightScanCore . SetDebrisCount ( debris . Count )')
-        $a=$a.Replace('pickupHighlightGroundSeen += hits','pickupHighlightScanCore . AddGroundHits ( hits )')
-        $calls=@{ChildGunHits='NoteChildGun'; PedestalSeen='SeePedestal'; PedestalHits='HitPedestal'; ShopSeen='SeeShop'; ShopHits='HitShop'}
-        foreach($q in $calls.Keys){$a=$a.Replace("pickupHighlight$q ++","pickupHighlightScanCore . $($calls[$q]) ( )")}
-    }
-    $a=Expected-W8 $a $key
-    if($key -cne 'Highlight'){
-        if($a -cne (Tokens $now)){throw "Q2 scan/filter/dedupe/log drift: $key"}
-        return
-    }
-    # Compare each historical member on its actual owner, independent of source order.
-    $expected=[Microsoft.CodeAnalysis.CSharp.SyntaxFactory]::ParseMemberDeclaration($a)
-    if($expected.ContainsDiagnostics){throw 'Invalid historical Q2 projection'}
-    foreach($member in $expected.Members){
-        $name=$member.Identifier.ValueText
-        if(!$name){$name=$member.Declaration.Variables[0].Identifier.ValueText}
-        $actual=if($name -cin 'PickupHighlightCandidate','PickupHighlightIncludeCurrency','PickupHighlightMinAlpha','PickupCycleKey','pickupHighlightCandidates','NativePickupRoomsMatch'){
-            Named $hostNode $name
-        }elseif($name -ceq 'TickPickupHighlight'){Named $now 'Tick'}else{Named $now $name}
-        $v=Tokens $actual
-        $v=$v.Replace('internal void Tick (','private void TickPickupHighlight (').Replace('internal bool TryGetSelectedPickupHighlight (','private bool TryGetSelectedPickupHighlight (')
-        $v=$v.Replace('Dungeonator . RoomHandler','RoomHandler').Replace('owner . CycleBlocked','panelOpen || settlementPending || settlementFinalized').Replace('owner . CycleKey','PickupCycleKey').Replace('owner . Verbose','verboseLogs').Replace('owner . SessionStarted','sessionStarted').Replace('owner . LogBoth','LogBoth')
-        if($v -cne (Tokens $member)){throw "Q2 scan/filter/dedupe/log drift: $key.$name"}
-    }
-}
-$nodes=@{}; $before=@{}
-foreach($k in 'Highlight','Sources'){
-    $nodes[$k]=if($k -ceq 'Sources'){Scanner $src[$k]}else{Plugin $src[$k] 'PickupHighlightController'}
-    foreach($rev in 'ac2ac2143113a650751ae152c129841ad94aa7e5','e115444077693bc4af056f5dc2097820b7dfb90d'){
-        $old=git --no-optional-locks -C $repo show "$($rev):$path$k.cs"
-        if($LASTEXITCODE){throw "Missing $rev $k"}
-        $before[$k]=Plugin ($old -join [char]10)
-        $baselineCount=@{Highlight=10; Sources=7}[$k]
-        if(@(Direct $before[$k]).Count -ne $baselineCount){throw "Q2 historical counts $k"}
-        Check-Migration $before[$k] $nodes[$k] $k
-    }
-}
-$h=$nodes.Highlight; $s=$nodes.Sources
+$h=Plugin $src.Highlight 'PickupHighlightController'
 $realOwner=$h.Members.Where({$_.ToString() -ceq $owner})
 if($realOwner.Count -ne 1){throw 'Q2 readonly owner'}
 $negative=0
@@ -233,17 +104,11 @@ foreach($bad in 'pickupHighlightScanCore.shopHits++;','var leak = pickupHighligh
     Reject {Check-Sites $bad 'other.cs'} 'Q2 external access'
 }
 Reject {Check-Sites 'long pickupHighlightScans {get{return 0;}}' 'other.cs'} 'Q2 legacy'
-Reject {Check-Core $preExit} 'Q2 core shape'
+Reject {Check-Core $src.HighlightScanCore.Replace('internal sealed','internal partial')} 'Q2 core shape'
 Reject {Check-Core $src.HighlightScanCore.Replace('internal sealed','public sealed')} 'Q2 core shape'
 Reject {Check-Core $src.HighlightScanCore.Replace('private long scans','public long scans')} 'Q2 private long'
 Reject {Check-Core $src.HighlightScanCore.Replace('return scans; }','return scans; } set { scans = value; }')} 'Q2 read-only'
-Reject {Check-Migration $before.Sources (Scanner $src.Sources.Replace('SeeShop()','HitShop()')) 'Sources'} 'Q2 scan'
-Reject {Check-Migration $before.Highlight (Plugin $src.Highlight.Replace('srcGround=','srcShop=') 'PickupHighlightController') 'Highlight'} 'Q2 scan'
-Reject {Check-Migration $before.Highlight (Plugin $src.Highlight.Replace('pickupHighlightScanCore.BeginScan();','') 'PickupHighlightController') 'Highlight'} 'Q2 scan'
 Reject {Scanner $src.Sources.Replace('private readonly HashSet<int> pickupHighlightSeenIds','private static readonly HashSet<int> pickupHighlightSeenIds')} 'W8 scanner shape'
-Reject {Check-Migration $before.Sources (Scanner $src.Sources.Replace('pedestal.GetInstanceID()', 'contents.GetInstanceID()')) 'Sources'} 'Q2 scan'
-Reject {Check-Migration $before.Sources (Scanner $src.Sources.Replace('if (!pickupHighlightSeenIds.Add(candidate.instanceId)) continue;', 'pickupHighlightSeenIds.Add(candidate.instanceId);')) 'Sources'} 'Q2 scan'
-Reject {Check-Migration $before.Highlight $h 'Highlight' (Plugin $acqText.Replace('return PickupShareRoomMatch(playerRoom, pickupRoom);','return true;'))} 'Q2 scan'
 # Project the real scan driver, dedupe, sort, log and harness reflection reader.
 $readerFixtures=@()
 $readers=foreach($reader in '../../support/restored-companions/DropInfoVisualHarness.cs','../../probes/RealPlayPickupSweep.cs'){
@@ -327,6 +192,7 @@ class tk2dBaseSprite {
 interface IPlayerInteractable {}
 class PickupObject:IPlayerInteractable {
     public GameObject gameObject=new GameObject(); public Transform transform=new Transform(); public tk2dBaseSprite sprite;
+    public int GetInstanceID(){return 999;}
 }
 class CurrencyPickup:PickupObject {}
 class DebrisObject {
@@ -353,8 +219,7 @@ public class EtgMultiplayerPlugin : PickupHighlightController.IHost {
     internal string line;
     void IEtgDiagnosticsSink.LogBoth(string text){line=text;}
     internal PickupHighlightController Probe(){return PickupHighlights;}
-    public static void Run(){PickupHighlightController.Run();}
-    public static void VerifyReaders(){PickupHighlightController.VerifyReaders();}
+    public static void Run(){PickupHighlightController.Run();PickupHighlightController.VerifyReaders();}
 '@
 $code+=('PickupHighlightCandidate','PickupHighlightIncludeCurrency','PickupHighlightMinAlpha','PickupCycleKey','pickupHighlightCandidates',
     'pickupHighlightController','PickupHighlights','Verbose','SessionStarted','CycleBlocked','CycleKey','NativePickupRoomsMatch' |
@@ -444,10 +309,15 @@ $code+=@'
         p.EmitPickupHighlightLine(1);
         if(c.Scans!=0 || !p.line.Contains(" scans=0 hitPeak=0 debris=0 "))throw new Exception("no scan");
         Populate(room); p.CollectPickupHighlightCandidates(new Vector2(),room);
+        if(c.Scans!=1)throw new Exception("scan not started");
+        if(c.ShopSeen!=3 || c.ShopHits!=2)throw new Exception("shop visits vs hits");
+        if(c.GroundSeen!=3)throw new Exception("foreign room admitted");
+        if(p.pickupHighlightCandidates.Exists(entry=>entry.instanceId==999))throw new Exception("template instead of pedestal");
         if(p.pickupHighlightCandidates.Count!=2 || p.pickupHighlightCandidates[0].instanceId!=6 ||
            p.pickupHighlightCandidates[1].distanceSquared!=4)throw new Exception("stable first hit");
         string suffix=" debris=8 srcGround=3 srcPedestal=2 srcShop=3 hitPedestal=1 hitShop=2 hitChildGun=2";
         p.EmitPickupHighlightLine(11);
+        if(!p.line.Contains(" srcGround=3 "))throw new Exception("ground log label");
         if(!p.line.EndsWith(" scans=1 hitPeak=2"+suffix))throw new Exception(p.line);
         p.EmitPickupHighlightLine(21);
         if(!p.line.EndsWith(" scans=1 hitPeak=0"+suffix))throw new Exception("log reset");
@@ -488,10 +358,24 @@ $code+=@'
 '@
 # Compile the actual namespace-level source alongside the plugin fixture; do not re-nest it.
 $code+=[char]10+$src.HighlightScanCore+[char]10+'namespace EtgMultiplayer {'+($readerFixtures -join [char]10)+'}'
-Add-Type -TypeDefinition $code -CompilerOptions '/langversion:5','/nowarn:0649,0414,0169'
-[EtgMultiplayer.EtgMultiplayerPlugin]::Run()
+Invoke-H2Fixture 'PickupScan' $code @() -Library
 'PASS Q2/W8: real namespace scanner/driver/room policy + native stubs, 8192 warmed ground/dedupe scans allocatedBytes=0; 8192 warmed core ticks allocatedBytes=0'
-"PASS Q2/W8: two independent historical scan/driver projections; one private readonly scanner ID set; existing list/core reused; 8 private long/8 writers/8 queries; $($all.Count) sources"
-"PASS Q2/W8: native source/ID/currency/alpha/room/mesh/child/first-hit/tie, log/reset/isolation; 6+7 visual harness query sites (not launched); $negative mutations + 2 missing-member controls"
-[EtgMultiplayer.EtgMultiplayerPlugin]::VerifyReaders()
-'PASS Q2: both actual harness lookups returned the live scan count.'
+foreach($mutation in @(
+    @('counters.SeeShop();','counters.HitShop();','shop visits vs hits'),
+    @('" srcGround="','" srcShop="','ground log label'),
+    @('pickupHighlightScanCore.BeginScan();','','scan not started'),
+    @('pedestal.GetInstanceID()', 'contents.GetInstanceID()', 'template instead of pedestal'),
+    @('if (!pickupHighlightSeenIds.Add(candidate.instanceId)) continue;', 'pickupHighlightSeenIds.Add(candidate.instanceId);','stable first hit'),
+    @('return PickupShareRoomMatch(playerRoom, pickupRoom);','return true;','foreign room admitted')
+)) {
+    if($code.Split([string]$mutation[0],[StringSplitOptions]::None).Count -ne 2){throw "Ambiguous mutation: $($mutation[2])"}
+    $changed=$code.Replace($mutation[0],$mutation[1])
+    try { Invoke-H2Fixture "PickupScan$negative" $changed @() -Library }
+    catch {
+        if($_.Exception.GetBaseException().Message -cne $mutation[2]){throw}
+        $negative++
+        continue
+    }
+    throw "Missed mutation: $($mutation[2])"
+}
+"PASS Q2/W8: native source/ID/currency/alpha/room/mesh/child/first-hit/tie, log/reset/isolation; both harness lookups (not launched); $negative mutations + 2 missing-member controls"

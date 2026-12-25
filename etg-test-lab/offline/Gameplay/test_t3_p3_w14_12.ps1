@@ -318,6 +318,14 @@ public partial class EtgMultiplayerPlugin __BASES__ {
         sprite.outline.rgb=97;sprite.outline.cutoff=0.25f;
         StaticReferenceManager.AllDebris.Clear();Frame(plugin,0.06f,KeyCode.None);
         Check(sprite.outline.rgb==97 && sprite.outline.cutoff==0.25f,"later material writer retains control");
+        var pooled=sprite.outline;
+        pooled.rgb=38;pooled.alpha=0.5f;pooled.cutoff=0.125f;
+        var next=Ground(room,24,2,new PickupObject());next.sprite=next.pickup.sprite=sprite;
+        Frame(plugin,0.12f,KeyCode.None);
+        Check(Selected(plugin,24,0,false) && pooled.rgb==255 && pooled.cutoff==0,"reused sprite binds the next pickup");
+        StaticReferenceManager.AllDebris.Clear();Frame(plugin,0.18f,KeyCode.None);
+        Check(sprite.outline==pooled && pooled.rgb==38 && pooled.alpha==0.5f && pooled.cutoff==0.125f && pooled.destroys==0,
+            "reused outline restores only the new borrower's values");
         foreach(bool changeColor in new[]{true,false})
         foreach(bool changeCutoff in new[]{true,false})
         foreach(bool reassert in new[]{true,false}){
@@ -376,6 +384,7 @@ $mutants = @(
     @('return a.instanceId.CompareTo(b.instanceId);','return b.instanceId.CompareTo(a.instanceId);','tie by instance ID'),
     @('if (current != binding.material)','if (false)','foreign release is read-only'),
     @('&& PickupOutlineNativeLit(binding.native, binding.sprite, position)','&& false','native-lit is not retracted'),
+    @('if (restoreColor) binding.material.SetColor','binding.material.SetColor','restore latest external values: color=True cutoff=False reassert=False'),
     @('binding.material.SetFloat("_LuminanceCutoff", binding.savedCutoff);','binding.material.SetFloat("_LuminanceCutoff", 0f);','borrowed material restores original color and cutoff')
 )
 $n=0
