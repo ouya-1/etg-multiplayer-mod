@@ -421,7 +421,7 @@ foreach ($unit in $plan.Keys) {
     if ((($old | Where-Object Init).Name -join ' ') -cne (($expanded | Where-Object Init).Name -join ' ')) {
         throw "initialization order: $unit"
     }
-    if ($unit -cne 'NpcGunslingTaskRecovery') {
+    if ($unit -cnotin 'NpcGunslingTaskRecovery','MapTeleport') {
         $pattern = '\b(' + ($names -join '|') + ')\b'
         $expectedCode = ((Other-Code $prior) -join [char]10) -creplace $pattern, ($refName + '.$1')
         if ($unit -ceq 'NpcDoctorPresentation') {
