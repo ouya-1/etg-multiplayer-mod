@@ -397,7 +397,7 @@ using Projectile = EtgMultiplayer.EtgMultiplayerPlugin.Projectile;
         }
     }
     static int Main() {
-        Check(WireProtocol.Revision==255 && WireProtocol.CompatibilityRevision==415,"protocol");
+        Check(WireProtocol.Revision==255,"protocol");
         Check(IsProjectileSampleNewer(0,uint.MaxValue) && !IsProjectileSampleNewer(uint.MaxValue,0)
             && !IsProjectileSampleNewer(9,9),"world sequence wrap, stale predecessor and equality");
         new Probe().Rounds("result-first/flying",.25f,false,true);

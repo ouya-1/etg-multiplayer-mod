@@ -213,7 +213,8 @@ $cs+=@'
             byte[] now=c.sent[0], old=oc.sent[0];
             // Share the fixture compatibility: prove the Blank offer/layout, not a version mismatch.
             Check(now.Length==80 && old.Length==80 && now[4]==MsgHello && now[6]==255
-                && BitConverter.ToInt32(now,60)==415 && BitConverter.ToInt32(old,60)==415,"Hello shape");
+                && BitConverter.ToInt32(now,60)==WireProtocol.CompatibilityRevision
+                && BitConverter.ToInt32(old,60)==WireProtocol.CompatibilityRevision,"Hello shape");
             Check(c.contentFingerprint==oc.contentFingerprint && c.pickupWireMap.CatalogStamp==oc.pickupWireMap.CatalogStamp,
                 "content/catalog changed");
             h.Gate(now,false,0); oh.Gate(old,true,0);
@@ -246,7 +247,8 @@ $cs+=@'
             Check(!c.TryAdmitSlotAssignment(slot) && c.assignedAdmissionAttempt==Guid.Empty,"unstamped assignment admitted");
             h.StampSessionOffer(slot);
             Check(slot.Length==68 && TeamEntryWire.Valid(slot,255) && TeamEntryWire.Valid(oldSlot,255)
-                && BitConverter.ToInt32(slot,48)==415 && BitConverter.ToInt32(oldSlot,48)==415,"assignment shape");
+                && BitConverter.ToInt32(slot,48)==WireProtocol.CompatibilityRevision
+                && BitConverter.ToInt32(oldSlot,48)==WireProtocol.CompatibilityRevision,"assignment shape");
             Check(!c.TryAdmitSlotAssignment(oldSlot) && c.assignedAdmissionAttempt==Guid.Empty,
                 "legacy assignment pinned a new client");
             oc.OldSlot(slot); Check(!oc.oldAdmitted,"new assignment entered old client");
@@ -303,7 +305,7 @@ $cs+=@'
                 Check(h.passedGate-before==n && c.retries-retries==n && c.blankAcksReceived-acks==n,"warm path skipped");
             }
             Check(delta==0,"warm bytes: "+delta);
-            Console.WriteLine("R12_B_BLANKS checks={0} failures=0 old=6c75d684 mixedRejected=2/2 warm=10000 allocatedBytes={1} wire=255 sharedFixtureCompat=415 native=false network=false",checks,delta);
+            Console.WriteLine("R12_B_BLANKS checks={0} failures=0 old=6c75d684 mixedRejected=2/2 warm=10000 allocatedBytes={1} wire=255 sharedFixtureCompat={2} native=false network=false",checks,delta,WireProtocol.CompatibilityRevision);
         }
         static int Main() {
             try { Matrix(); return 0; }

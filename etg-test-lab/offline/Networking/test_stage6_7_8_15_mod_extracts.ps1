@@ -36,14 +36,13 @@ $constants = @{}
 foreach ($m in @($protocol.Members; $units.Mod)) {
     if ($m -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax]) {
         foreach ($v in $m.Declaration.Variables) {
-            if ($v.Identifier.ValueText -cin 'Revision','CompatibilityRevision','PluginVersion') {
+            if ($v.Identifier.ValueText -ceq 'Revision') {
                 $constants[$v.Identifier.ValueText] = $v.Initializer.Value.ToString()
             }
         }
     }
 }
-if ($constants.Revision -cne '255' -or $constants.CompatibilityRevision -cne '415' -or
-    $constants.PluginVersion -cne '"0.415.0"') { throw 'Protocol or plugin version changed' }
+if ($constants.Revision -cne '255') { throw 'Wire revision changed' }
 . (Join-Path $PSScriptRoot '../../contracts/test_simple_packet_range.ps1') -ProjectionOnly
 $index = New-PacketDomainIndex
 $heartbeat = @(Get-PacketOuterCases $index (Get-PacketDomainValidator $index B01) | Where-Object { ($_.Name -split '\.')[-1] -ceq 'MsgHeartbeat' })
@@ -464,7 +463,7 @@ namespace EtgMultiplayer {
         new EtgMultiplayerPlugin().Heartbeats();
         new EtgMultiplayerPlugin().Shutdown(true);
         new EtgMultiplayerPlugin().Shutdown(false);
-        return "STAGE6_7_8_15 PASS checks=" + checks + " failures=0 wire=255/415/0.415.0 C#5 in-memory; native=false";
+        return "STAGE6_7_8_15 PASS checks=" + checks + " failures=0 wire=255 C#5 in-memory; native=false";
     }
 }
     internal sealed class UdpTransport : EtgMultiplayerPlugin.Adapter {

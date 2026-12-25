@@ -5,7 +5,8 @@ $src = Join-Path ((Join-Path $PSScriptRoot '../../..')) 'src'
 . (Join-Path $PSScriptRoot 'session_authority_projection.ps1')
 $authority = Get-SessionAuthorityProjection (Join-Path $src Session)
 $units = 'Menu','SteamBridge','Session','Reconnect','ModPresentationUi'
-$index = New-TestInputIndex -SourceFiles @(foreach ($unit in $units + @('PlayerMeshes','TeamEntryWire','CorpsePresentation','ModProtocolIngress','IngressAdapter','SessionAuthorityCore','SessionAuthorityAccess','Lifecycle','ModNetworkHeartbeat','ConnectionStateCore','SessionAdmissionTransitionsCore','CoopRecoveryInteractionCore','HostContinuation','ClientRecoveryGateCore','RecoveryCompletion','MidRunJoinWarpIntentCore','FloorReadyCore','FloorArrivalHandoffCore','LobbyRules','Mod')) {
+$barrierUnits = 'Identity','Protocol','WireSessionAdmissionIdentityCore','ModSessionFloorBridge','RecoveryReadiness'
+$index = New-TestInputIndex -SourceFiles @(foreach ($unit in $units + $barrierUnits + @('PlayerMeshes','TeamEntryWire','CorpsePresentation','ModProtocolIngress','IngressAdapter','SessionAuthorityCore','SessionAuthorityAccess','Lifecycle','ModNetworkHeartbeat','ConnectionStateCore','SessionAdmissionTransitionsCore','CoopRecoveryInteractionCore','HostContinuation','ClientRecoveryGateCore','RecoveryCompletion','MidRunJoinWarpIntentCore','FloorReadyCore','FloorArrivalHandoffCore','LobbyRules','Mod')) {
     (Get-ChildItem $src -Recurse -File -Filter "EtgMultiplayer$unit.cs").FullName
 })
 $names = 'sessionStarted','hosting','hostFloorCounter','mySlot','myFloor','sessionEpoch'
@@ -139,6 +140,7 @@ Assert-Order IngressAdapter.TryHandleControl @(
 # The real admitted-slot method with local callback probes. No packet routing or game runtime.
 $fixture = @'
 using System;
+using System.Collections.Generic;
 using EtgMultiplayer;
 using PeerHandle = System.Int32;
 namespace EtgMultiplayer {
@@ -158,20 +160,38 @@ public partial class EtgMultiplayerPlugin {
     int manualPeer;
     uint clientHostResumeCompletedEpoch, clientRecoveryCompletedEpoch, localOriginBinding;
     class ClientRecoveryJournal {} class ClientRecoveryHandshake {}
-    Guid wireSessionId;
+    readonly Guid participantId = Guid.NewGuid(), runId = Guid.NewGuid(), branch = Guid.NewGuid();
+    Guid IncomeBranch() { return branch; }
+    bool RecoveryBaselineReady(RecoveryBaseline baseline) { throw new Exception("unexpected install"); }
+    class IncomeDomainProvider : IRecoveryDomainProvider {
+        public string Domain { get; private set; }
+        public IncomeDomainProvider(EtgMultiplayerPlugin owner, string domain) { Domain = domain; }
+        public bool IsReady(RecoveryBaseline baseline) { throw new Exception("unexpected probe"); }
+        public void OnRecoveryCancelled(string reason) {}
+    }
+    internal class ParticipantIdentityPort {
+        internal WireSessionAdmissionIdentityCore.State wireAdmission;
+        internal Guid wireSessionId { get { return wireAdmission.WireSessionId; } }
+        internal List<uint> originBindings = new List<uint>();
+        internal Guid localIncarnationId;
+        internal uint connectionNonce;
+        internal ParticipantIdentityPort(EtgMultiplayerPlugin plugin) {
+            plugin.trace += "wire" + plugin.mySlot;
+            wireAdmission = plugin.wireAdmission;
+        }
+        internal void ClearGoopState() {}
+        internal void ResetGoopWireSession() {}
+    }
     class Peer { public Guid marker77Wire;public uint marker77Binding,marker77Generation,connectionGeneration;public PeerHandle marker77Handle,handle; public bool checkpointDeflate, playerShotShell, stablePoof, associatedMeshes; }
     internal sealed class FloorDescriptor { public int generation, lobbyMembers; public uint epoch; public bool restart, resume; }
     FloorDescriptor currentFloorDescriptor, clientFloorWait = new FloorDescriptor { epoch = 9, generation = 3 };
     class Lobby { public void NoteSessionEstablished() {} public void NoteBaselineInstalled() {} }
     Lobby steamLobby;
-    Guid ReadParticipantId(byte[] data, int offset) { return wireSessionId; }
-    bool AcceptWireSession(Guid id) { trace += "wire" + mySlot; return changeWire; }
     void ResetRatMazeRecoveryBaseline() { trace += "reset"; }
     void EnsureBlankRequestNamespace() { trace += "bind" + localOriginBinding; }
     void RotateLocalIncarnation(string reason) { trace += "rotate"; }
     void ClearStatusCrystals() {}
     void ResetRemotePoseState(string reason) {}
-    void BeginRecoveryBarrier(string reason, int n) { trace += "barrier" + mySlot; }
     void ClearLocalActiveItemBinding(int oldSeat, int newSeat, bool changed, bool reset) {
         if (mySlot != oldSeat || changed != changeWire || reset) throw new Exception("stale item binding");
         trace += "item" + oldSeat + "to" + newSeat;
@@ -180,14 +200,28 @@ public partial class EtgMultiplayerPlugin {
         if (slot != mySlot || lastSentIdentity != 255) throw new Exception("seat not published");
         trace += "seat" + slot;
     }
-    void LogBoth(string text) {}
+    void LogBoth(string text) {
+        if (text.Contains("(wire-session)")) trace += "session" + mySlot;
+        if (text.Contains("(slot-assignment)")) trace += "assignment" + mySlot;
+    }
     void TryMatchCrossTransportClientJournal() {}
-    void Step(byte slot, byte binding, bool changed, string expected, byte recoveryMode = 0) {
-        trace = ""; changeWire = changed;
+    void Step(byte slot, uint binding, Guid wire, string expected, byte recoveryMode = 0) {
+        trace = ""; changeWire = wire != wireSessionId;
+        Guid previous = recoveryReadiness.Current.BaselineId;
+        bool rebind = changeWire || binding != localOriginBinding;
         if (mySlot != slot) { bool identityChanged; heartbeatIdentity.TryBeginAnnouncement(MsgPlayerState, 7, out identityChanged); }
-        byte[] admitted = new byte[68]; admitted[5] = slot; admitted[6] = recoveryMode; admitted[40] = binding;
+        byte[] admitted = new byte[68]; admitted[5] = slot; admitted[6] = recoveryMode;
+        participantId.ToByteArray().CopyTo(admitted, 8);
+        wire.ToByteArray().CopyTo(admitted, 24);
+        BitConverter.GetBytes(binding).CopyTo(admitted, 40);
         connectionState.SetLinkWithError(LinkState.Connecting, "stale");
         ApplyAdmittedSlot(admitted, new Peer());
+        RecoveryBaseline baseline = recoveryReadiness.Current;
+        if (recoveryReadiness.Stage != RecoveryStage.LoadingFloor || !baseline.IsValid || baseline.Floor != 1
+            || wireSessionId != wire || baseline.WireSessionId != wire || baseline.SessionEpoch != 9
+            || baseline.RunId != runId || baseline.BranchId != branch || baseline.OriginBinding != binding
+            || (previous != baseline.BaselineId) != rebind)
+            throw new Exception("admission barrier " + recoveryReadiness.Describe());
         if (link != LinkState.Connected || linkError != "") throw new Exception("admission did not publish a clean link");
         if (trace != expected || mySlot != slot || localOriginBinding != binding || !floorReadyCore.MatchesWait(wireSessionId,manualPeer,slot,false)
             || !sessionStarted || sessionEpoch != 9 || myFloor != 3 || hostFloorCounter != 6 || hosting)
@@ -205,27 +239,35 @@ public partial class EtgMultiplayerPlugin {
         Console.WriteLine("PASS non-reusable mesh ID and unchanged legacy rollover");
         var t = new EtgMultiplayerPlugin();
         t.SeedSessionAuthority(started:true, epoch:9, floor:3, hostFloor:6);
-        t.Step(1, 7, true,  "wire0resetbind7rotatebarrier0item0to1seat1");
-        t.Step(1, 7, false, "wire1");
-        t.Step(1, 8, false, "wire1resetbind8rotatebarrier1item1to1");
-        t.Step(2, 8, false, "wire1item1to2seat2");
-        t.Step(2, 8, true,  "wire2resetbind8barrier2item2to2");
-        Console.WriteLine("PASS A5 admitted-slot traces=5 failures=0 (offline C# 5)");
+        t.BeginRecoveryBarrier("no-wire", 1);
+        if (t.recoveryReadiness.Stage != RecoveryStage.Suspended) throw new Exception("empty wire bound");
+        Guid first = Guid.NewGuid(), second = Guid.NewGuid();
+        t.Step(1, 7, first, "wire0resetbind7rotatesession0item0to1seat1");
+        t.Step(1, 7, first, "wire1");
+        t.Step(1, 8, first, "wire1resetbind8rotateassignment1item1to1");
+        t.Step(2, 8, first, "wire1item1to2seat2");
+        t.Step(1, 264, first, "wire2resetbind264rotateassignment2item2to1seat1");
+        t.Step(2, 8, second, "wire1resetbind8rotatesession1item1to2seat2");
+        t.Step(2, 8, first, "wire2resetbind8session2item2to2");
+        Console.WriteLine("PASS A5 wire admission, barrier binding, seat changes and replay");
         // Use the real host getters and gate for journal admission, host takeover and a late journal flag.
         var journal = new ClientRecoveryJournal();
         var handshake = new ClientRecoveryHandshake();
         t.clientRecoveryGate.StageJournal(journal);
         t.clientRecoveryGate.BindValidatedHandshake(handshake);
-        t.Step(2, 8, false, "wire2", 1);
+        t.Step(2, 8, first, "wire2", 1);
         if (!t.clientRecoveryRequired || t.clientHostResumeRequired || t.pendingClientJournal != journal || t.clientRecoveryHandshake != handshake)
             throw new Exception("journal admission");
-        t.Step(2, 8, false, "wire2", 2);
+        t.Step(2, 8, first, "wire2", 2);
         if (t.clientRecoveryRequired || !t.clientHostResumeRequired || t.pendingClientJournal != null || t.clientRecoveryHandshake != handshake)
             throw new Exception("journal did not yield to host resume");
-        t.Step(2, 8, false, "wire2", 1);
+        t.Step(2, 8, first, "wire2", 1);
         if (t.clientRecoveryRequired || !t.clientHostResumeRequired || t.pendingClientJournal != null || t.clientRecoveryHandshake != handshake)
             throw new Exception("late journal flag overrode host resume");
         Console.WriteLine("PASS A5 recovery admissions=3 failures=0 (offline C# 5)");
+        t.BeginRecoveryBarrier("no-floor", 0);
+        if (t.recoveryReadiness.Stage != RecoveryStage.Suspended || t.recoveryReadiness.LastReason != "suspended:waiting-floor")
+            throw new Exception("zero floor did not suspend");
         t.trace = "";
         new NetworkUiHost(t).ClearSessionFromMenu();
         if (t.trace != "peers2enemies2" || t.mySlot != 0 || !t.sessionStarted || t.sessionEpoch != 9)
@@ -248,6 +290,9 @@ $ui = New-TestProjection -Index $index -MemberIds @(
 )
 $fixture = $fixture.Replace('__UI_COMMAND__', $ui.Code)
 $slotOwners = New-TestProjection -Index $index -MemberIds @(
+    "F:$owner.wireAdmission"; "P:$owner.wireSessionId"; "F:$owner.recoveryReadiness"
+    "M:$owner.AcceptWireSession(System.Guid)"; "M:$owner.ReadParticipantId(System.Byte[],System.Int32)"
+    "M:$owner.BeginRecoveryBarrier(System.String,System.UInt16)"
     "T:$owner.PlayerMeshIdCursorCore"; "F:$owner.playerMeshIdCursor"
     "F:$owner.disabledMeshAssignmentWire"; "F:$owner.disabledMeshAssignmentBinding"; "M:$owner.AdmittedMeshAssignment(System.Byte[])"
     "T:$owner.HeartbeatIdentityAnnouncementCore"; "F:$owner.heartbeatIdentity"; "P:$owner.lastSentIdentity"; "F:$owner.MsgPlayerState"
@@ -256,6 +301,7 @@ $slotOwners = New-TestProjection -Index $index -MemberIds @(
     "F:$owner.clientRecoveryGate"; "P:$owner.clientRecoveryRequired"; "P:$owner.pendingClientJournal"; "P:$owner.clientRecoveryHandshake"
 )
 $coreTypes = New-TestProjection -Index $index -MemberIds @(
+    'T:EtgMultiplayer.WireSessionKey'; 'T:EtgMultiplayer.WireSessionAdmissionIdentityCore'
     'T:EtgMultiplayer.ClientRecoveryGateCore', 'T:EtgMultiplayer.CoopRecoveryInteractionCore', 'T:EtgMultiplayer.FloorReadyCore', 'T:EtgMultiplayer.MidRunJoinWarpIntentCore'
 )
 $count = Get-TestMember -Index $index -TypeName 'EtgMultiplayer.FoyerLobbyRules' -Kind Method -Name Count
@@ -263,6 +309,13 @@ $assignment = New-TestProjection -Index $index -MemberIds @(
     'F:EtgMultiplayer.TeamEntryWire.AssignmentSize'; 'F:EtgMultiplayer.TeamEntryWire.AssociationBit'; 'M:EtgMultiplayer.TeamEntryWire.CatalogOffset(System.Byte[])'
 )
 $code = $fixture.Replace('/* MEMBERS */', ($members + [Environment]::NewLine + $slotOwners.Code)) + [Environment]::NewLine + $authority.Core
+$identity = New-TestProjection -Index $index -MemberIds @(
+    "M:EtgMultiplayer.ParticipantIdentityFlow.AcceptWireSession($owner.ParticipantIdentityPort,System.Guid)"
+    'M:EtgMultiplayer.ParticipantIdentityFlow.ReadParticipantId(System.Byte[],System.Int32)'
+)
+$reader = Get-TestMember -Index $index -TypeName 'EtgMultiplayer.EnvelopeCodec' -Kind Method -Name ReadGuid
+$code += "`nnamespace EtgMultiplayer { static class ParticipantIdentityFlow { $($identity.Code) } static class EnvelopeCodec { $($reader.Source) } }"
+$readiness = (Get-TestMember -Index $index -Id 'T:EtgMultiplayer.RecoveryReadiness').Path
 $code += [Environment]::NewLine + "namespace EtgMultiplayer { $($coreTypes.Code) internal static class TeamEntryWire { $($assignment.Code) } }"
 $code += [Environment]::NewLine + "namespace EtgMultiplayer { internal static class FoyerLobbyRules { $($count.Source) } }"
 $work = Join-Path ([IO.Path]::GetTempPath()) ('etgm-a5-' + [guid]::NewGuid().ToString('N'))
@@ -273,7 +326,7 @@ $null = New-Item -ItemType Directory -Path $work
 try {
     $null = Get-TestInputPlainItem $work
     [IO.File]::WriteAllText($cs, $code)
-    & $csc /nologo /noconfig /langversion:5 /codepage:65001 /utf8output /nowarn:0649,0414,0169 "/out:$exe" $cs $connectionFile $((Get-TestMember -Index $index -Id 'T:EtgMultiplayer.SessionAdmissionTransitionsCore').Path) $((Get-TestMember -Index $index -Id 'T:EtgMultiplayer.FloorArrivalHandoffCore').Path)
+    & $csc /nologo /noconfig /langversion:5 /codepage:65001 /utf8output /nowarn:0649,0414,0169 "/out:$exe" $cs $connectionFile $readiness $((Get-TestMember -Index $index -Id 'T:EtgMultiplayer.SessionAdmissionTransitionsCore').Path) $((Get-TestMember -Index $index -Id 'T:EtgMultiplayer.FloorArrivalHandoffCore').Path)
     if ($LASTEXITCODE -ne 0) { throw "SlotTrace compile failed: $LASTEXITCODE" }
     & $exe
     if ($LASTEXITCODE -ne 0) { throw "SlotTrace failed: $LASTEXITCODE" }

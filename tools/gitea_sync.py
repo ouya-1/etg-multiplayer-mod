@@ -38,6 +38,10 @@ BLOCKED_PREFIXES = (
     "tools/steam-nas/relay-package/",
 )
 MAX_BLOB_BYTES = 12 * 1024 * 1024
+DOCUMENT_LIMITS = {
+    "docs/current/NEXT_GOAL.md": 4096,
+    "docs/current/PROJECT_STATUS.md": 8192,
+}
 SECRET_PATTERNS = (
     re.compile(rb"-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----"),
     re.compile(rb"https?://[^\s/:@]+:[^\s/@]+@"),
@@ -155,10 +159,15 @@ def content_problem(data, forbidden=()):
 def check_tree(root, revision=":index", forbidden=(), checked=None):
     tree = entries(root, revision)
     checked = set() if checked is None else checked
-    for path, _ in tree:
+    for path, oid in tree:
         problem = path_problem(path)
         if problem:
             raise SyncError("{}: {}".format(path, problem))
+        if path in DOCUMENT_LIMITS:
+            limit = DOCUMENT_LIMITS[path]
+            size = int(git(root, "cat-file", "-s", oid).stdout)
+            if size > limit:
+                raise SyncError(f"{path}: {size} bytes exceeds {limit} byte budget")
     proc = subprocess.Popen(
         ["git", "cat-file", "--batch"], cwd=str(root), stdin=subprocess.PIPE,
         stdout=subprocess.PIPE, stderr=subprocess.PIPE,

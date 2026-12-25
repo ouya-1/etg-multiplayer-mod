@@ -90,49 +90,106 @@ foreach($token in 'used.Clear();','foreach (uint key in view.trails.Keys)','stat
 foreach($token in 'trails[i] = new StatueTrailWire.TrailNode','Trails = trails,'){
     if(!$statue.Contains($token)){throw $token}
 }
-if(!$live[1].Contains('answered.Clear();')){throw 'scratch reset'}
-# Offline collection microbenchmark. uint stands in for node identity, not Unity rendering.
-Add-Type -CompilerOptions '/langversion:5' -TypeDefinition @"
+. (Join-Path $PSScriptRoot '../../support/t3/Session/HighLockSources.ps1') (Join-Path $repo src)
+$clearCode = @"
 using System;
 using System.Collections.Generic;
-public static class G5Alloc {
- static readonly HashSet<uint> used = new HashSet<uint>();
- static readonly List<uint> answered = new List<uint>();
- static readonly List<ushort> pending = new List<ushort>();
- static readonly Dictionary<uint,bool> views = new Dictionary<uint,bool>();
- static readonly Dictionary<ushort,bool> requests = new Dictionary<ushort,bool>();
- static G5Alloc(){for(ushort i=0;i<16;i++){views.Add(i,true);requests.Add(i,true);}}
- static int Frame(bool reuse,int n){
-    var ids = reuse ? used : new HashSet<uint>();
-    var hits = reuse ? answered : new List<uint>();
-    var keys = reuse ? pending : new List<ushort>(requests.Keys);
-    ids.Clear();hits.Clear();
-    if(reuse){keys.Clear();keys.AddRange(requests.Keys);}
-    var nodes = reuse ? null : new List<uint>();
-    uint[] frame = reuse ? new uint[n] : null;
-    foreach(ushort k in keys){
-       if(k>=n)continue;
-       ids.Add(k);
-       if(k%2==0)hits.Add(k);
-       if(reuse)frame[k]=k;else nodes.Add(k);
+$([IO.File]::ReadAllText((Source-File 'NpcPersonalVariantWire.cs')))
+namespace EtgMultiplayer {
+$(Get-T3Members PacketSlice PacketSlice '')
+static class WireProtocol { $(Get-T3Members Protocol 'Revision EnvelopeSize DatagramBudget MaxInnerPayload' WireProtocol) }
+static class TrapAndFuseRules {
+    $(Get-T3Members TrapAndFuseRules TryDecodeMineCartSwitchDirection TrapAndFuseRules)
+}
+class EtgMultiplayerEnvironmentState {
+    $(Get-T3Members EnvironmentState 'pendingEnvironmentRequests pendingEnvironmentSends environmentAnsweredScratch' EtgMultiplayerEnvironmentState)
+    internal readonly Dictionary<uint,bool> chestKeyEscrows = new Dictionary<uint,bool>();
+    internal readonly Dictionary<int,EtgMultiplayerPlugin.EnvironmentState> environmentStates = new Dictionary<int,EtgMultiplayerPlugin.EnvironmentState>();
+}
+public class EtgMultiplayerPlugin {
+    $(Get-T3Members Environment 'ClientEnvironmentRequest EnvironmentPacketSize EnvironmentMinor EnvironmentObject EnvironmentDamaged EnvironmentTrap EnvironmentTrapRequest')
+    $(Get-T3Members EnvironmentRequests 'ClearPendingEnvironmentRequestsForObject TryDecodeMineCartSwitchDirection IsTerminalEnvironmentRequest')
+    $(Get-T3Members EnvironmentSceneObjects HasChestKeyEscrow)
+    $(Get-T3Members NpcPersonalRewards IsNpcPersonalVariantPacket)
+    $(Get-T3Members BigShotgun BigShotgunEnvironmentKind)
+    internal class EnvironmentState { public byte kind; public uint revision; public bool destroyed; }
+    readonly EtgMultiplayerEnvironmentState environmentState = new EtgMultiplayerEnvironmentState();
+    int queueLogs;
+    Exception logFailure;
+    void EnvironmentLogThrottled(string topic,string message) {
+        queueLogs++;
+        if(logFailure!=null) throw logFailure;
     }
-    if(!reuse)frame=nodes.ToArray();
-    int sum=0;
-    foreach(uint k in frame)sum=unchecked(sum*31+(int)k);
-    foreach(uint k in hits)sum=unchecked(sum*37+(int)k);
-    if(reuse){foreach(uint k in views.Keys)if(!ids.Contains(k))sum^=1<<(int)k;}
-    else {foreach(uint k in new List<uint>(views.Keys))if(!ids.Contains(k))sum^=1<<(int)k;}
-    return sum;
- }
- public static long Measure(bool reuse){
-    for(int i=16;i>=0;i--)if(Frame(false,i)!=Frame(true,i))throw new Exception("frame mismatch");
-    long start=GC.GetAllocatedBytesForCurrentThread();
-    for(int i=0;i<10000;i++)Frame(reuse,16);
-    return GC.GetAllocatedBytesForCurrentThread()-start;
- }
+    static ClientEnvironmentRequest Request(uint txn, int id, byte kind, byte status) {
+        var packet=new byte[EnvironmentPacketSize];
+        BitConverter.GetBytes(id).CopyTo(packet,8);
+        BitConverter.GetBytes(txn).CopyTo(packet,12);
+        packet[24]=status; packet[25]=kind;
+        return new ClientEnvironmentRequest { id=id, txn=txn, packet=packet };
+    }
+    void VerifyCleanup() {
+        var sent=environmentState.pendingEnvironmentRequests;
+        var queued=environmentState.pendingEnvironmentSends;
+        sent.Add(1,Request(1,7,EnvironmentMinor,EnvironmentDamaged));
+        sent.Add(2,Request(2,7,EnvironmentTrap,EnvironmentTrapRequest));
+        sent.Add(3,Request(3,8,EnvironmentMinor,EnvironmentDamaged));
+        sent.Add(4,Request(4,7,BigShotgunEnvironmentKind,EnvironmentDamaged));
+        sent.Add(5,Request(5,7,16,EnvironmentDamaged));
+        sent.Add(6,Request(6,7,EnvironmentMinor,EnvironmentDamaged));
+        environmentState.chestKeyEscrows.Add(6,true);
+        queued.Add(sent[1].packet); queued.Add(sent[6].packet); queued.Add(sent[3].packet);
+        environmentState.environmentStates[7]=new EnvironmentState { kind=EnvironmentMinor, destroyed=true, revision=1 };
+        ClearPendingEnvironmentRequestsForObject(7,0,1);
+        if(sent.Count!=5 || sent.ContainsKey(1) || queueLogs!=1 || queued.Count!=2 || queued[0]!=sent[6].packet || queued[1]!=sent[3].packet)
+            throw new Exception("wrong sent/queued terminal cleanup");
+        ClearPendingEnvironmentRequestsForObject(7,EnvironmentDamaged);
+        if(sent.Count!=5 || queueLogs!=1) throw new Exception("status filter or escrow");
+        ClearPendingEnvironmentRequestsForObject(7,EnvironmentTrapRequest);
+        if(sent.Count!=4 || sent.ContainsKey(2)) throw new Exception("matching trap not removed");
+        sent.Clear();
+        queued.Clear();
+        sent.Add(9,Request(9,7,EnvironmentMinor,EnvironmentDamaged));
+        queued.Add(Request(10,7,EnvironmentMinor,EnvironmentDamaged).packet);
+        logFailure=new InvalidOperationException("injected log failure");
+        try {
+            ClearPendingEnvironmentRequestsForObject(7);
+            throw new Exception("missing queue clear notification");
+        } catch(InvalidOperationException failure) { if(failure!=logFailure) throw; }
+        logFailure=null;
+        if(sent.Count!=0 || queued.Count!=0) throw new Exception("cleanup incomplete before callback");
+        sent.Add(9,Request(9,7,EnvironmentMinor,EnvironmentDamaged));
+        ClearPendingEnvironmentRequestsForObject(8);
+        if(!sent.ContainsKey(9)) throw new Exception("interrupted scratch leaked into next object");
+        ClearPendingEnvironmentRequestsForObject(7);
+        if(sent.Count!=0) throw new Exception("retry did not clear pending request");
+    }
+    long Measure(int count,int frames) {
+        var sent=environmentState.pendingEnvironmentRequests;
+        var requests=new ClientEnvironmentRequest[count];
+        for(int index=0;index<count;index++) requests[index]=Request((uint)index+1,7,EnvironmentMinor,EnvironmentDamaged);
+        int removed=0;
+        long start=GC.GetAllocatedBytesForCurrentThread();
+        for(int frame=0;frame<frames;frame++) {
+            foreach(var request in requests) sent.Add(request.txn,request);
+            ClearPendingEnvironmentRequestsForObject(7,EnvironmentDamaged);
+            removed+=count-sent.Count;
+        }
+        long bytes=GC.GetAllocatedBytesForCurrentThread()-start;
+        if(removed!=count*frames || sent.Count!=0) throw new Exception("wrong cleanup count");
+        return bytes;
+    }
+    public static void Run() {
+        new EtgMultiplayerPlugin().VerifyCleanup();
+        var host=new EtgMultiplayerPlugin();
+        foreach(int count in new[]{0,16}) {
+            host.Measure(count,256);
+            long bytes=host.Measure(count,10000);
+            if(bytes!=0) throw new Exception("environment cleanup allocated "+bytes+" bytes at count="+count);
+            Console.WriteLine("PASS ClearPendingEnvironmentRequestsForObject: 10000 frames, sent={0}, bytes={1}",count,bytes);
+        }
+    }
+}
 }
 "@
-$before=[G5Alloc]::Measure($false)
-$after=[G5Alloc]::Measure($true)
-if($after -ge $before){throw 'no reduction'}
-"PASS 5/5 (historical packet/receipt writes, offsets, source guards, 17 frame sizes, allocation reduction); 10000 modeled frames: $before -> $after bytes"
+Add-Type -CompilerOptions '/langversion:5','/nowarn:0649' -TypeDefinition $clearCode
+[EtgMultiplayer.EtgMultiplayerPlugin]::Run()

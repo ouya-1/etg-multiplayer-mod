@@ -351,6 +351,15 @@ namespace EtgMultiplayer {
             if (IsClient) ClientRoomPass();
         }
         bool Click() { return MapTeleportAttemptPrefix(controller); }
+        static void SuppressionBeforeTeleportGuards() {
+            var plugin=New();
+            plugin.Receive(16);
+            plugin.map.PreventAllTeleports=true;
+            minimapDockSuppressTeleport=true;
+            Check(!plugin.Click() && plugin.sent.Count==0,"blocked release must not teleport");
+            plugin.map.PreventAllTeleports=false;
+            Check(!plugin.Click() && plugin.sent.Count==1 && plugin.SentRequest(0,1),"blocked release consumed suppression before next click");
+        }
         bool SentRequest(int index, uint expectedTxn) {
             byte slot;
             uint txn;
@@ -892,6 +901,7 @@ namespace EtgMultiplayer {
         }
         public static int RunF3() {
             checks = 0;
+            SuppressionBeforeTeleportGuards();
             DormantPadRepair(); Pads(); RepeatedRoomPasses(); FallbackReplacement();
             DeferredRefreshAndMisses(); ResetAndDestroyedObjects(); DisabledProfiler();
             Eligibility(); CartAdmission(); Host(); HeldConfirm(); RetryAndReplacement(); TimingAndArrival();

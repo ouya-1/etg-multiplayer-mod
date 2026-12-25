@@ -98,18 +98,4 @@ Invoke-H2Fixture 'TrackP1Lifecycle' $code @(
     $units.get_Item('EtgMultiplayerStatsWire.cs'),
     $units.get_Item('EtgMultiplayerHeartStorageWire.cs'))
 
-$pwsh = Join-Path $PSHOME 'pwsh.exe'
-$failed = @()
-foreach ($suite in @(
-    'test_batch1_quiet_windows.ps1',
-    '../Networking/restored/test_magnificence_wire_alloc.ps1',
-    '../Networking/test_r22_a_heartstorage.ps1',
-    '../World/test_r24_a_pickups.ps1'
-)) {
-    & $pwsh -NoProfile -NonInteractive -File (Join-Path $PSScriptRoot $suite)
-    $exitCode = $LASTEXITCODE
-    "P1 child $suite exit=$exitCode"
-    if ($exitCode -ne 0) { $failed += "$suite ($exitCode)" }
-}
-if ($failed.Count) { throw "P1 child suite failures: $($failed -join ', ')" }
-'PASS P1: stats, magnificence and heart lifecycle; all four child suites passed'
+'PASS P1: stats, magnificence and heart lifecycle'

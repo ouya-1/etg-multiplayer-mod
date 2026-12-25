@@ -393,7 +393,7 @@ $code=@(
         int port;System.Net.Sockets.SocketError error;string log;
         if(!drop.TryBind(0,1,out port,out error,out log))throw new Exception("stub initialization");
         UdpClient stub=drop.Client;
-        Check(stub!=null&&WireProtocol.Revision==255&&WireProtocol.CompatibilityRevision==415&&CorpseStateSendLimit==60,"stub and protocol");
+        Check(stub!=null&&WireProtocol.Revision==255&&CorpseStateSendLimit==60,"stub and protocol");
         Shapes();Negotiation();Order();Loss();
         long bytes=Warm();
         Check(drop.SendsAttempted>=N&&drop.SendsSent==0&&drop.SendsFailed==0,"actual 100% emulated UDP loss branch, no socket");

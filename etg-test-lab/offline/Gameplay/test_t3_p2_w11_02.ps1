@@ -98,12 +98,11 @@ public static class W1102Audit {
     string n=m.Identifier.ValueText;if(n=="GameplayRunId"){pieces.Add(m.ToFullString());}
     if(n=="TickParticipantHello"&&Type(m)=="ParticipantIdentityFlow"){
       body[n]=Flat(m).Replace("port.","").Replace("LocalContentFingerprint(port)","LocalContentFingerprint()");
-      pieces.Add(m.ToFullString().Replace("internal static void TickParticipantHello(EtgMultiplayerPlugin.ParticipantIdentityPort port, float dt)",
-        "private void TickParticipantHello(float dt)").Replace("port.","").Replace("LocalContentFingerprint(port)","LocalContentFingerprint()")
-        .Replace("NoteContentDeferral(port, ","NoteContentDeferral("));
     }
-    if(n=="TickParticipantHello"&&Type(m)=="EtgMultiplayerPlugin")
+    if(n=="TickParticipantHello"&&Type(m)=="EtgMultiplayerPlugin"){
       Check(Flat(m.Body)=="{EtgMultiplayer.ParticipantIdentityFlow.TickParticipantHello(newParticipantIdentityPort(this),dt);}","exact hello host forwarder");
+      pieces.Add(m.ToFullString());
+    }
     if(n=="GameplayRunId")Check(file=="EtgMultiplayerFloors.cs"&&Flat(m.ReturnType)=="Guid"&&m.Modifiers.ToString()=="internal"&&m.ParameterList.Parameters.Count==0,"narrow floors read");
     if(n=="Clear"&&Type(m)=="GameplayRunBranchIdentityCore")body["branchClear"]=Flat(m.Body);
     if(n=="CaptureClientJournal"&&Type(m)=="EtgMultiplayerPlugin"&&file=="EtgMultiplayerRecoveryCompletion.cs")body.Add("journalCapture",Flat(m.Body));
@@ -145,48 +144,138 @@ public static class W1102Audit {
 }
 '@
 $core,$members=[W1102Audit]::Run($files)
+. (Join-Path $PSScriptRoot '../../support/t3/Session/HighLockSources.ps1') $src
+$identityPort = Get-T3Member SessionAuthorityAccess ParticipantIdentityPort
+$portMembers = foreach ($name in ('owner ParticipantIdentityPort participantId connectionProcessId admissionAttemptId contentManifestHeldBack
+  contentManifestDeferred contentManifestMatches IsClient hosting TransportReady contentGateReadyLogged sinceLastRx connectionRetryTimer
+  PeerTimeout connectionRetryCount PacketSize mySlot MsgReject RejectReasonProtocol RejectReasonContentManifest manualPeer link wireAdmission
+  runIdentityHello pickupWireMap identityTailState LogBoth BuildPacket PeerSendable SendTo' -split '\s+')) {
+    (Get-T3Node $identityPort $name ParticipantIdentityPort).ToString()
+}
+$gate = Get-T3Member Identity HandleParticipantHello ParticipantIdentityFlow
+$throughManifest = Get-T3Span $gate.Body.Statements[0] (Get-T3Statement $gate 'port.contentManifestMatches++;')
 $proj=@"
 using System;
 using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using UnityEngine;
+namespace UnityEngine {
+    struct Vector3 { internal float x,y,z; internal static Vector3 zero; }
+    static class Mathf { internal static float Min(float left,float right){return Math.Min(left,right);} }
+}
 namespace EtgMultiplayer {
 $core
-public sealed class EtgMultiplayerPlugin {
+$(Get-T3Members ProjectileWire ProjectileWire '')
+$(Get-T3Members PacketSlice PacketSlice '')
+$(Get-T3Members PacketInput PacketInput '')
+$(Get-T3Members TeamEntryWire TeamEntryWire '')
+$(Get-T3Members CompatCatalogHello CompatCatalogHello '')
+$(Get-T3Members WireSessionAdmissionIdentityCore WireSessionAdmissionIdentityCore '')
+static class WireProtocol { $(Get-T3Members Protocol 'Magic Revision CompatibilityRevision BasePacketSize DatagramBudget' WireProtocol) }
+static class ContentManifest {
+    $(Get-T3Members ProjectileDescriptor 'HelloFingerprintOffset HelloAttemptOffset HelloCompatibilityOffset HelloSize IsHelloShape' ContentManifest)
+}
+static class EnvelopeCodec { $(Get-T3Members Protocol ReadGuid EnvelopeCodec) }
+enum LinkState { Connecting,Connected }
+class PeerHandle {}
+class CompatPickupWireMap { internal ulong CatalogStamp=0x7654321012345678UL, LayoutStamp=0xfedcba9801234567UL; }
+static class ParticipantIdentityFlow {
+    $(Get-T3Members Identity 'IdentityWireBits MsgHello HelloRequesterBoundBlankAck ProtocolRevision TickParticipantHello' ParticipantIdentityFlow)
+    internal sealed class IdentityTailState { internal bool contentHelloHeld; }
+    static uint LocalContentFingerprint(EtgMultiplayerPlugin.ParticipantIdentityPort port) { return port.Fingerprint(); }
+    static void NoteContentDeferral(EtgMultiplayerPlugin.ParticipantIdentityPort port,string side) {}
+    internal static void HandleParticipantHello(EtgMultiplayerPlugin.ParticipantIdentityPort port, byte[] packet, PeerHandle endpoint) {
+        $throughManifest
+    }
+}
+enum SendResult { Sent }
+struct TransportSendPolicy {}
+static class SendCoalesceFlow {
+    internal interface IPort {
+        void StampOfferIfNeeded(byte[] packet);
+        SendResult Send(PeerHandle peer,TransportSendPolicy policy,byte[] data,int offset,int count);
+    }
+    static SendResult? RejectSendTo(IPort port,byte[] packet,PeerHandle peer,out TransportSendPolicy policy) {
+        policy=new TransportSendPolicy();return null;
+    }
+    static SendResult CompleteSendTo(IPort port,byte[] packet,PeerHandle peer,TransportSendPolicy policy,SendResult result){return result;}
+    $(Get-T3Members ModSendCoalesce TrySendTo SendCoalesceFlow)
+}
+public sealed class EtgMultiplayerPlugin : SendCoalesceFlow.IPort {
 $members
+ $(Get-T3Members Mod 'Magic PacketSize MsgSlotAssign BuildPacket WritePacketHeader')
+ $(Get-T3Members Session 'StampSessionOffer HandleSessionHello MsgReject RejectReasonProtocol RejectReasonContentManifest HelloBoundVisualPages BoundSessionLayoutMask')
+ $(Get-T3Members SessionAuthorityAccess 'MsgHello HelloRequesterBoundBlankAck HandleParticipantHello wireAdmission')
+ $(Get-T3Members ChallengeRoomTransport StampOfferIfNeeded)
+ internal struct ParticipantIdentityPort {
+    $($portMembers -join "`n")
+    internal string RetryTarget { get { return "peer"; } }
+    internal uint Fingerprint() { return owner.LocalContentFingerprint(); }
+ }
 "@ + [Environment]::NewLine + @'
- enum LinkState{Connecting,Connected}
- static class Mathf{internal static float Min(float a,float b){return Math.Min(a,b);}}
- static class Vector3{internal static object zero;}
- static class ContentManifest{internal const int HelloSize=72, HelloFingerprintOffset=40, HelloAttemptOffset=44, HelloCompatibilityOffset=60;}
- static class WireProtocol{internal const int CompatibilityRevision=410;}
- static class CompatCatalogHello{internal const int TrailerBytes=8;internal static void Write(byte[] p,int o,int a,int b){}}
- static class IdentityWireBits{internal static void Write(byte[] p,int at,uint v){} internal static void Write(byte[] p,int at,int v){}}
- class Map{internal int CatalogStamp,LayoutStamp;} Map pickupWireMap=new Map();
+ CompatPickupWireMap pickupWireMap=new CompatPickupWireMap();
+ class Cursor {internal bool NonWrapping;} Cursor playerMeshIdCursor=new Cursor();
+ Guid associatedMeshOfferAttempt;
  class Ordinals{internal uint activeItemUseOrdinal;} Ordinals activeEffectsState=new Ordinals();
  uint durable; uint DurableActiveItemOrdinal(){return durable;}
- class Tail{internal bool contentHelloHeld;} Tail identityTailState=new Tail();
+ ParticipantIdentityFlow.IdentityTailState identityTailState=new ParticipantIdentityFlow.IdentityTailState();
  bool IsClient=true,TransportReady=true,sendable=true,failFingerprint;
- LinkState link=LinkState.Connected;float sinceLastRx,PeerTimeout=10f,connectionRetryTimer;int connectionRetryCount;
- string RetryTarget="udp local=loopback target=peer";
- string manualPeer="peer";byte mySlot;const byte MsgHello=0x09,ProtocolRevision=1,HelloRequesterBoundBlankAck=1<<3;
- int PacketSize=8, contentManifestHeldBack,attempts,sends;
- Guid participantId,connectionProcessId,admissionAttemptId,wireSessionId;uint sessionEpoch,content=1;
- byte[] BuildPacket(byte m,byte s,object v,byte r){return new byte[PacketSize];}
- void SendTo(byte[] p,string peer){sends++;}void NoteContentDeferral(string who){} void LogBoth(string s){}
- bool PeerSendable(string peer){return sendable;}
+ const float PeerTimeout=10f;
+ LinkState link=LinkState.Connected;float sinceLastRx,connectionRetryTimer;int connectionRetryCount;
+ bool hosting,contentGateReadyLogged;
+ PeerHandle manualPeer=new PeerHandle();byte mySlot=2;
+ long contentManifestHeldBack,contentManifestDeferred,contentManifestMatches;
+ int attempts,sends;
+ Guid participantId=Guid.NewGuid(),connectionProcessId=Guid.NewGuid(),admissionAttemptId=Guid.NewGuid(),wireSessionId;
+ uint sessionEpoch,content=0x89abcdef;
+ byte[] offer,sent;
+ void SendTo(byte[] packet,PeerHandle peer){
+    offer=(byte[])packet.Clone();
+    SendCoalesceFlow.TrySendTo(this,packet,peer);
+ }
+ SendResult SendCoalesceFlow.IPort.Send(PeerHandle peer,TransportSendPolicy policy,byte[] data,int offset,int count){
+    C(peer==manualPeer && offset==0 && count==data.Length,"wrong destination or outbound range");
+    sent=PacketInput.CopyOwned(data,offset,count);sends++;return SendResult.Sent;
+ }
+ void LogBoth(string message){}
+ bool PeerSendable(PeerHandle peer){return sendable;}
  uint LocalContentFingerprint(){attempts++;if(failFingerprint)throw new Exception("fingerprint");return content;}
  static void WriteFloorsWire(byte[] b,int at,uint v){for(int i=0;i<4;i++)b[at+i]=(byte)(v>>(8*i));}
  static int checks;static void C(bool b,string m){if(!b)throw new Exception(m);checks++;}
+ void CheckHello(){
+  int size=ContentManifest.HelloSize+CompatCatalogHello.TrailerBytes;
+  C(sent.Length==size && ContentManifest.IsHelloShape(sent,WireProtocol.Revision),"candidate Hello shape");
+  C(CompatCatalogHello.Matches(offer,ContentManifest.HelloSize,pickupWireMap.CatalogStamp,pickupWireMap.LayoutStamp),"unstamped catalog");
+  const int offset=13;
+  var padded=new byte[offset+size+7];
+  sent.CopyTo(padded,offset);
+  PacketSlice slice=PacketInput.Slice(padded,offset,size);
+  C(slice.ReadUInt32(0)==WireProtocol.Magic && slice[4]==MsgHello && slice[5]==mySlot && slice[6]==WireProtocol.Revision,"Hello header");
+  C((slice[7] & (7|HelloRequesterBoundBlankAck|HelloBoundVisualPages))==(7|HelloRequesterBoundBlankAck|HelloBoundVisualPages),"capabilities");
+  C(EnvelopeCodec.ReadGuid(padded,offset+8)==participantId && EnvelopeCodec.ReadGuid(padded,offset+24)==connectionProcessId
+    && EnvelopeCodec.ReadGuid(padded,offset+ContentManifest.HelloAttemptOffset)==admissionAttemptId,"Hello identities");
+  C(slice.ReadUInt32(ContentManifest.HelloFingerprintOffset)==content && slice.ReadInt32(ContentManifest.HelloCompatibilityOffset)==WireProtocol.CompatibilityRevision,"manifest and compatibility");
+  C(slice.ReadUInt64(ContentManifest.HelloSize)==pickupWireMap.CatalogStamp
+    && slice.ReadUInt64(ContentManifest.HelloSize+8)==(pickupWireMap.LayoutStamp^BoundSessionLayoutMask),"bound catalog trailer");
+  var host=new EtgMultiplayerPlugin { hosting=true,IsClient=false,content=this.content };
+  host.HandleSessionHello(PacketInput.Exact(padded,offset,size),host.manualPeer);
+  C(host.contentManifestMatches==1 && host.sends==0,"matching offer did not reach manifest gate");
+  BitConverter.GetBytes(WireProtocol.CompatibilityRevision-1).CopyTo(padded,offset+ContentManifest.HelloCompatibilityOffset);
+  host.HandleSessionHello(PacketInput.Exact(padded,offset,size),host.manualPeer);
+  C(host.contentManifestMatches==1 && host.sends==1 && host.sent[4]==MsgReject && host.sent[6]==RejectReasonProtocol
+    && host.wireAdmission.ProtocolMismatchRejects==1,"previous compatibility not rejected");
+ }
  public static int Exercise(){
   var a=new EtgMultiplayerPlugin();var b=new EtgMultiplayerPlugin();
   C(a.runId==Guid.Empty&&b.runId==Guid.Empty&&!Object.ReferenceEquals(a.runIdentityHello,b.runIdentityHello),"instance default identity");
   a.sendable=false;a.TickParticipantHello(3);C(a.attempts==0,"not sendable");a.sendable=true;
-  a.TickParticipantHello(0);C(a.sends==1,"initial timer zero");
+  a.TickParticipantHello(0);C(a.sends==1,"initial timer zero");a.CheckHello();
   a.TickParticipantHello(.25f);a.sendable=false;a.TickParticipantHello(2);a.sendable=true;
   a.TickParticipantHello(.125f);C(a.attempts==1,"not-sendable tick did not consume countdown");
   a.content=0;a.TickParticipantHello(.125f);C(a.attempts==2&&a.sends==1&&a.contentManifestHeldBack==1,"expiry and hold");
   a.TickParticipantHello(.125f);C(a.attempts==2,"quarter second not due");a.TickParticipantHello(.125f);
   C(a.attempts==3&&a.contentManifestHeldBack==1,"quarter second reached, hold logged once");
-  a.content=9;a.TickParticipantHello(.25f);C(a.sends==2&&!a.identityTailState.contentHelloHeld,"release");
+  a.content=9;a.TickParticipantHello(.25f);C(a.sends==2&&!a.identityTailState.contentHelloHeld,"release");a.CheckHello();
   a.runIdentityHello.RequestImmediateHello();a.failFingerprint=true;bool failed=false;
   try{a.TickParticipantHello(0);}catch(Exception ex){failed=ex.Message=="fingerprint";}
   C(failed,"attempt threw");a.failFingerprint=false;int before=a.attempts;
@@ -202,7 +291,7 @@ $members
   b.TickParticipantHello(0);C(b.sends==1,"other timer remained zero");
   a.runIdentityHello.LeaveRun();a.TickParticipantHello(.125f);C(a.runId==Guid.Empty&&a.attempts==before,"leave does not reset timer");
   a.TickParticipantHello(.125f);C(a.attempts==before+1,"timer survived two run binds and leave");
-  a.link=LinkState.Connecting;a.sinceLastRx=a.PeerTimeout;a.sendable=false;before=a.attempts;
+  a.link=LinkState.Connecting;a.sinceLastRx=PeerTimeout;a.sendable=false;before=a.attempts;
   a.TickParticipantHello(0);C(a.attempts==before&&a.connectionRetryCount==1,"retry reset while unsendable");
   a.sendable=true;a.TickParticipantHello(0);C(a.attempts==before+1,"send immediately on connection");
   a.TickParticipantHello(1);C(a.connectionRetryCount==2&&a.connectionRetryTimer==2,"consecutive timeout backs off");

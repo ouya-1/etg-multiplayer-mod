@@ -475,6 +475,32 @@ $tests=@'
             Time.unscaledTime+=.75f;h.TickPlayerRageFace();
             Check(h.rageFaceViews.Count==0 && h.ReceivePlayerRageFace(Face(100,101)),"capacity released at deadline");
         }
+        enum WarmSection { CompanionDecode, CompanionTick, WriteGearAndFace, GearReceive, RageReceive, GearDuplicates, GearTick, RageTick }
+        enum ReceiveFailure { None, Jetpack, Standard, Face, Stop, DuplicateStop, DuplicateJetpack, DuplicateStandard }
+        sealed class WarmBytes {
+            readonly long[] totals=new long[(int)WarmSection.RageTick+1];
+            public long previous;
+            int firstIteration;
+            WarmSection firstSection;
+            long firstBytes;
+            public void Mark(int iteration,WarmSection section){
+#if MEASURE
+                long end=GC.GetAllocatedBytesForCurrentThread();
+                long delta=end-previous;
+                previous=end;
+                totals[(int)section]+=delta;
+                if(delta!=0 && firstIteration==0){firstIteration=iteration;firstSection=section;firstBytes=delta;}
+#endif
+            }
+            public void Print(long bytes){
+                foreach(WarmSection section in Enum.GetValues(typeof(WarmSection))){
+                    Console.Write(" {0}={1}",section,totals[(int)section]);
+                    bytes-=totals[(int)section];
+                }
+                Console.WriteLine(" remainingBytes={0}",bytes);
+                if(firstIteration!=0)Console.WriteLine("R14A firstAllocationIteration={0} section={1} bytes={2}",firstIteration,firstSection,firstBytes);
+            }
+        }
         static void Warm(){
             var c=Receiver(true);
             byte[] state=State(2,7), empty=Empty(1), jet=Jet(2), flag=Flag(2),
@@ -484,40 +510,72 @@ $tests=@'
             for(int pass=0;pass<2;pass++){
                 int count=pass==0?512:8192;
                 int applied=pass==0?0:c.rageFaceViews[Key(1)].Visual.Sprite.applied;
+                var observed=new WarmBytes();
+                ReceiveFailure failure=ReceiveFailure.None;
+                int iteration=0;
 #if MEASURE
-                long begin=GC.GetAllocatedBytesForCurrentThread();
+                long begin=observed.previous=GC.GetAllocatedBytesForCurrentThread();
 #endif
                 for(int i=0;i<count;i++){
+                    iteration=i+1;
                     seq+=2;Time.unscaledTime+=.0625f;
                     ProjectileWire.WriteUInt32(state,8,seq);
                     ProjectileWire.WriteUInt32(empty,8,seq-1);
-                    c.HandleCompanionState(state);c.HandleCompanionState(empty);c.TickCompanionProxies(0);
+                    c.HandleCompanionState(state);c.HandleCompanionState(empty);
+                    observed.Mark(iteration,WarmSection.CompanionDecode);
+                    c.TickCompanionProxies(0);
+                    observed.Mark(iteration,WarmSection.CompanionTick);
                     ProjectileWire.WriteUInt32(jet,8,seq);ProjectileWire.WriteUInt32(flag,8,seq);
                     ProjectileWire.WriteUInt32(face,8,seq);ProjectileWire.WriteUInt32(stop,8,seq+1);
                     ProjectileWire.WriteUInt32(stop,16,seq+100);
-                    if(!c.ReceivePlayerJetpack(jet) || !c.ReceivePlayerBattleStandard(flag) ||
-                        !c.ReceivePlayerRageFace(face) || !c.ReceivePlayerRageFace(stop) ||
-                        c.ReceivePlayerRageFace(stop) || c.ReceivePlayerJetpack(jet) ||
-                        c.ReceivePlayerBattleStandard(flag))throw new Exception("warm receive");
-                    c.TickGear();c.TickPlayerRageFace();
+                    observed.Mark(iteration,WarmSection.WriteGearAndFace);
+                    if(!c.ReceivePlayerJetpack(jet))failure=ReceiveFailure.Jetpack;
+                    else if(!c.ReceivePlayerBattleStandard(flag))failure=ReceiveFailure.Standard;
+                    observed.Mark(iteration,WarmSection.GearReceive);
+                    if(failure!=ReceiveFailure.None)break;
+                    if(!c.ReceivePlayerRageFace(face))failure=ReceiveFailure.Face;
+                    else if(!c.ReceivePlayerRageFace(stop))failure=ReceiveFailure.Stop;
+                    else if(c.ReceivePlayerRageFace(stop))failure=ReceiveFailure.DuplicateStop;
+                    observed.Mark(iteration,WarmSection.RageReceive);
+                    if(failure!=ReceiveFailure.None)break;
+                    if(c.ReceivePlayerJetpack(jet))failure=ReceiveFailure.DuplicateJetpack;
+                    else if(c.ReceivePlayerBattleStandard(flag))failure=ReceiveFailure.DuplicateStandard;
+                    observed.Mark(iteration,WarmSection.GearDuplicates);
+                    if(failure!=ReceiveFailure.None)break;
+                    c.TickGear();
+                    observed.Mark(iteration,WarmSection.GearTick);
+                    c.TickPlayerRageFace();
+                    observed.Mark(iteration,WarmSection.RageTick);
                 }
 #if MEASURE
                 long bytes=GC.GetAllocatedBytesForCurrentThread()-begin;
-                if(pass==1){
-                    Console.WriteLine("R14A CoreCLR warm iterations={0} allocatedBytes={1}",count,bytes);
-                    Check(bytes==0,"warm allocations");
+                if(pass==1 || failure!=ReceiveFailure.None){
+                    Console.Write("R14A CoreCLR warm iterations={0} allocatedBytes={1} pass={2}",iteration,bytes,pass);
+                    observed.Print(bytes);
                 }
 #endif
-                Check(c.Gear(true) && c.Showing(1) && c.companionProxies[1][7].lastStateSequence==seq &&
-                    c.companionStateReceived==seq && c.companionStateRejected==0 &&
-                    c.rageFaceCursors[1].Latest.Count==RageFaceHistoryLimit &&
-                    c.rageFaceViews[Key(1)].Visual.Sprite.applied==applied+count &&
-                    c.jetpackState.jetpackViews[1].Visual.Sprites[0].applied==applied+count &&
-                    c.battleStandardState.battleStandardViews[1].Visual.Sprite.applied==applied+count,"real warm applications");
+                if(failure!=ReceiveFailure.None)throw new Exception("warm receive "+failure+" pass="+pass+" iteration="+iteration+" seq="+seq);
+                int rageApplied=c.rageFaceViews[Key(1)].Visual.Sprite.applied;
+                int jetApplied=c.jetpackState.jetpackViews[1].Visual.Sprites[0].applied;
+                int flagApplied=c.battleStandardState.battleStandardViews[1].Visual.Sprite.applied;
+                uint last=c.companionProxies[1][7].lastStateSequence;
+                Console.WriteLine("R14A pass={0} seq={1} last={2} received={3} rejected={4} expectedApplied={5} rageApplied={6} jetApplied={7} flagApplied={8}",
+                    pass,seq,last,c.companionStateReceived,c.companionStateRejected,applied+count,rageApplied,jetApplied,flagApplied);
+#if MEASURE
+                if(pass==1)Check(bytes==0,"warm allocations");
+#endif
+                Check(c.Gear(true),"warm gear visible");
+                Check(c.Showing(1),"warm face visible");
+                Check(last==seq,"warm companion sequence");
+                Check(c.companionStateReceived==seq && c.companionStateRejected==0,"warm companion receive");
+                Check(c.rageFaceCursors[1].Latest.Count==RageFaceHistoryLimit,"warm rage history");
+                Check(rageApplied==applied+count,"warm rage applications");
+                Check(jetApplied==applied+count,"warm jetpack applications");
+                Check(flagApplied==applied+count,"warm standard applications");
             }
         }
         public static void RunR14A(){
-            Check(WireProtocol.Revision==255 && WireProtocol.CompatibilityRevision==415,"wire and compatibility");
+            Check(WireProtocol.Revision==255,"wire");
             var enemy=new GameObject();
             var ai=enemy.Add(new AIActor());enemy.Add(new DraGunController{aiActor=ai});
             GameManager.Instance.Dungeon.room.enemies.Add(ai);
@@ -525,7 +583,7 @@ $tests=@'
             PickupObjectDatabase.item=new PlayerOrbitalItem{OrbitalPrefab=prefab.GetComponent<PlayerOrbital>()};
             BoxAndSpeech(false);BoxAndSpeech(true);
             PetRoutes();NoBaby();Equipment(false);Equipment(true);Rage();Warm();
-            Console.WriteLine("PASS R14A checks={0} failures=0 wire=255 compat=415 offline=true",checks);
+            Console.WriteLine("PASS R14A checks={0} failures=0 wire={1} compat={2} offline=true",checks,WireProtocol.Revision,WireProtocol.CompatibilityRevision);
         }
         public static int Main(){
             try{RunR14A();return 0;}

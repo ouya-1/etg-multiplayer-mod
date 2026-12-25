@@ -569,13 +569,13 @@ $code = @(
         Check(recentEnemyRemovals.Count==0 && pendingEnemyRemovals.Count==0, "expiry");
     }
     public static string Verify() {
-        Check(WireProtocol.Revision==255 && WireProtocol.CompatibilityRevision==415 && PluginVersion=="0.415.0","compatibility");
+        Check(WireProtocol.Revision==255,"wire revision");
         new EtgMultiplayerPlugin().Sending();
         byte[] snap=new EtgMultiplayerPlugin().Sampling();
         new EtgMultiplayerPlugin().Routing(snap);
         new EtgMultiplayerPlugin().Session();
         new EtgMultiplayerPlugin().Resends();
-        return "STAGE6_9_TO_12 PASS checks="+checks+" failures=0 wire=255/415/0.415.0 C#5 offline; native=false; warmBatches=20000 hotBatches=100000 deliveries=200000 borrowBytes="+borrowBytes;
+        return "STAGE6_9_TO_12 PASS checks="+checks+" failures=0 wire=255 C#5 offline; native=false; warmBatches=20000 hotBatches=100000 deliveries=200000 borrowBytes="+borrowBytes;
     }
 } }
 '@

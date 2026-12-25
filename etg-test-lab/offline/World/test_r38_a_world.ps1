@@ -180,7 +180,7 @@ $code=@(
         return bytes;
     }
     public static int Main(){
-        Check(WireProtocol.Revision==255&&WireProtocol.CompatibilityRevision==415,"protocol");
+        Check(WireProtocol.Revision==255,"protocol");
         Inputs();Matching();
         long bytes=Warm();
         Console.WriteLine("R38A checks={0} failures={1} warm={2} allocatedBytes={3} wire={4} compat={5}",

@@ -372,7 +372,7 @@ $cases = @'
         long bytes=MeasureFrozenR7(q,h,c,wrong);
         Check(bytes==0 && sent==q.TestSentRequests && receipts==c.TestSentReceipts
             && h.activeItemShieldBlocked==2,"warm poll/late mismatch/shield bytes="+bytes);
-        Console.WriteLine("SUMMARY checks="+checks+" failures=0 allocatedBytes="+bytes+" wire=255 compat=415 nativeUnityExecution=false");
+        Console.WriteLine("SUMMARY checks="+checks+" failures=0 allocatedBytes="+bytes+" wire=255 nativeUnityExecution=false");
     }
 }}
 '@

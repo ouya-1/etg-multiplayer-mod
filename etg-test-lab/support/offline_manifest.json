@@ -2,6 +2,31 @@
   "schemaVersion": 1,
   "tests": [
     {
+      "path": "offline/Gameplay/test_pressure_door_interactions.ps1",
+      "capabilities": ["offline", "source", "compiler"],
+      "review": "Exercises pressure contact scope restoration, collision attribution and binding lifetime with simulated contacts."
+    },
+    {
+      "path": "offline/Gameplay/test_track_p1_state.ps1",
+      "capabilities": ["offline", "source", "compiler", "scratch"],
+      "review": "Checks stats reset, magnificence rollover and heart counter isolation independently of the wire suites."
+    },
+    {
+      "path": "offline/Gameplay/test_player_damage_routing.ps1",
+      "capabilities": ["offline", "source", "compiler"],
+      "review": "Exercises sword and instant damage routing, veto, attribution and nearby targets with in-memory actors."
+    },
+    {
+      "path": "offline/Gameplay/test_gunsoul_pile.ps1",
+      "capabilities": ["offline", "source", "compiler"],
+      "review": "Exercises owner pickup, drop retirement, persistence and exception cleanup without save files."
+    },
+    {
+      "path": "offline/World/test_daisuke_payment.ps1",
+      "capabilities": ["offline", "source", "compiler"],
+      "review": "Checks the real foyer payment prefix against client, host and unrelated FSM states."
+    },
+    {
       "path": "offline/Session/test_roster_loading.ps1",
       "capabilities": ["offline", "source", "compiler"],
       "review": "Checks roster publication, binding retirement and pose admission across loading deadlines."
@@ -261,7 +286,7 @@
         "source",
         "compiler"
       ],
-      "review": "Checks W2-G5 hot packet/receipt write order, offsets, 17 frame sizes, and 10,000-frame model allocation reduction against pinned local baselines (--no-lazy-fetch)."
+      "review": "Checks packet/receipt order and sizes, then measures real environment request cleanup, including empty input and exception recovery."
     },
     {
       "path": "offline/Diagnostics/test_plan_w2_g6_hot_alloc_c.ps1",
@@ -1122,7 +1147,7 @@
         "source",
         "compiler"
       ],
-      "review": "Checks Rat chest ownership, rollback and reward retry."
+      "review": "Checks Rat chest ownership, directed pickup publication, retries, late join, pending rejection and pickup commit."
     },
     {
       "path": "offline/Gameplay/test_plan_2364_bracket_key.ps1",
@@ -1602,7 +1627,7 @@
         "source",
         "compiler"
       ],
-      "review": "Checks hello cadence, gameplay run ID and capture policy."
+      "review": "Checks Hello cadence and actual wire fields, mixed-generation rejection, gameplay run ID and capture policy."
     },
     {
       "path": "offline/Gameplay/test_t3_p2_w11_04.ps1",
@@ -5023,7 +5048,7 @@
         "compiler",
         "scratch"
       ],
-      "review": "Checks admitted-slot traces and publication of clean recovery links."
+      "review": "Checks decoded slot admission, recovery barrier binding and suspension, reassignment and replay."
     },
     {
       "path": "offline/Session/test_session_authority_core.ps1",
@@ -5514,7 +5539,7 @@
         "compiler",
         "scratch"
       ],
-      "review": "Restored high-priority P1 gameplay/world test verified passing offline."
+      "review": "Checks overlapping zoom leases, restoration, room changes, rescan and logging deadlines."
     },
     {
       "path": "offline/World/restored/test_t3_p3_w21_07.ps1",
@@ -5908,7 +5933,7 @@
         "compiler",
         "scratch"
       ],
-      "review": "The default executes a source-backed fixture or contract with no detected game-launch or live-network dependency."
+      "review": "Measures single-drain progress, replay debt, End and Applied counts and per-receiver allocations without transport."
     },
     {
       "path": "offline/World/test_r17_b_world.ps1",
