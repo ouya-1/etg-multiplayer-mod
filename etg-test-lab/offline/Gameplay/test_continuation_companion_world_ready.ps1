@@ -140,6 +140,7 @@ public sealed class CompanionSynergyProcessor
 
     private void HandleNewFloor(PlayerController owner)
     {
+        if (!EtgMultiplayer.EtgMultiplayerPlugin.CompanionSynergyHandleNewFloorPrefix(this, owner)) return;
         DestroyCompanion();
         CreateCompanion(owner);
     }
@@ -159,7 +160,7 @@ public sealed class CompanionSynergyProcessor
 
     public void Update()
     {
-        if (!EtgMultiplayer.EtgMultiplayerPlugin.CompanionSynergyProcessorUpdatePrefix()) return;
+        if (!EtgMultiplayer.EtgMultiplayerPlugin.CompanionSynergyProcessorUpdatePrefix(this)) return;
         RunNativeUpdate();
     }
 
@@ -185,16 +186,36 @@ public class CompanionItem
     public int TransformCreateCalls;
     public FakeCompanionObject ExtantCompanion;
 
+    private void CreateCompanion(PlayerController owner)
+    {
+        if (!EtgMultiplayer.EtgMultiplayerPlugin.CompanionItemCreateCompanionPrefix(this)) return;
+        TransformCreateCalls++;
+        LastTransform = 0;
+        ExtantCompanion = new FakeCompanionObject();
+        ExtantCompanion.InitializeWorldSystems();
+    }
+
+    private void HandleNewFloor(PlayerController owner)
+    {
+        if (!EtgMultiplayer.EtgMultiplayerPlugin.CompanionItemHandleNewFloorPrefix(this, owner)) return;
+        ExtantCompanion = null;
+        CreateCompanion(owner);
+    }
+
+    public void Pickup(PlayerController owner)
+    {
+        Owner = owner;
+        owner.OnNewFloorLoaded += HandleNewFloor;
+        CreateCompanion(owner);
+    }
+
     protected void Update()
     {
-        if (!EtgMultiplayer.EtgMultiplayerPlugin.CompanionItemUpdatePrefix()) return;
+        if (!EtgMultiplayer.EtgMultiplayerPlugin.CompanionItemUpdatePrefix(this)) return;
         if (Dungeon.IsGenerating || Owner == null) return;
         if (Owner.HasActiveBonusSynergy() && LastTransform != 0)
         {
-            LastTransform = 0;
-            TransformCreateCalls++;
-            ExtantCompanion = new FakeCompanionObject();
-            ExtantCompanion.InitializeWorldSystems();
+            CreateCompanion(Owner);
         }
     }
 
@@ -243,8 +264,16 @@ namespace EtgMultiplayer
         public bool hostContinuationPending;
         public bool hostContinuationPrepared;
         public bool nativeFloorReadyState;
+        public static int NativeFloorReadyCalls;
+        public static int InputLockProbeCount;
+        public static bool InputLockHeld;
 
-        static bool NativeFloorReady(object desc) { return desc != null && Instance != null && Instance.nativeFloorReadyState; }
+        static bool NativeFloorReady(object desc)
+        {
+            NativeFloorReadyCalls++;
+            if (InputLockHeld) InputLockProbeCount++;
+            return desc != null && Instance != null && Instance.nativeFloorReadyState;
+        }
 
         static int checks;
         static void Check(bool cond, string label)
@@ -261,11 +290,14 @@ namespace EtgMultiplayer
             var h = new Harmony();
             var p = new EtgMultiplayerPlugin();
             p.InstallCompanionWorldReadyHooks(h);
-            Check(h.Patched.Count == 3
+            Check(h.Patched.Count == 6
                 && h.Patched[0] == "CompanionSynergyProcessor.Update->CompanionSynergyProcessorUpdatePrefix"
                 && h.Patched[1] == "CompanionItem.Update->CompanionItemUpdatePrefix"
-                && h.Patched[2] == "OrbitalSynergyProcessor.Update->OrbitalSynergyProcessorUpdatePrefix",
-                "all 3 companion/orbital synergy Update hooks installed");
+                && h.Patched[2] == "OrbitalSynergyProcessor.Update->OrbitalSynergyProcessorUpdatePrefix"
+                && h.Patched[3] == "CompanionItem.CreateCompanion->CompanionItemCreateCompanionPrefix"
+                && h.Patched[4] == "CompanionItem.HandleNewFloor->CompanionItemHandleNewFloorPrefix"
+                && h.Patched[5] == "CompanionSynergyProcessor.HandleNewFloor->CompanionSynergyHandleNewFloorPrefix",
+                "all companion Update, create, and floor callback hooks installed");
 
             // ===== 0. Baseline bug witness: unpatched native Update during dungeon=False throws NRE & corrupts m_active =====
             GameManager.HasInstance = true;
@@ -290,6 +322,9 @@ namespace EtgMultiplayer
             p.activeCheckpointNativeRestore = new object(); // inside PrepareHostContinuationForFloorLoad
             p.clientLoadingFloor = null;
             p.nativeFloorReadyState = false; // still in Foyer, target floor 3 not loaded yet
+            NativeFloorReadyCalls = 0;
+            InputLockProbeCount = 0;
+            InputLockHeld = true;
 
             // Foyer still has a Dungeon/PhysicsEngine during PrepareHostContinuationForFloorLoad
             GameManager.Instance = new GameManager { IsLoadingLevel = false, Dungeon = new Dungeon { data = new DungeonData() } };
@@ -305,12 +340,16 @@ namespace EtgMultiplayer
             compProc.Update(); compItem.Tick(); orbProc.Update();
             Check(!compProc.m_active && compProc.CreateCalls == 0 && compItem.TransformCreateCalls == 0 && orbProc.OrbitalCreateCalls == 0,
                 "deferred during active checkpoint native restore");
+            Check(NativeFloorReadyCalls == 0 && InputLockHeld,
+                "active checkpoint restore does not probe or alter the input lock");
 
             // Phase 1b: Right after PrepareHostContinuationForFloorLoad returns, before LoadNextLevelAsync starts
             p.activeCheckpointNativeRestore = null;
             compProc.Update(); compItem.Tick(); orbProc.Update();
             Check(!compProc.m_active && compProc.CreateCalls == 0 && compItem.TransformCreateCalls == 0 && orbProc.OrbitalCreateCalls == 0,
                 "deferred while cross-floor continuation waits for native floor load");
+            Check(NativeFloorReadyCalls > 0 && InputLockHeld,
+                "continuation readiness probe preserves the input lock");
 
             // Phase 2: Scene unloaded (dungeon=False, PhysicsEngine=null, IsLoadingLevel=true, clientLoadingFloor!=null)
             p.clientLoadingFloor = new object();
@@ -356,11 +395,29 @@ namespace EtgMultiplayer
                 && orbProc.ExtantOrbital.InitializedWithRoom,
                 "OrbitalSynergyProcessor activates cleanly ONCE when world is ready");
 
+            var recoveredItem = new CompanionItem();
+            var recoveryPlayer = new PlayerController { HasSynergy = true };
+            p.nativeFloorReadyState = false;
+            GameManager.Instance.IsLoadingLevel = true;
+            recoveredItem.Pickup(recoveryPlayer);
+            Check(recoveredItem.TransformCreateCalls == 0 && recoveredItem.ExtantCompanion == null,
+                "direct recovery Pickup defers companion creation before world ready");
+            recoveryPlayer.FireBraveOnLevelWasLoaded();
+            GameManager.Instance.IsLoadingLevel = false;
+            p.nativeFloorReadyState = true;
+            recoveredItem.Tick();
+            Check(recoveredItem.TransformCreateCalls == 1 && recoveredItem.ExtantCompanion != null
+                && recoveredItem.ExtantCompanion.InitializedWithRoom,
+                "direct recovery Pickup creates one companion after world ready");
+
             // Phase 6 (Negative Control): 50 subsequent ready frames MUST NOT duplicate companions!
             p.clientHostResumeApplied = true;
+            NativeFloorReadyCalls = 0;
             for (int f = 0; f < 50; f++) { compProc.Update(); compItem.Tick(); orbProc.Update(); }
             Check(compProc.CreateCalls == 1 && compItem.TransformCreateCalls == 1 && orbProc.OrbitalCreateCalls == 1,
                 "NEGATIVE CONTROL: zero duplicate companion/orbital spawns across 50 ready frames");
+            Check(NativeFloorReadyCalls == 0 && InputLockHeld,
+                "ordinary ready frames do not re-probe NativeFloorReady or alter input lock");
 
             // Phase 7 (Negative Control): Synergy loss still deactivates cleanly after world-ready
             player.HasSynergy = false;
@@ -431,7 +488,8 @@ namespace EtgMultiplayer
             // ===== 6. Negative Control: Offline single-player (sessionStarted=false) untouched =====
             p.sessionStarted = false;
             GameManager.Instance.IsLoadingLevel = true;
-            Check(CompanionSynergyProcessorUpdatePrefix() && CompanionItemUpdatePrefix() && OrbitalSynergyProcessorUpdatePrefix(),
+            Check(CompanionSynergyProcessorUpdatePrefix(hostProc) && CompanionItemUpdatePrefix(compItem)
+                && OrbitalSynergyProcessorUpdatePrefix(),
                 "offline single-player prefixes always return true");
 
             return "CONTINUATION_COMPANION_WORLD_READY_PASS checks=" + checks;
