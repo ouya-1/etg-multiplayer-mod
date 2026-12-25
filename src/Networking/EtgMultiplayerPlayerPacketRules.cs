@@ -46,7 +46,7 @@ namespace EtgMultiplayer
 
         internal static bool IsCompleteVitals0x34Packet(int length, int recordSize)
         {
-            return length == 20 + recordSize;
+            return length == 24 + recordSize;
         }
 
         internal static bool IsCompleteVitals0x35Packet(int length, byte count, int recordSize)

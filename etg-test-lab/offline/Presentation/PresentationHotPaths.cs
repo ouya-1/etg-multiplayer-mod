@@ -55,7 +55,7 @@ namespace EtgMultiplayer
 
         public static void Verify()
         {
-            Check(WireProtocol.CompatibilityRevision == 414 && ProtocolRevision == 255, "unexpected compatibility");
+            Check(WireProtocol.CompatibilityRevision == 415 && ProtocolRevision == 255, "unexpected compatibility");
             Check(MaxPlayerMeshVertices == 2048 && CompatBeamMeshCodec.ValidQuadPattern(0xE24)
                 && CompatBeamMeshCodec.ValidQuadPattern(0xE18) && !CompatBeamMeshCodec.ValidQuadPattern(0), "quad formats");
             foreach (ushort prefill in patterns)

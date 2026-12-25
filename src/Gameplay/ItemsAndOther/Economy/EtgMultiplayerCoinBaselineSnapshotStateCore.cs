@@ -6,6 +6,16 @@ namespace EtgMultiplayer
     {
         private ulong coinBaselineSequence;
         private PendingCoinSnapshot pendingCoinSnapshot;
+        private PendingCoinSnapshot failedInstall;
+        private bool retryRequested;
+        private readonly HostCut[] lastCuts = new HostCut[4];
+
+        private struct HostCut
+        {
+            internal Guid wire, incarnation;
+            internal uint epoch, binding;
+            internal CoinBaselineWire.Snapshot snapshot;
+        }
 
         // A completed receiver ignores replays. Keep the verified bytes until the wallet exists.
         private sealed class PendingCoinSnapshot
@@ -23,32 +33,52 @@ namespace EtgMultiplayer
         internal bool AtSequenceLimit { get { return coinBaselineSequence == ulong.MaxValue; } }
         internal ulong PreparedSequence { get { return coinBaselineSequence + 1UL; } }
         internal ulong CommitNextSequence() { return ++coinBaselineSequence; }
-        internal void ResetSequence() { coinBaselineSequence = 0UL; }
+        internal void ResetSequence()
+        {
+            coinBaselineSequence = 0UL;
+            failedInstall = null;
+            Array.Clear(lastCuts, 0, lastCuts.Length);
+        }
+
+        internal CoinBaselineWire.Snapshot ForRequest(int slot, Guid wire, uint epoch, Guid incarnation,
+            uint binding, int floor, uint frontier, byte[] payload)
+        {
+            HostCut cut = lastCuts[slot];
+            if (cut.snapshot != null && cut.wire == wire && cut.epoch == epoch && cut.incarnation == incarnation
+                && cut.binding == binding && cut.snapshot.floor == floor && cut.snapshot.frontier == frontier
+                && System.Linq.Enumerable.SequenceEqual(cut.snapshot.bytes, payload)) return cut.snapshot;
+            CoinBaselineWire.Snapshot next = new CoinBaselineWire.Snapshot(payload, CommitNextSequence(), floor, frontier);
+            lastCuts[slot] = new HostCut { wire = wire, epoch = epoch, incarnation = incarnation,
+                binding = binding, snapshot = next };
+            return next;
+        }
 
         internal bool HasPending { get { return pendingCoinSnapshot != null; } }
         internal bool HasPayload { get { return pendingCoinSnapshot.payload != null; } }
         internal bool RetryDue(float now) { return now >= pendingCoinSnapshot.retryAt; }
 
-        private bool IsCurrent(EtgMultiplayerPlugin scope)
+        private static bool IsCurrent(EtgMultiplayerPlugin scope, PendingCoinSnapshot pending)
         {
-            PendingCoinSnapshot pending = pendingCoinSnapshot;
             return pending != null && scope.MatchesCoinBaselineSnapshot(pending.receiver, pending.wire,
                 pending.epoch, pending.binding, pending.floor, pending.branch);
         }
 
-        internal void ExpireStale(EtgMultiplayerPlugin scope)
+        internal bool ExpireStale(EtgMultiplayerPlugin scope)
         {
-            if (!IsCurrent(scope)) ReleasePending();
+            if (!HasPending || IsCurrent(scope, pendingCoinSnapshot)) return false;
+            ReleasePending();
+            return true;
         }
 
         internal bool IsCurrentSequence(EtgMultiplayerPlugin scope, ulong sequence)
         {
-            return IsCurrent(scope) && pendingCoinSnapshot.sequence == sequence;
+            return IsCurrent(scope, pendingCoinSnapshot) && pendingCoinSnapshot.sequence == sequence;
         }
 
         internal void Begin(CoinBaselineWire.Receiver receiver, Guid wire, uint epoch, int floor,
             uint binding, Guid branch, ulong sequence)
         {
+            failedInstall = null;
             pendingCoinSnapshot = new PendingCoinSnapshot {
                 receiver = receiver, wire = wire, epoch = epoch, floor = floor, binding = binding,
                 branch = branch, sequence = sequence
@@ -70,11 +100,24 @@ namespace EtgMultiplayer
         internal void CompletePending(byte[] payload) { pendingCoinSnapshot.payload = payload; }
         internal void ReleasePending() { pendingCoinSnapshot = null; }
 
-        internal void ApplyPending(EtgMultiplayerPlugin scope)
+        internal void RequestRetry() { retryRequested = failedInstall != null; }
+
+        internal bool RetryFailedInstall(EtgMultiplayerPlugin scope, byte[] packet, out byte[] payload)
         {
-            byte[] payload = pendingCoinSnapshot.payload;
+            payload = null;
+            if (!retryRequested || failedInstall == null || failedInstall.sequence != BitConverter.ToUInt64(packet, 8)
+                || failedInstall.floor != BitConverter.ToInt32(packet, 24) || !IsCurrent(scope, failedInstall)) return false;
+            payload = failedInstall.payload;
+            return true;
+        }
+
+        internal void ApplyPending(EtgMultiplayerPlugin scope, EtgMultiplayerCurrencyState currencyState)
+        {
+            retryRequested = false;
+            failedInstall = pendingCoinSnapshot;
             ReleasePending();
-            scope.ApplyPendingCoinSnapshot(payload);
+            scope.ApplyPendingCoinSnapshot(failedInstall.payload);
+            if (currencyState.incomeBaselineInstalled) failedInstall = null;
         }
     }
 }

@@ -26,8 +26,19 @@ namespace EtgMultiplayer
         private readonly IdleWait reconnectWait = new IdleWait();
         private sealed class IdleWait { public byte Slot { get { return 0; } } public void Accept(EtgMultiplayerPlugin p, byte[] packet) { } }
         private const int hostFloorCounter = 1;
+        private sealed class GameManager
+        {
+            public static readonly GameManager Instance = new GameManager();
+            public static bool HasInstance { get { return Instance != null; } }
+            public bool IsLoadingLevel;
+        }
+        private static class Dungeonator { public static class Dungeon { public static bool IsGenerating; } }
+        private bool hostFloorLoading, pendingStartSeen;
+        private object clientLoadingFloor;
+        private float followLoadTimer = -1f;
         private sealed class Peer
         {
+            public int loadedFloor = 1;
             public PeerHandle handle;
             public Guid participantId;
             public Guid incarnationId;

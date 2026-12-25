@@ -638,7 +638,7 @@ public sealed class Stage513 : IHostTransportBinding, FoyerRestartCoordinator.IP
     }
 
     public static void Run() {
-        Check(Revision == 255 && CompatibilityRevision == 414 && PluginVersion == "0.414.0" &&
+        Check(Revision == 255 && CompatibilityRevision == 415 && PluginVersion == "0.415.0" &&
             PacketSize == 24 && NativeLeaveSendCount == 3, "protocol and send count");
         Exit(); WriteBarriers(); Rooms(); Restart();
         Console.WriteLine("STAGE5_13 checks=" + checks + " failures=0 wire=" + Revision + " compat=" +

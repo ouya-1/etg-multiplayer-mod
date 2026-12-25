@@ -501,21 +501,23 @@ namespace EtgMultiplayer
             Measure("journal.changed.wait", 512, delegate {
                 int writes = clientRecoveryWrites;
                 snapshot.hitSequence++;
-                Check(SaveClientRecovery(true) == ClientRecoverySaveResult.Durable && clientRecoveryWrites == writes + 1, "changed cut");
+                written = null;
+                Check(SaveClientRecovery(true) == ClientRecoverySaveResult.Durable && clientRecoveryWrites == writes + 1 && written != null, "changed cut");
                 return lastClientJournalBytes.Length;
             });
             byte[] small = new byte[32], large = new byte[8192];
             Measure("journal.variable.wait", 512, delegate {
                 int writes = clientRecoveryWrites;
                 snapshot.npcTransactions = snapshot.npcTransactions == small ? large : small;
-                Check(SaveClientRecovery(true) == ClientRecoverySaveResult.Durable && clientRecoveryWrites == writes + 1, "variable cut");
+                written = null;
+                Check(SaveClientRecovery(true) == ClientRecoverySaveResult.Durable && clientRecoveryWrites == writes + 1 && written != null, "variable cut");
                 return lastClientJournalBytes.Length;
             });
         }
         public static string[] Run(int trials, bool before)
         {
             rounds = trials; baseline = before;
-            Check(WireProtocol.Revision == 255 && WireProtocol.CompatibilityRevision == 414, "wire version");
+            Check(WireProtocol.Revision == 255 && WireProtocol.CompatibilityRevision == 415, "wire version");
             recoveryFileWriter = new RecoveryFileWriter(Write);
             try
             {

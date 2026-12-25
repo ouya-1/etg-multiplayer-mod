@@ -177,7 +177,7 @@ $holes = @(
     }
     public static int Main() {
         try {
-            Check(Wire403.Revision==255 && Wire403.CompatibilityRevision==403 && ProtocolRevision==255 && WireProtocol.CompatibilityRevision==414,"protocol");
+            Check(Wire403.Revision==255 && Wire403.CompatibilityRevision==403 && ProtocolRevision==255 && WireProtocol.CompatibilityRevision==415,"protocol");
             new Mod().Holes(false); new Mod().Holes(true);
             Console.WriteLine("R15B black-hole checks={0} failures=0",checks); return 0;
         } catch(Exception e) { Console.Error.WriteLine("R15B black-hole failures=1: "+e); return 1; }
@@ -401,7 +401,7 @@ $cheese = @(
         }
     }
     public static int Main() {
-        Check(Wire403.Revision==255 && Wire403.CompatibilityRevision==403 && ProtocolRevision==255 && WireProtocol.CompatibilityRevision==414,"protocol");
+        Check(Wire403.Revision==255 && Wire403.CompatibilityRevision==403 && ProtocolRevision==255 && WireProtocol.CompatibilityRevision==415,"protocol");
         PickupObjectDatabase.item=new CheeseWheelItem{TransformationVFX=Source()};
         Node(false).Exercise(); Node(true).Exercise(); Warm(false); Warm(true); WarmDetach();
         Console.WriteLine("R15B cheese checks={0} failures={1}",checks,failures);
@@ -447,4 +447,4 @@ try {
         'PoseBufferSlot','EtgMultiplayerIdentityRosterCore','EtgMultiplayerRosterAnnouncementLedgerCore')
 } catch { Write-Warning $_; $failed++ }
 if ($failed) { throw "R15B failed probes=$failed" }
-'R15B failures=0 allocatedBytes=0 wire=255 compat=414 nativeUnityExecution=false network=false'
+'R15B failures=0 allocatedBytes=0 wire=255 compat=415 nativeUnityExecution=false network=false'

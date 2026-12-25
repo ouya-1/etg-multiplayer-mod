@@ -29,16 +29,26 @@ namespace EtgMultiplayer
             internal GripMasterBanishEvent Message, Reply;
             internal PlayerController Player;
             internal RoomHandler Origin, Destination;
-            internal PlayerInputState Input;
+            internal const string InputKey = "etgm-gripmaster";
             internal CameraController Camera;
             internal bool CameraManual, Started, Finished;
-            internal Vector3 CameraPosition;
+            internal Vector3 CameraPosition, ControlledPosition;
             internal IEnumerator Routine;
             internal float CapturedAt, SentAt;
+
+            internal void Finish()
+            {
+                Finished = true;
+                if (Player != null) Player.ClearInputOverride(InputKey);
+                if (Camera != null && Camera.ManualControl && Camera.OverridePosition == ControlledPosition)
+                {
+                    Camera.SetManualControl(CameraManual, false);
+                    if (CameraManual) Camera.OverridePosition = CameraPosition;
+                }
+            }
         }
 
         private static readonly FieldInfo GripMasterState = AccessTools.Field(typeof(GripMasterBehavior), "m_state");
-        private static readonly FieldInfo PlayerRawInputState = AccessTools.Field(typeof(PlayerController), "m_inputState");
         private static readonly FieldInfo GripMasterSentBack = AccessTools.Field(typeof(GripMasterBehavior), "m_sentPlayerBack");
         private static readonly MethodInfo GripMasterForceAnimation = AccessTools.Method(typeof(GripMasterBehavior), "ForceAnimateCR");
         private static readonly MethodInfo GripMasterPreviousRoom = AccessTools.Method(typeof(PlayerController), "GetPreviousRoom");
@@ -187,18 +197,10 @@ namespace EtgMultiplayer
                     if (owned == null || owned.Finished)
                     {
                         float now = Time.unscaledTime;
-                        PlayerInputState savedInput = PlayerInputState.AllInput;
-                        if (player != null)
-                        {
-                            savedInput = PlayerRawInputState != null
-                                ? (PlayerInputState)PlayerRawInputState.GetValue(player)
-                                : player.CurrentInputState;
-                        }
                         gripMasterBanishTailState.ownedGripMasterBanish = new OwnedGripMasterBanish { Message = message,
                             Reply = reply, Player = player, Origin = origin,
-                            Input = savedInput,
                             Finished = !accepted, CapturedAt = now, SentAt = now };
-                        if (accepted) player.CurrentInputState = PlayerInputState.NoInput;
+                        if (accepted) player.SetInputOverride(OwnedGripMasterBanish.InputKey);
                     }
                     SendWorldPacket(GripMasterBanishWire.Build(ProtocolRevision, reply), manualPeer);
                     return;
@@ -227,7 +229,7 @@ namespace EtgMultiplayer
                     owned.Reply = null;
                     owned.Camera = GameManager.Instance.MainCameraController;
                     owned.CameraManual = owned.Camera.ManualControl;
-                    owned.CameraPosition = owned.Camera.OverridePosition;
+                    owned.CameraPosition = owned.ControlledPosition = owned.Camera.OverridePosition;
                     GameStatsManager.Instance.RegisterStatChange(TrackedStats.TIMES_HIT_WITH_THE_GRIPPY, 1f);
                     owned.Player.RespawnInPreviousRoom(false, PlayerController.EscapeSealedRoomStyle.GRIP_MASTER,
                         true, destination);
@@ -236,10 +238,8 @@ namespace EtgMultiplayer
                 }
                 else if (message.Kind == GripMasterBanishKind.Closed || message.Kind == GripMasterBanishKind.Cancel)
                 {
-                    if (message.Kind == GripMasterBanishKind.Cancel) ReleaseOwnedGripMasterBanish(owned);
-                    else if (!owned.Started && owned.Player != null) owned.Player.CurrentInputState = owned.Input;
+                    ReleaseOwnedGripMasterBanish(owned);
                     owned.Reply = null;
-                    owned.Finished = true;
                 }
                 return;
             }
@@ -397,21 +397,16 @@ namespace EtgMultiplayer
 
         private void ReleaseOwnedGripMasterBanish(OwnedGripMasterBanish owned)
         {
-            if (owned == null) return;
-            if (owned.Player != null) owned.Player.CurrentInputState = owned.Input;
-            if (owned.Started && !owned.Finished)
+            if (owned == null || owned.Finished) return;
+            owned.Finish();
+            if (owned.Routine != null)
             {
                 if (owned.Player != null)
                 {
-                    if (owned.Routine != null) owned.Player.StopCoroutine(owned.Routine);
+                    owned.Player.StopCoroutine(owned.Routine);
                     owned.Player.ToggleGunRenderers(true, "death");
                     owned.Player.ToggleHandRenderers(true, "death");
                     owned.Player.ToggleRenderer(true, "gripmaster");
-                }
-                if (owned.Camera != null)
-                {
-                    owned.Camera.SetManualControl(owned.CameraManual, false);
-                    if (owned.CameraManual) owned.Camera.OverridePosition = owned.CameraPosition;
                 }
                 if (GameManager.HasInstance && GameManager.Instance != null)
                 {
@@ -431,7 +426,7 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             OwnedGripMasterBanish owned = plugin == null ? null : plugin.gripMasterBanishTailState.ownedGripMasterBanish;
-            if (owned != null && owned.Started && owned.Player == __instance
+            if (owned != null && owned.Started && !owned.Finished && owned.Routine == null && owned.Player == __instance
                 && __3 == PlayerController.EscapeSealedRoomStyle.GRIP_MASTER)
                 __result = owned.Routine = plugin.ObserveGripMasterRespawn(owned, __result);
         }
@@ -440,17 +435,18 @@ namespace EtgMultiplayer
         {
             while (true)
             {
+                if (owned.Finished) yield break;
+                Vector3 previousPosition = owned.Camera.OverridePosition;
                 OwnedGripMasterBanish advancing = gripMasterBanishTailState.advancingGripMasterRespawn;
                 bool continued;
                 gripMasterBanishTailState.advancingGripMasterRespawn = owned;
                 try { continued = native.MoveNext(); }
                 finally { gripMasterBanishTailState.advancingGripMasterRespawn = advancing; }
+                if (owned.Camera.OverridePosition != previousPosition) owned.ControlledPosition = owned.Camera.OverridePosition;
                 if (!continued) break;
                 yield return native.Current;
             }
-            owned.Camera.SetManualControl(owned.CameraManual, false);
-            if (owned.CameraManual) owned.Camera.OverridePosition = owned.CameraPosition;
-            owned.Player.CurrentInputState = owned.Input;
+            owned.Finish();
             if (owned.Origin != null && owned.Origin != owned.Player.CurrentRoom && owned.Origin.IsSealed)
             {
                 bool wasApplying = networkRoomLedger.BeginApply();
@@ -458,7 +454,6 @@ namespace EtgMultiplayer
                 finally { networkRoomLedger.RestoreApply(wasApplying); }
             }
             if (gripMasterBanishTailState.ownedGripMasterBanish != owned || !sessionStarted) yield break;
-            owned.Finished = true;
             owned.Reply = owned.Message.WithKind(GripMasterBanishKind.Applied);
             owned.SentAt = Time.unscaledTime;
             SendWorldPacket(GripMasterBanishWire.Build(ProtocolRevision, owned.Reply), manualPeer);
@@ -468,6 +463,8 @@ namespace EtgMultiplayer
         {
             MethodInfo native = AccessTools.PropertyGetter(typeof(GameManager), "CurrentGameType");
             MethodInfo owned = typeof(EtgMultiplayerPlugin).GetMethod("GripMasterRespawnGameType");
+            MethodInfo input = AccessTools.PropertySetter(typeof(PlayerController), "CurrentInputState");
+            MethodInfo setInput = typeof(EtgMultiplayerPlugin).GetMethod("GripMasterRespawnInput");
             foreach (CodeInstruction instruction in instructions)
             {
                 if (Equals(instruction.operand, native))
@@ -475,8 +472,19 @@ namespace EtgMultiplayer
                     instruction.opcode = OpCodes.Call;
                     instruction.operand = owned;
                 }
+                else if (Equals(instruction.operand, input))
+                {
+                    instruction.opcode = OpCodes.Call;
+                    instruction.operand = setInput;
+                }
                 yield return instruction;
             }
+        }
+
+        public static void GripMasterRespawnInput(PlayerController player, PlayerInputState state)
+        {
+            OwnedGripMasterBanish owned = Instance == null ? null : Instance.gripMasterBanishTailState.advancingGripMasterRespawn;
+            if (owned == null || owned.Player != player) player.CurrentInputState = state;
         }
 
         public static GameManager.GameType GripMasterRespawnGameType(GameManager manager)

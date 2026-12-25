@@ -175,26 +175,30 @@ namespace EtgMultiplayer
                 if (!pending.effectStarted && !pending.failed) port.RollbackLocalShrine(pending);
         }
 
-        internal bool ShrineSettlementIdentityCurrent(Port port, ShrineLease previous, ShrineLease current)
+        internal bool ShrineSettlementIdentityCurrent(Port port, ShrineLease previous, ShrineLease current, bool donation = false)
         {
-            return ShrineNativeContextCurrent(port, previous) && ShrineLeaseCurrent(port, current)
+            bool sameIdentity = ShrineNativeContextCurrent(port, previous) && ShrineLeaseCurrent(port, current)
                 && previous.started == current.started && previous.enabled == current.enabled
                 && previous.hosting == current.hosting && previous.localSlot == current.localSlot
-                && previous.localBinding == current.localBinding && previous.localParticipant == current.localParticipant
+                && previous.localParticipant == current.localParticipant
+                && (previous.localBinding == current.localBinding || (donation && current.client && current.localParticipant != Guid.Empty))
                 && ReferenceEquals(previous.localPlayer, current.localPlayer)
-                && previous.host.Equals(current.host) && ReferenceEquals(previous.hostPeer, current.hostPeer)
-                && previous.hostGeneration == current.hostGeneration && previous.hostBinding == current.hostBinding
-                && previous.hostParticipant == current.hostParticipant
+                && previous.hostBinding == current.hostBinding && previous.hostParticipant == current.hostParticipant
                 && previous.hostTransportBinding == current.hostTransportBinding
                 && previous.hostTransportParticipant == current.hostTransportParticipant
+                && previous.ownerSlot == current.ownerSlot
+                && (previous.ownerBinding == current.ownerBinding || (donation && !current.client && current.ownerParticipant != Guid.Empty))
+                && previous.ownerParticipant == current.ownerParticipant;
+            if (!sameIdentity || donation) return sameIdentity;
+            return previous.host.Equals(current.host) && ReferenceEquals(previous.hostPeer, current.hostPeer)
+                && previous.hostGeneration == current.hostGeneration
                 && ReferenceEquals(previous.hostIdentity, current.hostIdentity)
                 && previous.hostIdentityGeneration == current.hostIdentityGeneration
                 && ReferenceEquals(previous.owner, current.owner) && previous.ownerHandle.Equals(current.ownerHandle)
                 && ReferenceEquals(previous.ownerIdentity, current.ownerIdentity)
                 && previous.ownerIdentityHandle.Equals(current.ownerIdentityHandle)
                 && previous.ownerIdentityGeneration == current.ownerIdentityGeneration
-                && previous.ownerSlot == current.ownerSlot && previous.ownerBinding == current.ownerBinding
-                && previous.ownerGeneration == current.ownerGeneration && previous.ownerParticipant == current.ownerParticipant;
+                && previous.ownerGeneration == current.ownerGeneration;
         }
 
         internal void RestoreShrineSettlements(Port port)
@@ -207,7 +211,7 @@ namespace EtgMultiplayer
             foreach (PendingShrineInteraction original in snapshot)
             {
                 if (original.conversation != null || original.admitting
-                    || !ShrineSettlementIdentityCurrent(port, original.lease, lease)
+                    || !ShrineSettlementIdentityCurrent(port, original.lease, lease, original.donationSlot != 0)
                     || port.pendingShrineUses.ContainsKey(original.txn)) continue;
                 PendingShrineInteraction current;
                 if (!retiredShrineSettlements.TryGetValue(original.txn, out current)
@@ -222,8 +226,17 @@ namespace EtgMultiplayer
         internal bool RenewShrineAuthorityTransaction(Port port, ShrineAuthorityTransaction transaction, ShrineLease lease)
         {
             if (ShrineLeaseCurrent(port, transaction.lease)) return true;
-            if (!ShrineSettlementIdentityCurrent(port, transaction.lease, lease)) return false;
+            bool donation = transaction.request.donationSlot != 0;
+            if (!ShrineSettlementIdentityCurrent(port, transaction.lease, lease, donation)) return false;
             transaction.lease = lease;
+            ShrineDelivery delivery;
+            if (donation && transaction.request.requesterBinding == lease.ownerBinding
+                && shrineDeliveries.TryGetValue(ShrineUseLedger.KeyOf(transaction.request), out delivery))
+            {
+                delivery.lease = lease;
+                delivery.targets = CaptureShrineAudience(port);
+                delivery.cursor = 0;
+            }
             return true;
         }
 
@@ -351,8 +364,12 @@ namespace EtgMultiplayer
             if (!ShrineRules.RuleOf(kind).hostAuthority) return true;
             if (port.IsClient)
             {
-                bool requested = blank ? port.RequestBlankShrineRoll((AdvancedShrineController)shrine)
-                    : port.RequestShrineConsumption(shrine, player, kind);
+                if (blank)
+                {
+                    port.RequestBlankShrineRoll((AdvancedShrineController)shrine);
+                    return false;
+                }
+                bool requested = port.RequestShrineConsumption(shrine, player, kind);
                 PendingShrineInteraction pending = null;
                 if (requested)
                     foreach (PendingShrineInteraction item in port.pendingShrineUses.Values)
@@ -393,7 +410,7 @@ namespace EtgMultiplayer
         {
             ShrineRule rule = ShrineRules.RuleOf(kind);
             AdvancedShrineController advanced = shrine as AdvancedShrineController;
-            bool reusable = shrine != null && (advanced != null ? advanced.CanBeReused : rule.reusable);
+            bool reusable = shrine != null && (blank || (advanced != null ? advanced.CanBeReused : rule.reusable));
             if (advanced != null && advanced.IsLegendaryHeroShrine && port.shrineLedger.UseCountOf(id) >= 1) reusable = false;
             return new ShrineUseRequest { shrineId = id, txn = txn, requesterSlot = slot, requesterBinding = binding,
                 kind = ShrineUseKind.Consumption, known = shrine != null && rule.hostAuthority,
@@ -623,13 +640,14 @@ namespace EtgMultiplayer
             ShrineLease lease = transaction.lease;
             if (!ShrineLeaseCurrent(port, lease)) return;
             ShrineUseRequest request = transaction.request;
+            bool rebound = request.donationSlot != 0 && lease.owner != null && request.requesterBinding != lease.ownerBinding;
             byte[] state = ShrineRules.BuildState(Port.ProtocolRevision, 0, request.shrineId, decision.verdict,
-                request.txn, (byte)request.requesterSlot, decision.stateFlags, request.requesterBinding,
+                request.txn, (byte)request.requesterSlot, decision.stateFlags, rebound ? lease.ownerBinding : request.requesterBinding,
                 decision.donationMask, decision.donationRevision, decision.donationCompletedRevision);
             if (request.donationSlot != 0 && decision.verdict == ShrineVerdict.Granted)
                 port.shrineDispatch.InvalidateVisuals();
             port.shrineRequestsAnswered++;
-            if (decision.verdict != ShrineVerdict.Granted)
+            if (decision.verdict != ShrineVerdict.Granted || (rebound && decision.duplicate))
             {
                 if (source.IsValid)
                 {

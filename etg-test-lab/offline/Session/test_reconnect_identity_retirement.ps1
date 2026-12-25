@@ -67,6 +67,9 @@ try {
         'EtgMultiplayerReconnect.cs' = @('ReconnectCurrentClient', 'ResetCurrentClientForReconnect', 'RebindSteamClientForReconnect')
         'EtgMultiplayerBlanks.cs' = @('FindPeerBySlot')
     }
+    if ((Read-Member (Read-Type 'EtgMultiplayerSession.cs' 'EtgMultiplayerPlugin') 'BroadcastRoster').Contains('EffectivePeerTimeout')) {
+        $specifications['EtgMultiplayerSession.cs'] += 'FloorLoadPeerTimeout','EffectivePeerTimeout'
+    }
     # Compile the complete owner once: both historical nested and current namespace form are valid inputs.
     $units = @()
     $identitySource = Read-Product 'EtgMultiplayerIdentityAnnouncements.cs'

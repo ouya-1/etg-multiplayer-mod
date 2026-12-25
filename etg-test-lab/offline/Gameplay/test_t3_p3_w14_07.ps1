@@ -148,7 +148,7 @@ namespace EtgMultiplayer {
         internal readonly Income incomeLedger = new Income();
     }
     public partial class EtgMultiplayerPlugin {
-        internal sealed class Peer { public PeerHandle handle; public int assignedSlot; public Guid incarnationId; }
+        internal sealed class Peer { public PeerHandle handle; public int assignedSlot; public Guid incarnationId; public uint originBinding; }
         private const uint Magic = WireProtocol.Magic;
         private const byte ProtocolRevision = WireProtocol.Revision;
         private readonly EtgMultiplayerCurrencyState currencyState = new EtgMultiplayerCurrencyState();
@@ -272,10 +272,11 @@ namespace EtgMultiplayer {
             Check(one.cursor==1 && coinBaselineDeliveries.Count==1,"consumed advances once");
             results[1]=SendResult.Sent; TickCoinBaselineTransfers(now++);
             Check(one.cursor==2 && coinBaselineDeliveries.Count==0,"sent final removes");
-            for(int k=0;k<6;k++) {
+            for(int k=0;k<7;k++) {
                 var p=Bind(1); QueueCoinBaseline(p);
                 if(k==0) Bind(1); if(k==1)p.incarnationId=Guid.NewGuid(); if(k==2)wireSessionId=Guid.NewGuid();
                 if(k==3)sessionEpoch++; if(k==4)hostFloorCounter++; if(k==5)seats[1]=null;
+                if(k==6)p.originBinding++;
                 int count=sent[1].Count; TickCoinBaselineTransfers(now++);
                 Check(sent[1].Count==count && !coinBaselineDeliveries.ContainsKey(1),"revalidate before send "+k);
             }

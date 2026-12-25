@@ -70,9 +70,12 @@ internal void ConfirmRosterLimit(){
 }
 private sealed class RosterCapture {
     private bool hosting=true, IsClient=false,sessionStarted=true;private const byte MsgRoster=7;
-    private const int PacketSize=24,hostFloorCounter=1;private const float PeerTimeout=10;
+    private const int PacketSize=24,hostFloorCounter=1;
+    private bool pendingStartSeen,hostFloorLoading;private object clientLoadingFloor;private float followLoadTimer=-1f;
+    private sealed class GameManager{public static bool HasInstance;public static GameManager Instance;public bool IsLoadingLevel;}
+    private static class Dungeonator{public static class Dungeon{public static bool IsGenerating;}}
     private readonly Dictionary<PeerHandle,Peer> peers=new Dictionary<PeerHandle,Peer>();
-    private sealed class Peer{public int assignedSlot;public float lastRx=0;public bool associatedMeshes;}
+    private sealed class Peer{public int assignedSlot,loadedFloor=1;public float lastRx=0;public bool associatedMeshes;}
     private sealed class Reconnect{public byte Slot=0;}private readonly Reconnect reconnectWait=new Reconnect();
     private Guid wireSessionId;private uint rosterRevision=5,sessionEpoch=3;private byte[] captured;
     internal void Seats(Guid g){wireSessionId=g;peers[new PeerHandle(1)]=new Peer{assignedSlot=1,associatedMeshes=true};peers[new PeerHandle(2)]=new Peer{assignedSlot=2};}
@@ -82,7 +85,7 @@ private sealed class RosterCapture {
     private byte[] BuildPacket(byte a,byte b,Vector3 v,byte d){return new HostPort().BuildPacket(a,b,v,d);}
     private static class ProjectileWire{public static void WriteUInt16(byte[] p,int i,ushort v){BitConverter.GetBytes(v).CopyTo(p,i);}}
 '@
-Get-Members 'EtgMultiplayerSession.cs' @('SessionWireBits','BroadcastRoster')
+Get-Members 'EtgMultiplayerSession.cs' @('SessionWireBits','BroadcastRoster','PeerTimeout','FloorLoadPeerTimeout','EffectivePeerTimeout')
 @'
 }
 internal void Configure(Peer peer,bool capable,bool client){

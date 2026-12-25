@@ -251,7 +251,7 @@ public static class PacketAdapterChecks {
             && !PlayerPacketRules.IsCompleteRunStatsPacket(548, 2, ProtocolRevision, 268, 1), "run stats limit");
         Check(PlayerPacketRules.IsCompleteSpectrePhasePacket(24, ProtocolRevision, 24)
             && !PlayerPacketRules.IsCompleteSpectrePhasePacket(25, ProtocolRevision, 24), "spectre exact size");
-        Check(!PlayerPacketRules.IsCompleteVitals0x34Packet(125, 104)
+        Check(!PlayerPacketRules.IsCompleteVitals0x34Packet(129, 104)
             && PlayerPacketRules.IsCompleteVitals0x35Packet(125, 1, 104), "only snapshots allow a tail");
         byte[] frame = new byte[31];
         frame[10] = ProtocolRevision;

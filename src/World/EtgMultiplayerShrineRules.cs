@@ -1020,6 +1020,7 @@ namespace EtgMultiplayer
         }
 
         public int TrackedShrines { get { return uses.Count; } }
+        internal bool HasTransaction(ShrineTransactionKey key) { return verdicts.ContainsKey(key); }
 
         // 换层：本层的"已消耗"与幂等台账都随层清空（每层的神龛是新实例），累计次数保留。
         // 与 `P0-3 H1/H2`（环境账本跨层不清）是同一条纪律的正例。
@@ -1054,6 +1055,11 @@ namespace EtgMultiplayer
             }
         }
 
+        private bool AwaitingDonationSettlement(ShrineTransactionKey key)
+        {
+            return key.slot != 0 && verdicts[key].request.donationSlot != 0;
+        }
+
         public int ReleaseReservationsForSlot(int slot, uint requesterBinding)
         {
             if (reservations.Count == 0) return 0;
@@ -1061,7 +1067,8 @@ namespace EtgMultiplayer
             foreach (KeyValuePair<int, ShrineTransactionKey> entry in reservations)
             {
                 ShrineTransactionKey key = entry.Value;
-                if (key.slot == slot && (requesterBinding == 0u || key.binding == requesterBinding))
+                if (key.slot == slot && (requesterBinding == 0u || key.binding == requesterBinding)
+                    && !AwaitingDonationSettlement(key))
                 {
                     if (releaseIds == null) releaseIds = new List<int>();
                     releaseIds.Add(entry.Key);
@@ -1096,6 +1103,7 @@ namespace EtgMultiplayer
             foreach (KeyValuePair<int, ShrineTransactionKey> entry in reservations)
             {
                 if (skipHostSlot && entry.Value.slot == 0) continue;
+                if (AwaitingDonationSettlement(entry.Value)) continue;
                 float issuedAt;
                 if (reservationIssuedAt.TryGetValue(entry.Key, out issuedAt)
                     && (nowSeconds < issuedAt || nowSeconds - issuedAt >= maxAgeSeconds))

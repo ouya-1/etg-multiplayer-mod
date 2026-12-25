@@ -210,6 +210,8 @@ public class EtgMultiplayerPlugin {
         internal Guid identity;internal Vector2 anchor;internal CoopRevivalKind revival;
     }
     bool hasCoopLifeRevision,localDowned;uint receivedCoopLifeRevision;int mySlot,coopLifeStaleSlots;
+    class Wait { internal byte Slot; }
+    readonly Wait reconnectWait=new Wait();
     Dictionary<int,CoopLife> coopLives=new Dictionary<int,CoopLife>();
     static Guid ReadParticipantId(byte[] b,int offset){byte[] v=new byte[16];Array.Copy(b,offset,v,0,16);return new Guid(v);}
     static bool IsFinite(float f){return !float.IsNaN(f) && !float.IsInfinity(f);}
@@ -273,8 +275,9 @@ public class EtgMultiplayerPlugin {
         waiting.guideEndingLease.ReleaseCurrent();waiting.TryCompleteClientVictory();Check(waiting.clientEndingReplayAborted && waiting.victorySettlementRequested,"exact deadline abort");
     }
     static void PhaseCases(){
-        for(byte phase=0;phase<3;phase++)for(int flags=0;flags<128;flags++){
+        for(byte phase=0;phase<3;phase++)for(int flags=0;flags<256;flags++){
             var p=new EtgMultiplayerPlugin();p.settlementFinalized=(flags&1)!=0;p.settlementPending=(flags&2)!=0;p.settlementDisplay.HasPacket=(flags&4)!=0;
+            if((flags&128)!=0){p.localDowned=true;p.reconnectWait.Slot=2;}
             if((flags&8)!=0)p.currentFloorDescriptor=new Floor{scene="fs_convict"};
             p.victorySettlementRequested=(flags&16)!=0;p.dead=(flags&32)!=0;p.personalPauseActive=(flags&64)!=0;
             p.coopRecoveryInteraction.OpenNetworkPanel();p.HandleCoopLife(Packet(phase,1));

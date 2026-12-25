@@ -582,7 +582,7 @@ namespace EtgMultiplayer
         }
         public static void Behavior()
         {
-            Check(WireProtocol.Revision == 255 && WireProtocol.CompatibilityRevision == 414, "wire version");
+            Check(WireProtocol.Revision == 255 && WireProtocol.CompatibilityRevision == 415, "wire version");
             var port = new EtgMultiplayerPlugin();
             foreach (int vertices in new int[] { 4, 72 }) port.Admission(Mesh(vertices, 1), Mesh(vertices, 2));
             port.Admission(Goop(1, 1), Goop(2, 15)); port.Admission(Laser(1), Laser(2));

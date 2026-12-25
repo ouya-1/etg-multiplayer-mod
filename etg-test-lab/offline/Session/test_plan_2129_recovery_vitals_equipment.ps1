@@ -41,7 +41,7 @@ $(Get-MemberSource $commit 'private static bool RecoveryVitalsSame(PlayerVitals 
     {
         PlayerVitals live = new PlayerVitals {
             sequence = 43, flags = 3, health = 3.5f, maximum = 5, armor = 2, minorBlankCount = 0,
-            damageTaken = 1.5, armorLost = 1, deaths = 2, curse = 5, hasFiniteAmmoGun = true, curseHundredths = 25, statusBits = 4,
+            damageTaken = 1.5, armorLost = 1, deaths = 2, curse = 5, hasFiniteAmmoGun = true, roomRewardCurse = 5.25f, statusBits = 4,
             hitboxOffset = new Vector2 { x = 1, y = 2 }, hitboxSize = new Vector2 { x = 3, y = 4 },
             lastPacket = 7.5f, equipText = "12,45,101", equipmentRevision = 19, equipmentComplete = true,
             equipmentPage = new VitalsEquipmentWire.Page {

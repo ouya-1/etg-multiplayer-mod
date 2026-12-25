@@ -537,7 +537,7 @@ namespace EtgMultiplayer {
             c.SendTo(offer,c.manualPeer);h.SendTo(slot,p.handle);
             Check(BitConverter.ToInt32(oldHello,60)==WireProtocol.CompatibilityRevision
                 && BitConverter.ToInt32(offer,60)==WireProtocol.CompatibilityRevision
-                && TeamEntryWire.Valid(slot,255) && TeamEntryWire.Valid(oldSlot,255),"same C414 shapes");
+                && TeamEntryWire.Valid(slot,255) && TeamEntryWire.Valid(oldSlot,255),"same C415 shapes");
             h.HandleSessionHello(oldHello,p.handle);
             Check(h.admitted==0&&h.protocolMismatchRejects==1&&h.Sent[6]==RejectReasonProtocol,"old client refused before seat");
             h.HandleParticipantHello(offer,p.handle);
@@ -550,7 +550,7 @@ namespace EtgMultiplayer {
             h.HandleParticipantHello(oldHello,p.handle);h.HandleSessionHello(offer,p.handle);
             Check(h.admitted==2&&c.TryAdmitSlotAssignment(slot),"like versions admitted");
             c.wireSessionId=wire;c.mySlot=1;c.localOriginBinding=p.originBinding;
-            Warm("C414 Hello + SlotAssign",delegate{
+            Warm("C415 Hello + SlotAssign",delegate{
                 c.SendTo(offer,c.manualPeer);h.HandleSessionHello(c.Sent,p.handle);
                 h.SendTo(slot,p.handle);Check(c.TryAdmitSlotAssignment(h.Sent),"matching assignment");
             });
@@ -714,7 +714,7 @@ namespace EtgMultiplayer {
             Check(h.pendingBossFlagProgress.Count==0,"equal-size nested progress did not overwrite caller");
         }
         public static string Run(){
-            Check(WireProtocol.Revision==255&&WireProtocol.CompatibilityRevision==414,"revisions");
+            Check(WireProtocol.Revision==255&&WireProtocol.CompatibilityRevision==415,"revisions");
             Admission();
             AchievementPath(true,false,false);AchievementPath(false,false,false);
             AchievementPath(true,true,false);AchievementPath(false,true,false);AchievementPath(true,true,true);
