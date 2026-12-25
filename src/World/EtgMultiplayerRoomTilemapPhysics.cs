@@ -44,57 +44,15 @@ namespace EtgMultiplayer
             return index >= 0 && index < tileMap.Layers.Length ? index : -1;
         }
 
-        internal static bool TryPrepareGetTile(
-            bool sessionActive,
-            PhysicsEngine engine,
-            int x, int y,
-            ref tk2dTileMap tileMap,
-            ref int layer,
-            string layerName,
-            DungeonData dungeonData,
-            tk2dTileMap mainTileMap,
-            out tk2dTileMap savedEngineTileMap)
-        {
-            savedEngineTileMap = null;
-            if (!sessionActive) return false;
-            CellData cell;
-            if (!TryGetUncachedCell(engine, x, y, dungeonData, out cell))
-                return false;
-
-            tk2dTileMap effective = ResolveCellTileMap(cell, mainTileMap, tileMap);
-            if (effective == null) return false;
-            if (effective == tileMap && effective == engine.TileMap) return false;
-
-            int resolvedLayer = ResolveLayerIndex(effective, layerName);
-            if (resolvedLayer < 0) return false;
-
-            tileMap = effective;
-            layer = resolvedLayer;
-            if (engine.TileMap != effective)
-            {
-                savedEngineTileMap = engine.TileMap;
-                engine.TileMap = effective;
-            }
-            return true;
-        }
-
-        internal static void RestoreEngineTileMap(PhysicsEngine engine, tk2dTileMap savedEngineTileMap)
-        {
-            if (savedEngineTileMap != null && engine != null)
-                engine.TileMap = savedEngineTileMap;
-        }
-
         internal static void RefreshRuntimeRoomPhysics(
             PhysicsEngine engine, DungeonData dungeonData, RoomHandler room)
         {
-            if (dungeonData == null) return;
+            if (room.OverrideTilemap == null || dungeonData.cellData == null) return;
             if (engine != null)
             {
                 engine.m_cachedDungeonWidth = dungeonData.Width;
                 engine.m_cachedDungeonHeight = dungeonData.Height;
             }
-            if (room == null || room.OverrideTilemap == null || room.area == null || dungeonData.cellData == null)
-                return;
             CellData[][] cells = dungeonData.cellData;
             int minX = Math.Max(0, room.area.basePosition.x - 20);
             int maxX = Math.Min(cells.Length - 1, room.area.basePosition.x + room.area.dimensions.x + 20);
@@ -120,6 +78,12 @@ namespace EtgMultiplayer
 
     public partial class EtgMultiplayerPlugin
     {
+        public struct RoomTilemapQueryState
+        {
+            internal bool Swapped;
+            internal tk2dTileMap SavedEngineTileMap;
+        }
+
         private void InstallRoomTilemapPhysicsHooks(Harmony harmony)
         {
             harmony.Patch(
@@ -134,9 +98,9 @@ namespace EtgMultiplayer
             int __0, int __1,
             ref tk2dTileMap __2, ref int __3,
             string __4, DungeonData __5,
-            out tk2dTileMap __state)
+            out RoomTilemapQueryState __state)
         {
-            __state = null;
+            __state = default(RoomTilemapQueryState);
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.sessionStarted) return;
             CellData cell;
@@ -144,20 +108,25 @@ namespace EtgMultiplayer
                 return;
             Dungeon dungeon = GameManager.HasInstance && GameManager.Instance != null
                 ? GameManager.Instance.Dungeon : null;
-            RoomTilemapPhysicsCore.TryPrepareGetTile(
-                true,
-                __instance,
-                __0, __1,
-                ref __2, ref __3,
-                __4, __5,
-                dungeon != null ? dungeon.MainTilemap : null,
-                out __state);
+            tk2dTileMap effective = RoomTilemapPhysicsCore.ResolveCellTileMap(
+                cell, dungeon != null ? dungeon.MainTilemap : null, __2);
+            if (effective == null || (effective == __2 && effective == __instance.TileMap)) return;
+            int layer = RoomTilemapPhysicsCore.ResolveLayerIndex(effective, __4);
+            if (layer < 0) return;
+
+            __2 = effective;
+            __3 = layer;
+            // The native three-argument tile reader always uses the engine field.
+            if (__instance.TileMap == effective) return;
+            __state.SavedEngineTileMap = __instance.TileMap;
+            __state.Swapped = true;
+            __instance.TileMap = effective;
         }
 
         public static Exception RoomTilemapPhysicsGetTileFinalizer(
-            PhysicsEngine __instance, Exception __exception, tk2dTileMap __state)
+            PhysicsEngine __instance, Exception __exception, RoomTilemapQueryState __state)
         {
-            RoomTilemapPhysicsCore.RestoreEngineTileMap(__instance, __state);
+            if (__state.Swapped) __instance.TileMap = __state.SavedEngineTileMap;
             return __exception;
         }
 

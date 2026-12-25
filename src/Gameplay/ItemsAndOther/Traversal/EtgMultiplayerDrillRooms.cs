@@ -191,10 +191,21 @@ namespace EtgMultiplayer
 
         public static void DrillRuntimeRoomCreatedPostfix(RoomHandler __result)
         {
-            OnDrillRuntimeRoomCreated(__result);
             EtgMultiplayerPlugin plugin = Instance;
-            DrillTransitionContext context = plugin == null ? null : plugin.activeDrillTransition;
-            if (context == null) return;
+            if (plugin == null || !plugin.sessionStarted || __result == null || __result.area == null) return;
+            if (plugin.IsClient)
+            {
+                if (!plugin.drillReplayCreation.HasValue) return;
+                DrillRoomEvent creation = plugin.drillReplayCreation.Value;
+                if ((creation.Operation == DrillRoomOperation.Duplicate || creation.Operation == DrillRoomOperation.Fallback)
+                    && __result.area.basePosition.x == creation.TargetX && __result.area.basePosition.y == creation.TargetY)
+                    OnDrillRuntimeRoomCreated(__result);
+                return;
+            }
+
+            DrillTransitionContext context = plugin.activeDrillTransition;
+            if (context == null || context.Target != null) return;
+            OnDrillRuntimeRoomCreated(__result);
             context.Target = __result;
             plugin.drillHostRooms[__result] = context;
             plugin.drillRoomStates.Add(context);

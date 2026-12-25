@@ -1,21 +1,86 @@
 #requires -Version 7
 # Offline test for P0-1: per-room OverrideTilemap physics query in split-room Drill co-op.
-# Compiles real src/World/EtgMultiplayerRoomTilemapPhysics.cs in C# 5 against managed engine doubles.
+# Project the game's wave and transition coroutines in memory. No Unity runtime is loaded.
+param([string]$NativeSource = $env:ETGM_DECOMPILED_ROOT)
 $ErrorActionPreference = 'Stop'
 
 $repoRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
+. (Join-Path $repoRoot 'tools/test_input_index.ps1')
+if (!$NativeSource) { $NativeSource = Join-Path $repoRoot 'decompiled' }
+$nativeFiles = 'PaydayDrillItem.cs', 'Dungeonator/RoomHandler.cs'
+foreach ($file in $nativeFiles) {
+    if (![IO.File]::Exists((Join-Path $NativeSource $file))) {
+        Write-Output "BLOCKED: missing $file under $NativeSource. Set -NativeSource or ETGM_DECOMPILED_ROOT."
+        exit 2
+    }
+}
 $srcPath = Join-Path $repoRoot 'src\World\EtgMultiplayerRoomTilemapPhysics.cs'
 if (-not (Test-Path -LiteralPath $srcPath -PathType Leaf)) {
     throw "Missing production source: $srcPath"
 }
 $prodSource = [IO.File]::ReadAllText($srcPath)
 
+$inputs = @(
+    foreach ($file in $nativeFiles) { Join-Path $NativeSource $file }
+    Join-Path $repoRoot 'src/Gameplay/ItemsAndOther/Traversal/EtgMultiplayerDrillRooms.cs'
+    Join-Path $repoRoot 'src/Gameplay/ItemsAndOther/Traversal/EtgMultiplayerDrillParticipants.cs'
+    Join-Path $repoRoot 'src/Networking/EtgMultiplayerDrillRoomWire.cs'
+)
+$sources = @(
+    foreach ($file in $inputs) { @{ Path = $file; Text = [IO.File]::ReadAllText($file) } }
+    @{ Path = 'Boundary.cs'; Text = @'
+public class Chest {} public class AIActor {} public class PlayerController {}
+namespace Dungeonator { public class Dungeon {} }
+namespace UnityEngine { public struct Vector2 {} public class Transform {} public class MonoBehaviour {} }
+'@ }
+)
+$index = New-TestInputIndex -VirtualSource $sources
+$roomMethods = @(
+    (Get-TestMember -Index $index -Id 'T:Dungeonator.RoomHandler.ActiveEnemyType').Source
+    (Get-TestMember -Index $index -Id 'M:Dungeonator.RoomHandler.GetActiveEnemies(Dungeonator.RoomHandler.ActiveEnemyType)').Source
+    foreach ($name in 'RegisterEnemy','DeregisterEnemy','HasActiveEnemies','GetActiveEnemiesCount') {
+        (Get-TestMember -Index $index -TypeName Dungeonator.RoomHandler -Kind Method -Name $name).Source
+    }
+)
+$drillMethods = foreach ($name in 'HandleSeamlessTransitionToCombatRoom','HandleCombatRoomExpansion',
+        'HandleCombatWaves','HandleCombatRoomShrinking','MoveObjectBetweenRooms') {
+    $method = Get-TestMember -Index $index -TypeName PaydayDrillItem -Kind Method -Name $name
+    # Drop an optional argument label emitted before a positional argument (C# 7.2).
+    $method.Source.Replace('reverse: true, 0.125f', 'true, 0.125f')
+}
+$plugin = 'EtgMultiplayer.EtgMultiplayerPlugin'
+$pluginMembers = @(
+    foreach ($name in 'DrillTransitionContext','DrillTransitionIterator','DrillParticipant') {
+        (Get-TestMember -Index $index -Id "T:$plugin.$name").Source
+    }
+    foreach ($name in 'activeDrillTransition','drillReplayCreation','drillHostRooms','drillRoomStates',
+            'drillRoomSequence','drillRoomHistory','drillTransitions') {
+        (Get-TestMember -Index $index -Id "F:$plugin.$name").Source
+    }
+    foreach ($name in 'DrillRuntimeRoomCreatedPostfix','DrillStartCoroutine','DrillWarpParticipants',
+            'PublishDrillParticipants','PublishDrillRoomEvent') {
+        (Get-TestMember -Index $index -TypeName $plugin -Kind Method -Name $name).Source
+    }
+)
+$drillTypes = foreach ($name in 'DrillRoomOperation','DrillParticipantState','DrillChestFlags',
+        'DrillRoomEvent','DrillRoomSentSequenceCore') {
+    (Get-TestMember -Index $index -Id "T:EtgMultiplayer.$name").Source
+}
+
 $harness = @'
 using System;
+using System.Collections;
 using System.Collections.Generic;
+using System.Linq;
 using System.Reflection;
 using Dungeonator;
+using EtgMultiplayer;
 using HarmonyLib;
+using UnityEngine;
+using DisappearDrillPoof = SpawnManager;
+
+// Unused members of the projected production context are set by other game systems.
+#pragma warning disable 0649, 0414
 
 public class tk2dTileMapData
 {
@@ -70,6 +135,8 @@ public class tk2dTileMap
 
 public static class BraveUtility
 {
+    public enum LogVerbosity { IMPORTANT }
+    public static void Log(string message, Color color, LogVerbosity level) { throw new Exception(message); }
     public static int GetTileMapLayerByName(string name, tk2dTileMap tileMap)
     {
         for (int i = 0; i < tileMap.data.tileMapLayers.Count; i++)
@@ -82,6 +149,8 @@ public struct IntVector2
 {
     public int x, y;
     public IntVector2(int x, int y) { this.x = x; this.y = y; }
+    public Vector2 ToVector2() { return new Vector2(x, y); }
+    public static IntVector2 operator +(IntVector2 a, IntVector2 b) { return new IntVector2(a.x+b.x, a.y+b.y); }
 }
 
 namespace Dungeonator
@@ -104,19 +173,34 @@ namespace Dungeonator
         public string name;
         public CellArea area;
         public tk2dTileMap OverrideTilemap;
-        public int activeRoomClearEnemies;
-        public bool cleared;
-        public bool chestUnlocked;
-        public bool returned;
+        public bool CompletelyPreventLeaving, EverHadEnemies;
+        public Transform hierarchyParent = new Transform();
+        public IntVector2 Epicenter { get { return area.basePosition; } }
+        private Chest registered;
+        public void RegisterInteractable(Chest chest) { registered = chest; }
+        public void DeregisterInteractable(Chest chest) { registered = null; }
+        public bool IsRegistered(Chest chest) { return registered == chest; }
 
-        public int GetActiveEnemiesCount() { return activeRoomClearEnemies; }
-        public void TryCompleteDrillWave()
+        // Native room owns enemy registration, filtering and clear notifications.
+        private List<AIActor> activeEnemies;
+        private float m_totalSpawnedEnemyHP, m_lastTotalSpawnedEnemyHP;
+        private int numberOfTimedWavesOnDeck;
+        private List<object> remainingReinforcementLayers;
+        public Action<AIActor> OnEnemyRegistered;
+        public Func<bool> PreEnemiesCleared;
+        public Action OnEnemiesCleared;
+        private enum RoomEventTriggerCondition { ON_ENEMIES_CLEARED }
+        private void RegisterAutoAimTarget(AIActor enemy) {}
+        private void DeregisterAutoAimTarget(AIActor enemy) {}
+        private void CheckEnemyHPPercentageEvents() {}
+        private bool SpawnSequentialReinforcementWaves() { return false; }
+        private bool TriggerReinforcementLayersOnEvent(RoomEventTriggerCondition condition) { return false; }
+        private void ProcessRoomEvents(RoomEventTriggerCondition condition) {}
+        public void AddSpecificEnemyToRoomProcedurally(string guid, bool reinforcementSpawn)
         {
-            if (activeRoomClearEnemies > 0) return;
-            cleared = true;
-            returned = true;
-            chestUnlocked = true;
+            RegisterEnemy(new AIActor(this));
         }
+        /*ROOM_METHODS*/
     }
 
     public class CellData
@@ -138,18 +222,188 @@ namespace Dungeonator
         public int Height { get { return cellData.Length > 0 && cellData[0] != null ? cellData[0].Length : 0; } }
     }
 
-    public class Dungeon
+    public class Dungeon : MonoBehaviour
     {
         public DungeonData data;
         public tk2dTileMap MainTilemap;
+        public RoomHandler Target;
+        public string enemyGuid = "rubber";
+        public Dungeon GetWeightedProceduralEnemy() { return this; }
+        public RoomHandler RuntimeDuplicateChunk(IntVector2 origin, IntVector2 size, int padding,
+            RoomHandler source, bool ignoreOtherRoomCells)
+        {
+            EtgMultiplayerPlugin.DrillRuntimeRoomCreatedPostfix(Target);
+            return Target;
+        }
+        public new Coroutine StartCoroutine(IEnumerator routine)
+        {
+            return EtgMultiplayerPlugin.DrillStartCoroutine(this, routine);
+        }
     }
 }
 
-public class GameManager
+namespace UnityEngine
+{
+    public struct Vector2
+    {
+        public float x, y;
+        public Vector2(float x, float y) { this.x = x; this.y = y; }
+        public static Vector2 operator +(Vector2 a, Vector2 b) { return new Vector2(a.x+b.x, a.y+b.y); }
+        public static Vector2 operator -(Vector2 a, Vector2 b) { return new Vector2(a.x-b.x, a.y-b.y); }
+        public static float Distance(Vector2 a, Vector2 b)
+        {
+            Vector2 delta = a - b;
+            return (float)Math.Sqrt(delta.x * delta.x + delta.y * delta.y);
+        }
+    }
+    public struct Vector3
+    {
+        public float x, y, z;
+        public Vector2 XY() { return new Vector2(x, y); }
+        public static implicit operator Vector3(Vector2 p) { return new Vector3 { x = p.x, y = p.y }; }
+        public static Vector3 operator +(Vector3 a, Vector3 b) { return a.XY() + b.XY(); }
+        public RoomHandler GetAbsoluteRoom()
+        {
+            return GameManager.Instance.Dungeon.data.cellData[(int)x][(int)y].parentRoom;
+        }
+    }
+    public class Object
+    {
+        public static implicit operator bool(Object obj) { return obj != null; }
+        public static void Destroy(Object obj) {}
+        public T GetComponent<T>() where T : new() { return new T(); }
+    }
+    public class Transform : Object
+    {
+        public Transform transform { get { return this; } }
+        public Transform parent;
+        public Vector3 position;
+        public Transform Find(string name) { return null; }
+    }
+    public class GameObject : Object { public GameObject gameObject { get { return this; } } }
+    public class MonoBehaviour
+    {
+        public GameObject gameObject = new GameObject();
+        public Coroutine StartCoroutine(IEnumerator routine) { return new Coroutine { Routine = routine }; }
+    }
+    public class Coroutine { public IEnumerator Routine; }
+    public class WaitForSeconds
+    {
+        public float Seconds;
+        public WaitForSeconds(float seconds) { Seconds = seconds; }
+    }
+    public static class Random { public static int Range(int min, int max) { return min; } }
+    public struct Quaternion { public static Quaternion identity; }
+    public struct Color { public static Color white, red; }
+}
+
+public class AIActor
+{
+    private readonly RoomHandler room;
+    public bool IgnoreForRoomClear;
+    public bool IsNormalEnemy = true;
+    public AIActor healthHaver { get { return this; } }
+    private int health = 2;
+    public AIActor(RoomHandler room) { this.room = room; }
+    public float GetMaxHealth() { return 2; }
+    public void ApplyDamage(int amount)
+    {
+        health -= amount;
+        if (health <= 0) room.DeregisterEnemy(this);
+    }
+    public void EraseFromExistence() { throw new Exception("drill erased a test actor"); }
+}
+
+public class SpeculativeRigidbody : UnityEngine.Object
+{
+    public Vector2 UnitCenter;
+    public void Reinitialize() {}
+}
+public class Chest
+{
+    public string name = "Chest";
+    public Transform transform = new Transform();
+    public SpeculativeRigidbody specRigidbody = new SpeculativeRigidbody();
+    public Chest majorBreakable { get { return this; } }
+    public bool IsLocked = true, PreventFuse, TemporarilyInvulnerable;
+    public void ForceUnlock() { IsLocked = false; }
+}
+public class PlayerController
+{
+    public Transform transform = new Transform();
+    public Vector2 CenterPosition { get { return transform.position.XY(); } }
+    // Route the native warp calls to the production participant dispatch used by Harmony.
+    public void WarpToPoint(Vector2 position) { EtgMultiplayerPlugin.DrillWarpParticipants(this, position, false, false); }
+    public void WarpToPoint(Vector2 position, bool poof, bool followers) { throw new Exception("missing drill context"); }
+    public void WarpFollowersToPlayer() {}
+    public void WarpCompanionsToPlayer() {}
+    public void ReuniteWithOtherPlayer(PlayerController player) {}
+    public void SetInputOverride(string reason) {}
+    public void ClearInputOverride(string reason) {}
+}
+
+// Unity audiovisual, navigation and frame boundaries of the native transition.
+public static class BraveTime { public const float DeltaTime = 1f / 30f; }
+public static class AkSoundEngine { public static void PostEvent(string name, GameObject owner) {} }
+public static class PathBlocker { public static void BlockRigidbody(SpeculativeRigidbody body, bool blockGoopsToo) {} }
+public class Pathfinder
+{
+    public static Pathfinder Instance = new Pathfinder();
+    public void InitializeRegion(DungeonData data, IntVector2 origin, IntVector2 size) {}
+}
+public class Pixelator
+{
+    public static Pixelator Instance = new Pixelator();
+    public void FadeToColor(float duration, Color color, bool reverse, float hold) {}
+}
+public class tk2dBaseSprite : UnityEngine.Object
+{
+    public Vector2 WorldBottomLeft;
+    public float HeightOffGround;
+    public void UpdateZDepth() {}
+}
+public static class SpawnManager
+{
+    public static GameObject SpawnVFX(GameObject prefab, Vector3 p, Quaternion q) { return new GameObject(); }
+    public static void SpawnAtPosition(Vector2 p, float angle, object a, object b, object c, float t) {}
+}
+public enum ItemQuality { D, C, B, A, S }
+public struct DrillWaveDefinition { public int MinEnemies, MaxEnemies; }
+public class PaydayDrillItem : MonoBehaviour
+{
+    private DrillWaveDefinition[] D_Quality_Waves = { new DrillWaveDefinition { MinEnemies = 1, MaxEnemies = 1 } };
+    private DrillWaveDefinition[] C_Quality_Waves, B_Quality_Waves, A_Quality_Waves, S_Quality_Waves;
+    private bool m_inEffect;
+    private string[] c_rewardRoomObjects = new string[0];
+    private float DelayPreExpansion, DelayPostExpansionPreEnemies;
+    private Vector3 m_baseChestOffset, m_largeChestOffset;
+    private GameObject DrillVFXPrefab;
+    public int Changes;
+    private void ExpandRoom(RoomHandler room) { Changes++; }
+    private void ShrinkRoom(RoomHandler room) { Changes--; }
+    public IEnumerator Begin(RoomHandler source, Chest chest) { return HandleSeamlessTransitionToCombatRoom(source, chest); }
+    public IEnumerator Wave(Dungeon dungeon, RoomHandler room, Chest chest) { return HandleCombatWaves(dungeon, room, chest); }
+    /*DRILL_METHODS*/
+}
+
+public class GameManager : MonoBehaviour
 {
     public static bool HasInstance = true;
     public static GameManager Instance;
     public Dungeonator.Dungeon Dungeon;
+    public GameManager RewardManager { get { return this; } }
+    public GameManager DungeonMusicController { get { return this; } }
+    public GameManager MainCameraController { get { return this; } }
+    public ItemQuality GetQualityFromChest(Chest chest) { return ItemQuality.D; }
+    public void NotifyCurrentRoomEnemiesCleared() {}
+    public static void BroadcastRoomTalkDoerFsmEvent(string name) {}
+    public enum GameType { SINGLE_PLAYER, COOP_2_PLAYER }
+    public GameType CurrentGameType;
+    public PlayerController BestActivePlayer = new PlayerController();
+    public PlayerController[] AllPlayers { get { return new[] { BestActivePlayer }; } }
+    public PlayerController GetOtherPlayer(PlayerController player) { throw new Exception("unexpected second local"); }
+    public Vector2 OverridePosition;
+    public void SetManualControl(bool manualControl, bool shouldLerp = true) {}
 }
 
 public class PhysicsEngine
@@ -177,26 +431,25 @@ public class PhysicsEngine
 
     public Tile GetTile(int x, int y, tk2dTileMap tileMap, int layer, string layerName, Dungeonator.DungeonData dungeonData)
     {
-        tk2dTileMap state;
+        EtgMultiplayerPlugin.RoomTilemapQueryState state;
         EtgMultiplayer.EtgMultiplayerPlugin.RoomTilemapPhysicsGetTilePrefix(
             this, x, y, ref tileMap, ref layer, layerName, dungeonData, out state);
+        Tile result = null;
         Exception caught = null;
         try
         {
-            return GetTileNativeBody(x, y, tileMap, layer, layerName, dungeonData);
+            result = GetTileNativeBody(x, y, tileMap, layer, layerName, dungeonData);
         }
         catch (Exception ex)
         {
             caught = ex;
-            throw;
         }
-        finally
-        {
-            EtgMultiplayer.EtgMultiplayerPlugin.RoomTilemapPhysicsGetTileFinalizer(this, caught, state);
-        }
+        Exception failure = EtgMultiplayerPlugin.RoomTilemapPhysicsGetTileFinalizer(this, caught, state);
+        if (failure != null) throw failure;
+        return result;
     }
 
-    public bool ThrowInsideGetTile;
+    public Exception ThrowInsideGetTile;
 
     private Tile GetTileNativeBody(int x, int y, tk2dTileMap tileMap, int layer, string layerName, Dungeonator.DungeonData dungeonData)
     {
@@ -204,7 +457,7 @@ public class PhysicsEngine
         Dungeonator.CellData cell = dungeonData.cellData[x][y];
         if (cell == null) return null;
         if (cell.HasCachedPhysicsTile) return cell.CachedPhysicsTile;
-        if (ThrowInsideGetTile) throw new InvalidOperationException("injected-gettile-fault");
+        if (ThrowInsideGetTile != null) throw ThrowInsideGetTile;
         if (cell.diagonalUpRedirect)
         {
             Tile upper = GetTile(x, y + 1, tileMap, layer, layerName, dungeonData);
@@ -267,10 +520,17 @@ namespace HarmonyLib
 
 namespace EtgMultiplayer
 {
+    /*DRILL_TYPES*/
     public partial class EtgMultiplayerPlugin
     {
         public static EtgMultiplayerPlugin Instance;
-        public bool sessionStarted;
+        public bool sessionStarted, IsClient;
+        /*PLUGIN_MEMBERS*/
+        private readonly Guid participant = Guid.NewGuid();
+        private bool CoopSlotConnected(int slot) { return slot == 1; }
+        private Guid ParticipantForSlot(int slot) { return participant; }
+        private bool IsCoopDown(int slot) { return false; }
+        private void ApplyDrillParticipant(DrillRoomEvent value, DrillTransitionContext context) {}
 
         static partial void OnDrillRuntimeRoomCreated(Dungeonator.RoomHandler room);
 
@@ -316,6 +576,88 @@ namespace EtgMultiplayer
             }
         }
 
+        // Advance only the topmost routine until the game yields control back to Unity.
+        private static IEnumerable<object> Frames(IEnumerator routine)
+        {
+            while (routine.MoveNext())
+            {
+                object current = routine.Current;
+                Coroutine coroutine = current as Coroutine;
+                IEnumerator child = coroutine == null ? current as IEnumerator : coroutine.Routine;
+                if (child == null) yield return current;
+                else foreach (object frame in Frames(child)) yield return frame;
+            }
+        }
+
+        private void CheckDrillWave(RoomHandler source, RoomHandler target)
+        {
+            Dungeon dungeon = GameManager.Instance.Dungeon;
+            dungeon.Target = target;
+            Chest chest = new Chest();
+            chest.transform.parent = source.hierarchyParent;
+            chest.transform.position = new Vector2(45, 45);
+            source.RegisterInteractable(chest);
+            PaydayDrillItem item = new PaydayDrillItem();
+            DrillTransitionContext context = new DrillTransitionContext {
+                Source = source, Dungeon = dungeon, Chest = chest, Item = item, Operation = DrillRoomOperation.Duplicate
+            };
+            context.Participants[1] = new DrillParticipant { Identity = participant, OriginalPosition = new Vector2(44, 45) };
+            int clears = 0;
+            target.OnEnemiesCleared = delegate { clears++; };
+            var transition = new DrillTransitionIterator(this, context, item.Begin(source, chest));
+            var frames = Frames(transition).GetEnumerator();
+            Check(frames.MoveNext() && context.Target == target && context.ParticipantsInTarget,
+                "native duplicate enters the runtime room through the host postfix");
+            Check(!dungeon.data.cellData[135][10].HasCachedPhysicsTile,
+                "host creation invalidates only the new room cache");
+            for (int i = 0; i < 30 && !target.EverHadEnemies; i++) Check(frames.MoveNext(), "advance expansion");
+            AIActor enemy = target.GetActiveEnemies(RoomHandler.ActiveEnemyType.RoomClear).Single();
+            // An exempt actor must neither hold RoomClear open nor be forcibly erased.
+            AIActor exempt = new AIActor(target) { IgnoreForRoomClear = true, IsNormalEnemy = false };
+            target.RegisterEnemy(exempt);
+            enemy.ApplyDamage(1);
+            for (int i = 0; i < 3; i++)
+            {
+                Check(frames.MoveNext() && frames.Current is WaitForSeconds && ((WaitForSeconds)frames.Current).Seconds == 1f,
+                    "live room-clear enemy keeps the native wave waiting");
+                Check(clears == 0 && chest.IsLocked && context.ParticipantsInTarget && item.Changes > 0
+                    && !drillRoomHistory.Any(e => e.Operation == DrillRoomOperation.ParticipantReturn),
+                    "no premature clear, unlock, shrink or return");
+            }
+            enemy.ApplyDamage(1);
+            Check(clears == 1 && target.GetActiveEnemies(RoomHandler.ActiveEnemyType.All).Single() == exempt,
+                "lethal damage deregisters the enemy and raises the native room clear once");
+            chest.specRigidbody.UnitCenter = new Vector2(140, 15);
+            PlayerController player = GameManager.Instance.BestActivePlayer;
+            Check(frames.MoveNext() && !chest.IsLocked && context.ParticipantsInTarget,
+                "wave completion unlocks chest before the native approach check");
+            Check(frames.MoveNext() && context.ParticipantsInTarget && item.Changes > 0,
+                "return is deferred until the player approaches");
+            player.transform.position = chest.specRigidbody.UnitCenter;
+            int budget = 30;
+            while (frames.MoveNext()) Check(--budget > 0, "native return completes");
+            DrillRoomEvent returned = drillRoomHistory.Single(e => e.Operation == DrillRoomOperation.ParticipantReturn);
+            Check(returned.Slot == 1 && returned.Participant == participant && returned.PlayerX == 44 && returned.PlayerY == 45
+                && !context.ParticipantsInTarget && (context.Participants[1].State & DrillParticipantState.InTarget) == 0,
+                "native warp dispatches exactly one participant return to the original position");
+            Check(item.Changes == 0, "native shrink reverses expansion");
+            Check(source.IsRegistered(chest) && !chest.IsLocked && context.Completed,
+                "native chest return and completion are published");
+
+            RoomHandler failedRoom = new RoomHandler();
+            Chest failedChest = new Chest();
+            Exception fault = new InvalidOperationException("injected enemy registration fault");
+            failedRoom.OnEnemyRegistered = delegate { throw fault; };
+            var failedContext = new DrillTransitionContext { Target = failedRoom, Chest = failedChest };
+            var wave = new DrillTransitionIterator(this, failedContext, item.Wave(dungeon, failedRoom, failedChest), false);
+            int events = drillRoomHistory.Count;
+            Exception caught = null;
+            try { wave.MoveNext(); }
+            catch (Exception error) { caught = error; }
+            Check(caught == fault && activeDrillTransition == null && failedChest.IsLocked && drillRoomHistory.Count == events,
+                "native registration failure propagates out of the wave without a return or leaked drill context");
+        }
+
         public static int RunAll()
         {
             checks = 0;
@@ -355,14 +697,32 @@ namespace EtgMultiplayer
             Dungeonator.RoomHandler drillRoom1 = new Dungeonator.RoomHandler
             {
                 name = "Drill1",
-                OverrideTilemap = drillMap1,
-                activeRoomClearEnemies = 2
+                OverrideTilemap = drillMap1
             };
             StampRoom(data.cellData, drillRoom1, 115, 10, 10, 10, true, 201, 2);
-            // Poison one cell with a stale wrong cache prior to OnDrillRuntimeRoomCreated to verify invalidation.
+            // A non-drill creation must not repair either stale bounds or the cache.
             data.cellData[115][10].HasCachedPhysicsTile = true;
             data.cellData[115][10].CachedPhysicsTile = null;
-            OnDrillRuntimeRoomCreated(drillRoom1);
+            DrillRuntimeRoomCreatedPostfix(drillRoom1);
+            plugin.IsClient = true;
+            plugin.drillReplayCreation = new DrillRoomEvent { Operation = DrillRoomOperation.CreepyEye, TargetX = 115, TargetY = 10 };
+            DrillRuntimeRoomCreatedPostfix(drillRoom1);
+            plugin.drillReplayCreation = new DrillRoomEvent { Operation = DrillRoomOperation.Duplicate, TargetX = 135, TargetY = 10 };
+            DrillRuntimeRoomCreatedPostfix(drillRoom1);
+            plugin.drillReplayCreation = new DrillRoomEvent { Operation = DrillRoomOperation.Fallback, TargetX = 115, TargetY = 10 };
+            plugin.sessionStarted = false;
+            DrillRuntimeRoomCreatedPostfix(drillRoom1);
+            plugin.sessionStarted = true;
+            drillRoom1.OverrideTilemap = null;
+            DrillRuntimeRoomCreatedPostfix(drillRoom1);
+            drillRoom1.OverrideTilemap = drillMap1;
+            Check(engine.m_cachedDungeonWidth == 100 && engine.m_cachedDungeonHeight == 100
+                && data.cellData[115][10].HasCachedPhysicsTile,
+                "ordinary, eye, mismatched, inactive and mapless room creations skip the repair");
+            DrillRuntimeRoomCreatedPostfix(drillRoom1);
+            plugin.drillReplayCreation = null;
+            plugin.IsClient = false;
+            Check(plugin.drillRoomHistory.Count == 0, "client replay does not publish host room events");
             Check(engine.m_cachedDungeonWidth == 160 && engine.m_cachedDungeonHeight == 160,
                 "runtime room creation refreshes cached physics dungeon bounds");
             Check(!data.cellData[115][10].HasCachedPhysicsTile,
@@ -402,11 +762,11 @@ namespace EtgMultiplayer
             Dungeonator.RoomHandler drillRoom2 = new Dungeonator.RoomHandler
             {
                 name = "Drill2",
-                OverrideTilemap = drillMap2,
-                activeRoomClearEnemies = 1
+                OverrideTilemap = drillMap2
             };
             StampRoom(data.cellData, drillRoom2, 135, 10, 10, 10, true, 301, 3);
-            OnDrillRuntimeRoomCreated(drillRoom2);
+            data.cellData[135][10].HasCachedPhysicsTile = true;
+            plugin.CheckDrillWave(mainRoomA, drillRoom2);
             // Make local (2, 2) a floor in drillMap1 (simulate expanded wall) while still wall in drillMap2.
             drillMap1.Layers[2].SetTile(2, 2, -1);
             data.cellData[115][10].HasCachedPhysicsTile = false;
@@ -417,7 +777,7 @@ namespace EtgMultiplayer
             Check(d2Wall != null && d2Wall.SourceMap == drillMap2 && d2Wall.SourceTileId == 301 && d2Wall.SourceLayer == 3,
                 "consecutive Drill2 uses its own OverrideTilemap independently of Drill1");
 
-            // Case 4 (Positive + Negative Control 1): Bouncing RubberBulletMan inside Drill2 while host stays in MainA.
+            // Geometric wall probe only. Native wave completion is exercised separately above.
             // Simulate 80 steps of diagonal bouncing with knockback; enemy must stay strictly inside [136..143, 11..18].
             int ex = 140, ey = 14, vx = 1, vy = 1;
             for (int step = 0; step < 80; step++)
@@ -431,15 +791,6 @@ namespace EtgMultiplayer
                 Check(ex >= 136 && ex <= 143 && ey >= 11 && ey <= 18,
                     "bouncing enemy never escapes Drill2 walls at step " + step);
             }
-            // Negative control: while real enemy is alive inside Drill2, room MUST NOT force-clear or unlock chest!
-            drillRoom2.TryCompleteDrillWave();
-            Check(!drillRoom2.cleared && !drillRoom2.returned && !drillRoom2.chestUnlocked,
-                "negative control: live enemy in drill room prevents premature room clear/unlock");
-            // Normal kill -> room clears, returns, and unlocks chest.
-            drillRoom2.activeRoomClearEnemies = 0;
-            drillRoom2.TryCompleteDrillWave();
-            Check(drillRoom2.cleared && drillRoom2.returned && drillRoom2.chestUnlocked,
-                "normal enemy kill completes drill room, returns, and unlocks chest");
 
             // Case 5 (Positive): Recursive diagonal wall lookup & exception safety restore engine.TileMap cleanly.
             data.cellData[135][11].HasCachedPhysicsTile = false;
@@ -453,13 +804,23 @@ namespace EtgMultiplayer
 
             data.cellData[135][13].HasCachedPhysicsTile = false;
             data.cellData[135][13].CachedPhysicsTile = null;
-            engine.ThrowInsideGetTile = true;
-            bool threw = false;
-            try { engine.GetTile(135, 13, mainMap, 1, "Collision Layer", data); }
-            catch (InvalidOperationException) { threw = true; }
-            engine.ThrowInsideGetTile = false;
-            Check(threw && engine.TileMap == mainMap,
-                "finalizer restores engine.TileMap even when GetTile throws");
+            foreach (tk2dTileMap original in new tk2dTileMap[] { mainMap, null, drillMap2 })
+            {
+                engine.TileMap = original;
+                Exception fault = new InvalidOperationException("injected-gettile-fault");
+                engine.ThrowInsideGetTile = fault;
+                Exception caught = null;
+                try { engine.GetTile(135, 13, mainMap, 1, "Collision Layer", data); }
+                catch (Exception error) { caught = error; }
+                engine.ThrowInsideGetTile = null;
+                Check(caught == fault && engine.TileMap == original,
+                    "finalizer returns the original exception and restores the exact engine map");
+            }
+            engine.TileMap = null;
+            PhysicsEngine.Tile fromNull = engine.GetTile(135, 13, mainMap, 1, "Collision Layer", data);
+            Check(fromNull != null && fromNull.SourceMap == drillMap2 && engine.TileMap == null,
+                "successful wall query restores an initially null map");
+            engine.TileMap = mainMap;
 
             // Case 6 (Negative Control 3): Singleplayer (sessionStarted = false) leaves GetTile untouched.
             plugin.sessionStarted = false;
@@ -467,11 +828,14 @@ namespace EtgMultiplayer
             data.cellData[135][14].CachedPhysicsTile = null;
             tk2dTileMap singleMap = mainMap;
             int singleLayer = 1;
-            tk2dTileMap saved;
-            bool swapped = RoomTilemapPhysicsCore.TryPrepareGetTile(
-                false, engine, 135, 14, ref singleMap, ref singleLayer, "Collision Layer", data, mainMap, out saved);
-            Check(!swapped && singleMap == mainMap && singleLayer == 1 && saved == null && engine.TileMap == mainMap,
+            RoomTilemapQueryState state;
+            RoomTilemapPhysicsGetTilePrefix(engine, 135, 14, ref singleMap, ref singleLayer, "Collision Layer", data, out state);
+            Check(!state.Swapped && singleMap == mainMap && singleLayer == 1 && engine.TileMap == mainMap,
                 "singleplayer session leaves GetTile untouched");
+            engine.TileMap = drillMap1;
+            Check(RoomTilemapPhysicsGetTileFinalizer(engine, null, state) == null && engine.TileMap == drillMap1,
+                "no swap leaves another writer's map alone");
+            engine.TileMap = mainMap;
 
             // Case 7 (Zero-allocation warm cached path check).
             plugin.sessionStarted = true;
@@ -493,6 +857,10 @@ namespace EtgMultiplayer
 '@
 
 $prodBody = ($prodSource -replace '(?m)^using [^;]+;\r?\n', '')
+$harness = $harness.Replace('/*ROOM_METHODS*/', ($roomMethods -join "`n"))
+$harness = $harness.Replace('/*DRILL_METHODS*/', ($drillMethods -join "`n"))
+$harness = $harness.Replace('/*PLUGIN_MEMBERS*/', ($pluginMembers -join "`n"))
+$harness = $harness.Replace('/*DRILL_TYPES*/', ($drillTypes -join "`n"))
 $fullSource = $harness + "`n" + $prodBody
 Add-Type -TypeDefinition $fullSource -CompilerOptions '/langversion:5'
 $count = [EtgMultiplayer.EtgMultiplayerPlugin]::RunAll()
