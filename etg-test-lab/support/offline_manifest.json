@@ -6779,6 +6779,16 @@
       "path": "offline/World/test_minor_break_ack.ps1",
       "capabilities": ["offline", "source", "compiler", "scratch"],
       "review": "Host minor break result, ACK, publication and counters after veto, disablement, exception and prior break. The neutral runner uses only self-authored stand-ins."
+    },
+    {
+      "path": "offline/Presentation/test_meshes_discovery_dispersal.ps1",
+      "capabilities": ["offline", "source", "compiler"],
+      "review": "Managed discovery, projectile ownership, atlas and dispersal with synthetic components, hit and step counters."
+    },
+    {
+      "path": "offline/Diagnostics/test_receive_ui_hot_paths.ps1",
+      "capabilities": ["offline", "source", "compiler"],
+      "review": "Managed receive leases, recovery dispatch, GUI text, synergy and disabled diagnostics with SDK and GUI doubles."
     }
   ]
 }
