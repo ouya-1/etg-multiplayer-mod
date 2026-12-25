@@ -6809,6 +6809,11 @@
       "path": "offline/World/test_normal_door_kickable_crossing.ps1",
       "capabilities": ["offline", "source", "compiler"],
       "review": "Host normal door opening for living remote players, client kickable room-hierarchy detachment and missed-rolling deregistration, spare barrel fireplace transit, and locked/sealed/boss/one-way/pressure/pit/wall negative controls."
+    },
+    {
+      "path": "offline/World/test_environment_identity_request_storm.ps1",
+      "capabilities": ["offline", "source", "compiler"],
+      "review": "Forge environment identity mismatch convergence, idempotent break coalescing, host transient-vs-confirmed-missing classification, StaticReferenceManager discovery, decorative local break, and transient-recovery/adjacent-prop/multi-hit-major negative controls."
     }
   ]
 }

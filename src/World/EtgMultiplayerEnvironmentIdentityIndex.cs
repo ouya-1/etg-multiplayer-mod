@@ -667,9 +667,14 @@ namespace EtgMultiplayer
             ProbeEnvironmentDestructibles();
         }
 
+        partial void SyncHostEnvironmentMissesOnEmptyCache();
+        partial void NoteHostEnvironmentResolveFound(int id);
+        partial void NoteHostEnvironmentResolveMiss(int id, byte kind, Vector2 position, bool didRebuild, ref float missingUntil);
+
         private Component FindEnvironmentObject(int id, byte kind, Vector2 position, byte source, bool indexedOnly = false)
         {
             if (id <= 0 || !EnvironmentSceneReady()) return null;
+            SyncHostEnvironmentMissesOnEmptyCache();
             ProfileLookup();
             // 诊断（第 22 轮）：本次查找是谁发起的（ENV-MISS 里打 src=…），用于把"同一个 id 反复 miss"
             // 直接定位到调用者，而不用再靠排除法。
@@ -699,7 +704,12 @@ namespace EtgMultiplayer
             Component indexed;
             if (environmentState.environmentIndex.TryGetValue(id, out indexed))
             {
-                if (IsLiveEnvironmentTarget(indexed, id, kind)) { environmentState.environmentIndexHits++; return indexed; }
+                if (IsLiveEnvironmentTarget(indexed, id, kind))
+                {
+                    NoteHostEnvironmentResolveFound(id);
+                    environmentState.environmentIndexHits++;
+                    return indexed;
+                }
                 environmentState.environmentIndex.Remove(id);
                 environmentState.environmentIndexStale++;
                 environmentState.environmentResolveIndexStale = true;   // 诊断：这个 id 曾进过索引、但被判"活体不符"
@@ -711,6 +721,7 @@ namespace EtgMultiplayer
             Component found = SearchEnvironmentLists(id, kind, position);
             if (found != null)
             {
+                NoteHostEnvironmentResolveFound(id);
                 IndexEnvironmentObject(id, found);
                 environmentState.environmentIndexHits++;
                 return found;
@@ -722,11 +733,13 @@ namespace EtgMultiplayer
             // per request - a request storm for a vanished object used to cost
             // a full scene scan each time.
             bool budgetBlocked;
-            if (EnvironmentIndexRebuild(kind, EnvironmentIndexRebuildSeconds, out budgetBlocked))
+            bool didRebuild = EnvironmentIndexRebuild(kind, EnvironmentIndexRebuildSeconds, out budgetBlocked);
+            if (didRebuild)
             {
                 found = SearchEnvironmentLists(id, kind, position);
                 if (found != null)
                 {
+                    NoteHostEnvironmentResolveFound(id);
                     IndexEnvironmentObject(id, found);
                     environmentState.environmentIndexHits++;
                     return found;
@@ -745,7 +758,9 @@ namespace EtgMultiplayer
             {
                 if (environmentState.environmentIndexMissingUntil.Count >= EnvironmentMissingCacheCapacity)
                     environmentState.environmentIndexMissingUntil.Clear();
-                environmentState.environmentIndexMissingUntil[id] = Time.unscaledTime + EnvironmentMissingCacheSeconds;
+                float nextMissingUntil = Time.unscaledTime + EnvironmentMissingCacheSeconds;
+                NoteHostEnvironmentResolveMiss(id, kind, position, didRebuild, ref nextMissingUntil);
+                environmentState.environmentIndexMissingUntil[id] = nextMissingUntil;
             }
             environmentState.environmentIndexMisses++;
             LogEnvironmentResolveMiss(id, kind, position);
@@ -799,6 +814,7 @@ namespace EtgMultiplayer
             if (kind == EnvironmentMinor)
             {
                 if (cold) CollectEnvironmentSceneObjects(environmentState.minorList);
+                else MergeStaticMinorBreakables();
                 environmentState.minorList.RemoveAll(item => item == null);
                 environmentState.environmentFrozenIdLiveScratch.Clear();
                 foreach (MinorBreakable item in environmentState.minorList)
@@ -812,6 +828,7 @@ namespace EtgMultiplayer
             else if (kind == EnvironmentMajor)
             {
                 if (cold) CollectEnvironmentSceneObjects(environmentState.majorList);
+                else MergeStaticMajorBreakables();
                 environmentState.majorList.RemoveAll(item => item == null);
                 environmentState.environmentFrozenIdLiveScratch.Clear();
                 foreach (MajorBreakable item in environmentState.majorList)
@@ -865,6 +882,32 @@ namespace EtgMultiplayer
                             if (item != null && environmentState.environmentSceneObjects.Add(item)) target.Add(item);
             foreach (T item in UnityEngine.Object.FindObjectsOfType<T>())
                 if (item != null && environmentState.environmentSceneObjects.Add(item)) target.Add(item);
+            if (typeof(T) == typeof(MinorBreakable)) MergeStaticMinorBreakables();
+            else if (typeof(T) == typeof(MajorBreakable)) MergeStaticMajorBreakables();
+        }
+
+        private void MergeStaticMinorBreakables()
+        {
+            List<MinorBreakable> all = StaticReferenceManager.AllMinorBreakables;
+            if (all == null) return;
+            for (int i = 0; i < all.Count; i++)
+            {
+                MinorBreakable item = all[i];
+                if (item != null && environmentState.environmentSceneObjects.Add(item))
+                    environmentState.minorList.Add(item);
+            }
+        }
+
+        private void MergeStaticMajorBreakables()
+        {
+            List<MajorBreakable> all = StaticReferenceManager.AllMajorBreakables;
+            if (all == null) return;
+            for (int i = 0; i < all.Count; i++)
+            {
+                MajorBreakable item = all[i];
+                if (item != null && environmentState.environmentSceneObjects.Add(item))
+                    environmentState.majorList.Add(item);
+            }
         }
 
         private void FreezeGeneratedEnvironmentIdentities()

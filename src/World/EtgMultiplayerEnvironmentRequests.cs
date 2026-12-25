@@ -1282,6 +1282,14 @@ namespace EtgMultiplayer
             // **这不是放松门**：不猜"哪一具"是对的（那是选项 A/B 的判定，仍需用户裁定），
             // 只是不把"暂时找不到"当成"永久不存在"。诊断计数器 `environmentResolveBusyReplies`
             // 与既有 `environmentUnknownReplies` 分开记，便于对比重试是否真救回。
+            float confirmedMissingUntil;
+            if (environmentState.environmentIndexMissingUntil.TryGetValue(id, out confirmedMissingUntil)
+                && float.IsPositiveInfinity(confirmedMissingUntil))
+            {
+                environmentState.environmentUnknownReplies++;
+                SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
+                return EnvironmentAckUnknown;
+            }
             environmentState.environmentResolveBusyReplies++;
             EnvironmentLogThrottled("resolve-busy", "Environment request for an id not resolvable this frame=" + id);
             SendEnvironmentAck(source, EnvironmentAckBusy, txn, id, 0f);
@@ -1749,8 +1757,8 @@ namespace EtgMultiplayer
             // record.  Fail the request now instead of retrying to the deadline.
             ReplayRejectedModuleTrigger(pending);
             ClearPredictedCheeseEat(pending.packet, pending.id);
-            RecordKnownUnknownBreakable(pending.packet, pending.id);
             environmentState.environmentRequestUnknown++;
+            RecordKnownUnknownBreakable(pending.packet, pending.id);
             EnvironmentLogThrottled("unknown", "Environment request for unknown id=" + pending.id
                 + " was rejected by the host (txn=" + txn + ")");
         }
@@ -1765,30 +1773,72 @@ namespace EtgMultiplayer
             return ((long)kind << 32) | (uint)id;
         }
 
+        partial void RecordClientBreakableFailureEscalation(byte[] packet, int id, byte kind, long key, ref bool handled);
+        partial void ClearClientKnownUnknownBreakableOnAuthoritativeLive(byte kind, int id, long key);
+
         private void RecordKnownUnknownBreakable(byte[] packet, int id)
         {
             if (packet == null || packet.Length <= 25) return;
             byte kind = packet[25];
             if (!IsBreakableEnvironmentKind(kind)) return;
             long key = UnknownBreakableKey(kind, id);
-            if (environmentState.clientKnownUnknownBreakables.ContainsKey(key) || environmentState.clientKnownUnknownBreakables.Count < 4096)
+            bool handled = false;
+            RecordClientBreakableFailureEscalation(packet, id, kind, key, ref handled);
+            if (!handled && (environmentState.clientKnownUnknownBreakables.ContainsKey(key)
+                || environmentState.clientKnownUnknownBreakables.Count < 4096))
                 environmentState.clientKnownUnknownBreakables[key] = Time.unscaledTime + UnknownBreakableCooldownSeconds;
         }
 
         private bool IsKnownUnknownBreakableRequest(byte[] packet)
         {
-            if (packet == null || packet.Length <= 25 || environmentState.clientKnownUnknownBreakables.Count == 0) return false;
+            if (packet == null || packet.Length <= 25) return false;
             byte kind = packet[25];
             if (!IsBreakableEnvironmentKind(kind)) return false;
-            long key = UnknownBreakableKey(kind, BitConverter.ToInt32(packet, 8));
-            float until;
-            if (!environmentState.clientKnownUnknownBreakables.TryGetValue(key, out until)) return false;
-            if (Time.unscaledTime >= until)
+            int id = BitConverter.ToInt32(packet, 8);
+            long key = UnknownBreakableKey(kind, id);
+            if (environmentState.clientKnownUnknownBreakables.Count > 0)
             {
-                environmentState.clientKnownUnknownBreakables.Remove(key);
-                return false;
+                float until;
+                if (environmentState.clientKnownUnknownBreakables.TryGetValue(key, out until))
+                {
+                    EnvironmentState liveState;
+                    if (environmentState.environmentStates.TryGetValue(id, out liveState)
+                        && liveState != null && liveState.kind == kind
+                        && liveState.revision != 0 && !liveState.destroyed)
+                    {
+                        ClearClientKnownUnknownBreakableOnAuthoritativeLive(kind, id, key);
+                    }
+                    else if (Time.unscaledTime < until)
+                    {
+                        return true;
+                    }
+                    else
+                    {
+                        environmentState.clientKnownUnknownBreakables.Remove(key);
+                    }
+                }
             }
-            return true;
+            if (!EnvironmentRefactorRules.IsIdempotentBreakRequest(packet, EnvironmentPacketSize,
+                EnvironmentDamaged, EnvironmentMinor, EnvironmentMajor, EnvironmentObject))
+                return false;
+            foreach (ClientEnvironmentRequest pending in environmentState.pendingEnvironmentRequests.Values)
+            {
+                if (pending.id == id && pending.packet != null && pending.packet.Length == EnvironmentPacketSize
+                    && pending.packet[25] == kind
+                    && EnvironmentRefactorRules.IsIdempotentBreakRequest(pending.packet, EnvironmentPacketSize,
+                        EnvironmentDamaged, EnvironmentMinor, EnvironmentMajor, EnvironmentObject))
+                    return true;
+            }
+            for (int i = 0; i < environmentState.pendingEnvironmentSends.Count; i++)
+            {
+                byte[] queued = environmentState.pendingEnvironmentSends[i];
+                if (!ReferenceEquals(queued, packet) && queued != null && queued.Length == EnvironmentPacketSize
+                    && queued[25] == kind && BitConverter.ToInt32(queued, 8) == id
+                    && EnvironmentRefactorRules.IsIdempotentBreakRequest(queued, EnvironmentPacketSize,
+                        EnvironmentDamaged, EnvironmentMinor, EnvironmentMajor, EnvironmentObject))
+                    return true;
+            }
+            return false;
         }
 
         private void ClearPendingEnvironmentRequestsForObject(int id, byte status = 0, byte trapAction = 0)
@@ -1872,6 +1922,8 @@ namespace EtgMultiplayer
                 SettleChestKey(request.txn, 0);
                 if (request.packet[25] == BigShotgunEnvironmentKind) CompleteBigShotgun(request.txn, 0);
                 if (IsNpcPersonalVariantPacket(request.packet)) CompleteNpcPersonalVariant(request.txn, 0);
+                if (EnvironmentRefactorRules.IsBreakablePacket(request.packet))
+                    RecordKnownUnknownBreakable(request.packet, request.id);
                 // A request that ran out of time is a failure, not a success:
                 // count it and report it without pretending the host answered.
                 environmentState.environmentRequestExpired++;
