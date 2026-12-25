@@ -2,6 +2,8 @@
 
 ## 性能、架构、兼容
 
+[#3490–92](architecture-v2-handoff.md) 二波 E4：定向 11/11；合入 #3486 后 Affected 753 过、R12-C 时序及分配失败、58 未准入。拖拽双序仅单跑过。未实机。
+
 [#3486](steam-stutter-audit-20261120.md) 一波定向 E4 过；749 过、60 未准入，R12-C 波动。
 
 [#3483–85](architecture-v2-handoff.md) 定向 E4 过；743 过、R12-C 败、60 未准入，未实机。
