@@ -119,20 +119,34 @@ public sealed class Probe {
         public static Vector3 operator -(Vector3 a,Vector3 b) { return new Vector3(a.x-b.x,a.y-b.y,a.z-b.z); }
         public Vector3 normalized { get { return this; } }
     }
-    public struct Vector2 { public float x,y; }
-    public struct Color32 { public byte r,g,b,a; }
+    public struct Vector2 {
+        public float x,y;
+        public Vector2(float horizontal,float vertical) { x=horizontal; y=vertical; }
+    }
+    public struct Color32 {
+        public byte r,g,b,a;
+        public Color32(byte red,byte green,byte blue,byte alpha) { r=red; g=green; b=blue; a=alpha; }
+    }
+    public struct Quaternion { public static Quaternion identity; }
     public struct Matrix4x4 {
         public Matrix4x4 inverse { get { return this; } }
         public Matrix4x4 transpose { get { return this; } }
         public Vector3 MultiplyVector(Vector3 p) { return p; }
     }
     public class Transform {
-        public Vector3 position;
+        public Vector3 position, localScale;
+        public Quaternion rotation;
         public Matrix4x4 localToWorldMatrix;
         public Vector3 TransformPoint(Vector3 p) { return new Vector3(p.x+position.x,p.y+position.y,p.z+position.z); }
     }
     public class Mesh {
         public Frame data;
+        public Vector3[] vertices, normals;
+        public Color32[] colors32;
+        public Vector2[] uv;
+        public int[] triangles;
+        public void Clear() { vertices=normals=null; colors32=null; uv=null; triangles=null; }
+        public void RecalculateBounds() {}
         public int vertexCount { get { return data.Vertices.Length; } }
         public void GetVertices(List<Vector3> list) {
             foreach (var v in data.Vertices) list.Add(new Vector3(v.X,v.Y,v.Z));
@@ -150,7 +164,7 @@ public sealed class Probe {
             foreach (var i in data.Indices) list.Add(i);
         }
     }
-    public class GameObject { public bool activeInHierarchy=true; public int layer=7; }
+    public class GameObject { public bool activeInHierarchy=true; public int layer=7; public Transform transform=new Transform(); }
     public class MeshFilter { public Transform transform=new Transform(); public Mesh sharedMesh=new Mesh(); }
     public class MeshRenderer {
         public bool enabled=true;

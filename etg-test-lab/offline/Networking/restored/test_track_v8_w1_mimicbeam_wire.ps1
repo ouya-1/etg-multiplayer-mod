@@ -17,7 +17,7 @@ function Project([string]$side, [bool]$before) {
     if ($constants.Count -ne 6) { throw "$side protocol constants" }
     if (!$before) {
         # Instrument only this compilation. Count real frame constructions, not just HeaderOnly.
-        $wire = $wire -creplace 'private static bool TryValidateFragment\([^)]*\)\s*\{', '$& W1Probe.Core++;'
+        $wire = $wire -creplace 'static bool TryValidateFragment\([^)]*\)\s*\{', '$& W1Probe.Core++;'
         $wire = $wire -creplace 'private static bool TryReadFragment\([^)]*\)\s*\{', '$& W1Probe.Envelopes++;'
         $wire = $wire -creplace 'public sealed class Frame\s*\{', '$& public Frame() { W1Probe.Frames++; }'
     }

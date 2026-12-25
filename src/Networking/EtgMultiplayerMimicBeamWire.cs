@@ -202,7 +202,7 @@ namespace EtgMultiplayer
             return value >= 0f ? (int)(value + 0.5f) : (int)(value - 0.5f);
         }
 
-        // One exclusive sender owns these arrays. Keep a small fixed number of exact
+        // One exclusive caller owns these arrays. Keep a small fixed number of exact
         // sizes: geometry lengths are significant, as is the entire broadcast byte[].
         internal sealed class ExactBuffers<T>
         {
@@ -393,8 +393,12 @@ namespace EtgMultiplayer
             return TryValidateFragment(data, offset, length, revision, out layout);
         }
 
-        private struct FragmentLayout
+        internal struct FragmentLayout
         {
+            internal readonly ushort EnemyId;
+            internal readonly uint Sequence;
+            internal readonly int Chunk;
+            internal readonly int Chunks;
             internal readonly int TotalVertices;
             internal readonly int TotalIndices;
             internal readonly int StartVertex;
@@ -402,9 +406,13 @@ namespace EtgMultiplayer
             internal readonly int StartIndex;
             internal readonly int IndexCount;
 
-            internal FragmentLayout(int totalVertices, int totalIndices, int startVertex,
-                int vertexCount, int startIndex, int indexCount)
+            internal FragmentLayout(ushort enemyId, uint sequence, int chunk, int chunks, int totalVertices,
+                int totalIndices, int startVertex, int vertexCount, int startIndex, int indexCount)
             {
+                EnemyId = enemyId;
+                Sequence = sequence;
+                Chunk = chunk;
+                Chunks = chunks;
                 TotalVertices = totalVertices;
                 TotalIndices = totalIndices;
                 StartVertex = startVertex;
@@ -414,7 +422,7 @@ namespace EtgMultiplayer
             }
         }
 
-        private static bool TryValidateFragment(byte[] data, int offset, int length, byte revision, out FragmentLayout layout)
+        internal static bool TryValidateFragment(byte[] data, int offset, int length, byte revision, out FragmentLayout layout)
         {
             layout = default(FragmentLayout);
             int chunk, chunks, totalVertices, totalIndices; ushort enemyId; uint sequence;
@@ -438,9 +446,13 @@ namespace EtgMultiplayer
             int vertexCount = BitConverter.ToUInt16(data, offset + 90);
             int indexCount = BitConverter.ToUInt16(data, offset + 92);
             if ((flags & Visible) == 0)
-                return chunks == 1 && chunk == 0 && totalVertices == 0 && totalIndices == 0
-                    && startVertex == 0 && startIndex == 0 && vertexCount == 0 && indexCount == 0
-                    && length == HeaderSize;
+            {
+                if (chunks != 1 || chunk != 0 || totalVertices != 0 || totalIndices != 0
+                    || startVertex != 0 || startIndex != 0 || vertexCount != 0 || indexCount != 0
+                    || length != HeaderSize) return false;
+                layout = new FragmentLayout(enemyId, sequence, chunk, chunks, 0, 0, 0, 0, 0, 0);
+                return true;
+            }
             if (totalVertices < 4 || totalVertices > MaxVertices || totalVertices % 4 != 0) return false;
             if (totalIndices < 6 || totalIndices > MaxIndices || totalIndices % 3 != 0) return false;
             if (startVertex != Math.Min(chunk * ChunkVertices, totalVertices)
@@ -459,7 +471,8 @@ namespace EtgMultiplayer
             int indexBase = offset + HeaderSize + vertexCount * VertexSize;
             for (int i = 0; i < indexCount; i++)
                 if (BitConverter.ToUInt16(data, indexBase + i * IndexSize) >= totalVertices) return false;
-            layout = new FragmentLayout(totalVertices, totalIndices, startVertex, vertexCount, startIndex, indexCount);
+            layout = new FragmentLayout(enemyId, sequence, chunk, chunks, totalVertices, totalIndices,
+                startVertex, vertexCount, startIndex, indexCount);
             return true;
         }
 
@@ -481,34 +494,32 @@ namespace EtgMultiplayer
             out int startVertex, out int vertexCount, out int startIndex, out int indexCount, bool compareOnly)
         {
             startVertex = vertexCount = startIndex = indexCount = 0;
-            if (target == null || !ValidFragment(data, revision)) return false;
-            return ReadValidatedSlice(data, target, out startVertex, out vertexCount, out startIndex, out indexCount, compareOnly);
+            FragmentLayout layout;
+            if (target == null || !TryValidateFragment(data, 0, data == null ? 0 : data.Length, revision, out layout)
+                || !ReadValidatedSlice(data, target, ref layout, compareOnly)) return false;
+            startVertex = layout.StartVertex;
+            vertexCount = layout.VertexCount;
+            startIndex = layout.StartIndex;
+            indexCount = layout.IndexCount;
+            return true;
         }
 
         // The live reassembler already validated the packet before admission.
-        internal static bool ReadValidatedSlice(byte[] data, Frame target,
-            out int startVertex, out int vertexCount, out int startIndex, out int indexCount, bool compareOnly)
+        internal static bool ReadValidatedSlice(byte[] data, Frame target, ref FragmentLayout layout, bool compareOnly)
         {
-            startVertex = vertexCount = startIndex = indexCount = 0;
-            if (!SameHeader(data, target)) return false;
+            if (!SameHeader(data, target, ref layout)) return false;
             if ((data[5] & Visible) == 0)
                 return (target.Vertices == null || target.Vertices.Length == 0)
                     && (target.Indices == null || target.Indices.Length == 0);
-            int totalVertices = BitConverter.ToUInt16(data, 82);
-            int totalIndices = BitConverter.ToUInt16(data, 84);
             if (target.Vertices == null || target.Indices == null
-                || target.Vertices.Length != totalVertices || target.Indices.Length != totalIndices) return false;
-            startVertex = BitConverter.ToUInt16(data, 86);
-            startIndex = BitConverter.ToUInt16(data, 88);
-            vertexCount = BitConverter.ToUInt16(data, 90);
-            indexCount = BitConverter.ToUInt16(data, 92);
-            return DecodeSlice(data, target, startVertex, vertexCount, startIndex, indexCount, compareOnly);
+                || target.Vertices.Length != layout.TotalVertices || target.Indices.Length != layout.TotalIndices) return false;
+            return DecodeSlice(data, target, layout.StartVertex, layout.VertexCount, layout.StartIndex, layout.IndexCount, compareOnly);
         }
 
-        private static bool SameHeader(byte[] data, Frame frame)
+        private static bool SameHeader(byte[] data, Frame frame, ref FragmentLayout layout)
         {
-            return frame.Flags == data[5] && frame.Sequence == BitConverter.ToUInt32(data, 8)
-                && frame.EnemyId == BitConverter.ToUInt16(data, 12) && frame.EmitterSlot == data[81]
+            return frame.Flags == data[5] && frame.Sequence == layout.Sequence
+                && frame.EnemyId == layout.EnemyId && frame.EmitterSlot == data[81]
                 && frame.SpriteId == BitConverter.ToUInt16(data, 14) && frame.Collection == BitConverter.ToUInt32(data, 16)
                 && frame.X == BitConverter.ToSingle(data, 20) && frame.Y == BitConverter.ToSingle(data, 24)
                 && frame.Z == BitConverter.ToSingle(data, 28) && frame.Radius == BitConverter.ToSingle(data, 32)
