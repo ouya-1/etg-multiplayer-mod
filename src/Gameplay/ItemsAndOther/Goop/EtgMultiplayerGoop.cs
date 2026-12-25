@@ -93,12 +93,16 @@ namespace EtgMultiplayer
             public bool chargeRepairRequired;
             public float lastFloodResume;
             public Guid?[] deferredChargePeers;
-            // Only cell records are recycled. The journal, live queue and
-            // multi-frame replay each own an independent reference.
             public int references;
+
+            public static bool IsElectric(byte kind)
+            {
+                return kind == GoopWire.OpElectrifyCircle || kind == GoopWire.OpElectrifyLine;
+            }
+
             public void Release(Stack<GoopOp> free)
             {
-                if (--references == 0 && GoopWire.IsCellKind(op) && free.Count < GoopLiveLimit)
+                if (--references == 0 && !IsElectric(op) && free.Count < GoopLiveLimit)
                     free.Push(this);
             }
 

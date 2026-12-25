@@ -1,5 +1,5 @@
 #requires -Version 7.0
-param([switch]$BeforeR8A) # Optional negative control: expect failures on 5c9a31a7.
+param([switch]$BeforeR8A, [string]$WorkspaceBaseline) # Optional negative control: expect failures on 5c9a31a7.
 # Offline C# 5. Compile unchanged product members with the shipping wire and
 # transfer tracker. No game assemblies, live sockets, Unity or Harmony runtime.
 $ErrorActionPreference = 'Stop'
@@ -8,6 +8,18 @@ $ErrorActionPreference = 'Stop'
 $byLeaf = Get-H2UnitIndex (Join-Path $PSScriptRoot '../../../src')
 $repo = (Join-Path $PSScriptRoot '../../..')
 $src = Join-Path $repo 'src'
+if ($WorkspaceBaseline) {
+    if ($BeforeR8A) { throw 'Select one baseline at a time' }
+    $version = git --no-lazy-fetch -C $repo rev-parse --verify --end-of-options "$WorkspaceBaseline^{commit}"
+    if ($LASTEXITCODE) { throw 'Cannot resolve Goop workspace baseline' }
+    $oldSources = @{}
+    foreach ($part in 'Goop','GoopLiveJournal','GoopBaseline') {
+        $path = [IO.Path]::GetRelativePath($repo,$byLeaf.get_Item("EtgMultiplayer$part.cs")).Replace('\','/')
+        $oldSources[$part] = (git --no-lazy-fetch -C $repo show "${version}:$path") -join "`n"
+        if ($LASTEXITCODE) { throw "Cannot read Goop workspace baseline: $path" }
+    }
+    Write-Output "Goop workspace baseline $version (journal, op, sweeps)"
+}
 function CheckPath([string]$path) {
     for ($p = [IO.Path]::GetFullPath($path); $p; $p = [IO.Path]::GetDirectoryName($p)) {
         if ([IO.File]::GetAttributes($p) -band [IO.FileAttributes]::ReparsePoint) { throw "Reparse point: $p" }
@@ -197,7 +209,9 @@ public partial class EtgMultiplayerPlugin {
     int GoopBaselineGcCount() { return 0; }
     void TryGoopBaselineWarmUp(){ throw new NotSupportedException(); }
     void ClearGoopBaselineSender() {}
+#if !GOOP_WORKSPACES
     void QueueGoopChargeRepair(GoopOp o,Peer p,bool provisional=false){ throw new NotSupportedException(); }
+#endif
     GoopDefinition ResolveGoopDefinition(string key,ulong hash) { throw new NotSupportedException(); }
     GoopDefinitionKey VerifyGoopDefinitionForFrame(GoopDefinition d) { return new GoopDefinitionKey(d.name,GoopDefinitionFingerprint(d)); }
     // Keep the production restore batch, owner readback and per-cell receipts.
@@ -209,14 +223,18 @@ public partial class EtgMultiplayerPlugin {
     }
     struct GoopTransformTiming {
         public DeadlyDeadlyGoopManager manager;
+        public ulong opId;
+        public bool counted;
         public struct Burn { public ulong burnOpId; }
         public static bool HasBurnAtOrAfter(EtgMultiplayerPlugin p,IntVector2 cell,ulong id) { return false; }
         public static void RetireBurn(EtgMultiplayerPlugin p,DeadlyDeadlyGoopManager m,IntVector2 c) { throw new NotSupportedException(); }
         public void FinishBurnRefresh(EtgMultiplayerPlugin p,DeadlyDeadlyGoopManager m,IntVector2 c,GoopAddObservation o) { throw new NotSupportedException(); }
     }
     struct GoopTransformWrite { public struct Owners {} }
+#if !GOOP_WORKSPACES
     class GoopTransformFlood { public class Pool { public int active; } }
     void ResetGoopFloods() {}
+#endif
     static int checks, failures;
     static void Check(bool ok,string message) { checks++; if(!ok){failures++; Console.WriteLine("FAIL "+message);} }
     static readonly IntVector2 cell=new IntVector2(0,0), extra=new IntVector2(1,0);
@@ -542,10 +560,219 @@ public partial class EtgMultiplayerPlugin {
         Check(allocated==0,"warm-path allocation");
         return allocated;
     }
+#if GOOP_WORKSPACES
+    void FlushGoopPendingLogLines() {}
+    void CheckGoopRepairResidual() {}
+    void MaybeRunGoopCellCaptureSelfTest() {}
+    void TickGoopDefinitions() {}
+    void TickGoopPostBurstConvergence() {}
+    void TickGoopWatermark() {}
+    void DrainReceivedGoopOps() { throw new NotSupportedException(); }
+    void QueueGoopProactiveCutOffer() { throw new NotSupportedException(); }
+    readonly List<GoopOpWire> liveRead = new List<GoopOpWire>();
+    ulong liveCount;
+    uint liveSequence;
+    bool BroadcastWorldPacket(byte[] bytes) {
+        uint sequence;
+        GoopWireError error;
+        if(!GoopWire.TryReadOpsInto(bytes,ProtocolRevision,goopDefinitions.Count,liveRead,out sequence,out error)
+            || sequence!=++liveSequence) throw new Exception("invalid live sequence or packet");
+        foreach(var entry in liveRead) {
+            if(entry.opId!=++liveCount) throw new Exception("lost or duplicate live op");
+            if(entry.opId>1 && (entry.kind!=GoopWire.OpLine || entry.ax!=1 || entry.ay!=2 || entry.bx!=3 || entry.by!=4
+                || entry.cx!=0.5f || entry.friendlySource || entry.suppressSplashes || entry.remainingTicks!=251
+                || entry.sourceCauseId!=GoopWire.EncodeSourceCause(-17))) throw new Exception("line retained old values");
+        }
+        return reportOutcome==SendResult.Sent;
+    }
+    void Lines(DeadlyDeadlyGoopManager manager,int batches) {
+        for(int batch=0;batch<batches;batch++) {
+            for(int index=0;index<GoopWire.MaxOpsPerMessage;index++)
+                GoopRecord(this,manager,GoopWire.OpLine,1,2,3,4,0.5f,-17,false);
+            TickGoop();
+        }
+    }
+    static void DelayedFlood() {
+        var host=New(true);
+        var peer=new Peer {incarnationId=Guid.NewGuid()};
+        host.peers.Add(peer.handle,peer);
+        var manager=new DeadlyDeadlyGoopManager();
+        manager.goopDefinition.CanBeElectrified=true;
+        manager.goopDefinition.electrifiedTime=2;
+        Time.unscaledTime=10;
+        host.Capture.EnterTransform();
+        var lease=host.Capture.ObserveHostFlood(host,manager,new int[]{1}.GetEnumerator());
+        host.Capture.ExitTransform();
+        GoopRecord(host,manager,GoopWire.OpElectrifyCircle,2,3,1,0,0,-1,false);
+        host.TickGoop();
+        host.Lines(manager,80);
+        Time.unscaledTime=11;
+        Check(lease.MoveNext() && host.GoopChargeRepairFor(1)==null,"flood did not pause until native completion");
+        host.Lines(manager,80);
+        Check(!lease.MoveNext(),"flood did not finish");
+        var repair=host.GoopChargeRepairFor(1);
+        Check(repair!=null && repair.through==1,"late flood lost its pruned seed");
+        host.NoteGoopHostRequest(peer,1,0,GoopWire.RequestWantReplay,false,false,false,true);
+        Check(!host.StartGoopReplayJob() && host.goopLiveCoverage[1].debtThrough==host.goopJournal[0].opId-1,
+            "pruned gap not retained for lagging peer");
+        host.Capture.EnterTransform();
+        var stale=host.Capture.ObserveHostFlood(host,manager,new int[]{1,2}.GetEnumerator());
+        host.Capture.ExitTransform();
+        Check(stale.MoveNext(),"flood never started");
+        host.ResetGoopFloods();
+        Check(!stale.MoveNext() && host.goopFloodPool.active==0,"cancelled generation resumed");
+    }
+    static void JournalWorkspace() {
+        var host=New(true);
+        var peer=new Peer();
+        host.peers.Add(peer.handle,peer);
+        var oil=new DeadlyDeadlyGoopManager();
+        oil.goopDefinition.CanBeIgnited=oil.goopDefinition.ignitionChangesLifetime=true;
+        oil.goopDefinition.ignitedLifetime=2;
+        Time.unscaledTime=10;
+        GoopRecord(host,oil,GoopWire.OpCircle,2,3,65,0,0,7,true);
+        Check(host.goopJournal.Count==0 && host.nextGoopOpId==1,"invalid radius consumed id");
+        host.goopFriendlyAuthorDepth=1;
+        host.Capture.EnterPrimitive(host);
+        host.Capture.NoteBurnRefresh();
+        GoopRecord(host,oil,GoopWire.OpCircle,2,3,1,0,0,7,true);
+        host.Capture.ExitPrimitive();
+        host.goopFriendlyAuthorDepth=0;
+        host.reportOutcome=SendResult.WouldBlock;
+        host.TickGoop();
+        host.NoteGoopHostRequest(peer,1,0,GoopWire.RequestWantReplay,false,false,false,true);
+        Check(host.StartGoopReplayJob(),"pin failed live send for replay");
+        host.reportOutcome=SendResult.Sent;
+        host.Capture.EnterPrimitive(host);
+        host.Capture.ExitPrimitive();
+        Time.unscaledTime=11;
+        var manager=new DeadlyDeadlyGoopManager();
+        manager.goopDefinition.name="new";
+        host.Lines(manager,80);
+        var pinned=host.goopReplayJobValid[0];
+        Check(host.goopJournal[0].opId>1 && pinned.opId==1 && pinned.definitionIndex==0 && pinned.friendlySource
+            && pinned.suppressSplashes && pinned.burnRefreshSeconds==2 && pinned.recordedAt==10
+            && pinned.sourceCauseId==GoopWire.EncodeSourceCause(7),"prune reused delayed replay");
+        peer.incarnationId=Guid.NewGuid();
+        Check(host.BuildGoopReplayDatagrams(1)==1 && host.goopReplayJobValid.Count==0 && host.goopResendQueue.Count==0,
+            "replacement peer inherited replay");
+        host.Lines(manager,1);
+        var fresh=host.liveRead[0];
+        Check(fresh.definitionIndex==1 && fresh.tick==host.goopHostTick && fresh.remainingTicks==251,
+            "stale burn, definition or tick after pin release");
+        const int batches=512;
+        for(int round=1;round<=5;round++) {
+            ulong before=host.liveCount;
+            uint packets=host.liveSequence;
+            long start=GC.GetAllocatedBytesForCurrentThread();
+            host.Lines(manager,batches);
+            long bytes=GC.GetAllocatedBytesForCurrentThread()-start;
+            Check(host.liveCount-before==batches*GoopWire.MaxOpsPerMessage && host.liveSequence-packets==batches
+                && host.goopBatch.Count==0,"journal work or live hits changed");
+            Console.WriteLine("journal round={0} steps={1} ops={2} bytes={3}",round,host.liveSequence-packets,host.liveCount-before,bytes);
+#if WORKSPACE_BASELINE
+            Check(bytes>0,"negative control: missing journal allocation");
+#else
+            Check(bytes==0,"warm non-cell journal allocation");
+#endif
+        }
+    }
+    static void SweepWorkspaces() {
+        var client=New(false);
+        var manifest=new DeadlyDeadlyGoopManager();
+        var claimed=new DeadlyDeadlyGoopManager();
+        claimed.goopDefinition.name="claimed";
+        client.GoopDefinitionIndexFor(manifest.goopDefinition);
+        client.GoopDefinitionIndexFor(claimed.goopDefinition);
+        var resident=new DeadlyDeadlyGoopManager.GoopPositionData();
+        var chunks=new List<GoopBaselineChunk>();
+        client.GoopBaselineBeginCommit(17,chunks,0);
+        client.goopBaselineClaim.Add(claimed,new Dictionary<IntVector2,float>());
+        for(int index=1;index<=130;index++) {
+            manifest.m_goopedCells[new IntVector2(index,1)]=resident;
+            claimed.m_goopedCells[new IntVector2(index,2)]=resident;
+        }
+        client.GoopBaselineManifestSweepStep();
+        client.GoopBaselineSweepStep();
+        Check(manifest.removes==128 && claimed.removes==128,"slices ignored native budget");
+        manifest.m_goopedCells[cell]=resident;
+        claimed.m_goopedCells[extra]=resident;
+        client.GoopBaselineManifestSweepStep();
+        client.GoopBaselineSweepStep();
+        Check(manifest.removes==130 && claimed.removes==130 && manifest.m_goopedCells.ContainsKey(cell)
+            && claimed.m_goopedCells.ContainsKey(extra) && client.installation.Dropped==1,
+            "manager snapshots crossed or recaptured late additions");
+        client.GoopBaselineBeginCommit(18,chunks,0);
+        client.goopBaselineClaim.Add(claimed,new Dictionary<IntVector2,float>());
+        client.GoopBaselineManifestSweepStep();
+        client.GoopBaselineSweepStep();
+        Check(manifest.removes==131 && claimed.removes==131 && client.goopBaselineManifestSweepKeysScanned==1
+            && client.goopBaselineSweepKeys==1,"shorter snapshot replayed previous keys");
+        client.ClearGoopBaselineFloorState();
+        client.GoopBaselineBeginCommit(19,chunks,0);
+        client.GoopBaselineManifestSweepStep();
+        client.GoopBaselineSweepStep();
+        Check(client.goopBaselineManifestSweepKeysScanned==0 && client.goopBaselineSweepKeys==0,
+            "empty floor retained keys");
+
+        var wanted=new Dictionary<IntVector2,float> { {cell,5} };
+        const int size=640;
+        for(int round=-1;round<=5;round++) {
+            long manifestBytes=0,claimBytes=0;
+            int manifestSteps=0,claimSteps=0;
+            int manifestBefore=manifest.removes,claimBefore=claimed.removes;
+            const int passes=32;
+            for(int pass=0;pass<passes;pass++) {
+                client.GoopBaselineBeginCommit(17,chunks,1);
+                client.goopBaselineClaim.Add(claimed,wanted);
+                claimed.m_goopedCells[cell]=resident;
+                for(int index=1;index<=size;index++) {
+                    manifest.m_goopedCells[new IntVector2(index,1)]=resident;
+                    claimed.m_goopedCells[new IntVector2(index,2)]=resident;
+                }
+                client.GoopBaselineCompleteCommit();
+                long start=GC.GetAllocatedBytesForCurrentThread();
+                for(int step=0;step<8 && client.goopBaselineInstallStage==GoopBaselineStageManifestSweep;step++) {
+                    client.goopBaselineInstallYield=false;
+                    client.GoopBaselineManifestSweepStep();
+                    manifestSteps++;
+                }
+                manifestBytes+=GC.GetAllocatedBytesForCurrentThread()-start;
+                Check(client.goopBaselineInstallStage==GoopBaselineStageDrain && manifest.m_goopedCells.Count==0
+                    && client.goopBaselineManifestSweepKeysScanned==size && client.goopBaselineManifestSweepRemoved==size,
+                    "manifest work changed");
+                client.GoopBaselineDrainStep();
+                start=GC.GetAllocatedBytesForCurrentThread();
+                for(int step=0;step<8 && client.goopBaselineInstallStage==GoopBaselineStageSweep;step++) {
+                    client.GoopBaselineSweepStep();
+                    claimSteps++;
+                }
+                claimBytes+=GC.GetAllocatedBytesForCurrentThread()-start;
+                Check(client.goopBaselineInstallStage==GoopBaselineStageCover && client.goopBaselineSweepKeys==size+1
+                    && client.goopBaselineSweepRemoves==size && claimed.m_goopedCells.Count==1 && claimed.m_goopedCells.ContainsKey(cell)
+                    && manifest.authorized && claimed.authorized && client.installation.Dropped==0,"claim work or authority changed");
+            }
+            if(round<=0) continue;
+            int removedManifest=manifest.removes-manifestBefore,removedClaim=claimed.removes-claimBefore;
+            Console.WriteLine("sweeps round={0} passes={1} manifestSteps={2} claimSteps={3} removes={4}/{5} manifestBytes={6} claimBytes={7}",
+                round,passes,manifestSteps,claimSteps,removedManifest,removedClaim,manifestBytes,claimBytes);
+            Check(removedManifest==size*passes && removedClaim==size*passes,"lost native removals");
+            Check(manifestSteps==passes*5 && claimSteps==passes*6,"sweep pacing changed");
+#if WORKSPACE_BASELINE
+            Check(manifestBytes>0 && claimBytes>0,"negative control: missing snapshot allocation");
+#else
+            Check(manifestBytes==0 && claimBytes==0,"warm key snapshot allocation");
+#endif
+        }
+    }
+#endif
     public static int Main() {
         Check(ProtocolRevision==255 && WireProtocol.CompatibilityRevision==415,"protocol contract");
         Sweeps(); LostEnd(); Floor(); Friendly(); Custom();
         long bytes=Warm();
+#if GOOP_WORKSPACES
+        DelayedFlood(); JournalWorkspace(); SweepWorkspaces();
+#endif
         Console.WriteLine("R8A checks={0} failures={1} warm=8192 allocatedBytes={2} wire={3} compat={4} nativeUnityExecution=false",
             checks,failures,bytes,ProtocolRevision,WireProtocol.CompatibilityRevision);
         return failures==0?0:1;
@@ -553,6 +780,10 @@ public partial class EtgMultiplayerPlugin {
 '@
 
 if (!$BeforeR8A) {
+    $fixture = "#define GOOP_WORKSPACES`nusing System.Collections;`n" + $fixture
+    if ($WorkspaceBaseline) { $fixture = "#define WORKSPACE_BASELINE`n" + $fixture }
+    $members += 'TickGoop','StartGoopReplayJob','BuildGoopReplayDatagrams','FinishGoopReplayJob','GoopResendJobSlotOwned','ConsumeGoopHostRequest',
+        'GoopTransformFlood','ResetGoopFloods','GoopObserveHostFlood','ObserveGoopCaptureFlood','QueueGoopChargeRepair','GoopChargeRepairFor','GoopChargeRepair'
     # Update only fixture setup and observations; the historical negative still gets its original fields.
     $fixture = $fixture.Replace('using System;', 'using System; using EtgMultiplayerGoopState = EtgMultiplayer.EtgMultiplayerPlugin; using GoopDefinitionCatalog = EtgMultiplayer.EtgMultiplayerPlugin.GoopDefinitionCatalog;').
         Replace('struct GoopTransformTiming {','internal struct GoopTransformTiming {').
@@ -577,6 +808,8 @@ function Add-R8Owner($part,$owner,$field,[string]$uses = '',[switch]$Nested,$Hos
         if (!$Nested -or @($HostPart).Count -ne 1 -or $HostPart.Identifier.ValueText -cne 'EtgMultiplayerPlugin' -or
             $HostPart.Parent.Name.ToString() -cne 'EtgMultiplayer') { throw "Missing or ambiguous plugin partial: $part" }
         $HostPart.Members
+    } elseif ($WorkspaceBaseline -and $part -ceq 'LiveJournal') {
+        [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($oldSources.GoopLiveJournal,$cs5).GetRoot().Members[0].Members
     } else { Get-H2GoopUnitMembers $byLeaf "Goop$part" -NamespaceTypes:(!$Nested) }
     $nodes = @($candidates | Where-Object { $_.Identifier.ValueText -ceq $owner })
     if ($nodes.Count -ne 1) { throw "Missing or ambiguous owner $owner" }
@@ -637,6 +870,7 @@ foreach ($part in $parts) {
     $path = $byLeaf.get_Item("EtgMultiplayer$part.cs")
     CheckPath $path
     $text = if ($BeforeR8A) { Before $part }
+        elseif ($WorkspaceBaseline -and $oldSources.ContainsKey($part)) { $oldSources[$part] }
         # Current Goop source segments are read independently.
         else { [IO.File]::ReadAllText($path) }
     $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($text,$cs5)

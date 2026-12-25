@@ -21,8 +21,9 @@ namespace EtgMultiplayer
             ushort index = GoopDefinitionCatalog.IndexFor(goopState, def);
             if (index == 0xFFFF) { goopState.Capture.RecordDefinitionOverflow(); return; }
             goopState.goopStamps++;
-            bool electric = op == GoopWire.OpElectrifyCircle || op == GoopWire.OpElectrifyLine;
-            GoopOp record = goopState.Capture.TakePublication(electric);
+            bool electric = GoopOp.IsElectric(op);
+            GoopOp record = !electric && goopState.goopFreeCells.Count != 0
+                ? goopState.goopFreeCells.Pop() : goopState.Capture.TakePublication(electric);
             record.op = op;
             record.definitionIndex = index;
             record.opId = goopState.Capture.AllocateOpId();
@@ -32,8 +33,8 @@ namespace EtgMultiplayer
                 ? Port.TransformLifespan(op, def)
                 : (op != GoopWire.OpRemoveCircle && def.usesLifespan
                     ? def.lifespan + def.fadePeriod : float.MaxValue);
-            if (op <= GoopWire.OpRect && goopState.Capture.PrimitiveBurnRefresh)
-                record.burnRefreshSeconds = Port.TransformLifespan(GoopWire.OpIgniteCell, def);
+            record.burnRefreshSeconds = op <= GoopWire.OpRect && goopState.Capture.PrimitiveBurnRefresh
+                ? Port.TransformLifespan(GoopWire.OpIgniteCell, def) : 0f;
             if (sourceCause == 0) goopState.goopSourceCauseZeroCaptured++;
             record.sourceCauseId = GoopWire.EncodeSourceCause(sourceCause);
             // Preserve the host's native suppressSplashes argument for area replay.
