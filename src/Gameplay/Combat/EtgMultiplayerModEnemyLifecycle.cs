@@ -1689,7 +1689,7 @@ namespace EtgMultiplayer
                         recentDeathDescriptors.RemoveAt(0);
                 }
             }
-            // #94：快照必须**先于**描述符与移除包发出。这一帧的 `alive` 里包含刚判死的那几具
+            // #94：快照必须先于移除包提交。这一帧的 `alive` 里包含刚判死的那几具
             // （见上面 dead 分支），客机要先把它们的最终位置记进 `EnemyState`，才能让尸体停对地方；
             // 一旦移除包先到，客机会为这个 id 建墓碑，之后所有快照都被 `IsEnemyTombstoned` 丢弃。
             enemyLifecycleState.lastActiveEnemySnapCount = alive.Count;
@@ -1746,12 +1746,12 @@ namespace EtgMultiplayer
             float now = Time.unscaledTime;
             bool peerCongested = false;
             uint totalLoss = 0u;
-            SteamSocketsTransport sockets = activeTransport as SteamSocketsTransport;
+            IPeerCongestionProbe congestion = activeTransport as IPeerCongestionProbe;
             foreach (KeyValuePair<PeerHandle, Peer> kv in peers)
             {
                 Peer peer = kv.Value;
                 if (peer == null || peer.assignedSlot <= 0 || peer.lastRx >= PeerTimeout) continue;
-                if (sockets != null && sockets.IsPeerCongested(kv.Key)) peerCongested = true;
+                if (congestion != null && congestion.IsPeerCongested(kv.Key)) peerCongested = true;
                 if (peer.hasDatagramBaseline) totalLoss += DatagramLossOf(peer);
             }
             if (totalLoss > enemyLifecycleState.lastObservedDatagramLoss)
