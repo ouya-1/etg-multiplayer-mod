@@ -1,91 +1,92 @@
 #requires -Version 7.0
+using namespace System.Management.Automation.Language
 param(
     [string]$SourceRoot = ((Join-Path $PSScriptRoot '../../..')),
     [switch]$NegativeControls
 )
 $ErrorActionPreference = 'Stop'
+$root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
 $src = Join-Path (Resolve-Path -LiteralPath $SourceRoot).Path 'src'
-$productFile = Join-Path $src 'Gameplay/ItemsAndOther/Loot/EtgMultiplayerCompatChestReconnect.cs'
-$pickupsFile = Join-Path $src 'Gameplay/ItemsAndOther/Loot/EtgMultiplayerCompatPickups.cs'
-$envFile = Join-Path $src 'World/EtgMultiplayerEnvironment.cs'
-$floorsFile = Join-Path $src 'World/EtgMultiplayerFloors.cs'
-$protoFile = Join-Path $src 'Networking/EtgMultiplayerProtocol.cs'
-$fixture = Join-Path $PSScriptRoot 'CompatChestReconnectTests.cs'
-$compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
-
-$out = Join-Path ([IO.Path]::GetTempPath()) ('etgm-compat-chest-reconnect-' + [guid]::NewGuid().ToString('N'))
-$null = New-Item -ItemType Directory -Path $out
-$exe = Join-Path $out 'CompatChestReconnectTests.exe'
-$mutated = Join-Path $out 'MutatedChestReconnect.cs'
-
-$hasProduct = Test-Path -LiteralPath $productFile
-$envText = & (Join-Path $PSScriptRoot '../../../tools/extract_product_members.ps1') -Source $src -Domain Environment
-$floorsText = [IO.File]::ReadAllText($floorsFile)
-$protoText = [IO.File]::ReadAllText($protoFile)
-$wiringPresent = $envText.Contains('NotifyCompatChestReconnectOpenChanged') `
-    -and $envText.Contains('HandleCompatChestReconnectSnapshot') `
-    -and $envText.Contains('ClearCompatChestReconnectState') `
-    -and $floorsText.Contains('ReplayCompatChestReconnectSnapshotsTo')
-$compatRevUnchanged = ($protoText -match 'CompatibilityRevision\s*=\s*\d+;')
-
-"MODE=offline-csharp5-clr; source=$src; has_product=$hasProduct; wiring_present=$wiringPresent; compat_rev_388=$compatRevUnchanged; output=$out"
-
-try {
-    if (-not $hasProduct -or -not $wiringPresent) {
-        # Baseline comparison mode (e.g. e1dee0ab): compile with BASELINE_NO_PR23 so every PR23 case runs and fails behaviorally.
+if (!(Get-ChildItem -LiteralPath $src -Recurse -File -Filter 'EtgMultiplayerCompatChestReconnect.cs')) {
+    $pickupsFile = (Get-ChildItem -LiteralPath $src -Recurse -File -Filter 'EtgMultiplayerCompatPickups.cs').FullName
+    $fixture = Join-Path $PSScriptRoot 'CompatChestReconnectTests.cs'
+    $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
+    $exe = Join-Path ([IO.Path]::GetTempPath()) ("chest-baseline-$([guid]::NewGuid()).exe")
+    try {
         & $compiler /nologo /langversion:5 /codepage:65001 /nowarn:0649 /define:BASELINE_NO_PR23 /target:exe "/out:$exe" $pickupsFile $fixture
         if ($LASTEXITCODE) { throw "Baseline fixture compile failed: $LASTEXITCODE" }
         & $exe
-        $code = $LASTEXITCODE
-        if (-not $wiringPresent) { Write-Host 'FAIL thin-wiring-missing' }
-        exit $(if ($code -ne 0) { $code } else { 1 })
+        throw 'FAIL baseline lacks chest reconnect'
+    } finally {
+        [IO.File]::Delete($exe)
     }
+}
 
-    if (-not $compatRevUnchanged) {
-        Write-Host 'FAIL compat-revision-bumped'
-        exit 1
-    }
-
-    & $compiler /nologo /langversion:5 /codepage:65001 /nowarn:0649 /target:exe "/out:$exe" $pickupsFile $productFile $fixture
-    if ($LASTEXITCODE) { throw "Candidate fixture compile failed: $LASTEXITCODE" }
-    & $exe
-    $code = $LASTEXITCODE
-    if ($code -ne 0) { exit $code }
-
-    if ($NegativeControls) {
-        $productText = [IO.File]::ReadAllText($productFile)
-        foreach ($control in @(
-            @('replay-open-anim',
-              'ApplyStaticClipFrame(target, openAnim, true);',
-              'ApplyStaticClipFrame(target, openAnim, true); target.spriteAnimator.Play(openAnim);',
-              'FAIL reconnect-open-custom-chest-silent-terminal'),
-            @('skip-floor-boundary-check',
-              'msg.SessionEpoch != sessionEpoch || msg.FloorGeneration != myFloor) return false;',
-              'false) return false;',
-              'FAIL reject-old-floor-snapshot-on-new-floor'),
-            @('extra-loot-roll',
-              'if (target.spriteAnimator != null) target.spriteAnimator.Stop();',
-              'if (target.spriteAnimator != null) target.spriteAnimator.Stop(); target.DetermineContents();',
-              'FAIL late-join-closed-custom-chest')
-        )) {
-            $needle = $control[1]
-            $replacement = $control[2]
-            $broken = $productText.Replace($needle, $replacement)
-            if ($broken -ceq $productText) { throw "Negative control needle not found: $($control[0])" }
-            [IO.File]::WriteAllText($mutated, $broken, [Text.UTF8Encoding]::new($false))
-            & $compiler /nologo /langversion:5 /codepage:65001 /nowarn:0649 /target:exe "/out:$exe" $pickupsFile $mutated $fixture
-            if ($LASTEXITCODE) { throw "Negative control compile failed: $($control[0])" }
-            $observed = @(& $exe)
-            if ($LASTEXITCODE -ne 1 -or $observed -cnotcontains $control[3]) {
-                throw "Negative control $($control[0]) was not caught (exit=$LASTEXITCODE)"
-            }
-            Write-Host ("CONTROL caught: " + $control[0] + " (" + $control[3] + ")")
+$m6 = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '../World/test_m6_chest_volley.ps1'))
+$runChest = $null
+$setup = foreach ($statement in [scriptblock]::Create($m6).Ast.EndBlock.Statements) {
+    if ($statement -is [AssignmentStatementAst] -and $statement.Left.Extent.Text -cin '$root','$src') { continue }
+    if ($statement -is [PipelineAst]) {
+        $command = $statement.PipelineElements[0]
+        if ($command -is [CommandAst] -and $command.GetCommandName() -ceq 'Run-M6') {
+            if ($command.CommandElements[1].Value -ceq 'Chest') { $runChest = [scriptblock]::Create($statement.Extent.Text) }
+            break
         }
     }
-    exit 0
-} finally {
-    foreach ($p in $exe, $mutated) {
-        if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Force }
+    $statement.Extent.Text
+}
+if (!$runChest) { throw 'Missing M6 chest projection' }
+. ([scriptblock]::Create($setup -join "`n"))
+
+$floors = Resolve-Source 'EtgMultiplayerFloors.cs'
+$wiring = @(
+    @{ Sources = $trees.env,$trees.scene,$trees.views; Calls = 'NotifyCompatChestReconnectOpenChanged','HandleCompatChestReconnectSnapshot','ClearCompatChestReconnectState' }
+    @{ Sources = (Parse-M6 ([IO.File]::ReadAllText($floors)) $floors); Calls = 'ReplayCompatChestReconnectSnapshotsTo' }
+)
+foreach ($group in $wiring) {
+    $calls = foreach ($tree in $group.Sources) {
+        foreach ($node in $tree.GetRoot().DescendantNodes()) {
+            if ($node -is [Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax]) { $node.Expression.ToString().Split('.')[-1] }
+        }
     }
-    if (Test-Path -LiteralPath $out) { [IO.Directory]::Delete($out) }
+    foreach ($required in $group.Calls) {
+        if ($required -cnotin $calls) { throw "FAIL thin-wiring-missing: $required" }
+    }
+}
+$magic = Members-M6 reconnectTest 'Magic' WireProtocol
+$wire = (Members-M6 protocol 'Magic CompatibilityRevision' WireProtocol) -join "`n"
+$trees.reconnectTest = Parse-M6 ($trees.reconnectTest.ToString().Replace($magic, $wire)) $files.reconnectTest
+& $runChest
+
+if ($NegativeControls) {
+    $productText = $trees.reconnect.ToString()
+    foreach ($control in @(
+        @('replay-open-anim',
+          'return ApplyStaticClipFrame(target, openAnim, true);',
+          'target.spriteAnimator.Play(openAnim); return ApplyStaticClipFrame(target, openAnim, true);',
+          'FAIL reconnect-open-custom-chest-silent-terminal'),
+        @('skip-floor-boundary-check',
+          'msg.FloorGeneration != port.ClientFloor', 'false',
+          'FAIL reject-old-floor-snapshot-on-new-floor'),
+        @('extra-loot-roll',
+          'if (target.spriteAnimator != null) target.spriteAnimator.Stop();',
+          'if (target.spriteAnimator != null) target.spriteAnimator.Stop(); target.DetermineContents();',
+          'FAIL late-join-closed-custom-chest')
+    )) {
+        if ([regex]::Matches($productText, [regex]::Escape($control[1])).Count -ne 1) { throw "Expected one mutation site: $($control[0])" }
+        $trees.reconnect = Parse-M6 ($productText.Replace($control[1], $control[2])) $files.reconnect
+        $output = [IO.StringWriter]::new()
+        $original = [Console]::Out
+        try {
+            [Console]::SetOut($output)
+            & $runChest
+            throw "Negative control passed: $($control[0])"
+        } catch {
+            if ($_.Exception.Message -cne 'Chest failed') { throw }
+        } finally {
+            [Console]::SetOut($original)
+        }
+        if (($output.ToString() -split '\r?\n') -cnotcontains $control[3]) { throw "Wrong failure for $($control[0]): $output" }
+        Write-Host "CONTROL caught: $($control[0]) ($($control[3]))"
+    }
 }

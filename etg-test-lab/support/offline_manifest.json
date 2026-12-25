@@ -7016,6 +7016,11 @@
       "review": "Audits T3 routing and explicit missing contracts using isolated controls, without executing routed suites."
     },
     {
+      "path": "offline/Session/test_compat_chest_reconnect.ps1",
+      "capabilities": ["offline", "source", "compiler"],
+      "review": "Checks chest reconnect wiring, terminal replay, floor rejection and loot preservation with the in-memory M6 chest projection."
+    },
+    {
       "path": "offline/Session/test_foyer_lobby_diagnostics.ps1",
       "capabilities": ["offline", "source", "compiler", "scratch"],
       "review": "Exercises managed foyer gates, lobby handlers and diagnostic rejection paths with a local compiler."
@@ -7024,6 +7029,11 @@
       "path": "offline/Session/test_r18_a_session.ps1",
       "capabilities": ["offline", "source", "compiler", "scratch"],
       "review": "Checks identity admission, deferred black hole ends, active item requests and independent session state."
+    },
+    {
+      "path": "offline/Session/test_r28_a_reconnect.ps1",
+      "capabilities": ["offline", "source", "compiler", "scratch"],
+      "review": "Compiles managed recovery, hand, mesh and reflection probes in private scratch to check handshake payload validity, ownership and warm allocations."
     },
     {
       "path": "offline/Session/test_replace_stop_session.ps1",

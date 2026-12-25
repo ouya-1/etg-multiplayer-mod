@@ -1,6 +1,5 @@
 #requires -Version 7.0
-# Offline projections, not Unity/Mono samples. Reuse only the C# literals of
-# prior fixtures; no Invoke-Expression, test edits, game assets or sockets.
+# Offline projections, not Unity/Mono samples. No game assets or sockets.
 function UnitPath($name) {
     $found = @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot '../../../src') -File -Recurse -Filter "EtgMultiplayer$name.cs")
     if ($found.Count -ne 1) { throw "Missing/ambiguous: $name" }
@@ -95,6 +94,9 @@ function Run-CS($name,$body,[string[]]$paths=@()) {
 
 function Session-Probe {
     $f=@(Fixture r26_a_session)
+    $encoder=[regex]::new('\bvoid\s+EncodeRecoveryInventory\s*\([^)]*\bBinaryWriter\s+\w+\s*\)\s*\{')
+    if($encoder.Matches($f[3]).Count -ne 1){throw 'Expected one R26A inventory writer'}
+    $instrumented=$encoder.Replace($f[3],'$0 encodes++;')
     . (Join-Path $PSScriptRoot '../../support/t3/Session/HighLockSources.ps1') $src
     . (Join-Path $PSScriptRoot '../../support/t3/Session/R26A.ps1')
     $r26Inputs += Get-T3Path UdpConnectTarget
@@ -109,7 +111,7 @@ function Session-Probe {
         Get-T3Members SessionAuthorityAccess 'retiredProjectileOrigins retiredProjectileOrder retiredProjectileWire retiredProjectileEpoch'
         $f[2]
         $r26Assignment
-        ($f[3].Replace('var b=new byte[8];ReconnectWrite','encodes++;var b=new byte[8];ReconnectWrite') -replace '(?s)SendResult TrySendWorldPacketToPeer\(byte\[\] p,PeerHandle h\)\{.*?return SendResult\.Sent;\s*\}', '')
+        ($instrumented -replace '(?s)SendResult TrySendWorldPacketToPeer\(byte\[\] p,PeerHandle h\)\{.*?return SendResult\.Sent;\s*\}', '')
         Slice PickupState 'state.damageCooldown = Mathf.Max(0f, active.CurrentDamageCooldown);' 'state.roomCooldown = Math.Max(0, active.CurrentRoomCooldown);'
         $f[4]
         Slice PickupState 'active.CurrentDamageCooldown = state.damageCooldown;' 'active.CurrentRoomCooldown = state.roomCooldown;'
@@ -177,8 +179,12 @@ function Session-Probe {
             var fresh=c.AckFor(c.handshake);
             j.damageApplied++;
             Check(!c.ClientRecoveryHandshakeMatches(fresh,c.manualPeer),"payload changed before ACK");
+            int beforeSend=encodes;
             c.handshake=null;c.clientRecoveryProgress.RequestHandshake();c.TickReady();
-            Check(c.handshake==null&&encodes>before,"payload changed before send");
+            Console.WriteLine("R28A changed payload retry={0} ackEncodes={1} sent={2} sendEncodes={3}",
+                retry,beforeSend-before,c.handshake!=null,encodes-beforeSend);
+            Check(c.handshake==null,"payload changed before send");
+            Check(encodes>beforeSend,"changed payload not re-encoded before send");
             j.damageApplied--;c.clientRecoveryProgress.RequestHandshake();c.TickReady();
             Check(c.handshake!=null&&c.ClientRecoveryHandshakeMatches(c.AckFor(c.handshake),c.manualPeer),"renewed send");
         }
@@ -245,15 +251,12 @@ function OwnerLease {
 function Hands-Probe {
     $f=Fixture r26_b_weapons
     $head=(Part $f 'using System;' '    void SpawnRemoteFireCasing(')
-    # Nested engine substitutes appear in the signatures of internal weapon types.
-    $head=$head -replace '(?m)^    (class|struct) ', '    internal $1 '
+    $head=$head.Replace('using EtgMultiplayerWeaponsState = EtgMultiplayerPlugin;', '')
+    $head=$head.Replace('void SendWeaponDescriptor(){answers++;}', '')
     $head=$head.Replace('void RequestWeaponDescriptor(Peer p){}','int requests;void RequestWeaponDescriptor(Peer p){requests++;}')
-    $head=$head.Replace('float RemoteGunClipFps(', 'static float RemoteGunClipFps(').Replace('void SpawnRemoteReloadClip(', 'static void SpawnRemoteReloadClip(').Replace('int shells,clips;', 'int shells; static int clips;').Replace('float shellX,clipX;', 'float shellX; static float clipX;')
-    # Only the legacy fixture's cleanup sinks used the flattened weapons state.
     $head=$head -creplace '(remoteChargeStates|remoteGunVisuals|remoteSecondaryGunVisuals)\.Remove\(s\)', 'weaponsState.$1.Remove(s)'
     $head=$head.Replace('static class Mathf {','static class Mathf { public static float Min(float a,float b){return Math.Min(a,b);}')
     $head=$head.Replace('public ushort template=7;', 'public ushort template=7; public Vector3 position; public float angle;')
-    $head=$head.Replace('public bool shell;', 'public bool shell,derivedVisual;')
     $head=$head.Replace('public GameObject shellCasing=', 'public float AdjustedReloadTime=1f; public GameObject shellCasing=')
     $head=$head.Replace('public string reloadAnimation,emptyReloadAnimation;',
         'public string reloadAnimation,emptyReloadAnimation,shootAnimation; public int shellsToLaunchOnFire=1,shellCasingOnFireFrameDelay=1;')
@@ -281,7 +284,7 @@ function Hands-Probe {
             'WeaponOwnerForSlot','WeaponDescriptorOriginCurrent','IngestWeaponDescriptor','PeerForSlot','DescriptorFor','SendWeaponDescriptor')
         'internal struct WeaponDescriptorPort {'
         Pick PlayerMeshes @('owner','WeaponDescriptorPort','Magic','MsgWeaponDescriptor','HandOffsetScale','WireSession','Epoch',
-            'FromWireGunId','OriginCurrent','ResolveGun','ResolveForm','ResolveAtlas') WeaponDescriptorPort
+            'FromWireGunId','OriginCurrent','ResolveGun','ResolveForm','ResolveAtlas','Log') WeaponDescriptorPort
         '} static class WeaponDescriptorFlow {'
         (Pick WeaponDescriptorWire @('ReadQuantised','CollectionHash','SameWeaponIdentity','SameWeaponSample','IngestWeaponDescriptor') WeaponDescriptorFlow) -creplace '\bPort\b','WeaponDescriptorPort' -creplace '\bPlugin\b','EtgMultiplayerPlugin'
         '}'
@@ -296,10 +299,9 @@ function Hands-Probe {
         Pick ShooterContactCue @('RemoteGunVisual','GunVisualResource')
         'internal struct RemoteWeaponVisualPort {'
         Pick ShooterContactCue @('owner','RemoteWeaponVisualPort','FirePhase','ChargePhase','FlipDebounce','State','DescriptorFor','EnvelopeReady','RequestDescriptor','ConsumeOperation','LogRemoteGun') RemoteWeaponVisualPort
-        '}'
-        $visual=Pick WeaponRemoteVisual @('UpdateRemoteGunVisual','UpdateRemotePrimaryGunVisual','UpdateRemoteSecondaryGunVisual') RemoteWeaponVisualRuntime
-        $visual -creplace '\bPort\b','RemoteWeaponVisualPort' -creplace 'port\.Presentation\.OriginCurrent','WeaponDescriptorOriginCurrent' -creplace 'port\.Presentation\.Log','LogBoth' -creplace 'gunPresentation\.Retire\(port\.Presentation, ','RetireRemoteGunPresentation(' -creplace 'gunPresentation\.Tick\(port\.Presentation, slot, peer, descriptor, visual,\s*weaponsState\.gunVisualResources, RemoteWeaponVisualPort.FirePhase, RemoteWeaponVisualPort.CapturedFire\);','TickRemoteGunPresentation(slot,peer,descriptor,visual);' -creplace '(?<!UpdateRemote(?:Primary|Secondary)GunVisual)\(port, ', '('
-        'void UpdateRemoteGunVisual(Peer peer,GameObject ghost){UpdateRemoteGunVisual(new RemoteWeaponVisualPort(this),peer,ghost);}'
+        'internal WeaponDescriptorPort Presentation { get { return new WeaponDescriptorPort(owner); } } }'
+        (Pick WeaponRemoteVisual @('UpdateRemoteGunVisual','UpdateRemotePrimaryGunVisual','UpdateRemoteSecondaryGunVisual') RemoteWeaponVisualRuntime) -creplace '\bPort\b','RemoteWeaponVisualPort'
+        Pick ShooterContactCue 'UpdateRemoteGunVisual'
         'internal sealed class EtgMultiplayerWeaponsState {'
         Pick WeaponsState @('remoteGunOperations','remoteGunOperationSegments','remoteGunReloadWindows','descriptorAccepted',
             'descriptorLastRefusal','descriptorCollectionUnresolved','descriptorDrawnFromHash','remoteGunDescriptors','remoteWeaponDescriptorHeads',
@@ -317,9 +319,6 @@ function Hands-Probe {
             'RecordOperationReset','RecordReloadCancelSkip','Replay','FailureLogAt','RecordFailureLog') WeaponOperationReplayCore
         '}'
 @'
-    // Shadow rendering and muzzle VFX are sinks, not the hand identity under test.
-    void ObservePrimary(Peer p,ushort floor){}
-    void ObserveRemoteMuzzlePhases(Peer p,RemoteSecondarySample sample){}
     long remoteCasingRetiredSkips;
     bool TakeRemoteCasingLog(){return false;}
     class WaitForSeconds { public WaitForSeconds(float t){} }
@@ -424,13 +423,14 @@ function Hands-Probe {
 }
 
 function Meshes-Probe {
-    $t=@(Fixture r27_b_playermeshes)
-    $t[1]=$t[1].Replace('class Peer {','internal class Peer {').Replace('enum PeerHandle {','internal enum PeerHandle {')
-    $t[1]=$t[1].Replace('void ApplyPlayerMeshVisual(RemotePlayerMesh mesh) { uploads++; }','')
+    $fixture=Fixture r27_b_playermeshes
+    $discovery=Part $fixture 'class CompatPickupWireMap {' '    static byte[] Fragment('
+    $discovery=$discovery.Replace('void ApplyPlayerMeshVisual(RemotePlayerMesh mesh) { uploads++; }','')
+    $projection=& (Join-Path $PSScriptRoot '../Networking/test_r4_beams_relay_lease.ps1') -EmitProjection
     $p=Join-Path $PSScriptRoot '../Networking/CompatBeamRelayTests.cs'
     Plain $p
     $f=[IO.File]::ReadAllText($p).Replace([string][char]13,'')
-    $unity=(Part $f 'using System;' 'namespace EtgMultiplayer').Replace(
+    $unity=$projection.Unity.Replace(
         'return a.x == b.x && a.y == b.y && a.z == b.z;', 'return (a-b).sqrMagnitude < 1e-10f;')
     $paths=@(
         Pick PlayerMeshes @('MaxPlayerMeshVertices','meshQueuedSendBytes','localPlayerMeshes','localPlayerTrails',
@@ -442,14 +442,19 @@ function Meshes-Probe {
             'ReturnSendQueueBuffers','ResolveBeamMainSprite','PrimaryBeamType','RegisterLocalBeamImmediate','ValidQuadPattern',
             'ReadQuadPattern','DiscoverLocalPlayerMeshesFromRegistry','ReconcileBeamSprites','DiscoverLocalPlayerMeshes',
             'SameTrailBinding','CaptureLocalPlayerMesh','CaptureLocalPlayerMeshInternal','ForgetLocalPlayerMesh')
-        'void CaptureRegisteredPlayerTrail(PlayerTrailSource source,tk2dBaseSprite sprite){throw new Exception("unexpected registered trail");}'
         Pick BigShotgun 'PlayerShotOwnerLease'
         Pick PlayerShots 'PlayerShotSprite'
         Part $f 'private sealed class NetworkProjectile' '#if !PR14_CANDIDATE'
     ) -join [Environment]::NewLine
+    $discovery=$discovery.Replace('/*PATHS*/',$paths)
+    $unused='void DestroyPlayerShotVisual(PlayerShot p) {}'
+    if (!$discovery.Contains($unused) -or [regex]::Matches($discovery,'\bDestroyPlayerShotVisual\b').Count -ne 1) {
+        throw 'Expected only the unused R27B DestroyPlayerShotVisual stub in Discovery'
+    }
     $code=@(
-        $unity.Replace('public void MarkDynamic()',$t[0])
-        (Part $t[1] 'namespace EtgMultiplayer {' '    static byte[] Fragment(').Replace('/*PATHS*/',$paths)
+        $unity
+        'namespace EtgMultiplayer {'
+        $discovery.Replace($unused,'')
 @'
     void BroadcastWorldPacket(byte[] packet){throw new Exception("unexpected broadcast");}
     static int Main() {
