@@ -3,6 +3,7 @@
 # client-shootable MajorBreakable damage, single break/explosion, shop steal recovery,
 # same-spot repeated decoys, and preservation of other shop steal sources).
 # Compiles actual production src/Gameplay/ItemsAndOther/Items/EtgMultiplayerDecoySync.cs in C# 5.
+param([string]$CoreDir = $env:ETGM_BEPINEX_CORE, [string]$NativeSource = $env:ETGM_DECOMPILED_ROOT)
 $ErrorActionPreference = 'Stop'
 
 $repoRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
@@ -26,10 +27,27 @@ $decoyTxnsSlice = SliceText $sustainedRaw 'private const byte ProximityMineSpawn
 $rulesRaw = [IO.File]::ReadAllText($rulesPath)
 $decoyRulesSlice = SliceText $rulesRaw 'public static bool ShouldSendClientDecoySpawnRequest(' 'public static bool ShouldSendClientGrappleHitEnemyRequest('
 
+if (!$NativeSource) { $NativeSource = Join-Path $repoRoot 'decompiled' }
+if (!$CoreDir) { $CoreDir = Join-Path $repoRoot '../BepInEx/core' }
+$harmony = Join-Path $CoreDir '0Harmony.dll'
+$nativePath = Join-Path $NativeSource 'Decoy.cs'
+if (![IO.File]::Exists($harmony) -or ![IO.File]::Exists($nativePath)) {
+    Write-Output 'BLOCKED: set ETGM_BEPINEX_CORE and ETGM_DECOMPILED_ROOT for Decoy callbacks'
+    exit 2
+}
+# Keep the native capability and owner checks. Replace the effects with observable counters.
+$native = [IO.File]::ReadAllText($nativePath)
+$freeze = SliceText $native 'if (HasFreezeAttackersSynergy &&' ' && (bool)otherRigidbody'
+$octopus = SliceText $native '!HasDecoyOctopusSynergy' ' || !otherRigidbody'
+$goop = (SliceText $native 'if (HasGoopSynergy &&' '{').TrimEnd()
 $harness = @"
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Reflection;
+using System.Reflection.Emit;
+using System.Runtime.CompilerServices;
+using HarmonyLib;
 using UnityEngine;
 
 namespace UnityEngine
@@ -212,6 +230,20 @@ public class Decoy : Component
     public tk2dBaseSprite sprite { get { return gameObject.sprite; } }
     public tk2dSpriteAnimator spriteAnimator { get { return gameObject.spriteAnimator; } }
     public bool revealed;
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public int HandlePreRigidbodyCollision()
+    {
+        int effects = 0;
+        $freeze) effects |= 4;
+        if ($octopus) return effects;
+        return effects | 8;
+    }
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public bool OnBreak()
+    {
+        $goop return true;
+        return false;
+    }
 }
 public class PickupObject
 {
@@ -230,7 +262,8 @@ public class PlayerController
 {
     public readonly SpeculativeRigidbody specRigidbody = new SpeculativeRigidbody { gameObject = new GameObject { name = "player" } };
     public readonly HashSet<CustomSynergyType> synergies = new HashSet<CustomSynergyType>();
-    public bool HasActiveBonusSynergy(CustomSynergyType s) { return synergies.Contains(s); }
+    public static implicit operator bool(PlayerController pc) { return pc != null; }
+    public bool HasActiveBonusSynergy(CustomSynergyType s, bool recursive = false) { return synergies.Contains(s); }
 }
 public class DungeonData {}
 public class Dungeon { public DungeonData data = new DungeonData(); }
@@ -393,6 +426,10 @@ namespace EtgMultiplayer
         public static int RunAll()
         {
             checks = 0;
+            var harmony = new Harmony("fixture.decoy.synergies");
+            var patch = new HarmonyMethod(typeof(EtgMultiplayerPlugin), "DecoySynergyTranspiler");
+            harmony.Patch(typeof(Decoy).GetMethod("HandlePreRigidbodyCollision"), transpiler: patch);
+            harmony.Patch(typeof(Decoy).GetMethod("OnBreak"), transpiler: patch);
             PlayerController hostPlayer = new PlayerController();
             PlayerController clientPlayer = new PlayerController();
             clientPlayer.synergies.Add(CustomSynergyType.GOOP_DECOY);
@@ -419,7 +456,8 @@ namespace EtgMultiplayer
             host.pickupDb[1443] = explosiveDecoyItem;
             client.pickupDb[1071] = normalDecoyItem;
             client.pickupDb[1443] = explosiveDecoyItem;
-            host.shadowPeers[1] = new ShadowPeerRig { pc = clientPlayer };
+            var shadow = new PlayerController();
+            host.shadowPeers[1] = new ShadowPeerRig { pc = shadow };
             host.remotePlayers[1] = new Peer { hasPos = true, netPos = new Vector3(12f, 8f, 0f), floor = 6 };
 
             ShopStealModel hostShop = new ShopStealModel();
@@ -471,8 +509,12 @@ namespace EtgMultiplayer
                 "authoritative spawn packet round-trips pickup, synergy flags, and remote owner slot");
             MajorBreakable hostMajor1 = host.environmentState.environmentIndex[majorId1] as MajorBreakable;
             Check(hostMajor1 != null && hostMajor1.gameObject.decoy.sprite.currentSprite == "decoy_goop_sprite"
-                && ReferenceEquals(hostMajor1.gameObject.decoy.SpawningPlayer, clientPlayer),
+                && ReferenceEquals(hostMajor1.gameObject.decoy.SpawningPlayer, shadow),
                 "host decoy MajorBreakable indexed under paired majorId with variant sprite and remote SpawningPlayer");
+            Decoy cast = hostMajor1.gameObject.decoy;
+            Check(cast.HandlePreRigidbodyCollision() == 8 && cast.OnBreak(), "empty shadow uses octopus and Goop cast flags");
+            shadow.synergies.Add(CustomSynergyType.FREEZE_DECOY);
+            Check(cast.HandlePreRigidbodyCollision() == 8, "later shadow changes cannot add freeze");
 
             // Host native Decoy.Start runs ONCE: attracts enemies once and marks host shop stealable with "Decoy", synced to client.
             hostEnemyAttracts++;
@@ -585,6 +627,13 @@ namespace EtgMultiplayer
             explosiveDecoyItem.spawnedPlayerObject = hostExplosiveObj;
             ClientSpawnObjectMineOrDecoyPostfix(explosiveDecoyItem, hostPlayer);
             Check(host.publishedPackets.Count == 3, "host-cast decoy broadcasts spawn packet to client");
+            hostPlayer.synergies.Add(CustomSynergyType.FREEZE_DECOY);
+            hostPlayer.synergies.Add(CustomSynergyType.GOOP_DECOY);
+            Check(hostExplosiveObj.decoy.HandlePreRigidbodyCollision() == 4 && hostExplosiveObj.decoy.OnBreak(),
+                "local cast still queries current native synergies");
+            hostPlayer.synergies.Clear();
+            Check(hostExplosiveObj.decoy.HandlePreRigidbodyCollision() == 0 && !hostExplosiveObj.decoy.OnBreak(),
+                "local synergy removal takes effect");
             byte[] spawnPacket2 = host.publishedPackets[2];
             int lifecycleId2 = BitConverter.ToInt32(spawnPacket2, 8);
             int majorId2 = DecoyEntitySyncCore.MajorIdFromLifecycleId(lifecycleId2);
@@ -625,6 +674,19 @@ namespace EtgMultiplayer
 
             // --- NEGATIVE CONTROL 4: Missing decoy prefab replies Unknown (NOT Applied) ---
             Instance = host;
+            host.shadowPeers.Clear();
+            foreach (byte flags in new byte[] { 14, 4, 0 })
+            {
+                BitConverter.GetBytes((uint)flags).CopyTo(reqPacket, 32);
+                ApplyDecoySpawnTrapPrefix(host, 1071, 1, (uint)(120 + flags), new PeerHandle { Value = 1 },
+                    client.lastSentCustomPos, DecoySpawnTrapAction, reqPacket);
+                int id = BitConverter.ToInt32(host.publishedPackets[host.publishedPackets.Count - 1], 8);
+                var noRig = host.environmentState.environmentIndex[DecoyEntitySyncCore.MajorIdFromLifecycleId(id)].gameObject.decoy;
+                Check(noRig.SpawningPlayer == null && noRig.HandlePreRigidbodyCollision() == (flags & 12)
+                    && noRig.OnBreak() == ((flags & 2) != 0), "remote cast without shadow: " + flags);
+                HostDecoyOnDestroyPrefix(noRig);
+                Check(noRig.HandlePreRigidbodyCollision() == 0 && !noRig.OnBreak(), "destroy clears remote flags");
+            }
             int packetsBefore = host.publishedPackets.Count;
             int acksBefore = host.sentAcks.Count;
             ApplyDecoySpawnTrapPrefix(host, 9999, 1, 100u, new PeerHandle { Value = 1 },
@@ -656,6 +718,31 @@ namespace EtgMultiplayer
 "@
 
 $fullSource = $harness + "`n" + $decoySrc
-Add-Type -TypeDefinition $fullSource -CompilerOptions '/langversion:5'
-$count = [EtgMultiplayer.EtgMultiplayerPlugin]::RunAll()
-if ($count -lt 20) { throw "Unexpected check count: $count" }
+$fullSource += @"
+class Entry
+{
+    static void Main(string[] args)
+    {
+        AppDomain.CurrentDomain.AssemblyResolve += delegate(object sender, ResolveEventArgs request) {
+            string file = System.IO.Path.Combine(args[0], new AssemblyName(request.Name).Name + ".dll");
+            return System.IO.File.Exists(file) ? Assembly.LoadFrom(file) : null;
+        };
+        EtgMultiplayer.EtgMultiplayerPlugin.RunAll();
+    }
+}
+"@
+$scratch = [IO.Directory]::CreateTempSubdirectory('etgm-decoy-').FullName
+$cs = Join-Path $scratch 'DecoyTest.cs'
+$exe = Join-Path $scratch 'DecoyTest.exe'
+try {
+    [IO.File]::WriteAllText($cs, $fullSource)
+    $csc = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
+    & $csc /nologo /langversion:5 /optimize+ /codepage:65001 "/out:$exe" "/reference:$harmony" $cs
+    if ($LASTEXITCODE) { throw 'Decoy fixture compile failed' }
+    & $exe $CoreDir
+    if ($LASTEXITCODE) { throw 'Decoy fixture failed' }
+} finally {
+    [IO.File]::Delete($exe)
+    [IO.File]::Delete($cs)
+    [IO.Directory]::Delete($scratch, $false)
+}

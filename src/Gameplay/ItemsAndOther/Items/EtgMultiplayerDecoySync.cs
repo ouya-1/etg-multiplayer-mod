@@ -1,5 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.Reflection;
+using System.Reflection.Emit;
+using HarmonyLib;
 using UnityEngine;
 
 namespace EtgMultiplayer
@@ -24,6 +27,7 @@ namespace EtgMultiplayer
             public int LifecycleId;
             public int MajorId;
             public int MajorInstanceId;
+            public byte? RemoteFlags;
             public bool Broken;
         }
 
@@ -78,7 +82,7 @@ namespace EtgMultiplayer
             ownerSlot = (int)((packed >> 24) & 0x0Fu);
         }
 
-        public void RegisterHostDecoy(int decoyInstanceId, int majorInstanceId, int lifecycleId, int majorId)
+        public void RegisterHostDecoy(int decoyInstanceId, int majorInstanceId, int lifecycleId, int majorId, byte? remoteFlags)
         {
             if (decoyInstanceId == 0 || !IsDecoyLifecycleId(lifecycleId)) return;
             hostDecoysByInstance[decoyInstanceId] = new HostDecoyEntry
@@ -86,8 +90,14 @@ namespace EtgMultiplayer
                 LifecycleId = lifecycleId,
                 MajorId = majorId,
                 MajorInstanceId = majorInstanceId,
-                Broken = false
+                RemoteFlags = remoteFlags
             };
+        }
+
+        public byte? RemoteVariantFlags(int decoyInstanceId)
+        {
+            HostDecoyEntry entry;
+            return hostDecoysByInstance.TryGetValue(decoyInstanceId, out entry) ? entry.RemoteFlags : null;
         }
 
         public bool TryTakeHostDecoyBreak(int decoyInstanceId, out int lifecycleId, out int majorId, out int majorInstanceId)
@@ -275,7 +285,8 @@ namespace EtgMultiplayer
                 environmentState.environmentIndex[majorId] = major;
                 environmentState.environmentIndexMissingUntil.Remove(majorId);
             }
-            decoyEntitySync.RegisterHostDecoy(decoy.GetInstanceID(), majorInstanceId, lifecycleId, majorId);
+            decoyEntitySync.RegisterHostDecoy(decoy.GetInstanceID(), majorInstanceId, lifecycleId, majorId,
+                ownerSlot == 0 ? (byte?)null : variantFlags);
 
             Vector2 spawnPos = decoy.sprite != null ? decoy.sprite.WorldCenter : obj.transform.position.XY();
             if (!IsFinite(spawnPos.x) || !IsFinite(spawnPos.y)) spawnPos = Vector2.zero;
@@ -292,6 +303,41 @@ namespace EtgMultiplayer
             };
             environmentState.environmentStates[lifecycleId] = state;
             PublishEnvironmentState(state, EnvironmentTriggered, DecoyEntitySyncCore.DecoyEntitySpawnTrapAction);
+        }
+
+        // Each native check reads SpawningPlayer twice (Unity truth test, then synergy call).
+        // Keep the Decoy on the stack instead, including when no shadow player exists.
+        private static IEnumerable<CodeInstruction> DecoySynergyTranspiler(IEnumerable<CodeInstruction> instructions)
+        {
+            var code = new List<CodeInstruction>(instructions);
+            FieldInfo owner = AccessTools.Field(typeof(Decoy), "SpawningPlayer");
+            MethodInfo query = AccessTools.Method(typeof(PlayerController), "HasActiveBonusSynergy",
+                new Type[] { typeof(CustomSynergyType), typeof(bool) });
+            MethodInfo replacement = AccessTools.Method(typeof(EtgMultiplayerPlugin), "HasDecoySynergy");
+            for (int i = 0; i + 5 < code.Count; i++)
+            {
+                if (!code[i].LoadsField(owner) || code[i + 2].opcode.FlowControl != FlowControl.Cond_Branch
+                    || code[i + 3].opcode != OpCodes.Ldarg_0 || !code[i + 4].LoadsField(owner)) continue;
+                int call = code.FindIndex(i + 5, instruction => instruction.Calls(query));
+                if (call < 0) continue;
+                code[call].opcode = OpCodes.Call;
+                code[call].operand = replacement;
+                code.RemoveRange(i, 5);
+            }
+            return code;
+        }
+
+        private static bool HasDecoySynergy(Decoy decoy, CustomSynergyType synergy, bool recursive)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            byte? flags = plugin == null ? null : plugin.decoyEntitySync.RemoteVariantFlags(decoy.GetInstanceID());
+            if (!flags.HasValue)
+                return decoy.SpawningPlayer != null && decoy.SpawningPlayer.HasActiveBonusSynergy(synergy, recursive);
+            if (synergy == CustomSynergyType.DECOY_OCTOPUS)
+                return (flags.Value & DecoyEntitySyncCore.VariantFlagOctopus) != 0;
+            if (synergy == decoy.FreezeAttackersSynergy)
+                return (flags.Value & DecoyEntitySyncCore.VariantFlagFreezeSprite) != 0;
+            return synergy == decoy.GoopSynergy && (flags.Value & DecoyEntitySyncCore.VariantFlagGoopSprite) != 0;
         }
 
         private static void HostDecoyOnBreakPostfix(Decoy __instance)
