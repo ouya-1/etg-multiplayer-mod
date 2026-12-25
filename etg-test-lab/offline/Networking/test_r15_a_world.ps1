@@ -104,6 +104,7 @@ $members = @(
     Slice (Source BossFlagProgress) 'private const byte MsgBossFlagProgress =' 'private const byte NormalLichParadoxProgress'
     Slice $world 'private readonly PoseBufferSlot bossProgressReceive' '// The scope is decided'
     Block $world 'private void DispatchWorldEnvelope('
+    [IO.File]::ReadAllText("$PSScriptRoot/fixtures/WorldUnrelatedDelivery.cs.inc")
     Block $world 'private bool AdmitWorldEnvelope('
     Block $world 'private void DeliverWorldInner('
     Block $world 'private byte[] BorrowEnvelopeInnerBuffer('

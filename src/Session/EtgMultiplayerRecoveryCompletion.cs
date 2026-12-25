@@ -144,11 +144,14 @@ namespace EtgMultiplayer
 
         private struct ClientJournalCodecPort : ClientJournalCodecPolicy.IPort<ClientRecoveryJournal>
         {
+            [ThreadStatic] private static byte[] vitalsBuffer;
+            [ThreadStatic] private static int[] sortedGrants;
+
             public void Validate(ClientRecoveryJournal journal) { ValidateClientJournal(journal); }
             public ClientRecoveryJournal Create() { return new ClientRecoveryJournal(); }
-            public byte[] EncodeInventory(ClientRecoveryJournal journal, RecoveryPickupRefs refs)
+            public void WriteInventory(BinaryWriter writer, ClientRecoveryJournal journal, RecoveryPickupRefs refs)
             {
-                return EncodeRecoveryInventory(journal.inventory, refs);
+                EncodeRecoveryInventory(journal.inventory, refs, writer);
             }
             public void DecodeInventory(ClientRecoveryJournal journal, byte[] data, RecoveryPickupRefs refs)
             {
@@ -157,14 +160,19 @@ namespace EtgMultiplayer
             }
             public void WriteBody(BinaryWriter writer, ClientRecoveryJournal journal, RecoveryPickupRefs refs)
             {
-                byte[] vitals = new byte[VitalsRecordSize];
                 string equipment = refs.WriteText(journal.vitals.equipText);
-                WriteVitalsRecord(vitals, 0, journal.slot, journal.vitals, equipment);
-                writer.Write(vitals);
-                writer.Write(journal.grants.Count);
-                List<int> grants = new List<int>(journal.grants);
-                grants.Sort();
-                foreach (int id in grants) writer.Write(id);
+                if (vitalsBuffer == null) vitalsBuffer = new byte[VitalsRecordSize];
+                WriteVitalsRecord(vitalsBuffer, 0, journal.slot, journal.vitals, equipment);
+                writer.Write(vitalsBuffer);
+                int count = journal.grants.Count;
+                writer.Write(count);
+                if (count != 0)
+                {
+                    if (sortedGrants == null || sortedGrants.Length < count) sortedGrants = new int[count];
+                    journal.grants.CopyTo(sortedGrants);
+                    Array.Sort(sortedGrants, 0, count);
+                    for (int index = 0; index < count; index++) writer.Write(sortedGrants[index]);
+                }
                 writer.Write((ushort)journal.drops.Count);
                 foreach (RecoveryDrop drop in journal.drops)
                 {

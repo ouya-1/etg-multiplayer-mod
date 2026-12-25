@@ -254,6 +254,7 @@ public partial class EtgMultiplayerPlugin {
     Member World 'private bool AdmitWorldEnvelope('
     Member World 'private void DeliverWorldInner('
     Member World 'private void DispatchWorldEnvelope('
+    [IO.File]::ReadAllText("$PSScriptRoot/../Networking/fixtures/WorldUnrelatedDelivery.cs.inc")
     Member World 'private void RelayWrappedPoseForOrigin('
     Member World 'private SendResult SendWrappedPoseForOrigin('
     Slice (Source Blanks) 'private readonly WorldReplayOriginContextCore' '// ---- diagnostics'

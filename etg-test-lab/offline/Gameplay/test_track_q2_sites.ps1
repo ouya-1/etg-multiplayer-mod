@@ -177,10 +177,11 @@ namespace UnityEngine {
         public int childCount {get{return children.Count;}}
         public Transform GetChild(int i){return children[i];}
         public T GetComponent<T>() where T:class{return pickup as T;}
-        public T[] GetComponentsInChildren<T>(bool inactive) where T:class {
-            if(typeof(T)==typeof(tk2dBaseSprite))return (T[])(object)sprites;
-            if(typeof(T)==typeof(Renderer))return (T[])(object)renderers;
-            throw new Exception("unclassified child type");
+        public void GetComponentsInChildren<T>(bool inactive, List<T> results) where T:class {
+            results.Clear();
+            if(typeof(T)==typeof(tk2dBaseSprite))results.AddRange((T[])(object)sprites);
+            else if(typeof(T)==typeof(Renderer))results.AddRange((T[])(object)renderers);
+            else throw new Exception("unclassified child type");
         }
     }
 }

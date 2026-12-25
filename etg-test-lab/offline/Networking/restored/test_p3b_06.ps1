@@ -41,7 +41,7 @@ $spawn = Pick $ingressHost MethodDeclaration SpawnEnemy
 $spawn = $spawn.Replace('private void SpawnEnemy(', 'private void RouteFixtureSpawnEnemy(') -creplace '\bowner\b','this'
 $members = @(
     foreach ($name in 'TryHandleControl','TryDownProgressAndActors') { Project-Ingress (Pick $ingressHost MethodDeclaration $name) }
-    foreach ($name in 'HandleWorldPacket','HandleStateCoalescedBatch','DispatchStateCoalescedBatch') {
+    foreach ($name in 'HandleWorldPacket','HandleStateCoalescedBatch','DispatchStateCoalescedBatch','TryDeliverClientSlice') {
         Project-Ingress (Pick $ingress MethodDeclaration $name)
     }
     $spawn
@@ -49,6 +49,7 @@ $members = @(
 ) -join [Environment]::NewLine
 $fixture = @'
 using System;
+using System.Collections.Generic;
 using System.Text;
 using System.Diagnostics;
 internal class AIActor { }
@@ -70,6 +71,8 @@ internal static class WireProtocol {
     internal static byte ScopeOf(byte op) { return ScopeFloor; }
 }
 internal static class ProjectileDescriptorWire { internal const byte MsgEnemyTerminalDefinition=0x15; }
+internal static class GoopWire { internal const byte MsgGoopOps=0x48; internal const int OpsFlagsOffset=11; }
+internal static class EnemyLaserWire { internal const byte MsgEnemyLaser=0xB0; }
 internal static class ProjectileDescriptorCatalog { internal const byte MsgTemplateCatalog=0x17; }
 WIRE_DECL
 internal sealed class Port : IEtgEnemyLifecycleRoute, IEtgWorldPacketRoute, IEtgCleanupRoute {

@@ -373,7 +373,6 @@ namespace EtgMultiplayer
             internal IPeerCongestionProbe CongestionProbe { get { return owner.activeTransport as IPeerCongestionProbe; } }
             internal bool IsSteam(PeerHandle handle) { return owner.IsSteamPeerHandle(handle); }
             internal SendResult TrySend(byte[] packet, PeerHandle handle) { return owner.TrySendTo(packet, handle); }
-            internal void Send(byte[] packet, PeerHandle handle) { owner.SendTo(packet, handle); }
             internal void CountPass() { owner.checkpointSenderPasses++; }
             internal void CountSuppressed() { owner.checkpointSenderPassSuppressed++; }
             internal void Log(string text) { owner.LogBoth(text); }

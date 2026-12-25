@@ -1,10 +1,12 @@
 # 当前项目状态
 
-## 架构、冷区与兼容
+## 性能、架构、兼容
 
-[#3483–85](architecture-v2-handoff.md)：定向 E4 过；Affected 743 过、R12-C 败、60 未准入。未实机。
+[#3486](steam-stutter-audit-20261120.md) 一波定向 E4 过；749 过、60 未准入，R12-C 波动。
 
-[冷区](coldspot-fixes.md) #3480–82、#3487–89：12+9 项仅离线，0.415.0/compat415/wire255 同更。#710 未定因。
+[#3483–85](architecture-v2-handoff.md) 定向 E4 过；743 过、R12-C 败、60 未准入，未实机。
+
+[冷区](coldspot-fixes.md) #3480–82、#2260、#1134/1158、#3487–89：12+9 项仅离线，0.415.0/compat415/wire255 同更。#710 未定因。
 
 [#3418 矩阵](mod-compat-matrix.md) · [限制](mod-compat-runtime-limits.md)：374 包/214 DLL，另 2 空壳，开放 4/5。#3475–79 未随 414 发行。停其他联机、CoopBot、Versus、AllFloorsSafety、GGV Goop；避开 CC 重名。
 
@@ -14,7 +16,7 @@
 
 #3423–25、#3432、#3446 仅离线；`p3b_07` 旧败保留。[#3417](network-il-roi.md) · [#3421](online-coop-comparison.md)。
 
-## 发行与现场记录
+## 发行与现场
 
 [#3422 处置 9/9、#3459 处置 8/8](player-feedback-412.md)：实机 0/9、0/8。`ee8403625` 定向 35/35，断流未定因；Affected 718 过、15 败、59 未准入。[#3429、#3437–41](player-feedback-409.md) 离线修复，实机 0/3。
 
@@ -28,7 +30,7 @@
 
 #2413–2415 [重构](project-review-20261125.md)离线过；#2418同步。
 
-## 既有检查点
+## 检查点
 
 - #1930/PR1931离线、固定房双开过；公网/部署未验。#2073改运动策略。
 
@@ -53,10 +55,10 @@
 - [敌怪三轮](enemy-animation-review-r3-20261120.md)：PR1321/1411合；#1312 2/3、#332 8/33。[图像淡化](issue-displacer-image-fade-20261123.md)：#1406/PR1407合。
 - [Steam卡顿](steam-stutter-audit-20261120.md)：查表#1830/#1832；夹具#1834/1836/1846/1858，诊断#1839/1850/1851/1854。#377/#8开。[开放票](open-issue-review-20261120.md)。
 - [弹幕](issue23-projectile-motion-20261015.md)：#23仍0/0。#1818短记录、#1824遇阻12→1、#1826显示坐标、#1828缺证分列、#1866日志节流。380/wire255未发行。
-- 离线不代实机。仅楼层边界恢复。
+- 仅楼层边界恢复。
 - [丢弃](player-drop-sharing-audit-20261117.md)12票合；[死亡](player-death-audit-20261117.md)#1212–#1219/#413合（3/6）；[PR1261–1264](issue1159-matter-antimatter-20261119.md)、[五项](player-five-sync-audit-20261119.md)PR1269/1271合。
 
-## 既有专题验收
+## 专题验收
 
 - [#369 子动画](issue369-child-anim-strict-20261102.md) 23/23、[#370 附属物](issue135-clean-window-20261102.md) 11/11 已关，v7 FAIL/max12 和旧败保留。[#371 形态材质](issue371-named-coverage-20261102.md) 10/10 确认关闭，仅本票；[#213 判据 1](issue213-no-form-controller-20261102.md)。
 - #318 6/6 已关；[排气](issue318-exhaust-visible-recompute-20261106.md)、[黑化](issue318-jammed-replica-parts-20261103.md)。原版黑化血条 N/A，旧 204 条统计差、FAIL 与像素/枪精灵边界保留。
@@ -73,7 +75,5 @@
 - #766/#769已PR776合关3/3；真实币同步及原BLOCKED未验。PR698/#695/#711/#713/#714已关停，卡顿根因与GC残差未归因。[专题](issue695-native-gc-20261108.md)。
 - #5–15、#372–377 见票面；公网 Steam、异地四人、正常难度全流程、全 Boss 像素/死亡生命周期未重验。
 - #1816 保留存档审计失败。#1712 集结八例过，帧耗未验。旧 FAIL/清理 BLOCKED 保留。
-
-## 后续维护
 
 #1158已PR1160合发315；武器1144 3/4、667 2/4、商店0/4、枪魂0/4、1134 1/3保，未实机。[历史](../history/INDEX.md) · [发行](RELEASES-LEDGER.md)。

@@ -43,6 +43,7 @@ namespace EtgMultiplayer
             internal readonly Dictionary<AIActor, int> hostEnemyLaserCandidates = new Dictionary<AIActor, int>();
             internal readonly List<AIActor> enemyLaserCandidateExpired = new List<AIActor>();
             internal readonly EnemyLaserWire.Replay enemyLaserReplay = new EnemyLaserWire.Replay();
+            internal readonly PoseBufferSlot sendBuffer = new PoseBufferSlot(EnemyLaserWire.PacketSize);
             internal readonly Dictionary<bool, EnemyLaserTemplate> enemyLaserTemplates = new Dictionary<bool, EnemyLaserTemplate>();
             internal readonly List<int> enemyLaserExpired = new List<int>();
             internal uint enemyLaserSequence;
@@ -145,7 +146,7 @@ namespace EtgMultiplayer
                 | (source.FlipX ? EnemyLaserWire.FlipX : 0)
                 | (source.FlipY ? EnemyLaserWire.FlipY : 0)
                 | (source.IsPerpendicular ? EnemyLaserWire.Perpendicular : 0)) : (byte)0;
-            bool edge = state.last == null || state.last.Flags != flags
+            bool edge = state.last.Sequence == 0 || state.last.Flags != flags
                 || (visible && (state.source != source || state.last.SpriteId != source.spriteId));
             if (!edge && (now - state.sentAt < EnemyLaserWire.SampleInterval
                 || (!visible && now - state.visibleAt > EnemyLaserWire.EndReplayFor))) return;
@@ -166,9 +167,13 @@ namespace EtgMultiplayer
             }
             if (++laserState.enemyLaserSequence == 0) laserState.enemyLaserSequence++;
             frame.Sequence = laserState.enemyLaserSequence;
-            byte[] packet = EnemyLaserWire.Encode(frame, ProtocolRevision);
-            if (packet == null || !BroadcastWorldPacket(packet)) return;
-            if (visible && (state.last == null || (state.last.Flags & EnemyLaserWire.Visible) == 0)
+            byte[] packet = laserState.sendBuffer.Rent(EnemyLaserWire.PacketSize);
+            try
+            {
+                if (EnemyLaserWire.EncodeInto(frame, ProtocolRevision, packet) == null || !BroadcastWorldPacket(packet)) return;
+            }
+            finally { laserState.sendBuffer.Return(packet); }
+            if (visible && (state.last.Flags & EnemyLaserWire.Visible) == 0
                 && ++laserState.enemyLaserBegins <= 24)
                 LogBoth("Enemy laser begin id=" + id + " guid=" + actor.EnemyGuid
                     + " green=" + gun.LaserSightIsGreen + " length=" + frame.Length);
@@ -326,17 +331,17 @@ namespace EtgMultiplayer
             }
             else
             {
-                foreach (KeyValuePair<ushort, EnemyLaserWire.Replay.Entry> pair in laserState.enemyLaserReplay.Entries)
+                foreach (EnemyLaserWire.Replay.Entry entry in laserState.enemyLaserReplay)
                 {
+                    ushort enemyId = entry.Frame.EnemyId;
                     EnemyState state;
-                    bool present = enemyStates.TryGetValue(pair.Key, out state) && state.actor != null
+                    bool present = enemyStates.TryGetValue(enemyId, out state) && state.actor != null
                         && state.floor == myFloor && state.actor.gameObject.activeInHierarchy
                         && state.actor.healthHaver != null && !state.actor.healthHaver.IsDead && !state.actor.IsGone;
-                    EnemyLaserWire.Replay.Entry entry = pair.Value;
                     if (EnemyLaserWire.CanDraw(entry.Frame, entry.ReceivedAt, now, present,
-                        IsEnemyTombstoned(pair.Key), present && state.visible && !state.gunHidden))
+                        IsEnemyTombstoned(enemyId), present && state.visible && !state.gunHidden))
                         DrawEnemyLaser(entry.Frame, state.actor);
-                    else HideEnemyLaser(pair.Key);
+                    else HideEnemyLaser(enemyId);
                 }
                 laserState.enemyLaserExpired.Clear();
                 foreach (KeyValuePair<int, EnemyLaserView> pair in enemyLaserViews)

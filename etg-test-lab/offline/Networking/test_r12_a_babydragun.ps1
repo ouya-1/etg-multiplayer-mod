@@ -55,6 +55,7 @@ $parts = @(
     (Slice $w 'private readonly PoseBufferSlot bossProgressReceive' '// The scope is decided')
     (Block (Product Blanks) 'private sealed class WorldReplayOriginContextCore')
     (Block $w 'private void DispatchWorldEnvelope(')
+    [IO.File]::ReadAllText("$PSScriptRoot/fixtures/WorldUnrelatedDelivery.cs.inc")
     (Block $w 'private bool AdmitWorldEnvelope(')
     (Block $w 'private void DeliverWorldInner(')
     (Block (Product ModReplicaPlayback) 'internal static bool IsReplicaLoopSectionStartValid(')

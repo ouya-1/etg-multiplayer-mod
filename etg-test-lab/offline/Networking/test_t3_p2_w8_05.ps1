@@ -70,14 +70,15 @@ public static class W805 {
        case "ReplayTableBlankRoutine":Iter=m.ToString();break;case "TryApplyTableFlip":Flip=m.ToString();break;
        case "QueueRecoveryReceive":Queue=m.ToString();break;case "TickRecoveryReceive":Tick=m.ToString();break;
        case "DispatchWorldEnvelope":
-          Need(T(m).Contains("if(!AdmitWorldEnvelope(envelope,innerType,outposePayload))return;worldReplayOrigin.AdmitWorldEnvelope(envelope.OriginBindingId);if(posePayload)"),"admission ordering");break;
+          Need(T(m).Contains("if(!AdmitWorldEnvelope(envelope,innerType,outposePayload))return;uintpreviousBinding=currentEnvelopeBinding;worldReplayOrigin.AdmitWorldEnvelope(envelope.OriginBindingId);envelopeDispatchDepth++;try{if(posePayload)"),"admission ordering");
+          Need(T(m).Contains("finally{if(--envelopeDispatchDepth!=0)worldReplayOrigin.AdmitWorldEnvelope(previousBinding);}"),"nested origin restore");break;
      }
    }
  }
 }
 '@
 foreach($f in $files){[W805]::Scan([IO.File]::ReadAllText($f.FullName),$f.Name)}
-if([W805]::Sites -ne 8 -or [W805]::Ports -ne 2 -or [W805]::Reads -lt 100){throw 'incomplete site inventory'}
+if([W805]::Sites -ne 9 -or [W805]::Ports -ne 2 -or [W805]::Reads -lt 100){throw 'incomplete site inventory'}
 $neg=0
 foreach($bad in 'p.currentEnvelopeBinding=1;','F(out p.currentEnvelopeBinding);','F(ref p.currentEnvelopeBinding);','p.activeBlankTable=null;','var stolen=p.worldReplayOrigin;'){
  try{[W805]::Scan("class Fake{void Bad(){ $bad }}",'negative.cs')}

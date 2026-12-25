@@ -233,6 +233,16 @@ namespace EtgMultiplayer
             public readonly List<RecoveryEquipment> passives = new List<RecoveryEquipment>();
             public readonly List<RecoveryEquipment> actives = new List<RecoveryEquipment>();
             public readonly List<StatModifier> modifiers = new List<StatModifier>();
+
+            private static class Defined<T> where T : struct
+            {
+                internal static readonly T[] Values = (T[])Enum.GetValues(typeof(T));
+            }
+
+            public static bool IsDefined<T>(T value) where T : struct
+            {
+                return Array.IndexOf(Defined<T>.Values, value) >= 0;
+            }
         }
 
         private static RecoveryEquipment CaptureRecoveryEquipment(PickupObject pickup)
@@ -541,10 +551,10 @@ namespace EtgMultiplayer
         private static void ValidateRecoveryInventory(RecoveryInventory inventory)
         {
             RequireRecovery(inventory != null, "Missing recovery inventory.");
-            bool validCharacter = Enum.IsDefined(typeof(PlayableCharacters), (int)inventory.character)
+            bool validCharacter = RecoveryInventory.IsDefined((PlayableCharacters)inventory.character)
                 || (inventory.character > 10 && inventory.character < byte.MaxValue);
             RequireRecovery(validCharacter
-                && Enum.IsDefined(typeof(ChallengeModeType), inventory.challenge),
+                && RecoveryInventory.IsDefined((ChallengeModeType)inventory.challenge),
                 "Invalid recovery character.");
             RequireRecovery(IsFinite(inventory.health) && inventory.health >= 0f && inventory.health <= 1000f
                 && IsFinite(inventory.armor) && inventory.armor >= 0f && inventory.armor <= 1000f,
@@ -563,8 +573,8 @@ namespace EtgMultiplayer
                 && inventory.selectedItem >= -1 && inventory.selectedItem < inventory.actives.Count,
                 "Invalid selected recovery equipment.");
             foreach (StatModifier modifier in inventory.modifiers)
-                RequireRecovery(modifier != null && Enum.IsDefined(typeof(PlayerStats.StatType), modifier.statToBoost)
-                    && Enum.IsDefined(typeof(StatModifier.ModifyMethod), modifier.modifyType)
+                RequireRecovery(modifier != null && RecoveryInventory.IsDefined(modifier.statToBoost)
+                    && RecoveryInventory.IsDefined(modifier.modifyType)
                     && IsFinite(modifier.amount) && Mathf.Abs(modifier.amount) <= 1000000f,
                     "Invalid recovery stat modifier.");
         }
@@ -641,12 +651,14 @@ namespace EtgMultiplayer
             }
         }
 
-        private static byte[] EncodeRecoveryInventory(RecoveryInventory inventory, RecoveryPickupRefs refs = null)
+        private static byte[] EncodeRecoveryInventory(RecoveryInventory inventory, RecoveryPickupRefs refs = null,
+            BinaryWriter destination = null)
         {
             ValidateRecoveryInventory(inventory);
-            using (MemoryStream stream = new MemoryStream())
-            using (BinaryWriter writer = new BinaryWriter(stream, Encoding.UTF8))
+            using (MemoryStream stream = destination == null ? new MemoryStream() : null)
             {
+                BinaryWriter writer = destination ?? new BinaryWriter(stream, Encoding.UTF8);
+                long start = writer.BaseStream.Position;
                 writer.Write(inventory.character); writer.Write(inventory.flags);
                 writer.Write(inventory.mastery); writer.Write(inventory.challenge);
                 writer.Write(inventory.health); writer.Write(inventory.armor);
@@ -673,8 +685,8 @@ namespace EtgMultiplayer
                     writer.Write(inventory.ratKeys);
                     writer.Write(inventory.spiceCount);
                 }
-                RequireRecovery(stream.Length <= MaxRecoveryBytes, "Recovery inventory is too large.");
-                return stream.ToArray();
+                RequireRecovery(writer.BaseStream.Position - start <= MaxRecoveryBytes, "Recovery inventory is too large.");
+                return stream == null ? null : stream.ToArray();
             }
         }
 
@@ -1090,14 +1102,15 @@ namespace EtgMultiplayer
         private static byte[] PackRecoveryFile(byte kind, byte[] payload)
         {
             RequireRecovery(payload != null && payload.Length <= MaxRecoveryBytes, "Recovery file is too large.");
-            using (MemoryStream stream = new MemoryStream())
+            byte[] encoded = new byte[44 + payload.Length];
+            using (MemoryStream stream = new MemoryStream(encoded))
             using (BinaryWriter writer = new BinaryWriter(stream, Encoding.UTF8))
             using (SHA256 digest = SHA256.Create())
             {
                 writer.Write(RecoveryMagic); writer.Write(RecoveryBodyFormat(kind, payload, 0));
                 writer.Write(kind); writer.Write((byte)0);
                 writer.Write(payload.Length); writer.Write(digest.ComputeHash(payload)); writer.Write(payload);
-                return stream.ToArray();
+                return encoded;
             }
         }
 

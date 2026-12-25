@@ -105,8 +105,9 @@ public class EtgMultiplayerPlugin {
  for(uint i=0;i<2048;i++){escape=fixedGuid.ToByteArray();sink^=CommitContentHash(fixedGuid,i,-1,2,3,4);}
  long a=GC.GetAllocatedBytesForCurrentThread();for(uint i=0;i<8192;i++)escape=fixedGuid.ToByteArray();long bytes=GC.GetAllocatedBytesForCurrentThread()-a;
  a=GC.GetAllocatedBytesForCurrentThread();for(uint i=0;i<8192;i++)sink^=CommitContentHash(fixedGuid,i,-1,2,3,4);
- Check(GC.GetAllocatedBytesForCurrentThread()-a==bytes&&escape.Length==16&&bytes>0,"hash must allocate one Guid byte array");
- return String.Format("W14-08 PASS: {0} checks; hash allocations {1} B/8192 (one Guid buffer/call)",checks,bytes);
+ long measured=GC.GetAllocatedBytesForCurrentThread()-a;
+ Check(measured<=bytes&&escape.Length==16&&bytes>0,"hash exceeded one Guid byte array per call");
+ return String.Format("W14-08 PASS: {0} checks; hash allocations {1} B/8192 (limit {2})",checks,measured,bytes);
  }
 }}
 "@

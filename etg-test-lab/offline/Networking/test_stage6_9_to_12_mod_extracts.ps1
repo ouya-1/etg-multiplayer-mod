@@ -147,7 +147,7 @@ function ProjectCore($unit,$names) {
 $code = @(
     'using System; using System.Collections.Generic; using System.Net; using System.Runtime.InteropServices; using System.Text;'
     foreach ($unit in $unitsToCompile) { Read-Unit $unit }
-    foreach ($unit in 'TeamEntryWire','PacketSlice','ProjectileWire','Transport','TransportPolicy','StateCoalesce','IngressState','SampleHistory','MovingHazardWire','EnemyGunPoseWire','EnemySnapWire','EntityIds','SessionAdmissionTransitionsCore','EnemyReplicaAdmissionRuntimeCore') {
+    foreach ($unit in 'TeamEntryWire','PacketSlice','ProjectileWire','GoopWire','EnemyLaserWire','Transport','TransportPolicy','StateCoalesce','IngressState','SampleHistory','MovingHazardWire','EnemyGunPoseWire','EnemySnapWire','EntityIds','SessionAdmissionTransitionsCore','EnemyReplicaAdmissionRuntimeCore') {
         (Parse-Unit $unit).Members | ForEach-Object ToString
     }
     $authority.Core

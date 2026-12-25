@@ -616,11 +616,15 @@ namespace EtgMultiplayer
                 if (runtime.pending != null)
                 {
                     saved.shops.Add(runtime.pending);
-                    NpcShopState init = npcShopRecoveryState.npcShopRestored != null && npcShopRecoveryState.npcShopRestored.initial != null
-                        ? npcShopRecoveryState.npcShopRestored.initial.Find(value => value != null
-                            && value.kind == runtime.pending.kind && value.position == runtime.pending.position)
-                        : null;
-                    if (init == null) init = runtime.initial;
+                    NpcShopState init = runtime.initial;
+                    NpcShopRecovery restored = npcShopRecoveryState.npcShopRestored;
+                    if (restored != null && restored.initial != null)
+                        foreach (NpcShopState value in restored.initial)
+                            if (value != null && value.kind == runtime.pending.kind && value.position == runtime.pending.position)
+                            {
+                                init = value;
+                                break;
+                            }
                     if (init != null) saved.initial.Add(init);
                 }
                 else if (runtime.started)

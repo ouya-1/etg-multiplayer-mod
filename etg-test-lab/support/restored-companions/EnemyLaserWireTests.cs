@@ -119,8 +119,8 @@ public static class EnemyLaserWireTests
         Check(replay.Accept(Frame(0, 2, false), 0.1f, false), "end admitted immediately");
         Check(!replay.Accept(Frame(0, 1, true), 0.11f, false), "late begin cannot revive ended sight");
         Check(!replay.Accept(Frame(0, 2, true), 5f, false), "duplicate cannot refresh an ended lease");
-        foreach (var pair in replay.Entries)
-            Check(pair.Value.ReceivedAt == 0.1f && !Draw(pair.Value.Frame, pair.Value.ReceivedAt, 0.2f), "duplicate does not extend lease");
+        foreach (var entry in replay)
+            Check(entry.ReceivedAt == 0.1f && !Draw(entry.Frame, entry.ReceivedAt, 0.2f), "duplicate does not extend lease");
         Check(replay.Accept(Frame(0, 3, true), 5f, false), "new attack admitted after end");
         Check(replay.Accept(Frame(1, uint.MaxValue, true), 5f, false), "independent entity watermark");
         Check(replay.Accept(Frame(1, 1, false), 5.1f, false), "sequence wrap advances");

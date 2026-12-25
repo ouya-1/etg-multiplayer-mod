@@ -19,7 +19,7 @@ namespace EtgMultiplayer
         public const float EndReplayFor = 0.75f;
         public const int MaxTracked = 512;
 
-        public sealed class Frame
+        public struct Frame
         {
             public ushort EnemyId;
             public uint Sequence;
@@ -28,9 +28,16 @@ namespace EtgMultiplayer
             public uint Collection;
             // Relative to the actor's authoritative pose, in world axes. The client
             // adds its interpolated actor position; it never aims at its own player.
-            public float X, Y, Z, Angle, Length, Width = 1f, Height;
-            public float ScaleX = 1f, ScaleY = 1f;
-            public byte R = 255, G = 255, B = 255, A = 255;
+            public float X, Y, Z, Angle, Length, Height;
+            private float? width, scaleX, scaleY;
+            private byte? red, green, blue, alpha;
+            public float Width { get { return width ?? 1f; } set { width = value; } }
+            public float ScaleX { get { return scaleX ?? 1f; } set { scaleX = value; } }
+            public float ScaleY { get { return scaleY ?? 1f; } set { scaleY = value; } }
+            public byte R { get { return red ?? 255; } set { red = value; } }
+            public byte G { get { return green ?? 255; } set { green = value; } }
+            public byte B { get { return blue ?? 255; } set { blue = value; } }
+            public byte A { get { return alpha ?? 255; } set { alpha = value; } }
         }
 
         private static bool Finite(float value, float limit)
@@ -41,7 +48,7 @@ namespace EtgMultiplayer
         public static bool ValidFrame(Frame frame)
         {
             // Enemy id zero is valid (EntityIdAllocator starts at zero).
-            return frame != null && ValidFields(frame.Sequence, frame.Flags, frame.Collection, frame.X,
+            return ValidFields(frame.Sequence, frame.Flags, frame.Collection, frame.X,
                 frame.Y, frame.Z, frame.Angle, frame.Length, frame.Width, frame.Height, frame.ScaleX, frame.ScaleY);
         }
 
@@ -61,10 +68,15 @@ namespace EtgMultiplayer
         }
         public static byte[] Encode(Frame frame, byte revision)
         {
+            return EncodeInto(frame, revision, null);
+        }
+
+        internal static byte[] EncodeInto(Frame frame, byte revision, byte[] data)
+        {
             if (!ValidFrame(frame)) return null;
-            byte[] data = new byte[PacketSize];
+            if (data == null) data = new byte[PacketSize];
             ProjectileWire.WriteUInt32(data, 0, WireProtocol.Magic);
-            data[4] = MsgEnemyLaser; data[5] = frame.Flags; data[7] = revision;
+            data[4] = MsgEnemyLaser; data[5] = frame.Flags; data[6] = 0; data[7] = revision;
             ProjectileWire.WriteUInt32(data, 8, frame.Sequence);
             ProjectileWire.WriteUInt16(data, 12, frame.EnemyId);
             ProjectileWire.WriteUInt16(data, 14, frame.SpriteId);
@@ -84,7 +96,7 @@ namespace EtgMultiplayer
 
         public static bool TryRead(byte[] data, byte revision, out Frame frame)
         {
-            frame = null;
+            frame = default(Frame);
             if (data == null || !ValidHeader(data, 0, data.Length, revision)) return false;
             Frame value = new Frame {
                 Flags = data[5], Sequence = BitConverter.ToUInt32(data, 8),
@@ -118,7 +130,7 @@ namespace EtgMultiplayer
         public static bool CanDraw(Frame frame, float receivedAt, float now,
             bool actorPresent, bool tombstoned, bool actorVisible)
         {
-            return frame != null && actorPresent && !tombstoned && actorVisible
+            return actorPresent && !tombstoned && actorVisible
                 && (frame.Flags & Visible) != 0
                 && !float.IsNaN(now) && !float.IsInfinity(now)
                 && now >= receivedAt && now - receivedAt <= StaleAfter;
@@ -126,15 +138,15 @@ namespace EtgMultiplayer
 
         public sealed class Replay
         {
-            public sealed class Entry
+            public struct Entry
             {
                 public Frame Frame;
-                public uint Sequence;
+                public uint Sequence { get { return Frame.Sequence; } }
                 public float ReceivedAt;
             }
 
             private readonly Dictionary<ushort, Entry> frames = new Dictionary<ushort, Entry>();
-            public IEnumerable<KeyValuePair<ushort, Entry>> Entries { get { return frames; } }
+            public Dictionary<ushort, Entry>.ValueCollection.Enumerator GetEnumerator() { return frames.Values.GetEnumerator(); }
             public int Count { get { return frames.Count; } }
 
             public bool Accept(Frame frame, float now, bool tombstoned)
@@ -148,7 +160,7 @@ namespace EtgMultiplayer
                     if (unchecked((int)(frame.Sequence - previous.Sequence)) <= 0) return false;
                 }
                 else if (frames.Count >= MaxTracked) return false;
-                frames[frame.EnemyId] = new Entry { Frame = frame, Sequence = frame.Sequence, ReceivedAt = now };
+                frames[frame.EnemyId] = new Entry { Frame = frame, ReceivedAt = now };
                 return true;
             }
 

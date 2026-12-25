@@ -633,11 +633,11 @@ namespace EtgMultiplayer
             int cacheKey = ((int)pattern << 12) | vertexCount;
             int[] cached;
             if (sharedPatternIndicesCache.TryGetValue(cacheKey, out cached)) return cached;
+            if (sharedPatternIndicesCache.Count >= 128) return null;
             cached = new int[indexCount];
             for (int i = 0; i < indexCount; i++)
                 cached[i] = i / 6 * 4 + ((pattern >> (i % 6 * 2)) & 3);
-            if (sharedPatternIndicesCache.Count < 128)
-                sharedPatternIndicesCache[cacheKey] = cached;
+            sharedPatternIndicesCache[cacheKey] = cached;
             return cached;
         }
 
@@ -674,7 +674,16 @@ namespace EtgMultiplayer
 
             int[] idxArr = GetSharedPatternIndices(pattern, newCount);
             uploadMeshIndices.Clear();
-            for (int i = 0; i < idxArr.Length; i++) uploadMeshIndices.Add(idxArr[i]);
+            if (idxArr != null)
+            {
+                uploadMeshIndices.AddRange(idxArr);
+            }
+            else
+            {
+                for (int start = 0; start < newCount; start += 4)
+                    for (int shift = 0; shift < 12; shift += 2)
+                        uploadMeshIndices.Add(start + ((pattern >> shift) & 3));
+            }
 
             if (newCount < oldCount)
             {

@@ -332,6 +332,7 @@ namespace EtgMultiplayer {
         'private static bool TryPrepareWorldEnvelope(',
         'private void DispatchWorldEnvelope(','private bool AdmitWorldEnvelope(',
         'private void DeliverWorldInner(') { Member World $signature }
+    [IO.File]::ReadAllText("$PSScriptRoot/../Networking/fixtures/WorldUnrelatedDelivery.cs.inc")
     # B02 is namespace-level now; the two labels and validation call still go through the real bridge.
     $b02 = Get-PacketDomainValidator $index 'B02'
     if ($b02.Node.Parent.Identifier.ValueText -cne 'PacketPlayer' -or

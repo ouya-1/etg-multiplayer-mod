@@ -35,6 +35,26 @@ namespace EtgMultiplayer
             }
         }
 
+        [StructLayout(LayoutKind.Explicit)]
+        private struct CheckpointIdentity
+        {
+            [FieldOffset(0)] public Guid value;
+            [FieldOffset(0)] private CheckpointTransferBytes first;
+            [FieldOffset(4)] private CheckpointTransferBytes second;
+            [FieldOffset(8)] private CheckpointTransferBytes third;
+            [FieldOffset(12)] private CheckpointTransferBytes fourth;
+
+            public void Write(byte[] packet, int offset)
+            {
+                first.Write4(packet, offset);
+                second.Write4(packet, offset + 4);
+                third.Write4(packet, offset + 8);
+                fourth.Write4(packet, offset + 12);
+            }
+        }
+
+        [ThreadStatic] private static byte[][] sendBuffers;
+
         internal const byte MsgCheckpoint = 0x0E;
         internal const byte CheckpointPrepare = 1, CheckpointQuiet = 2, CheckpointCapture = 3,
             CheckpointUpload = 4, CheckpointReceipt = 5, CheckpointRelease = 6,
@@ -86,21 +106,21 @@ namespace EtgMultiplayer
         }
 
         internal static byte[] BuildCheckpointPacket(byte kind, byte slot, uint epoch, int floor,
-            Guid id, Guid host, Guid process, CheckpointSender sender, int offset, byte cloneSlot = 0)
+            Guid id, Guid host, Guid process, CheckpointSender sender, int offset, byte cloneSlot = 0, byte[] packet = null)
         {
             int count = sender != null ? Math.Min(CheckpointChunkBytes, sender.bytes.Length - offset) : 0;
             bool compressed = sender != null && sender.rawLength != 0;
             int header = compressed ? CheckpointDeflate.CompressedHeaderBytes : CheckpointHeaderSize;
-            byte[] packet = new byte[header + count];
+            if (packet == null || packet.Length != header + count) packet = new byte[header + count];
             new CheckpointTransferBytes { U = WireProtocol.Magic }.Write4(packet, 0);
             packet[4] = MsgCheckpoint; packet[5] = kind; packet[6] = slot; packet[7] = WireProtocol.Revision;
             new CheckpointTransferBytes { U = epoch }.Write4(packet, 8);
             new CheckpointTransferBytes { I = floor }.Write4(packet, 12);
-            Array.Copy(id.ToByteArray(), 0, packet, 16, 16);
-            Array.Copy(host.ToByteArray(), 0, packet, 32, 16);
-            Array.Copy(process.ToByteArray(), 0, packet, 48, 16);
-            if (kind == CheckpointPrepare || kind == CheckpointCapture) packet[72] = cloneSlot;
-            if (sender != null)
+            new CheckpointIdentity { value = id }.Write(packet, 16);
+            new CheckpointIdentity { value = host }.Write(packet, 32);
+            new CheckpointIdentity { value = process }.Write(packet, 48);
+            if (sender == null) packet[72] = kind == CheckpointPrepare || kind == CheckpointCapture ? cloneSlot : (byte)0;
+            else
             {
                 int size = sender.bytes.Length | (compressed ? int.MinValue : 0);
                 new CheckpointTransferBytes { I = size }.Write4(packet, 64);
@@ -110,6 +130,19 @@ namespace EtgMultiplayer
                 Array.Copy(sender.bytes, offset, packet, header, count);
             }
             return packet;
+        }
+
+        private static SendResult SendCheckpointPacket(Port port, PeerHandle endpoint, byte kind, byte slot, uint epoch,
+            int floor, Guid id, Guid host, Guid process, CheckpointSender sender = null, byte cloneSlot = 0)
+        {
+            if (sendBuffers == null) sendBuffers = new byte[4 + EtgMultiplayerPlugin.MaxPeers][];
+            int index = sender == null ? 0 : sender.bytes.Length - sender.cursor < CheckpointChunkBytes
+                ? 3 + slot : sender.rawLength == 0 ? 1 : 2;
+            byte[] packet = BuildCheckpointPacket(kind, slot, epoch, floor, id, host, process, sender,
+                sender == null ? 0 : sender.cursor, cloneSlot, sendBuffers[index]);
+            sendBuffers[index] = null;
+            try { return port.TrySend(packet, endpoint); }
+            finally { sendBuffers[index] = packet; }
         }
 
         internal static bool ReceiveCheckpointChunk(ref CheckpointReceiver receiver, byte[] packet)
@@ -185,8 +218,7 @@ namespace EtgMultiplayer
                 // R06（细则 §7.3）：只有真的交出去了才推进游标——`WouldBlock`/`NotConnected`/`Dropped`
                 // 都必须把这一片留在原处下轮重发，否则接收端拿到的是带洞的基线且补不上。
                 // `nextSend` 的 0.1s 节流保持不变：被拒后不在同一帧里忙重试。
-                SendResult chunkResult = port.TrySend(
-                    BuildCheckpointPacket(kind, slot, epoch, floor, id, host, process, sender, sender.cursor), endpoint);
+                SendResult chunkResult = SendCheckpointPacket(port, endpoint, kind, slot, epoch, floor, id, host, process, sender);
                 if (chunkResult != SendResult.Sent && chunkResult != SendResult.BufferConsumed) break;
                 sender.cursor += CheckpointChunkBytes;
                 if (sender.cursor >= sender.bytes.Length)
@@ -317,8 +349,8 @@ namespace EtgMultiplayer
             pending.receivers[peer.participantId] = receiver;
             if (!complete) return;
             if (!port.AcceptUpload(pending, peer, epoch, floor, receiver.bytes)) return;
-            port.Send(BuildCheckpointPacket(CheckpointReceipt, (byte)peer.assignedSlot, epoch, floor, id,
-                port.Identity, process, null, 0), source);
+            SendCheckpointPacket(port, source, CheckpointReceipt, (byte)peer.assignedSlot, epoch, floor, id,
+                port.Identity, process);
         }
 
         internal static void ReleaseClientCheckpoint(Port port)
@@ -354,8 +386,8 @@ namespace EtgMultiplayer
                 if (port.Now - client.lastSend >= 0.25f && LocalCheckpointQuiet(port))
                 {
                     client.lastSend = port.Now;
-                    port.Send(BuildCheckpointPacket(CheckpointQuiet, client.slot, client.epoch, client.floor,
-                        client.id, client.host, port.Process, null, 0), port.Endpoint);
+                    SendCheckpointPacket(port, port.Endpoint, CheckpointQuiet, client.slot, client.epoch, client.floor,
+                        client.id, client.host, port.Process);
                 }
             }
             HostBarrier host = port.Host;
@@ -406,9 +438,9 @@ namespace EtgMultiplayer
             if (port.Now - host.lastSend < 0.25f) return;
             host.lastSend = port.Now;
             foreach (Peer peer in host.roster.Values)
-                port.Send(BuildCheckpointPacket(host.capturing ? CheckpointCapture : CheckpointPrepare,
+                SendCheckpointPacket(port, peer.handle, host.capturing ? CheckpointCapture : CheckpointPrepare,
                     (byte)peer.assignedSlot, port.Epoch, host.floor.generation, host.id, port.Identity,
-                    peer.processIdentity, null, 0, host.floor.cloneSlot), peer.handle);
+                    peer.processIdentity, null, host.floor.cloneSlot);
         }
 
         // The checkpoint's save records are private plugin types. Keep their representation
@@ -493,8 +525,8 @@ namespace EtgMultiplayer
             HostBarrier barrier = port.Host;
             if (barrier != null)
                 foreach (Peer peer in barrier.roster.Values)
-                    port.Send(BuildCheckpointPacket(CheckpointCancel, (byte)peer.assignedSlot, barrier.floor.epoch,
-                        barrier.floor.generation, barrier.id, port.Identity, peer.processIdentity, null, 0), peer.handle);
+                    SendCheckpointPacket(port, peer.handle, CheckpointCancel, (byte)peer.assignedSlot, barrier.floor.epoch,
+                        barrier.floor.generation, barrier.id, port.Identity, peer.processIdentity);
             port.ReleaseHost();
             port.DiscardPending();
             ReleaseClientCheckpoint(port);
@@ -515,9 +547,9 @@ namespace EtgMultiplayer
                 if (captured) port.FinishCapture();
             }
             foreach (Peer peer in barrier.roster.Values)
-                port.Send(BuildCheckpointPacket(captured ? CheckpointRelease : CheckpointCancel,
+                SendCheckpointPacket(port, peer.handle, captured ? CheckpointRelease : CheckpointCancel,
                     (byte)peer.assignedSlot, port.Epoch, barrier.floor.generation, barrier.id,
-                    port.Identity, peer.processIdentity, null, 0), peer.handle);
+                    port.Identity, peer.processIdentity);
             port.ReleaseHost();
             if (!LocalBlocked(port)) port.Unprotect();
             port.LoadBypass = true;
