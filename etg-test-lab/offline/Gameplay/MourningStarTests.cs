@@ -209,7 +209,7 @@ namespace EtgMultiplayer
     class NetworkProjectile { public uint id; public ushort template; public byte kind, module, variant; }
     class PlayerMeshFrame { public bool primaryBeam; public byte part; public NetworkProjectile shot = new NetworkProjectile(); }
     class CompatBeamMeshFrame { public SpriteDefinition expected; }
-    struct GenericBeamAtlasEntry { public bool Resolved; public object SourceMaterial; public SpriteCollection Collection; public Projectile SourcePrefab; }
+    struct GenericBeamAtlasEntry { public bool Resolved; public tk2dBaseSprite SourceSprite; public object SourceMaterial; public SpriteCollection Collection; public Projectile SourcePrefab; }
     class PlayerTrailSource { public bool particleOnly; public Projectile projectile; }
     class TrackedLocalBeam
     {

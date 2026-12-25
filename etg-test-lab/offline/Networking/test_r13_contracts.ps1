@@ -397,7 +397,7 @@ function Get-TransportWiringReasons([hashtable]$text) {
     }
     # the Steam adapter must publish the sender ReadP2PPacket returned, never a synthesized one
     if ($text['steam'] -cnotmatch 'ReadP2PPacket\(probe, \(uint\)MaxDatagramBytes, out read, out sender, channel\)' -or
-        $text['steam'] -cnotmatch 'TryReadSteamPacket\(out steam, out sender\)' -or
+        $text['steam'] -cnotmatch 'TryReadSteamPacket\(out steam, out sender, false, out packet\)' -or
         $text['steam'] -cnotmatch 'packet\.peer = HandleFor\(sender,\s*steam\.senderSteamId\);') {
         $reasons.Add('steam-adapter-does-not-publish-the-real-sender')
     }
