@@ -1,11 +1,40 @@
 #requires -Version 7.0
+param([string]$NativeSource = $env:ETGM_DECOMPILED_ROOT)
 $ErrorActionPreference = 'Stop'
 $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
+
+function Read-NativeMethod([string]$source, [string]$signature) {
+    $start = $source.IndexOf($signature, [StringComparison]::Ordinal)
+    if ($start -lt 0) { throw "Missing native method: $signature" }
+    $open = $source.IndexOf('{', $start)
+    if ($open -lt 0) { throw "Missing native method body: $signature" }
+    $depth = 0
+    for ($i = $open; $i -lt $source.Length; $i++) {
+        if ($source[$i] -eq '{') { $depth++ }
+        elseif ($source[$i] -eq '}') {
+            $depth--
+            if ($depth -eq 0) { return $source.Substring($start, $i - $start + 1) }
+        }
+    }
+    throw "Unclosed native method: $signature"
+}
 
 $doorKickSource = Get-Content -LiteralPath (Join-Path $root 'src/World/EtgMultiplayerNormalDoorKickable.cs') -Raw
 $kickSource = Get-Content -LiteralPath (Join-Path $root 'src/World/EtgMultiplayerKickable.cs') -Raw
 $wireSource = Get-Content -LiteralPath (Join-Path $root 'src/Networking/EtgMultiplayerKickableWire.cs') -Raw
 $roomsSource = Get-Content -LiteralPath (Join-Path $root 'src/World/EtgMultiplayerRooms.cs') -Raw
+$NativeSource = if ($NativeSource) { [IO.Path]::GetFullPath($NativeSource) } else { Join-Path $root 'decompiled' }
+$nativeKickablePath = Join-Path $NativeSource 'KickableObject.cs'
+if (![IO.File]::Exists($nativeKickablePath)) {
+    Write-Output "BLOCKED: missing KickableObject.cs in $NativeSource; set -NativeSource or ETGM_DECOMPILED_ROOT"
+    exit 2
+}
+$nativeKickable = [IO.File]::ReadAllText($nativeKickablePath)
+$nativeNoPits = Read-NativeMethod $nativeKickable 'private void NoPits('
+$nativeOnCollision = Read-NativeMethod $nativeKickable 'private void OnCollision('
+$nativeNoPits = $nativeNoPits.Replace('private void NoPits', 'public void NoPits')
+$nativeOnCollision = $nativeOnCollision.Replace('private void OnCollision', 'public void OnCollision')
+$nativeOnCollision = $nativeOnCollision.Replace('base.specRigidbody', 'specRigidbody')
 
 # Static wiring checks: TickRemoteNormalDoors / ClearRemoteNormalDoorState wired; no wall/pit bypass.
 if ($roomsSource -notmatch 'TickRemoteNormalDoors\(\);') {
@@ -14,7 +43,7 @@ if ($roomsSource -notmatch 'TickRemoteNormalDoors\(\);') {
 if ($roomsSource -notmatch 'ClearRemoteNormalDoorState\(\);') {
     throw 'Expected ClearRemoteNormalDoorState() call in EtgMultiplayerRooms.cs'
 }
-if ($kickSource -match 'NoPits|PhysicsEngine\.SkipCollision\s*=\s*true;[^\r\n]*TileMap') {
+if (($kickSource -match 'NoPits|PhysicsEngine\.SkipCollision\s*=\s*true;[^\r\n]*TileMap') -or ($doorKickSource -match 'NoPits|PhysicsEngine\.SkipCollision\s*=\s*true;[^\r\n]*TileMap')) {
     throw 'Kickable code must never bypass native NoPits or TileMap wall collisions'
 }
 
@@ -60,6 +89,7 @@ namespace UnityEngine
         public Vector2(float x, float y) { this.x = x; this.y = y; }
         public float sqrMagnitude { get { return x * x + y * y; } }
         public static Vector2 zero { get { return new Vector2(0f, 0f); } }
+        public static Vector2 operator -(Vector2 left, Vector2 right) { return new Vector2(left.x - right.x, left.y - right.y); }
         public static explicit operator Vector3(Vector2 v) { return new Vector3(v.x, v.y, 0f); }
     }
 
@@ -112,10 +142,68 @@ namespace UnityEngine
     public static class Time { public static float unscaledTime = 10f; }
 }
 
+public struct IntVector2
+{
+    public int x, y;
+    public IntVector2(int x, int y) { this.x = x; this.y = y; }
+    public static IntVector2 Zero { get { return new IntVector2(0, 0); } }
+    public static IntVector2 Down { get { return new IntVector2(0, -1); } }
+    public static IntVector2 Right { get { return new IntVector2(1, 0); } }
+    public static IntVector2 Up { get { return new IntVector2(0, 1); } }
+    public static IntVector2 Left { get { return new IntVector2(-1, 0); } }
+    public static IntVector2 operator +(IntVector2 left, IntVector2 right) { return new IntVector2(left.x + right.x, left.y + right.y); }
+    public static IntVector2 operator -(IntVector2 left, IntVector2 right) { return new IntVector2(left.x - right.x, left.y - right.y); }
+    public static bool operator ==(IntVector2 left, IntVector2 right) { return left.x == right.x && left.y == right.y; }
+    public static bool operator !=(IntVector2 left, IntVector2 right) { return !(left == right); }
+    public override bool Equals(object value) { return value is IntVector2 && this == (IntVector2)value; }
+    public override int GetHashCode() { return x * 397 ^ y; }
+}
+
+public sealed class PixelCollider
+{
+    public IntVector2 LowerLeft, LowerRight, UpperLeft, UpperRight;
+    public int MinX, MaxX, MinY, MaxY;
+    public bool ContainsPixel(IntVector2 pixel)
+    {
+        return pixel.x >= MinX && pixel.x <= MaxX && pixel.y >= MinY && pixel.y <= MaxY;
+    }
+}
+
+public sealed class CollisionData
+{
+    public enum CollisionType { TileMap = 0, Other = 1 }
+    public CollisionType collisionType;
+    public SpeculativeRigidbody OtherRigidbody;
+    public Vector2 Normal, Contact;
+}
+
+public static class PhysicsEngine
+{
+    public static Vector2 PixelToUnitMidpoint(IntVector2 pixel) { return new Vector2(pixel.x, pixel.y); }
+}
+
+public static class Mathf
+{
+    public static float Sign(float value) { return value < 0f ? -1f : (value > 0f ? 1f : 0f); }
+}
+
+public static class BraveMathCollege
+{
+    public static float ActualSign(float value) { return value < 0f ? -1f : (value > 0f ? 1f : 0f); }
+}
+
 namespace Dungeonator
 {
     public sealed class DungeonData { }
-    public sealed class Dungeon { public readonly DungeonData data = new DungeonData(); }
+    public sealed class Dungeon
+    {
+        public readonly DungeonData data = new DungeonData();
+        public bool supportsFalling = true;
+        public Func<Vector2, bool> fallingPredicate;
+        public readonly List<SpeculativeRigidbody> platforms = new List<SpeculativeRigidbody>();
+        public bool CellSupportsFalling(Vector2 point) { return fallingPredicate == null ? supportsFalling : fallingPredicate(point); }
+        public List<SpeculativeRigidbody> GetPlatformsAt(Vector2 point) { return platforms; }
+    }
 
     public sealed class RoomHandler
     {
@@ -129,6 +217,7 @@ namespace Dungeonator
         public readonly List<global::DungeonDoorController> connectedDoors = new List<global::DungeonDoorController>();
         public readonly List<global::KickableObject> members = new List<global::KickableObject>();
         public bool IsSealed;
+        public bool IsSecretRoom;
         public int removals;
 
         public RoomHandler(string name)
@@ -156,6 +245,8 @@ public sealed class SpeculativeRigidbody
 {
     public bool enabled = true;
     public Vector2 Velocity;
+    public object projectile;
+    public PixelCollider PrimaryPixelCollider;
     public Vector2 UnitBottomLeft;
     public Vector2 UnitTopRight;
     public Vector2 UnitCenter
@@ -172,6 +263,12 @@ public sealed class tk2dSpriteAnimator { }
 public sealed class DungeonDoorSubsidiaryBlocker
 {
     public bool isSealed;
+}
+
+public sealed class RuntimeExitDefinition
+{
+    public RoomHandler upstreamRoom;
+    public RoomHandler downstreamRoom;
 }
 
 public class DungeonDoorController
@@ -200,6 +297,7 @@ public class DungeonDoorController
 
     public DoorModule[] doorModules;
     public bool northSouth = true;
+    public RuntimeExitDefinition exitDefinition;
     public RoomHandler upstreamRoom;
     public RoomHandler downstreamRoom;
     public bool OneWayDoor;
@@ -286,6 +384,7 @@ public class DungeonDoorController
         {
             doorMode = mode,
             northSouth = northSouth,
+            exitDefinition = new RuntimeExitDefinition { upstreamRoom = up, downstreamRoom = down },
             upstreamRoom = up,
             downstreamRoom = down,
             doorModules = new DoorModule[] { mod }
@@ -410,6 +509,10 @@ namespace EtgMultiplayer
 '@
 
 $driverSuffix = @'
+        readonly SpeculativeRigidbody specRigidbody = new SpeculativeRigidbody();
+        int nativeStopCalls;
+        void StopRolling(bool bounceBack) { nativeStopCalls++; specRigidbody.Velocity = Vector2.zero; }
+'@ + $nativeNoPits + $nativeOnCollision + @'
         static int checks;
         static void Check(bool cond, string label)
         {
@@ -488,10 +591,16 @@ $driverSuffix = @'
             Check(!NormalDoorRemoteCrossingCore.IsOrdinaryDoorEligible(neg), "sealed upstream room rejected");
             neg = baseInput; neg.DownstreamRoomSealed = true;
             Check(!NormalDoorRemoteCrossingCore.IsOrdinaryDoorEligible(neg), "sealed downstream room rejected");
+            neg = baseInput; neg.UpstreamSecretRoom = true;
+            Check(!NormalDoorRemoteCrossingCore.IsOrdinaryDoorEligible(neg), "hidden upstream room rejected");
+            neg = baseInput; neg.DownstreamSecretRoom = true;
+            Check(!NormalDoorRemoteCrossingCore.IsOrdinaryDoorEligible(neg), "hidden downstream room rejected");
             neg = baseInput; neg.UpstreamBossAssemblyHolding = true;
             Check(!NormalDoorRemoteCrossingCore.IsOrdinaryDoorEligible(neg), "upstream boss assembly holding rejected");
             neg = baseInput; neg.DownstreamBossAssemblyHolding = true;
             Check(!NormalDoorRemoteCrossingCore.IsOrdinaryDoorEligible(neg), "downstream boss assembly holding rejected");
+            neg = baseInput; neg.HasBlockingModuleCollider = false;
+            Check(!NormalDoorRemoteCrossingCore.IsOrdinaryDoorEligible(neg), "missing wall collider rejected");
             neg = baseInput; neg.RemotePlayerLiving = false;
             Check(!NormalDoorRemoteCrossingCore.IsOrdinaryDoorEligible(neg), "dead/ghost remote player rejected");
             neg = baseInput; neg.RemotePlayerDowned = true;
@@ -510,6 +619,9 @@ $driverSuffix = @'
                 DungeonDoorController.DungeonDoorMode.SINGLE_DOOR);
             mainDoor.subsidiaryDoor = corridorSubDoor;
             corridorSubDoor.parentDoor = mainDoor;
+            corridorSubDoor.exitDefinition = mainDoor.exitDefinition;
+            corridorSubDoor.upstreamRoom = null;
+            corridorSubDoor.downstreamRoom = null;
 
             var lockedDoor = DungeonDoorController.Create(true, 5.0f, 9.8f, 7.0f, 10.2f, RoomHandler.Bosco, RoomHandler.Fireplace);
             lockedDoor.isLocked = true;
@@ -533,6 +645,24 @@ $driverSuffix = @'
             RoomHandler.Bosco.connectedDoors.Add(recloseDoor);
             RoomHandler.Fireplace.connectedDoors.Add(mainDoor);
 
+            var upstreamSealedDoor = DungeonDoorController.Create(false, 27.8f, 4.0f, 28.2f, 6.0f,
+                RoomHandler.Bosco, RoomHandler.Fireplace);
+            upstreamSealedDoor.exitDefinition = mainDoor.exitDefinition;
+            upstreamSealedDoor.upstreamRoom = null;
+            upstreamSealedDoor.downstreamRoom = null;
+            var upstreamBossDoor = DungeonDoorController.Create(false, 29.8f, 4.0f, 30.2f, 6.0f,
+                RoomHandler.Bosco, RoomHandler.Fireplace);
+            upstreamBossDoor.exitDefinition = mainDoor.exitDefinition;
+            upstreamBossDoor.upstreamRoom = null;
+            upstreamBossDoor.downstreamRoom = null;
+            RoomHandler.Bosco.connectedDoors.Add(upstreamSealedDoor);
+            RoomHandler.Bosco.connectedDoors.Add(upstreamBossDoor);
+
+            var missingWallColliderDoor = DungeonDoorController.Create(false, 31.8f, 4.0f, 32.2f, 6.0f,
+                RoomHandler.Bosco, RoomHandler.Fireplace);
+            missingWallColliderDoor.doorModules[0].rigidbody.enabled = false;
+            RoomHandler.Bosco.connectedDoors.Add(missingWallColliderDoor);
+
             // Negative: barrel alone without remote player approaching -> door stays closed and blocks barrel
             Check(!mainDoor.IsOpen && mainDoor.BlocksSegment(13f, 5f, 16f, 5f),
                 "barrel alone cannot open closed ordinary door");
@@ -548,6 +678,10 @@ $driverSuffix = @'
             // Remote player walks right up against locked / busted / pressure / one-way / boss / reclose doors -> NONE open!
             host.TickRemoteNormalDoors();
             Check(!lockedDoor.IsOpen && lockedDoor.BlocksSegment(6f, 9f, 6f, 11f), "locked door stays closed on host");
+
+            body1.UnitCenter = new Vector2(6f, 10.5f); host.TickRemoteNormalDoors();
+            Check(!lockedDoor.IsOpen && lockedDoor.BlocksSegment(6f, 9f, 6f, 11f),
+                "locked door stays closed on the return approach");
 
             body1.UnitCenter = new Vector2(9f, 9.5f); host.TickRemoteNormalDoors();
             Check(!bustedLockedDoor.IsOpen, "busted-lock door stays closed on host");
@@ -577,6 +711,41 @@ $driverSuffix = @'
             Check(!mainDoor.IsOpen, "BossAssemblyHolding blocks opening connected door");
             host.bossHeldRooms.Remove(RoomHandler.Fireplace);
 
+            // Negative: native subsidiary-door shape gets room state from exitDefinition,
+            // including an upstream sealed room and BossAssemblyHolding.
+            RoomHandler.Bosco.IsSealed = true;
+            body1.UnitCenter = new Vector2(28f, 5.0f);
+            host.TickRemoteNormalDoors();
+            Check(!upstreamSealedDoor.IsOpen, "upstream sealed room blocks subsidiary-shaped door");
+            RoomHandler.Bosco.IsSealed = false;
+            host.bossHeldRooms.Add(RoomHandler.Bosco);
+            body1.UnitCenter = new Vector2(30f, 5.0f);
+            host.TickRemoteNormalDoors();
+            Check(!upstreamBossDoor.IsOpen, "upstream BossAssemblyHolding blocks subsidiary-shaped door");
+            host.bossHeldRooms.Remove(RoomHandler.Bosco);
+
+            // Negative: no blocking module means no synthetic door opening through a wall.
+            body1.UnitCenter = new Vector2(32f, 5.0f);
+            host.TickRemoteNormalDoors();
+            Check(!missingWallColliderDoor.IsOpen, "missing wall collider does not open a door");
+
+            // Negative: a secret-room exit is a hidden door and must remain closed.
+            var hiddenUpstream = new RoomHandler("Hidden_Upstream");
+            var hiddenRoom = new RoomHandler("Hidden_Room");
+            hiddenRoom.IsSecretRoom = true;
+            var hiddenDoor = DungeonDoorController.Create(false, 33.8f, 4.0f, 34.2f, 6.0f,
+                hiddenUpstream, hiddenRoom);
+            hiddenDoor.upstreamRoom = null;
+            hiddenDoor.downstreamRoom = null;
+            hiddenUpstream.connectedDoors.Add(hiddenDoor);
+            peer1.resolvedRoom = hiddenUpstream;
+            body1.UnitCenter = new Vector2(34f, 5.0f);
+            host.TickRemoteNormalDoors();
+            Check(!hiddenDoor.IsOpen, "hidden secret-room door stays closed");
+            peer1.resolvedRoom = RoomHandler.Bosco;
+            body1.UnitCenter = new Vector2(14.5f, 5.0f);
+            host.ClearRemoteNormalDoorState();
+
             // Positive: Living remote player approaches ordinary mainDoor from West -> opens!
             host.TickRemoteNormalDoors();
             Check(mainDoor.IsOpen && mainDoor.OpenCalls == 1 && !mainDoor.LastFlipped
@@ -586,6 +755,14 @@ $driverSuffix = @'
             // Remote player continues through corridor subsidiary SINGLE_DOOR into Fireplace
             body1.UnitCenter = new Vector2(17.5f, 5.0f);
             peer1.resolvedRoom = RoomHandler.Fireplace;
+            RoomHandler.Fireplace.IsSealed = true;
+            host.TickRemoteNormalDoors();
+            Check(!corridorSubDoor.IsOpen, "downstream sealed room blocks native subsidiary door");
+            RoomHandler.Fireplace.IsSealed = false;
+            host.bossHeldRooms.Add(RoomHandler.Fireplace);
+            host.TickRemoteNormalDoors();
+            Check(!corridorSubDoor.IsOpen, "downstream BossAssemblyHolding blocks native subsidiary door");
+            host.bossHeldRooms.Remove(RoomHandler.Fireplace);
             host.TickRemoteNormalDoors();
             Check(corridorSubDoor.IsOpen && corridorSubDoor.OpenCalls == 1 && !corridorSubDoor.BlocksSegment(16f, 5f, 20f, 5f),
                 "corridor subsidiary SINGLE_DOOR opens on host");
@@ -668,6 +845,33 @@ $driverSuffix = @'
                 && spareBarrel.gameObject.activeInHierarchy,
                 "second stop registers once and preserves position/activity");
 
+            // A second endpoint re-kicks its own barrel without changing the first endpoint's state.
+            RoomHandler.Bosco.SetRoomActive(true);
+            var secondBarrel = new KickableObject(103, 73391202, 11.0f, 5.0f, RoomHandler.Bosco, false);
+            RoomHandler.Bosco.members.Add(secondBarrel);
+            KickableStartPostfix(secondBarrel);
+            client.FeedClient(73391202, 1, KickableWire.Rolling, 15.0f, 5.0f);
+            client.FeedClient(73391202, 2, 0, 20.0f, 5.0f);
+            Check(RoomHandler.unassignedInteractableObjects.Count == 2
+                && RoomHandler.unassignedInteractableObjects.Contains(spareBarrel)
+                && RoomHandler.unassignedInteractableObjects.Contains(secondBarrel),
+                "independent endpoint stop keeps both water barrels registered");
+            kickHost.kickerPos = new Vector2(19.6f, 5.0f);
+            byte[] secondRekick = KickableWire.Build(Magic, ProtocolRevision, true,
+                new KickableEvent { Id = 73391202, Slot = 1, Sequence = 10, X = 20.0f, Y = 5.0f });
+            Check(kickHost.ApplyKickableRequest(secondRekick, 1) == EnvironmentAckApplied && kickHost.capturedCount == 2,
+                "host accepts an independent endpoint re-kick");
+            client.FeedClient(73391202, 3, KickableWire.Rolling, 22.0f, 5.0f);
+            Check(RoomHandler.unassignedInteractableObjects.Count == 1
+                && RoomHandler.unassignedInteractableObjects.Contains(spareBarrel)
+                && !RoomHandler.unassignedInteractableObjects.Contains(secondBarrel),
+                "second endpoint rolling removes only its own stopped barrel");
+            client.FeedClient(73391202, 4, 0, 24.0f, 5.0f);
+            Check(RoomHandler.unassignedInteractableObjects.Count == 2
+                && spareBarrel.transform.position.x == 24.0f
+                && secondBarrel.transform.position.x == 24.0f,
+                "second endpoint stop restores only its own barrel without duplication");
+
             // ===== 4. Missed Rolling snapshot -> Direct Stopped cross-room replay =====
             RoomHandler.Bosco.SetRoomActive(true);
             var directBarrel = new KickableObject(102, 73391201, 10.0f, 5.0f, RoomHandler.Bosco, false);
@@ -681,18 +885,64 @@ $driverSuffix = @'
             client.FeedClient(73391201, 1, 0, 23.0f, 5.0f);
             Check(directBarrel.transform.parent == null && directBarrel.gameObject.activeInHierarchy,
                 "missed-Rolling direct stopped replay detaches from inactive origin room and restores activeInHierarchy");
-            Check(!RoomHandler.Bosco.IsRegistered(directBarrel) && RoomHandler.Bosco.removals == 2,
+            Check(!RoomHandler.Bosco.IsRegistered(directBarrel) && RoomHandler.Bosco.removals == 3,
                 "missed-Rolling direct stopped replay still deregisters origin room once");
             Check(RoomHandler.unassignedInteractableObjects.Contains(directBarrel)
-                && RoomHandler.unassignedInteractableObjects.Count == 2,
+                && RoomHandler.unassignedInteractableObjects.Count == 3,
                 "missed-Rolling direct stopped replay registers once in global unassigned list");
 
             // Repeat stopped snapshot -> idempotent, zero extra removals, zero duplicate entries
             client.FeedClient(73391201, 2, 0, 23.0f, 5.0f);
-            Check(RoomHandler.Bosco.removals == 2 && RoomHandler.unassignedInteractableObjects.Count == 2,
+            Check(RoomHandler.Bosco.removals == 3 && RoomHandler.unassignedInteractableObjects.Count == 3,
                 "repeated stopped snapshot is strictly idempotent");
 
-            // ===== 5. ClearRemoteNormalDoorState & warm zero-alloc check =====
+            // ===== 5. Native NoPits and TileMap collision negative controls =====
+            GameManager.Instance.Dungeon = new Dungeon();
+            var collisionProbe = new EtgMultiplayerPlugin { IsClient = true, hosting = false, sessionStarted = true };
+            collisionProbe.specRigidbody.PrimaryPixelCollider = new PixelCollider
+            {
+                LowerLeft = new IntVector2(0, 0), LowerRight = new IntVector2(1, 0),
+                UpperLeft = new IntVector2(0, 1), UpperRight = new IntVector2(1, 1)
+            };
+            GameManager.Instance.Dungeon.fallingPredicate = delegate(Vector2 point) { return point.x >= 1f; };
+            bool validLocation = true;
+            collisionProbe.NoPits(collisionProbe.specRigidbody, IntVector2.Zero, IntVector2.Right, ref validLocation);
+            Check(!validLocation && collisionProbe.nativeStopCalls == 1,
+                "native NoPits stops a barrel entering an unsupported pit");
+
+            var platform = new SpeculativeRigidbody
+            {
+                PrimaryPixelCollider = new PixelCollider { MinX = 1, MaxX = 2, MinY = 0, MaxY = 1 }
+            };
+            GameManager.Instance.Dungeon.platforms.Add(platform);
+            validLocation = true;
+            collisionProbe.NoPits(collisionProbe.specRigidbody, IntVector2.Zero, IntVector2.Right, ref validLocation);
+            Check(validLocation && collisionProbe.nativeStopCalls == 1,
+                "native NoPits permits a supported platform crossing");
+            GameManager.Instance.Dungeon.platforms.Clear();
+
+            collisionProbe.specRigidbody.Velocity = new Vector2(1f, 0f);
+            collisionProbe.OnCollision(new CollisionData
+            {
+                collisionType = CollisionData.CollisionType.TileMap,
+                OtherRigidbody = new SpeculativeRigidbody(),
+                Normal = new Vector2(-1f, 0f),
+                Contact = new Vector2(1f, 0f)
+            });
+            Check(collisionProbe.nativeStopCalls == 2 && collisionProbe.specRigidbody.Velocity.sqrMagnitude == 0f,
+                "native TileMap wall collision stops a forward roll");
+            collisionProbe.specRigidbody.Velocity = new Vector2(1f, 0f);
+            collisionProbe.OnCollision(new CollisionData
+            {
+                collisionType = CollisionData.CollisionType.TileMap,
+                OtherRigidbody = new SpeculativeRigidbody(),
+                Normal = new Vector2(1f, 0f),
+                Contact = new Vector2(1f, 0f)
+            });
+            Check(collisionProbe.nativeStopCalls == 2,
+                "native TileMap collision behind the roll does not fabricate a stop");
+
+            // ===== 6. ClearRemoteNormalDoorState & warm zero-alloc check =====
             host.ClearRemoteNormalDoorState();
             for (int i = 0; i < 10000; i++)
                 NormalDoorRemoteCrossingCore.ShouldOpenForRemoteMovement(

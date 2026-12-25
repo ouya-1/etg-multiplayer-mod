@@ -31,6 +31,8 @@ namespace EtgMultiplayer
             public bool ParentDoorBlocked;
             public bool UpstreamRoomSealed;
             public bool DownstreamRoomSealed;
+            public bool UpstreamSecretRoom;
+            public bool DownstreamSecretRoom;
             public bool UpstreamBossAssemblyHolding;
             public bool DownstreamBossAssemblyHolding;
         }
@@ -54,6 +56,8 @@ namespace EtgMultiplayer
                 && !input.ParentDoorBlocked
                 && !input.UpstreamRoomSealed
                 && !input.DownstreamRoomSealed
+                && !input.UpstreamSecretRoom
+                && !input.DownstreamSecretRoom
                 && !input.UpstreamBossAssemblyHolding
                 && !input.DownstreamBossAssemblyHolding;
         }
@@ -279,6 +283,15 @@ namespace EtgMultiplayer
 
             DungeonDoorController sub = door.subsidiaryDoor;
             DungeonDoorController parent = door.parentDoor;
+            RuntimeExitDefinition exitDefinition = door.exitDefinition;
+            if (exitDefinition == null && parent != null)
+                exitDefinition = parent.exitDefinition;
+            RoomHandler upstreamRoom = exitDefinition == null ? door.upstreamRoom : exitDefinition.upstreamRoom;
+            RoomHandler downstreamRoom = exitDefinition == null ? door.downstreamRoom : exitDefinition.downstreamRoom;
+            if (upstreamRoom == null && door.upstreamRoom != null) upstreamRoom = door.upstreamRoom;
+            if (downstreamRoom == null && door.downstreamRoom != null) downstreamRoom = door.downstreamRoom;
+            if (upstreamRoom == null && parent != null) upstreamRoom = parent.upstreamRoom;
+            if (downstreamRoom == null && parent != null) downstreamRoom = parent.downstreamRoom;
             NormalDoorRemoteCrossingCore.DoorEligibilityInput input =
                 new NormalDoorRemoteCrossingCore.DoorEligibilityInput
                 {
@@ -300,10 +313,12 @@ namespace EtgMultiplayer
                         || (sub.subsidiaryBlocker != null && sub.subsidiaryBlocker.isSealed)),
                     ParentDoorBlocked = parent != null && (parent.IsSealed || parent.isLocked || parent.OneWayDoor
                         || (parent.subsidiaryBlocker != null && parent.subsidiaryBlocker.isSealed)),
-                    UpstreamRoomSealed = door.upstreamRoom != null && door.upstreamRoom.IsSealed,
-                    DownstreamRoomSealed = door.downstreamRoom != null && door.downstreamRoom.IsSealed,
-                    UpstreamBossAssemblyHolding = door.upstreamRoom != null && BossAssemblyHolding(door.upstreamRoom),
-                    DownstreamBossAssemblyHolding = door.downstreamRoom != null && BossAssemblyHolding(door.downstreamRoom)
+                    UpstreamRoomSealed = upstreamRoom != null && upstreamRoom.IsSealed,
+                    DownstreamRoomSealed = downstreamRoom != null && downstreamRoom.IsSealed,
+                    UpstreamSecretRoom = upstreamRoom != null && upstreamRoom.IsSecretRoom,
+                    DownstreamSecretRoom = downstreamRoom != null && downstreamRoom.IsSecretRoom,
+                    UpstreamBossAssemblyHolding = upstreamRoom != null && BossAssemblyHolding(upstreamRoom),
+                    DownstreamBossAssemblyHolding = downstreamRoom != null && BossAssemblyHolding(downstreamRoom)
                 };
             if (!NormalDoorRemoteCrossingCore.ShouldOpenForRemoteMovement(input,
                 hasContinuousPrev, prevPos.x, prevPos.y, currPos.x, currPos.y,

@@ -300,6 +300,7 @@ namespace EtgMultiplayer {
         void ClearRoomLightingObservation() {}
         void ClearBossWalls() {}
         void ClearClientRoomMusic() {}
+        void ClearRemoteNormalDoorState() {}
         void ResetRemotePoseSpatialState(Peer peer) {}
 
         class TestClock {
