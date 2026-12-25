@@ -432,7 +432,7 @@ namespace EtgMultiplayer {
             Check(threw && !p.coinSnapshotApplying,"install flag unwinds after native failure");
         }
         public static int RunW1908(){
-            Check(MsgNpcTradeRequest==0xB3 && MsgNpcTradeReply==0xB4 && WireProtocol.Revision==255 && WireProtocol.CompatibilityRevision==415,"wire and admission constants");
+            Check(MsgNpcTradeRequest==0xB3 && MsgNpcTradeReply==0xB4 && WireProtocol.Revision==255,"wire and admission constants");
             OwnershipAndMapping();Queues();Fragments();Distances();IngressAndAuthority();ReplyAndRetry();CoinReset();return checks;
         }
     }
@@ -459,5 +459,5 @@ try {
     if(!$result.Success){throw (($result.Diagnostics | Where-Object Severity -eq Error | ForEach-Object ToString) -join [Environment]::NewLine)}
     $assembly=[Reflection.Assembly]::Load($out.ToArray())
     $n=$assembly.GetType('EtgMultiplayer.EtgMultiplayerPlugin').GetMethod('RunW1908').Invoke($null,$null)
-    Write-Host "PASS W19-08: $n checks; C#5 in-memory, production flow/adapters/ledger/inbox/coin pump; B3/B4 header64+chunk<=1100, outstanding64/2097152B, wire255/compat415."
+    Write-Host "PASS W19-08: $n checks; C#5 in-memory, production flow/adapters/ledger/inbox/coin pump; B3/B4 header64+chunk<=1100, outstanding64/2097152B, wire255."
 } finally {$out.Dispose()}

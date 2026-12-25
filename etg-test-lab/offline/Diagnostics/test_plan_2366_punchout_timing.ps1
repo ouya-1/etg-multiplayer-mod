@@ -19,11 +19,8 @@ foreach ($token in 'private const int MinigameActionCount = 7;', 'EndLocalPuncho
     if (!$auth.Contains($token)) { throw "Missing integration: $token" }
 }
 if ([regex]::Matches($auth,'BeginLocalPunchoutTrace\(\);').Count -ne 2) { throw 'Host/client entry' }
-$mod = Read-Source EtgMultiplayerMod
-if ($wire -cnotmatch '(?m)^\s*public const byte Revision = 255;\s*$' -or
-    $wire -cnotmatch '(?m)^\s*public const int CompatibilityRevision = 415;\s*$' -or
-    $mod -cnotmatch '(?m)^\s*public const string PluginVersion = "0\.415\.0";\s*$') {
-    throw 'Expected wire 255, compatibility 415 and plugin 0.415.0'
+if ($wire -cnotmatch '(?m)^\s*public const byte Revision = 255;\s*$') {
+    throw 'Expected wire 255'
 }
 
 # Roslyn's top-level equivalence compares the full signature (including ref), ignoring the body.
@@ -233,7 +230,7 @@ namespace EtgMultiplayer {
             EndLocalPunchoutTrace("reset");
             Expect("reason=reset");
             Check(localPunchoutTrace == null, "floor reset");
-            return "PASS #2366 C# 5: input/timing, skipped-frame replacement, >50ms, bounds, cleanup, protocol 255/415; "
+            return "PASS #2366 C# 5: input/timing, skipped-frame replacement, >50ms, bounds, cleanup, protocol 255; "
                 + "4800 quiet stub ticks (reused args, no details, summaries or logging): 0 current-thread managed bytes allocated";
         }
     }

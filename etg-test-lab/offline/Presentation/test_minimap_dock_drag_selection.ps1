@@ -158,6 +158,12 @@ public partial class EtgMultiplayerPlugin {
         bool drop=!normal && gesture!="click" && gesture!="blocked";
         if ((player.dropped==item)!=drop || minimapDockDragging || plugin.sent.Count!=(normal && client ? 1 : 0)
             || (plugin.sent.Count!=0 && !plugin.SentRequest(0,1)) || map.nativeEntries!=(normal && !client ? 1 : 0)) releaseErrors++;
+        if (normal || gesture=="click") return;
+        Check(!ConsumeMinimapDockTeleportSuppression(),result+": suppression survived release");
+        Input.phase=0; Input.mousePosition=new Vector3(400,350,0); map.Update();
+        Input.phase=2; map.Update();
+        Check(client ? plugin.sent.Count==1 && plugin.SentRequest(0,1) && map.nativeEntries==0
+                     : plugin.sent.Count==0 && map.nativeEntries==1,result+": next map click");
     }
     static int Main(string[] args) {
         try { Run(args); return 0; }

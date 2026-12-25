@@ -3,15 +3,24 @@ $ErrorActionPreference = 'Stop'
 $root = Join-Path $PSScriptRoot '../../..'
 $source = & (Join-Path $root 'tools/extract_product_members.ps1') -Source (Join-Path $root 'src') -Domain Environment
 $members = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($source).GetRoot().Members.Members.Members
-$methods = foreach ($name in 'ApplyEnvironmentRequest','MinorBreakPrefix','MinorBreakPostfix','MajorDamagePrefix','SendEnvironmentRequest','EnvironmentObjectStarted') {
+$methods = foreach ($name in 'ApplyEnvironmentRequest','MinorBreakPrefix','MinorBreakPostfix','MajorDamagePrefix','SendEnvironmentRequest','EnvironmentObjectStarted',
+    'EnvironmentState','PublishBreakable','PublishEnvironmentState','BuildEnvironmentStatePacket') {
     $method = @($members | Where-Object { $_.Identifier.ValueText -ceq $name })
     if ($method.Count -ne 1) { throw "Expected one $name" }
     $method[0].ToString()
+}
+$constants = 'EnvironmentMinor','EnvironmentMajor','EnvironmentObject','EnvironmentChest','EnvironmentFlipRequest','EnvironmentOpened',
+    'EnvironmentSourceHostRequest','EnvironmentAckApplied','EnvironmentAckTerminal','EnvironmentAckUnknown','EnvironmentAckBusy',
+    'EnvironmentAlive','EnvironmentBroken','EnvironmentTrap','EnvironmentTriggered','EnvironmentTableSpawn','EnvironmentSpawned',
+    'EnvironmentPacketSize','EnvironmentFlipDirectionOffset','MsgEnvironmentState','ChestFuseDuration'
+foreach ($field in $members.Declaration.Variables) {
+    if ($field.Identifier.ValueText -cin $constants) { $methods += $field.Parent.Parent.ToString() }
 }
 $fixture = @'
 using System;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
+using EtgMultiplayer;
 using PeerHandle = System.Int32;
 #if FRAMEWORK
 using HarmonyLib;
@@ -21,7 +30,12 @@ using MonoMod.RuntimeDetour;
 public class Component {
     public Component transform { get { return this; } }
     public Vector2 position;
+    public T GetComponent<T>() where T:class { return this as T; }
 }
+public class Chest : Component { public string overrideOpenAnimName; }
+public class DraGunRoomPlaceable {}
+public class ShrineChestResult { public byte prefab, lootKind, chestType, identifier; public ushort flags; public float z; }
+static class BraveTime { public const float ScaledTimeSinceStartup=0; }
 public class MinorBreakable : Component {
     public bool IsBroken, Blocked, Disabled, Throws;
     public int Calls, Attempts;
@@ -68,34 +82,40 @@ public class FlippableCover : Component {
 }
 public class BreakableObject : Component { public void Break() { throw new Exception(); } }
 public class EtgMultiplayerPlugin {
-    const byte EnvironmentMinor=1, EnvironmentMajor=2, EnvironmentObject=3, EnvironmentChest=5,
-        EnvironmentFlipRequest=5, EnvironmentOpened=3, EnvironmentChestCarried=7, EnvironmentSourceHostRequest=4,
-        EnvironmentAckApplied=1, EnvironmentAckTerminal=2, EnvironmentAckUnknown=3, EnvironmentAckBusy=4;
+    const byte EnvironmentChestCarried=7, EnvironmentChestFuseLit=9, EnvironmentSellPit=EnvironmentWire.SellPit, ProtocolRevision=255;
+    const uint Magic=0x4D475445;
+    const int BossRewardChestPacketSize=50;
     enum ChestRejectReason { None, NotFound, Terminal }
-    class EnvironmentState {
+    internal class EnvironmentLedger { public void Wake(EnvironmentState state) {} }
+    class Scene {
         public HashSet<Component> environmentSceneObjects = new HashSet<Component>();
         public List<Component> minorList = new List<Component>(), majorList = new List<Component>(),
             breakableList = new List<Component>(), tableList = new List<Component>();
         public Dictionary<int,float> environmentIndexMissingUntil = new Dictionary<int,float>();
-        public bool destroyed = false, replayingEnvironment = false;
-        public byte lastStatus = 0;
+        public bool replayingEnvironment = false;
+        public uint terminalAudience = 3;
         public int environmentRequestsApplied;
         public Dictionary<int,EnvironmentState> environmentStates = new Dictionary<int,EnvironmentState>();
     }
     static EtgMultiplayerPlugin Instance;
     static class Time { public const float unscaledTime = 1; }
     static class Mathf {
+        public static float Clamp(float value,float low,float high) { return Math.Max(low,Math.Min(value,high)); }
         public static float Min(float left,float right) { return Math.Min(left,right); }
         public static float Max(float left,float right) { return Math.Max(left,right); }
     }
     static class environmentAttribution { public static void Set(int slot, float now) {} }
-    readonly EnvironmentState environmentState = new EnvironmentState();
-    readonly MinorBreakable target = new MinorBreakable();
+    readonly Scene environmentState = new Scene();
+    readonly MinorBreakable target = new MinorBreakable { position=new Vector2(3.5f,-7.25f) };
     bool sessionStarted = true, IsClient = false;
-    int published, replies, errors;
+    bool verboseLogs=false;
+    readonly List<byte[]> published = new List<byte[]>();
+    int replies, errors;
     byte status;
     float applied;
-    Component FindEnvironmentObject(int id, byte kind, Vector2 position, byte source) { return target; }
+    Component FindEnvironmentObject(int id, byte kind, Vector2 position, byte source) {
+        return id==17 && kind==EnvironmentMinor && source==EnvironmentSourceHostRequest ? target : null;
+    }
     bool IsExcludedMajorBreakable(MajorBreakable item) { throw new Exception(); }
     bool IsChestCarrySourceTerminal(int id) { throw new Exception(); }
     byte OpenChestForClient(int id, Vector2 pos, bool paid, int slot, uint txn, PeerHandle source, out int alias, out ChestRejectReason reason) { throw new Exception(); }
@@ -104,9 +124,14 @@ public class EtgMultiplayerPlugin {
     bool EnvironmentSceneReady() { throw new Exception(); }
     class NpcPersonalRewardSource { public int variantRequest = 0; }
     static NpcPersonalRewardSource NpcPersonalSource(MajorBreakable item) { return null; }
-    bool IsExcludedMajorEnvironmentView(MajorBreakable item) { return false; }
+    bool IsExcludedMajorEnvironmentView(Component item) { return false; }
+    bool IsNpcPersonalReward(Component item) { return false; }
     bool TransportReady=true, HasManualPeer=true;
-    int EnvironmentId(byte kind, Component item) { return 17; }
+    int EnvironmentId(byte kind, Component item) {
+        if (item is MajorBreakable && kind==EnvironmentMajor) return 17;
+        if (item != target || kind != EnvironmentMinor) throw new Exception("wrong breakable or kind");
+        return 17;
+    }
     static bool IsFinite(float value) { return !float.IsNaN(value) && !float.IsInfinity(value); }
     uint transactions;
     int builds, sends;
@@ -120,23 +145,36 @@ public class EtgMultiplayerPlugin {
     }
     void DropCursePotState(Component item) {}
     void CaptureKickableBreak(Component item) {}
-    void PublishBreakable(Component item, byte kind, bool broken, float health) { published++; }
+    void BroadcastWorldPacket(byte[] packet) { published.Add(packet); }
+    void SendSellPitSnapshot(EnvironmentState state, byte[] packet) { throw new Exception("wrong route"); }
     void LogBoth(string message) { errors++; }
     void SendEnvironmentAck(PeerHandle peer, byte result, uint txn, int id, float amount, byte reason=0, int alias=0) {
         if (peer != 42 || txn != 23 || id != 17) throw new Exception("wrong recipient or transaction");
         replies++; status=result; applied=amount;
     }
 
-    void Check(string label, byte expected, int attempts, int calls, int failures) {
+    void Check(string label, byte expected, int attempts, int calls, int failures, int total = 0) {
         byte[] packet = new byte[40];
         packet[8] = 17; packet[25] = EnvironmentMinor;
+        int before = replies;
         byte result = ApplyEnvironmentRequest(packet, 2, 23, 42);
-        int successes = expected == EnvironmentAckApplied ? 1 : 0;
-        if (result != expected || replies != 1 || status != expected || applied != successes ||
-            environmentState.environmentRequestsApplied != successes || published != successes ||
+        int success = expected == EnvironmentAckApplied ? 1 : 0;
+        if (result != expected || replies != before+1 || status != expected || applied != success ||
+            environmentState.environmentRequestsApplied != total || published.Count != total || environmentState.environmentStates.Count != total ||
             target.Attempts != attempts || target.Calls != calls || errors != failures || target.IsBroken != (expected != EnvironmentAckUnknown))
             throw new Exception(label+": ack="+status+" amount="+applied+" counted="+environmentState.environmentRequestsApplied+
-                " published="+published+" attempts="+target.Attempts+" native="+target.Calls+" errors="+errors);
+                " published="+published.Count+" attempts="+target.Attempts+" native="+target.Calls+" errors="+errors);
+        if (total == 0) return;
+        EnvironmentState state = environmentState.environmentStates[17];
+        if (state.id != 17 || state.kind != EnvironmentMinor || !state.destroyed || state.hitPoints != 0f ||
+            state.lastStatus != EnvironmentBroken || state.revision != 1)
+            throw new Exception(label+": wrong minor terminal state");
+        byte[] sent = published[0];
+        if (sent.Length != EnvironmentPacketSize || sent[4] != MsgEnvironmentState || BitConverter.ToInt32(sent,8) != 17 ||
+            BitConverter.ToUInt32(sent,12) != 1 || BitConverter.ToSingle(sent,16) != target.position.x ||
+            BitConverter.ToSingle(sent,20) != target.position.y || sent[24] != EnvironmentBroken ||
+            sent[25] != EnvironmentMinor || BitConverter.ToSingle(sent,28) != 0f)
+            throw new Exception(label+": wrong outbound minor state");
     }
     static void Cases() {
         Instance = new EtgMultiplayerPlugin { IsClient=true };
@@ -170,7 +208,9 @@ public class EtgMultiplayerPlugin {
         if (Instance.transactions != 1 || Instance.builds != 1 || Instance.sends != 1 || major.Calls != 3)
             throw new Exception("positive damage, replay, host or offline path changed");
         Instance = new EtgMultiplayerPlugin();
-        Instance.Check("permitted", EnvironmentAckApplied, 1, 1, 0);
+        Instance.Check("permitted", EnvironmentAckApplied, 1, 1, 0, 1);
+        MinorBreakPostfix(Instance.target);
+        Instance.Check("repeat after publication", EnvironmentAckTerminal, 1, 1, 0, 1);
         Instance = new EtgMultiplayerPlugin(); Instance.target.Blocked = true;
         Instance.Check("detour veto", EnvironmentAckUnknown, 1, 0, 0);
         Instance = new EtgMultiplayerPlugin(); Instance.target.Disabled = true;
@@ -203,7 +243,7 @@ public class EtgMultiplayerPlugin {
 #else
         Cases();
 #endif
-        Console.WriteLine("PASS minor break ACK: " + args[0]);
+        Console.WriteLine("PASS minor break ACK, terminal ledger and broadcast: " + args[0]);
     }
 '@
 $scratch = [IO.Directory]::CreateTempSubdirectory('minor-ack-').FullName
@@ -222,7 +262,8 @@ try {
     $program = Join-Path $scratch 'MinorAck.cs'
     $exe = Join-Path $scratch 'MinorAck.exe'
     [IO.File]::WriteAllLines($program, @($fixture) + $methods + '}')
-    & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /langversion:5 "/out:$exe" @options $program
+    $wire = Get-ChildItem -LiteralPath (Join-Path $root src) -File -Recurse | Where-Object Name -in 'EtgMultiplayerProjectileWire.cs','EnvironmentWire.cs'
+    & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /langversion:5 /utf8output /codepage:65001 /nowarn:0649 "/out:$exe" @options $program $wire.FullName
     if ($LASTEXITCODE) { throw 'Minor ACK fixture compilation failed' }
     foreach ($order in $orders) {
         & $exe $order

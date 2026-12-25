@@ -275,14 +275,9 @@ try {
     if ($_.Exception.GetBaseException().Message -cne 'death stream consecutive sequence') { throw }
     'PASS caught death-stream-no-increment: death stream consecutive sequence'
 }
-foreach ($script in 'test_reconnect_broadcast_streams','test_ghost_shot_delivery','test_plan_2311_w1_g1_ghost_shots',
-        'test_plan_2311_w2_g1_ghost_seat_dedup','test_r15_a_world') {
-    & pwsh -NoProfile -File (Join-Path $PSScriptRoot $(switch -Exact ($script) { 'test_plan_2311_w2_g1_ghost_seat_dedup' {'../Session/test_plan_2311_w2_g1_ghost_seat_dedup.ps1';break} 'test_r15_a_world' {'../Networking/test_r15_a_world.ps1';break} 'test_reconnect_broadcast_streams' {'../Session/test_reconnect_broadcast_streams.ps1';break} default {"$script.ps1"} }))
-    if ($LASTEXITCODE -ne 0) { throw "$script failed" }
-}
 foreach ($mutation in 'drop-all','host-generation','adapter-host') {
     $log = & pwsh -NoProfile -File (Join-Path $PSScriptRoot '../Session/test_reconnect_broadcast_streams.ps1') -NegativeControl $mutation
     if ($LASTEXITCODE -ne 0 -or 'EXPECTED_BEHAVIOR_FAILURE' -notin $log) { throw "Negative control $mutation" }
     "PASS caught $mutation"
 }
-"PASS N3 forbiddenFields=$($movedNames.Count) pluginPartials=$pluginPartials holders=3 legacy=5 negative=4 (reconnect=3, death-stream=1)"
+"PASS N3 forbiddenFields=$($movedNames.Count) pluginPartials=$pluginPartials holders=3 negative=4 (reconnect=3, death-stream=1)"

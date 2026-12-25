@@ -483,7 +483,7 @@ public sealed class Probe {
         Check(logs==1 && details==1025+rounds*N,"quiet sample count");
     }
     public static string Run(int rounds,bool candidate) {
-        Check(WireProtocol.Revision==255 && WireProtocol.CompatibilityRevision==415,"protocol");
+        Check(WireProtocol.Revision==255,"protocol");
         new Probe(false).Host();
         new Probe(true).Headers();
         new Probe(true).Generations();

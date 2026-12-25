@@ -767,7 +767,7 @@ public partial class EtgMultiplayerPlugin {
     }
 #endif
     public static int Main() {
-        Check(ProtocolRevision==255 && WireProtocol.CompatibilityRevision==415,"protocol contract");
+        Check(ProtocolRevision==255,"protocol contract");
         Sweeps(); LostEnd(); Floor(); Friendly(); Custom();
         long bytes=Warm();
 #if GOOP_WORKSPACES

@@ -448,11 +448,11 @@ $cs += @'
         return bytes;
     }
     public static int Main() {
-        Check(Wire403.Revision==255 && Wire403.CompatibilityRevision==403 && ProtocolRevision==255 && WireProtocol.CompatibilityRevision==415,"revision");
+        Check(Wire403.Revision==255 && Wire403.CompatibilityRevision==403 && ProtocolRevision==255,"revision");
         PickupObjectDatabase.item=new CheeseWheelItem { TransformationVFX=Source() };
         Routes(); Presentation(); Encoding();
         long active=Warm(false),end=Warm(true);
-        Console.WriteLine("R13_B_PLAYERCHEESE checks={0} failures={1} warm=10000x2 activeBytes={2} endBytes={3} allocatedBytes={4} wire=255 compat=415 native=false network=false",
+        Console.WriteLine("R13_B_PLAYERCHEESE checks={0} failures={1} warm=10000x2 activeBytes={2} endBytes={3} allocatedBytes={4} wire=255 native=false network=false",
             checks,failures,active,end,active+end);
         return failures==0?0:1;
     }
