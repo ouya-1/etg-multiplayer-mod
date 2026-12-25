@@ -6,7 +6,7 @@
 
 - 07/10/18：满 128 键且未命中时按原顺序直填 List；拾取子树按调用借还，视口独占 44 字节槽。首次容量增长、身份切换和槽占用回退不计入暖态。
 - 01/05/08：只给客机同步消费的普通网格、实时 Goop 和瞄准线按精确长度借还，仍做一次 `BlockCopy`，省掉独占副本分配而非字节零复制。房主中继、Goop 回放和延期持有独立；不扩白名单、不改泵预算。瞄准线按值验序、枚举和发送；广播返回成功不代表传输层最终送达。
-- 06/14/16/15：房间正负缓存与类型化字段读取；商店去闭包、复用本轮编码区，变化才生成独占日志；控制和分片分槽，试压按含头节省预算写入，原文回退与写成功才发布不变。未变日志零分配仅指预建快照的编码比较，不包括 Unity 采集、物理落盘或异步工作线程。
+- 06/14/16/15：房间正负缓存与类型化字段读取；商店去闭包、复用本轮编码区，变化才生成独占日志；控制和分片分槽，试压按含头节省预算写入，原文回退与写成功才发布不变。未变日志只测预建快照、简化世界身份与水位校验、合成 NPC 正文下的编码比较内核。生产完整校验仍分配生命记录数组和操作集合；不含 Unity 采集、物理落盘或异步工作线程分配。
 
 复核：`etg-test-lab/run_offline.ps1` 的 Core 及实际改动 Affected；随后设置 `DOTNET_TieredCompilation=0`，在各自仓外 TEMP/TMP 用 `pwsh -NoProfile` 各起两个进程，执行 `offline/Networking/test_synchronous_wire_allocations.ps1`、`offline/Networking/test_world_delivery_allocations.ps1`、`offline/Presentation/test_presentation_hot_paths.ps1`、`offline/Session/test_recovery_hot_paths.ps1`（均相对 `etg-test-lab/`）。`-Baseline <基线提交>` 读旧源；前两项去掉参数执行候选，表现附加 `-PairedHits` 交替计时，恢复可用 `-BaselineOnly` 分进程。先验行为，每例五轮记录线程字节，空操作与稳定候选逐轮必须为零。耗时不替代帧时或四人实机结论。
 

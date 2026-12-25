@@ -493,12 +493,23 @@ namespace EtgMultiplayer
             }
             snapshot = DecodeClientJournal(initial); snapshot.slot = mySlot; snapshot.floor = myFloor; snapshot.epoch = sessionEpoch;
             Check(SaveClientRecovery(true) == ClientRecoverySaveResult.Durable, "stable journal primed");
-            Measure("journal.same.4096", 4096, delegate { Check(SaveClientRecovery(false) == ClientRecoverySaveResult.Durable, "same cut"); return captures; }, true);
-            Measure("journal.changed.wait", 512, delegate { snapshot.hitSequence++; return (int)SaveClientRecovery(true); });
+            Measure("journal.same.4096", 4096, delegate {
+                int writes = clientRecoveryWrites;
+                Check(SaveClientRecovery(false) == ClientRecoverySaveResult.Durable && clientRecoveryWrites == writes, "same cut");
+                return captures;
+            }, true);
+            Measure("journal.changed.wait", 512, delegate {
+                int writes = clientRecoveryWrites;
+                snapshot.hitSequence++;
+                Check(SaveClientRecovery(true) == ClientRecoverySaveResult.Durable && clientRecoveryWrites == writes + 1, "changed cut");
+                return lastClientJournalBytes.Length;
+            });
             byte[] small = new byte[32], large = new byte[8192];
             Measure("journal.variable.wait", 512, delegate {
+                int writes = clientRecoveryWrites;
                 snapshot.npcTransactions = snapshot.npcTransactions == small ? large : small;
-                Check(SaveClientRecovery(true) == ClientRecoverySaveResult.Durable, "variable cut"); return lastClientJournalBytes.Length;
+                Check(SaveClientRecovery(true) == ClientRecoverySaveResult.Durable && clientRecoveryWrites == writes + 1, "variable cut");
+                return lastClientJournalBytes.Length;
             });
         }
         public static string[] Run(int trials, bool before)
@@ -514,7 +525,7 @@ namespace EtgMultiplayer
                 Compression();
                 new EtgMultiplayerPlugin().Publication();
                 new EtgMultiplayerPlugin().Journal();
-                rows.Add("PASS behavior; managed room/native seams, stock journal + vitals + grants + synthetic NPC body, synchronous transport, real queue + memory file framing");
+                rows.Add("PASS behavior; managed room/native seams, prebuilt journal + world/watermark checks + synthetic NPC body, synchronous transport, real queue + memory file framing");
                 rows.Add("case\tround\toperations\traw_thread_B\tB/op\tp50_ns\tp99_ns\tmax_ns");
                 foreach (var measure in cases) measure();
                 GC.KeepAlive(escaped); GC.KeepAlive(sink);
