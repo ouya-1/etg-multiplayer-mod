@@ -2,7 +2,7 @@
 
 ## 性能、架构、兼容
 
-[#3486](steam-stutter-audit-20261120.md) 热路径一波：E4 候选。
+[#3486](steam-stutter-audit-20261120.md) 一波定向 E4 过；749 过、60 未准入，R12-C 波动。
 
 [#3483–85](architecture-v2-handoff.md) 定向 E4 过；743 过、R12-C 败、60 未准入，未实机。
 
