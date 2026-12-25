@@ -2525,6 +2525,34 @@ namespace EtgMultiplayer {
         private static IEnumerable<CodeInstruction> RecoveryTemporaryModifierTranspiler(IEnumerable<CodeInstruction> instructions) { return instructions; }",recovery+".temporary-handler"));
     }
 
+    static void IncludeReviewedPickupAndScopeHooks(Dictionary<string,CompilationUnitSyntax> reference)
+    {
+        const string currency="Gameplay/ItemsAndOther/Economy/EtgMultiplayerCurrency.cs",
+            installer="Gameplay/ItemsAndOther/Quest/EtgMultiplayerMasteryActiveItemHooks.cs",
+            thrown="World/EtgMultiplayerEnvActionSendSynergies.cs",
+            shadow="Presentation/EtgMultiplayerShadowPlayer.cs";
+        reference[currency]=Parse(currency,ReplaceOnce(reference[currency].ToFullString(),
+            "CurrencyPickupPostfix(CurrencyPickup __instance, PlayerController player)",
+            "CurrencyPickupPostfix(CurrencyPickup __instance, PlayerController player, bool __runOriginal)",currency+".receipt"));
+
+        string hooks=reference[installer].ToFullString();
+        foreach(string role in new[]{"Prefix","Postfix"})
+            hooks=ReplaceOnce(hooks,"new HarmonyMethod(hooks, \"ClientThrownGoopBounced"+role+"\")",
+                "new HarmonyMethod(typeof(ClientBeeJarBounce), \"ClientThrownGoopBounced"+role+"\")",installer+"."+role);
+        reference[installer]=Parse(installer,hooks);
+        const string start="private static bool ClientThrownGoopBouncedPrefix(", end="private static bool ApplyThrownGoopTrapPrefix(";
+        string bounce=ReplaceOnce(reference[thrown].ToFullString(),start,"private static class ClientBeeJarBounce { "+start,thrown+".prefix");
+        reference[thrown]=Parse(thrown,ReplaceOnce(bounce,end,"} "+end,thrown+".postfix"));
+
+        string beam=reference[shadow].ToFullString();
+        foreach(string role in new[]{"Enter","Exit"})
+            beam=ReplaceOnce(beam,"typeof(EtgMultiplayerPlugin).GetMethod(\"ShadowBeamEffect"+role+"\")",
+                "typeof(ShadowBeamHooks).GetMethod(\"ShadowBeamEffect"+role+"\")",shadow+"."+role);
+        const string enter="public static bool ShadowBeamEffectEnter(", after="private static void ForceDestroyShadowBeamRecursive(";
+        beam=ReplaceOnce(beam,enter,"private static class ShadowBeamHooks { "+enter,shadow+".prefix");
+        reference[shadow]=Parse(shadow,ReplaceOnce(beam,after,"} "+after,shadow+".finalizer"));
+    }
+
     static void IncludeReviewedCompatibilityHooks(Dictionary<string,CompilationUnitSyntax> reference)
     {
         const string dock="Gameplay/ItemsAndOther/UI/EtgMultiplayerMinimapDockDrop.cs",
@@ -2622,6 +2650,7 @@ namespace Fixture { class H {
         IncludeReviewedCompatibilityHooks(referenceRoots);
         IncludeReviewedCombatAndRewardHooks(referenceRoots);
         IncludeReviewedMechanismHooks(referenceRoots);
+        IncludeReviewedPickupAndScopeHooks(referenceRoots);
         ReviewedRoleFiveControls();
         var expected=new Wiring(referenceRoots,Gates);
         SwapProductionFinders(referenceRoots,expected);
@@ -2647,7 +2676,7 @@ namespace Fixture { class H {
         bool audit=AuditPair(ReviewedReflection,ReviewedUncalled,expected.ReflectionRecords,expected.UncalledRecords,actual.ReflectionRecords,actual.UncalledRecords,true) && FourRoles(actual.Rows);
         foreach(string row in actual.Errors)Console.WriteLine("WIRING-DIAGNOSTIC "+row);
         foreach(string row in actual.HardErrors)Console.WriteLine("WIRING-ERROR "+row);
-        Console.WriteLine("PINNED {0} + reviewed #3281/#3285/#3296-#3309/#3340/#3342/#3459/#3470/#3472/#3479 rows={1} anomalies={2}; candidate rows={3}; missing={4} extra={5} orderedMultisetEqual={6}",
+        Console.WriteLine("PINNED {0} + reviewed #3281/#3285/#3296-#3309/#3340/#3342/#3459/#3470/#3472/#3479/#3483/#3484 rows={1} anomalies={2}; candidate rows={3}; missing={4} extra={5} orderedMultisetEqual={6}",
             commit,expected.Rows.Count,expected.Errors.Count,actual.Rows.Count,missing.Length,extra.Length,same);
         Console.WriteLine("SOURCE INVENTORY reached={0}, expandedPatchCalls={1}, roleRows={2} [prefix/postfix/transpiler/finalizer/ilmanipulator={3}]; unresolvedPhysicalSites={4}, distinctDiagnostics={5}, externalNameOnlySelectors={6}, negativesRejected={7}",
             actual.Reach,actual.Instances,actual.Rows.Count,string.Join("/",actual.RoleCounts.Skip(1)),actual.OpenSites,actual.Errors.Count,actual.ExternalNameOnly,negatives);
