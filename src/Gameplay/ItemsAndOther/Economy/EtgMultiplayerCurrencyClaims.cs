@@ -742,6 +742,24 @@ namespace EtgMultiplayer
                 }
                 return;
             }
+            if (WorldCoinPresentation.IsPersonalCoinExpired(coin))
+            {
+                bool expired = WorldCoinPresentation.TryExpireWorldCoin(port.State, coin);
+                if (expired) port.HostAnnounceCoinRemoval(coin.coinId);
+                else port.State.pendingCoinExpirations.Add(coin.coinId);
+                if (claimId != 0u)
+                {
+                    byte terminalState = 0;
+                    uint terminalRevision = 0u;
+                    port.State.coinTerminals.TryGet(coin.coinId, out terminalState, out terminalRevision);
+                    RecordAndSendClaimAnswer(port, new CoinClaimResult {
+                        ClaimId = claimId, CoinId = coin.coinId,
+                        Outcome = expired ? CoinClaimOutcome.GoneExpired : CoinClaimOutcome.Expired,
+                        ResultRevision = terminalRevision, Amount = coin.amount,
+                        CommitSeq = 0UL, CumulativeEarned = 0L }, claimant);
+                }
+                return;
+            }
             FinishCoin(port, coin, collectorSlot, 0UL);
             int ownerSlot = coin.personalOwnerSlot;
             int amount = Mathf.Clamp(coin.amount, 0, 10000);

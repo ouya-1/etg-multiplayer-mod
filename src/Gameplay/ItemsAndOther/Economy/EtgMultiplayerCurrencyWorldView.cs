@@ -14,6 +14,12 @@ namespace EtgMultiplayer
 {
     internal static class WorldCoinPresentation
     {
+        internal static bool IsPersonalCoinExpired(WorldCoin coin)
+        {
+            return coin != null && coin.personalOwnerSlot >= 0 && coin.personalLifespan > 0f
+                && coin.personalElapsed >= coin.personalLifespan;
+        }
+
         // ---- observation ----
 
         // Every non-meta CurrencyPickup the native spawners create, from any
@@ -49,10 +55,12 @@ namespace EtgMultiplayer
             GameManager gm = Port.Game;
             if (gm == null || gm.IsFoyer || gm.IsLoadingLevel) return;
             if (port.IsClient && port.ClientFloorPending) return;
-            if (currencyState.coinIdByObject.ContainsKey(coin.GetInstanceID())
-                || port.IsPendingDrop(coin.GetInstanceID())
-                || port.IsNetworkPickup(coin.GetInstanceID())
-                || ContainsAnnouncedCoin(currencyState, coin.GetInstanceID())) return;
+            int coinInstanceId = coin.GetInstanceID();
+            if (PersonalCoinPitfallRespawnScope.IsRetiredInstance(coinInstanceId)) return;
+            if (currencyState.coinIdByObject.ContainsKey(coinInstanceId)
+                || port.IsPendingDrop(coinInstanceId)
+                || port.IsNetworkPickup(coinInstanceId)
+                || ContainsAnnouncedCoin(currencyState, coinInstanceId)) return;
             if (!port.IsClient && !coin.IsMetaCurrency && PersonalCoinPitfallRespawnScope.HasPending
                 && TryRebindPersonalCoinOnRespawn(port, coin)) return;
             currencyState.coinSpawnsObserved++;
@@ -121,7 +129,7 @@ namespace EtgMultiplayer
             if (world.personalOwnerSlot < 0)
                 return true;
             if (world.phase != Port.CoinPhaseGrounded
-                || (world.personalLifespan > 0f && world.personalElapsed >= world.personalLifespan))
+                || IsPersonalCoinExpired(world))
             {
                 TryExpireWorldCoin(port, world, true);
                 return false;
@@ -146,7 +154,7 @@ namespace EtgMultiplayer
                 || !currencyState.worldCoins.TryGetValue(coinId, out world)
                 || world.personalOwnerSlot < 0
                 || world.phase != Port.CoinPhaseGrounded
-                || (world.personalLifespan > 0f && world.personalElapsed >= world.personalLifespan))
+                || IsPersonalCoinExpired(world))
             {
                 if (replacement != null && replacement.gameObject != null)
                     Port.Destroy(replacement.gameObject);
@@ -157,6 +165,7 @@ namespace EtgMultiplayer
             uint mappedId;
             if (oldInstId != 0)
             {
+                PersonalCoinPitfallRespawnScope.NoteRetiredInstance(oldInstId);
                 currencyState.personalSpawnedCoinIds.Remove(oldInstId);
                 if (currencyState.coinIdByObject.TryGetValue(oldInstId, out mappedId) && mappedId == coinId)
                     currencyState.coinIdByObject.Remove(oldInstId);
@@ -444,8 +453,16 @@ namespace EtgMultiplayer
             // 登记先于触发：`Trigger` 会走到 `DebrisTriggerPostfix` → `ObserveWorldCoin`，而那里的
             // 去重就是查 `coinIdByObject`。登记晚一步，这枚副本会被当成一枚新的原生币再登记一次
             // （实测：宣告采纳的币被提交两次、钱包 +2，多出来的 origin 就是那次原生登记）。
+            int previousInstanceId = coin.instanceId;
             coin.pickup = replica;
             coin.instanceId = replica.GetInstanceID();
+            if (previousInstanceId != 0 && previousInstanceId != coin.instanceId)
+            {
+                uint previousCoinId;
+                if (currencyState.coinIdByObject.TryGetValue(previousInstanceId, out previousCoinId)
+                    && previousCoinId == coin.coinId)
+                    currencyState.coinIdByObject.Remove(previousInstanceId);
+            }
             currencyState.rejectedCoinObjects.Remove(coin.instanceId);
             Port.ShowReplica(coin, replica);
             if (coin.personalOwnerSlot >= 0)
@@ -580,26 +597,32 @@ namespace EtgMultiplayer
         internal static bool TryExpireWorldCoin(Port port, WorldCoin coin, bool announce)
         {
             EtgMultiplayerCurrencyState currencyState = port.State;
-            bool complete = currencyState.coinTerminals.MarkTerminal(coin.coinId, CoinTerminalState.Expired, 0UL)
-                || currencyState.coinTerminals.IsTerminal(coin.coinId);
-            coin.phase = Port.CoinPhaseExpired;
-            RetireCoinView(currencyState, coin);
+            bool complete = TryExpireWorldCoin(currencyState, coin);
             if (!complete)
             {
-                // Keep bounded metadata in worldCoins until authority can resolve it.
-                // A missing native object is not permission to reuse its spawn revision.
                 if (currencyState.pendingCoinExpirations.Add(coin.coinId))
                     port.Log("World coin " + coin.coinId + " expiration pending terminal admission; baseline held.");
                 port.ClearBaselineDeliveries();
                 return false;
             }
-            currencyState.pendingCoinExpirations.Remove(coin.coinId);
-            currencyState.worldCoins.Remove(coin.coinId);
             byte state;
             uint revision;
             if (announce && coin.floor == port.HostFloor
                 && currencyState.coinTerminals.TryGet(coin.coinId, out state, out revision) && state == CoinTerminalState.Expired)
                 port.AnnounceRemoval(coin.coinId);
+            return true;
+        }
+
+        internal static bool TryExpireWorldCoin(EtgMultiplayerCurrencyState currencyState, WorldCoin coin)
+        {
+            bool complete = currencyState.coinTerminals.MarkTerminal(coin.coinId, CoinTerminalState.Expired, 0UL)
+                || currencyState.coinTerminals.IsTerminal(coin.coinId);
+            coin.phase = Port.CoinPhaseExpired;
+            RetireCoinView(currencyState, coin);
+            if (!complete)
+                return false;
+            currencyState.pendingCoinExpirations.Remove(coin.coinId);
+            currencyState.worldCoins.Remove(coin.coinId);
             return true;
         }
 

@@ -41,6 +41,8 @@ $adapterPath = "$loot/EtgMultiplayerPickupState.cs"
 $currencyPath = "$economy/EtgMultiplayerCurrency.cs"
 $statePath = "$economy/EtgMultiplayerCurrencyState.cs"
 $worldLoot = 'World/EtgMultiplayerWorldLoot.cs'
+$claimsPath = "$economy/EtgMultiplayerCurrencyClaims.cs"
+$attractPath = "$economy/EtgMultiplayerCoinAttract.cs"
 
 $adapter = Top $adapterPath
 $entries = 'ObserveWorldCoin CoinWirePickupId CoinPickupFromWire ContainsAnnouncedCoin RegisterHostWorldCoin HandleCoinSpawn FollowCoinWirePose HandleCoinRemove CreateCoinReplica DestroyCoinReplica CoinPickupEventName PersonalCoinPickupEventName TryPlayCoinAudio StartCoinFlight CoinCollectorPosition RetireCoinView TryExpireWorldCoin ResendGroundedCoinSpawns'
@@ -49,9 +51,26 @@ $adapterUnit = $cache[$adapterPath].Usings.ToFullString() + "namespace EtgMultip
 
 $currency = Top $currencyPath
 $state = Top $statePath EtgMultiplayerCurrencyState
-$stateFields = 'worldCoins coinIdByObject announcedCoins rejectedCoinObjects pendingAnnounceSendQueue personalSpawnedCoinIds localCollectedMetaCoins pendingCoinExpirations coinFlights coinRegistration incomeLedger coinTerminals coinIncomeProgress nextCoinId nextPersonalCoinSeq localCoinSourceEventId lastCoinSoundAt coinSpawnResendIds coinSpawnResendAt coinSpawnsObserved coinObserveEntryLog metaReplicasMade coinTerminalStaleRejects coinSpawnResends'
+$stateFields = 'worldCoins coinIdByObject announcedCoins rejectedCoinObjects pendingAnnounceSendQueue personalSpawnedCoinIds localCollectedMetaCoins pendingCoinExpirations coinFlights coinRegistration incomeLedger coinTerminals coinIncomeProgress nextCoinId nextPersonalCoinSeq localCoinSourceEventId lastCoinSoundAt coinSpawnResendIds coinSpawnResendAt coinSpawnsObserved coinObserveEntryLog metaReplicasMade coinTerminalStaleRejects coinSpawnResends pendingPersonalCoinCredits personalCoinsReturned coinClaimTerminalRejects'
 $selectedState = (Select-Members $state $stateFields) -join [Environment]::NewLine
 $stateUnit = $cache[$statePath].Usings.ToFullString() + "namespace EtgMultiplayer { internal sealed partial class EtgMultiplayerCurrencyState { $selectedState } }"
+
+$claims = Top $claimsPath CurrencyClaimCoordinator
+$claimMethods = (Select-Members $claims 'GrantPersonalCoinReturn FinishCoin PreparePersonalCredit') -join [Environment]::NewLine
+$claimUnit = $cache[$claimsPath].Usings.ToFullString() + @"
+namespace EtgMultiplayer {
+    using Port = global::EtgMultiplayer.EtgMultiplayerPlugin.CurrencyClaimPort;
+    using Peer = global::EtgMultiplayer.EtgMultiplayerPlugin.Peer;
+    using PendingPersonalCoinCredit = global::EtgMultiplayer.EtgMultiplayerPlugin.PendingPersonalCoinCredit;
+    using WorldCoin = global::EtgMultiplayer.EtgMultiplayerPlugin.WorldCoin;
+    internal sealed class CurrencyClaimCoordinator {
+        $claimMethods
+        private void RecordAndSendClaimAnswer(Port port, CoinClaimResult result, PeerHandle claimant) { }
+    }
+}
+"@
+$claimWrapper = (Find-Member (Top $attractPath) 'GrantPersonalCoinReturn').ToString()
+$pendingCredit = (Find-Member $currency 'PendingPersonalCoinCredit').ToString()
 
 $pickups = Top "$loot/EtgMultiplayerPickups.cs"
 $peer = Find-Member (Top 'Session/EtgMultiplayerModNetworkHeartbeat.cs') Peer
@@ -61,7 +80,33 @@ $realOwner = @(
     Select-Members (Top 'Session/EtgMultiplayerSessionAuthorityAccess.cs') 'sessionAuthority sessionStarted hosting hostFloorCounter mySlot myFloor'
     Select-Members $pickups 'pickupsLocalState spawningSharedPickup pendingLocalDrops netPickupsByObject'
     'private sealed class PickupsLocalState { ' + (Select-Members (Find-Member $pickups PickupsLocalState) 'spawn') + ' }'
-    'internal sealed class Peer { ' + ((Select-Members $peer 'hasPos netPos') -join ' ') + ' }'
+    'internal sealed class Peer { ' + ((Select-Members $peer 'hasPos netPos handle assignedSlot lastRx participantId') -join ' ') + ' }'
+    $pendingCredit
+    'private readonly Dictionary<PeerHandle, Peer> peers = new Dictionary<PeerHandle, Peer>();'
+    'private readonly CurrencyClaimCoordinator currencyClaims = new CurrencyClaimCoordinator();'
+    'private CurrencyClaimCoordinator CurrencyClaims { get { return currencyClaims; } }'
+    'internal struct CurrencyClaimPort {
+        private readonly EtgMultiplayerPlugin owner;
+        internal CurrencyClaimPort(EtgMultiplayerPlugin owner) { this.owner = owner; }
+        internal EtgMultiplayerCurrencyState State { get { return owner.currencyState; } }
+        internal Dictionary<PeerHandle, Peer> Peers { get { return owner.peers; } }
+        internal void TryRolloverHostCoins() { }
+        internal void StartCoinFlight(uint coinId, byte collectorSlot) { WorldCoinPresentation.StartCoinFlight(new WorldCoinViewPort(owner), coinId, collectorSlot); }
+        internal void HostAnnounceCoinRemoval(uint coinId) { owner.announcedRemoval = coinId; }
+        internal Guid IncomeBranch() { return Guid.Empty; }
+        internal CurrencyPickup CoinPickupFromWire(ushort pickupId) { return PickupObjectDatabase.GetById(pickupId) as CurrencyPickup; }
+        internal string PersonalCoinPickupEventName(uint coinId, uint revision, byte ownerSlot, int amount) { return WorldCoinPresentation.PersonalCoinPickupEventName(new WorldCoinViewPort(owner), coinId, revision, ownerSlot, amount); }
+        internal static string CoinPickupEventName(int pickupId) { return WorldCoinPresentation.CoinPickupEventName(pickupId); }
+        internal void TryPlayCoinAudio(string eventName, GameObject target) { }
+        internal void SendRunPacket(byte[] packet, PeerHandle target) { }
+        internal void LogBoth(string message) { owner.logs++; }
+        internal const float CoinClaimRetrySeconds = 0.35f;
+        internal const byte CoinPhaseCollected = 3;
+        internal const float PeerTimeout = 10f;
+        internal const byte ProtocolRevision = 19;
+        internal const uint Magic = 0x4554474Du;
+    }'
+    $claimWrapper
     Select-Members (Top 'Session/EtgMultiplayerSession.cs') 'remotePlayers'
     Select-Members (Top 'Session/EtgMultiplayerSessionAuthorityAccess.cs') 'pickupWireMap recoveryReadiness'
     Select-Members (Top 'World/EtgMultiplayerNpcCoopFixes.cs') 'coinBaselineDeliveries'
@@ -91,6 +136,7 @@ foreach ($file in @('Networking/CoinWire.cs', "$economy/EtgMultiplayerIncome.cs"
 }
 $trees.Add((Tree $stateUnit 'state.selected.cs'))
 $trees.Add((Tree $adapterUnit 'adapters.selected.cs'))
+$trees.Add((Tree $claimUnit 'claims.selected.cs'))
 $trees.Add((Tree ("using System; namespace EtgMultiplayer { $key }") 'WireSessionKey.selected.cs'))
 $trees.Add((Tree ("using System; using UnityEngine; using Dungeonator; using System.Collections.Generic; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin { $realOwner } }") 'edges.selected.cs'))
 
@@ -188,8 +234,19 @@ public class CurrencyPickup : UnityEngine.Object {
     public int GetInstanceID() { return id; }
     public T GetComponent<T>() where T : class { return gameObject.GetComponent<T>(); }
 }
-public class PlayerController { public Transform transform = new Transform(); }
-public class GameManager { public static GameManager Instance; public bool IsFoyer, IsLoadingLevel; public PlayerController PrimaryPlayer; }
+public class CarriedConsumables { public int Currency; }
+public class PlayerController {
+    public Transform transform = new Transform();
+    public GameObject gameObject = new GameObject();
+    public CarriedConsumables carriedConsumables = new CarriedConsumables();
+    public Vector2 CenterPosition { get { return new Vector2(transform.position.x, transform.position.y); } }
+}
+public class GameManager {
+    public static GameManager Instance;
+    public static bool HasInstance { get { return Instance != null; } }
+    public bool IsFoyer, IsLoadingLevel;
+    public PlayerController PrimaryPlayer;
+}
 public static class BankBagItem { public static float cachedCoinLifespan = 6f; }
 public static class PickupObjectDatabase {
     public static bool HasInstance = true;
@@ -209,6 +266,7 @@ public static class SpawnManager {
 public static class AkSoundEngine { public static void PostEvent(string e, GameObject o) {} }
 
 namespace EtgMultiplayer {
+    public struct PeerHandle { public int id; public bool IsValid { get { return id != 0; } } }
     internal class CompatPickupWireMap {
         internal int ToWirePickupId(int id, bool gunOnly = false) { return items.Contains(id) ? id + 1000 : -1; }
         internal int FromWirePickupId(ushort wire, bool gunOnly = false) { int id = wire - 1000; return items.Contains(id) ? id : -1; }
@@ -307,37 +365,27 @@ namespace EtgMultiplayer {
             }
             catch (Exception ex) { caught = ex; throw; }
             finally { ClientDebrisRespawnFinalizer(caught, guard); }
+            // The ground scan can observe the old entity while native FallIntoPit
+            // is still between respawn and Destroy. It must remain retired here.
+            activePlugin.ObserveWorldCoin(fallingCoin);
             // Native FallIntoPit always destroys the fallen debris after MaybeRespawnIfImportant.
             UnityEngine.Object.Destroy(fallingCoin.gameObject);
             return replacement;
         }
 
-        // Simulates authoritative pickup settlement (personal vs team ledger).
+        // Uses the production host claim entry for personal coins. Team control
+        // assertions below stop at registration so this fixture never settles a
+        // wallet in test-only code.
         static void CollectOnHost(EtgMultiplayerPlugin host, CurrencyPickup touched, byte collectorSlot,
             int[] wallets, ref long teamLedger) {
             uint coinId;
             if (!host.currencyState.coinIdByObject.TryGetValue(touched.GetInstanceID(), out coinId)) return;
-            if (host.currencyState.coinTerminals.IsTerminal(coinId)) return;
             WorldCoin coin;
             if (!host.currencyState.worldCoins.TryGetValue(coinId, out coin)) return;
-            if (coin.phase != CoinPhaseGrounded) return;
-            if (coin.personalOwnerSlot >= 0) {
-                if (coin.personalLifespan > 0f && coin.personalElapsed >= coin.personalLifespan) {
-                    host.TryExpireWorldCoin(coin, true);
-                    return;
-                }
-                host.currencyState.coinTerminals.MarkTerminal(coinId, CoinTerminalState.Collected, 0UL);
-                wallets[coin.personalOwnerSlot] += coin.amount;
-                host.RetireCoinView(coin);
-                host.currencyState.worldCoins.Remove(coinId);
-            } else {
-                host.currencyState.coinTerminals.MarkTerminal(coinId, CoinTerminalState.Collected, 0UL);
-                teamLedger += coin.amount;
-                wallets[0] += coin.amount;
-                wallets[1] += coin.amount;
-                host.RetireCoinView(coin);
-                host.currencyState.worldCoins.Remove(coinId);
-            }
+            if (coin.personalOwnerSlot < 0) return;
+            int before = GameManager.Instance.PrimaryPlayer.carriedConsumables.Currency;
+            host.GrantPersonalCoinReturn(coin, collectorSlot, 0u, default(PeerHandle));
+            wallets[0] += GameManager.Instance.PrimaryPlayer.carriedConsumables.Currency - before;
         }
 
         public static int RunAll() {
@@ -347,12 +395,17 @@ namespace EtgMultiplayer {
             PickupObjectDatabase.items[70] = MakeCoin(70, 5, 0f, 0f);
             PickupObjectDatabase.items[74] = MakeCoin(74, 50, 0f, 0f);
             PickupObjectDatabase.items[500] = MakeCoin(500, 1, 0f, 0f, true);
-            GameManager.Instance = new GameManager();
+            GameManager.Instance = new GameManager { PrimaryPlayer = new PlayerController() };
+            GameManager.Instance.PrimaryPlayer.carriedConsumables.Currency = 100;
             Time.unscaledTime = 10f;
 
             EtgMultiplayerPlugin host = NewPeer(false, 0);
             EtgMultiplayerPlugin client = NewPeer(true, 1);
             host.onBroadcast = delegate(byte[] pkt) { client.HandleCoinSpawn(pkt); };
+            PeerHandle clientHandle = new PeerHandle { id = 1 };
+            Guid clientParticipant = Guid.NewGuid();
+            host.peers[clientHandle] = new Peer { assignedSlot = 1, lastRx = 0f,
+                participantId = clientParticipant, handle = clientHandle };
 
             int[] wallets = new int[] { 100, 50 };
             long teamLedger = 0L;
@@ -420,6 +473,15 @@ namespace EtgMultiplayer {
             WorldCoin cw2 = client.currencyState.worldCoins[id2];
             Check(cw2.pickup != null && cw2.personalOwnerSlot == 0 && cw2.position.x == 20f && !cw2.cachedMover.enabled,
                 "client recreated destroyed personal coin replica at respawned safe pose");
+            Check(!client.currencyState.coinIdByObject.ContainsKey(clientReplica2.GetInstanceID())
+                && client.currencyState.coinIdByObject[cw2.pickup.GetInstanceID()] == id2,
+                "client replica replacement removes stale old instance mapping");
+            int scanWorldCount = host.currencyState.worldCoins.Count;
+            host.ObserveWorldCoin(hCoin2);
+            host.ObserveWorldCoin(hCoin2Respawned);
+            Check(host.currencyState.worldCoins.Count == scanWorldCount && host.teamMints == 0
+                && host.currencyState.worldCoins[id2].personalOwnerSlot == 0,
+                "ground scan skips retired fading instance and keeps live respawn personal");
 
             // Host picks back hCoin1 (floor) + hCoin2Respawned (pit-respawned); Client rescues hCoin3Respawned (pit-respawned); hCoin4 expires!
             CollectOnHost(host, hCoin1, 0, wallets, ref teamLedger);
@@ -431,7 +493,8 @@ namespace EtgMultiplayer {
             // Negative control: duplicate pickup of already-collected hCoin2Respawned does nothing!
             CollectOnHost(host, hCoin2Respawned, 0, wallets, ref teamLedger);
             CollectOnHost(host, hCoin2Respawned, 1, wallets, ref teamLedger);
-            Check(wallets[0] == 95 && wallets[1] == 50 && teamLedger == 0L,
+            Check(host.currencyState.personalCoinsReturned == 3
+                && host.currencyState.coinTerminals.IsTerminal(id2) && teamLedger == 0L,
                 "negative control: duplicate pickup of respawned personal coin mints 0");
 
             // Negative control: already-collected coin entering MaybeRespawnIfImportant is blocked
@@ -459,11 +522,24 @@ namespace EtgMultiplayer {
             Check(wallets[0] == 95 && wallets[1] == 50 && teamLedger == 0L,
                 "expired personal coin mints 0");
 
+            CurrencyPickup claimExpiredCoin = MakeCoin(70, 5, 28f, 26f);
+            host.RegisterHostWorldCoin(claimExpiredCoin, new Vector2(28f, 26f), 0);
+            uint claimExpiredId = host.currencyState.coinIdByObject[claimExpiredCoin.GetInstanceID()];
+            host.currencyState.worldCoins[claimExpiredId].personalElapsed = 6.1f;
+            int returnedBeforeExpiryClaim = (int)host.currencyState.personalCoinsReturned;
+            CollectOnHost(host, claimExpiredCoin, 0, wallets, ref teamLedger);
+            Check(host.currencyState.coinTerminals.IsTerminal(claimExpiredId)
+                && !host.currencyState.worldCoins.ContainsKey(claimExpiredId)
+                && host.currencyState.personalCoinsReturned == returnedBeforeExpiryClaim
+                && wallets[0] == 95,
+                "production personal claim expires an overdue coin before periodic cleanup");
+
             // --- POSITIVE 3: Client injured with Loot Bag -> host-adopted personal coin (ownerSlot=1) falls into pit & respawns ---
             wallets[1] -= 5;
             CurrencyPickup clientOwnedOnHost = MakeCoin(70, 5, 30f, 30f);
             host.RegisterHostWorldCoin(clientOwnedOnHost, new Vector2(30f, 30f), 1);
             uint clientCoinId = host.currencyState.coinIdByObject[clientOwnedOnHost.GetInstanceID()];
+            host.currencyState.worldCoins[clientCoinId].announcedBy = clientParticipant;
             host.currencyState.worldCoins[clientCoinId].personalElapsed = 1.5f;
             CurrencyPickup clientCoinRespawned = SimulatePitfallRespawn(host, clientOwnedOnHost, new Vector3(32f, 30f, 0f));
             Check(clientCoinRespawned != null
@@ -472,8 +548,10 @@ namespace EtgMultiplayer {
                 "client-owned personal coin preserves personalOwnerSlot=1 across host pitfall respawn");
             // Host (teammate) picks up client's respawned personal coin -> credits ONLY client (slot 1)!
             CollectOnHost(host, clientCoinRespawned, 0, wallets, ref teamLedger);
-            Check(wallets[0] == 95 && wallets[1] == 50 && teamLedger == 0L,
-                "teammate rescuing client's respawned personal coin credits ONLY slot 1 (0 host, 0 team)");
+            Check(wallets[0] == 95 && wallets[1] == 45 && teamLedger == 0L
+                && host.currencyState.pendingPersonalCoinCredits.ContainsKey(clientCoinId)
+                && host.currencyState.personalCoinsReturned == 4,
+                "teammate rescuing client's respawned personal coin enters production slot-1 credit delivery (0 host, 0 team)");
 
             // --- POSITIVE 4: Repeated pitfall respawn + exception safety in Finalizer ---
             CurrencyPickup twiceCoin = MakeCoin(70, 5, 40f, 40f);
@@ -505,10 +583,10 @@ namespace EtgMultiplayer {
             uint normBNewId = host.currencyState.coinIdByObject[normalBRespawned.GetInstanceID()];
             Check(host.currencyState.worldCoins[normBNewId].personalOwnerSlot == -1,
                 "respawned normal team coin stays shared team coin");
-            CollectOnHost(host, normalA, 0, wallets, ref teamLedger);
-            CollectOnHost(host, normalBRespawned, 1, wallets, ref teamLedger);
-            Check(wallets[0] == 105 && wallets[1] == 60 && teamLedger == 10L,
-                "negative control: normal shared coins and legal 2x reward credit both players (+10 each, teamLedger=+10)");
+            Check(host.teamMints == 3 && host.currencyState.worldCoins.ContainsKey(host.currencyState.coinIdByObject[normalA.GetInstanceID()])
+                && host.currencyState.worldCoins[normBNewId].personalOwnerSlot == -1
+                && wallets[0] == 95 && wallets[1] == 45 && teamLedger == 0L,
+                "negative control: normal shared coins and legal 2x reward remain shared without test-only settlement");
 
             Console.WriteLine("PASS test_personal_coin_pitfall_respawn checks=" + checks + "/" + checks);
             return checks;

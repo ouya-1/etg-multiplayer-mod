@@ -1518,6 +1518,7 @@ namespace EtgMultiplayer
             if (debris == null) return "no-debris";
             if (!debris.HasBeenTriggered) return "not-triggered";
             int instance = pickup.GetInstanceID();
+            if (PersonalCoinPitfallRespawnScope.IsRetiredInstance(instance)) return "retired-personal";
             if (currencyState.coinIdByObject.ContainsKey(instance) || netPickupsByObject.ContainsKey(instance)
                 || pendingLocalDrops.ContainsKey(instance) || ContainsAnnouncedCoin(instance))
                 return "already-known";
@@ -1617,7 +1618,7 @@ namespace EtgMultiplayer
                             worldLootTail.triggeredGroundLootCandidates.RemoveAt(i);
                             worldLootTail.triggeredGroundLootSeen.Remove(pid);
                         }
-                        else if (verdict == "already-known" || verdict == "npc-personal"
+                        else if (verdict == "already-known" || verdict == "npc-personal" || verdict == "retired-personal"
                             || verdict == "no-debris" || verdict == "not-equipment")
                         {
                             worldLootTail.triggeredGroundLootCandidates.RemoveAt(i);
