@@ -82,7 +82,8 @@ $trees.Add((Tree ('namespace EtgMultiplayer { ' + (Decl $directory 'SteamRoomVis
 Project $directory 'SteamDirectoryCoordinator' @('port','SteamDirectoryCoordinator','directoryRooms','DirectoryBusy','DirectoryFriends',
     'DirectoryOnlyJoinable','DirectoryOnlyCompatible','DirectoryNearby','directoryError','directoryCompletedAt','directoryCompletedClock',
     'directoryRevision','directoryStale','DirectoryError','DirectoryJoinTarget','DirectoryCompletedAt','DirectoryCompletedClock','DirectoryRevision',
-    'DirectoryStale','steamDirectoryVisibility','steamDirectoryTailState','JoinDirectoryRoom','OnDirectoryData','CancelSteamDirectory','TickSteamDirectory','directoryRefreshAt') @'
+    'DirectoryStale','steamDirectoryVisibility','steamDirectoryTailState','JoinDirectoryRoom','OnDirectoryData','CancelSteamDirectory',
+    'ExpireDirectoryJoin','TickSteamDirectory','directoryRefreshAt') @'
     internal void FixtureReply(LobbyDataUpdate_t data) { OnDirectoryData(data); }
     internal void FixtureBumpRevision() { directoryRevision++; }
     internal void FixtureSetBusy(bool busy) { DirectoryBusy = busy; }
@@ -374,11 +375,25 @@ namespace EtgMultiplayer {
             Check(accepted==0 && directoryJoinTarget=="","fresh incompatible metadata rejects cached joinable room");
             UpdateBrowser();browserJoin.Press();changed.Compatible=true;changed.Members=changed.Capacity;Reply(4,1,changed);
             Check(accepted==0 && directoryJoinTarget=="","fresh full room rejects");
-            UpdateBrowser(); browserJoin.Press(); float until=steamDirectoryTailState.directoryJoinDeadline;
-            Time.unscaledTime=until-0.01f; TickSteamDirectory(); Check(directoryJoinTarget=="4","verification not expired early");
-            Time.unscaledTime=until; TickSteamDirectory(); Reply(4,1,Room(4));
-            Check(directoryJoinTarget=="" && accepted==0 && directoryError.Contains("timed out"),"late success after expiry ignored");
-            UpdateBrowser();browserJoin.Press();Reply(4,1,Room(4));
+            foreach (bool tickFirst in new[] { true, false })
+            foreach (float delay in new[] { 0f, 0.1f })
+            {
+                UpdateBrowser();
+                Check(browserJoin.Press() && directoryJoinTarget=="4", "start verification before timeout");
+                float until=steamDirectoryTailState.directoryJoinDeadline;
+                Time.unscaledTime=until-0.01f;
+                TickSteamDirectory();
+                Check(directoryJoinTarget=="4", "verification not expired early");
+                Time.unscaledTime=until+delay;
+                if (tickFirst) TickSteamDirectory();
+                Reply(4,1,Room(4));
+                Check(directoryJoinTarget=="" && accepted==0 && directoryError.Contains("timed out") &&
+                    networkMenuView==NetworkMenuView.SteamBrowser, "expired reply tickFirst="+tickFirst+" delay="+delay);
+            }
+            UpdateBrowser();
+            Check(browserJoin.Press() && directoryJoinTarget=="4", "explicit retry after timeout");
+            Time.unscaledTime=steamDirectoryTailState.directoryJoinDeadline-0.01f;
+            Reply(4,1,Room(4));
             Check(accepted==1 && acceptedId=="4" && networkMenuJoinView.FromBrowser && networkMenuJoinView.Joining &&
                 networkMenuView==NetworkMenuView.Connecting && joinClock.ConnectStarted==Time.unscaledTime,"fresh valid room admits once");
             Reply(4,1,Room(4));Check(accepted==1,"duplicate accepted response ignored");

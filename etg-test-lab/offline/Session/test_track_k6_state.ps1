@@ -112,7 +112,7 @@ $probe = @(
     Get-T3Members SteamDirectory 'DiscoveryMod directoryRooms steamDirectoryTailState steamDirectoryVisibility DirectoryBusy DirectoryFriends
         DirectoryOnlyCompatible DirectoryNearby DirectoryRefreshSeconds directoryLocations directoryRefreshAt directoryError directoryCompletedAt
         directoryCompletedClock directoryRevision directoryStale EnsureDirectoryCallback RequestSteamDirectory CompleteDirectory FailDirectory
-        OnDirectoryData JoinDirectoryRoom TickSteamDirectory CancelSteamDirectory' SteamDirectoryCoordinator
+        OnDirectoryData JoinDirectoryRoom ExpireDirectoryJoin TickSteamDirectory CancelSteamDirectory' SteamDirectoryCoordinator
 @'
     static int checks;
     static void Check(bool ok, string label) { if (!ok) throw new Exception(label); checks++; }
