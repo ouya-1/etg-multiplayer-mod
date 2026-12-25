@@ -6799,6 +6799,11 @@
       "path": "offline/Gameplay/test_personal_coin_pitfall_respawn.ps1",
       "capabilities": ["offline", "source", "compiler"],
       "review": "Loot Bag personal coin pitfall respawn identity/owner/lifespan inheritance, host/client self and teammate rescue, expired/duplicate suppression, and normal shared/2x controls."
+    },
+    {
+      "path": "offline/Gameplay/test_decoy_authoritative_entity_sync.ps1",
+      "capabilities": ["offline", "source", "compiler"],
+      "review": "Authoritative Decoy spawn/visibility/shootable break sync for host and client casts, repeated same-spot unique IDs, shop steal restoration, and single attract/explosion/other-steal controls."
     }
   ]
 }

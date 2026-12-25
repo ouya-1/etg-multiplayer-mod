@@ -210,7 +210,14 @@ namespace EtgMultiplayer
             MethodInfo decoyOnBreak = AccessTools.Method(typeof(Decoy), "OnBreak", Type.EmptyTypes);
             if (decoyOnBreak != null)
             {
-                harmony.Patch(decoyOnBreak, prefix: new HarmonyMethod(hooks, "ClientMineOrDecoyAuthorityPrefix"));
+                harmony.Patch(decoyOnBreak,
+                    prefix: new HarmonyMethod(hooks, "ClientMineOrDecoyAuthorityPrefix"),
+                    postfix: new HarmonyMethod(hooks, "HostDecoyOnBreakPostfix"));
+            }
+            MethodInfo decoyOnDestroy = AccessTools.Method(typeof(Decoy), "OnDestroy", Type.EmptyTypes);
+            if (decoyOnDestroy != null)
+            {
+                harmony.Patch(decoyOnDestroy, prefix: new HarmonyMethod(hooks, "HostDecoyOnDestroyPrefix"));
             }
             MethodInfo remoteMineDetonate = AccessTools.Method(typeof(RemoteMineItem), "DoActiveEffect",
                 new Type[] { typeof(PlayerController) });

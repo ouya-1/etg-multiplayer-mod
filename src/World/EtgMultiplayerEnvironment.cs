@@ -1188,6 +1188,7 @@ namespace EtgMultiplayer
             ClearPressureDoorTerminals();
             ClearFireplaces();
             ClearKickables();
+            ClearDecoyEntities();
             ClearCrestDoorStates();
             environmentState.tablePushScratch.Clear();
             tableReplay.ResetPushClocks();

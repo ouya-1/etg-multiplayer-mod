@@ -2661,6 +2661,35 @@ namespace Fixture { class H {
             "Gameplay/ItemsAndOther/Economy/EtgMultiplayerPersonalCoinRules.cs",
             reference["Gameplay/ItemsAndOther/Economy/EtgMultiplayerPersonalCoinRules.cs"].ToFullString()
             + "\nnamespace EtgMultiplayer { public struct PersonalCoinRespawnGuard {} }");
+        const string activeHooks="Gameplay/ItemsAndOther/Quest/EtgMultiplayerMasteryActiveItemHooks.cs",
+            sustained="Gameplay/ItemsAndOther/Items/EtgMultiplayerItemSustainedTxns.cs",
+            masteryTrap="World/EtgMultiplayerMasteryTrapAndReplayHooks.cs",
+            decoySync="Gameplay/ItemsAndOther/Items/EtgMultiplayerDecoySync.cs";
+        reference[activeHooks]=Parse(activeHooks,ReplaceOnce(reference[activeHooks].ToFullString(),
+            "harmony.Patch(decoyOnBreak, prefix: new HarmonyMethod(hooks, \"ClientMineOrDecoyAuthorityPrefix\"));",
+            "harmony.Patch(decoyOnBreak,\n                    prefix: new HarmonyMethod(hooks, \"ClientMineOrDecoyAuthorityPrefix\"),\n                    postfix: new HarmonyMethod(hooks, \"HostDecoyOnBreakPostfix\"));\n            }\n            MethodInfo decoyOnDestroy = AccessTools.Method(typeof(Decoy), \"OnDestroy\", Type.EmptyTypes);\n            if (decoyOnDestroy != null)\n            {\n                harmony.Patch(decoyOnDestroy, prefix: new HarmonyMethod(hooks, \"HostDecoyOnDestroyPrefix\"));",
+            activeHooks+".decoy-lifecycle"));
+        reference[masteryTrap]=Parse(masteryTrap,ReplaceOnce(reference[masteryTrap].ToFullString(),
+            "harmony.Patch(tryReplayEnv, prefix: new HarmonyMethod(hooks, \"TryReplayShopStealableTrapPrefix\"));",
+            "harmony.Patch(tryReplayEnv, prefix: new HarmonyMethod(hooks, \"TryReplayShopStealableTrapPrefix\"));\n                harmony.Patch(tryReplayEnv, prefix: new HarmonyMethod(hooks, \"TryReplayDecoyEntityTrapPrefix\"));",
+            masteryTrap+".decoy-replay"));
+        reference[sustained]=Parse(sustained,ReplaceOnce(reference[sustained].ToFullString(),
+            "private static bool ApplyDecoySpawnTrapPrefix(EtgMultiplayerPlugin __instance, int id, int slot,\n            uint txn, PeerHandle source, Vector2 position, byte direction)",
+            "private static bool ApplyDecoySpawnTrapPrefix(EtgMultiplayerPlugin __instance, int id, int slot,\n            uint txn, PeerHandle source, Vector2 position, byte direction, byte[] packet)",
+            sustained+".decoy-spawn-packet"));
+        reference[decoySync]=Parse(decoySync,@"using System;
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace EtgMultiplayer
+{
+    public partial class EtgMultiplayerPlugin
+    {
+        private static void HostDecoyOnBreakPostfix(Decoy __instance) {}
+        private static void HostDecoyOnDestroyPrefix(Decoy __instance) {}
+        private static bool TryReplayDecoyEntityTrapPrefix(EtgMultiplayerPlugin __instance, byte[] packet, ref bool __result) { return true; }
+    }
+}");
         reference[tilemapPhysics]=Parse(tilemapPhysics,@"using System;
 using Dungeonator;
 using HarmonyLib;
