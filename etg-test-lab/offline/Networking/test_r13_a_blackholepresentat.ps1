@@ -11,10 +11,12 @@ function Plain($path) {
 }
 Plain $PSCommandPath
 Plain (Join-Path $repo 'src')
+. (Join-Path $PSScriptRoot '../Gameplay/helpers/GameplayOfflineCompilation.ps1')
+$byLeaf = Get-H2UnitIndex (Join-Path $repo 'src')
 $cache = @{}
 function Source($name) {
     if (!$cache.ContainsKey($name)) {
-        $file = Join-Path $repo "src/$name.cs"
+        $file = $byLeaf.get_Item("$name.cs")
         Plain $file
         $cache[$name] = [IO.File]::ReadAllText($file)
     }
@@ -36,25 +38,59 @@ function Member($name,$signature) {
 }
 $files = foreach ($name in 'EtgMultiplayerBlackHolePresentation','EtgMultiplayerBlackHoleAuthority',
     'BlackHolePresentationWire','BlackHolePresentationVisual','EtgMultiplayerProjectileWire',
-    'EtgMultiplayerEntityIds','EtgMultiplayerPacketSlice','PoseBufferSlot') {
+    'EtgMultiplayerEntityIds','EtgMultiplayerPacketSlice','PoseBufferSlot','EtgMultiplayerEffectAttributionState',
+    'EtgMultiplayerCombatHitScopeCore','EtgMultiplayerEnemyHitBatchAckWire') {
     $s = Source $name
     $s.Substring($s.IndexOf('namespace EtgMultiplayer'))
 }
 $files += (Part Protocol 'namespace EtgMultiplayer' 'public sealed class RemotePoseGate') + '}'
 $peer = Part Transport 'public struct PeerHandle : IEquatable<PeerHandle>' '// 计划 §5.4'
-if ((Member Floors 'private void BeginHostFloor(') -notmatch '(?s)ClearEnemies\(\);.*hostFloorCounter = floor.generation;' -or
-    (Member ModEnemyLifecycle 'private void ClearEnemies(') -notmatch '(?s)ClearEnemyStates\(\);.*ClearPendingEnemyHits\(\);.*nextEnemyId = 0;') {
+if ((Member Floors 'private void BeginHostFloor(') -notmatch '(?s)domainRoutes.Cleanup\(EtgCleanupReason.FloorTransition\);.*sessionAuthority.PublishHostFloor\(floor.generation\);' -or
+    (Source EtgDomainRoutes) -notmatch 'case EtgCleanupReason.FloorTransition:\s*cleanup.OnFloorTransition\(\);' -or
+    (Member Session 'private sealed class SessionCleanupRoute') -notmatch 'OnFloorTransition\(\)\s*\{(?:\s*//[^\n]*\n)*\s*owner.ClearEnemies\(\);' -or
+    (Member ModEnemyLifecycle 'private void ClearEnemies(') -notmatch '(?s)ClearEnemyStates\(\);.*ClearPendingEnemyHits\(\);.*ClearDeferredHostHits\(\);.*nextEnemyId = 0;') {
     throw 'Check host floor reset projection'
 }
 . (Join-Path $PSScriptRoot '../Gameplay/test_wf6_enemy_hit_pool.ps1') -ProjectionOnly
 $packetIndex = New-PacketDomainIndex
 $hit = Get-B10CombatProjection $packetIndex 0x20
+$plugin = 'EtgMultiplayer.EtgMultiplayerPlugin'
+$port = (Get-TestMember -Index $packetIndex -TypeName $plugin -Kind NestedType -Name ParticipantIdentityPort).Node
+$borrow = (Get-TestMember -Index $packetIndex -TypeName $plugin -Kind Method -Name CanBorrowEnvelopeInner).Node
+$model = $packetIndex.Compilation.GetSemanticModel($borrow.GetLocation().SourceTree)
+$borrowCode = [Text.StringBuilder]::new($borrow.ToString())
+foreach ($comparison in $borrow.DescendantNodes() | Where-Object { $_.OperatorToken.Text -ceq '==' } | Sort-Object SpanStart -Descending) {
+    $value = [Microsoft.CodeAnalysis.CSharp.CSharpExtensions]::GetConstantValue($model,$comparison.Right,[Threading.CancellationToken]::None)
+    if (!$value.HasValue) { throw "Unresolved envelope opcode: $comparison" }
+    $offset = $comparison.Right.SpanStart - $borrow.SpanStart
+    $null = $borrowCode.Remove($offset,$comparison.Right.Span.Length).Insert($offset,[string]$value.Value)
+}
+$peer += [Environment]::NewLine + (@(
+    'internal sealed class ParticipantIdentityFlow {'
+    Member Identity 'internal static uint BindPeerOrigin('
+    Member Identity 'internal static void ReleasePeerOrigin('
+    '}'
+) -join [Environment]::NewLine)
 $members = @(
-    Member PlayerShotLease 'private Peer PlayerShotPeer('
+    Member BigShotgun 'private Peer PlayerShotPeer('
+    Member BigShotgun 'private bool PlayerShotPeerOnFloor('
     Member Blanks 'private Peer FindPeerBySlot('
     Member PlayerShots 'private static ulong PlayerShotKey('
-    Member Identity 'private uint BindPeerOrigin('
-    Member Identity 'private void ReleasePeerOrigin('
+    Part SessionAuthorityAccess 'private uint BindPeerOrigin(' 'private void InitializeParticipantIdentity('
+    'internal struct ParticipantIdentityPort {'
+    foreach ($node in $port.Members) {
+        if ($node.Declaration.Variables.Identifier.ValueText -ceq 'owner' -or $node.Identifier.ValueText -cin
+            'ParticipantIdentityPort','originBindings','ReleaseAttempts','ClearSlotVitalsEquipment','RetireCoinAnnounceWindow','RetirePlayerShotPeer') { $node.ToString() }
+    }
+    '}'
+    Part Blanks 'private readonly WorldReplayOriginContextCore' '// ---- diagnostics'
+    (Get-TestMember -Index $packetIndex -TypeName $plugin -Kind Property -Name currentEnvelopeBinding).Source
+    'class FlippableCover {}'
+    Part Combat 'private readonly EtgMultiplayerEffectAttributionState effectAttributionState' 'private void ResetEffectAttributionScope('
+    (Get-TestMember -Index $packetIndex -TypeName $plugin -Kind Field -Name projectilesState).Source
+    'internal sealed class EtgMultiplayerProjectilesState {'
+    Part ProjectilesState 'internal readonly Dictionary<Projectile, uint> remoteProjectileIds' 'internal readonly Dictionary<uint, EtgMultiplayerPlugin.NetworkProjectile> pendingProjectiles'
+    '}'
     Member World 'private bool IsWorldSessionEnvelopeReady('
     Member World 'private ushort CurrentWorldFloor('
     Member World 'private bool TryWrapWorldPacketInto('
@@ -63,8 +99,10 @@ $members = @(
     Member World 'private void DispatchWorldEnvelope('
     Member World 'private bool AdmitWorldEnvelope('
     Member World 'private void DeliverWorldInner('
-    Member World 'private static bool CanBorrowEnvelopeInner('
+    $borrowCode.ToString()
+    (Get-TestMember -Index $packetIndex -TypeName $plugin -Kind Field -Name envelopeBorrowBuffers).Source
     Member World 'private byte[] BorrowEnvelopeInnerBuffer('
+    [IO.File]::ReadAllText("$PSScriptRoot/fixtures/WorldUnrelatedDelivery.cs.inc")
     'static class DoorLockWire {' + ([regex]::Match((Source 'EtgMultiplayerDoorLockWire'), 'public const byte MsgDoorLockRequest\s*=\s*0xA0;').Value) + '}'
     'static class SharedKeyWire {' + ([regex]::Match((Source 'EtgMultiplayerSharedKeysCore'), 'public const int Size\s*=\s*104;').Value) + '}'
     Member World 'private bool TryGetClientWorldSender('
@@ -74,7 +112,7 @@ $members = @(
     (Part World 'else if (packet[4] == MsgEnemyHit)' 'else if (packet[4] == GripMasterBanishWire.Message)').Substring(5)
     '}'
     'void ClearEnemies() { enemyStates.Clear();'
-    Part ModEnemyLifecycle 'ClearPendingEnemyHits();' 'currentRoomSealed = false;'
+    Part ModEnemyLifecycle 'ClearPendingEnemyHits();' 'currentRoomSealSnapshot.ClearOnEnemyReset();'
     '}'
     'internal static class PacketInput {'
     Member PacketInput 'internal static byte[] CopyOwned('
@@ -85,7 +123,18 @@ $members = @(
     Member Mod 'private static byte[] BuildPacket('
     Member Mod 'private static void WritePacketHeader('
     Part Combat 'private const byte MsgEnemyHit =' 'private const byte MsgRunStats'
-    Part Combat 'private long hostHitRequestsReceived' 'private readonly Dictionary<int, PlayerRunStats> runStats'
+    Part Combat 'private long hostHitRequestsReceived' 'private sealed class CombatState'
+    'private sealed class CombatState {'
+    foreach ($name in 'preHitHealth','hitReplies') {
+        (Get-TestMember -Index $packetIndex -TypeName "$plugin+CombatState" -Kind Field -Name $name).Source
+    }
+    '}'
+    Part Combat 'private readonly CombatState combatState' 'private readonly Dictionary<int, PlayerRunStats> runStats'
+    Part Combat 'private readonly CombatHitScopeCore combatHitScope' 'private readonly string[] hitSourceBySlot'
+    'internal sealed class PunchoutGunController {} internal sealed class KillSynergyCollision {}'
+    Member Combat 'internal sealed class PendingEnemyHit'
+    Member Combat 'internal struct HitTicket'
+    Part Combat 'private struct RemoteHitDamage' 'private static void RemoteHitDamagePostfix('
     Part Combat 'private long enemyHitsApplied;' 'private const int HitCapacity'
     Part Combat '[System.Runtime.InteropServices.StructLayout(' 'private sealed class PlayerRunStats'
     Part Combat 'private const int EnemyHitGlitter =' 'private void InstallCombatHooks('
@@ -441,9 +490,9 @@ __MEMBERS__
         hostHitBudget=0;var wait=Batch(1,14);Receive(Wrap(wait,live),c.handle);
         Check(deferredHostHitCount==2&&history.queued.Count==2,"live batch deferred");
         Measure("hit binding, slot, cached and queued retries",delegate(int i){
-            c.lastRx=8;currentEnvelopeBinding=old;
+            c.lastRx=8;worldReplayOrigin.AdmitWorldEnvelope(old);
             HandleClientWorldPacket(one,c.handle);HandleClientWorldPacket(many,c.handle);
-            currentEnvelopeBinding=live;
+            worldReplayOrigin.AdmitWorldEnvelope(live);
             HandleClientWorldPacket(wrongOne,c.handle);HandleClientWorldPacket(wrongMany,c.handle);
             if(c.lastRx!=8)throw new Exception("invalid traffic refreshed liveness");
             HandleClientWorldPacket(one,c.handle);HandleClientWorldPacket(many,c.handle);
@@ -482,7 +531,7 @@ __MEMBERS__
         Check(ha.queued.Count==0&&hb.queued.Count==2&&deferredHostHitCount==2,"disconnect only cancels departing owner");
         DrainDeferredHostHits(10);
         Check(next.hp==94&&hb.queued.Count==0&&appliedHitOrdinal==3,"surviving owner drains");
-        var p=Hit(1,5);currentEnvelopeBinding=a.originBinding;long bytes=0;
+        var p=Hit(1,5);worldReplayOrigin.AdmitWorldEnvelope(a.originBinding);long bytes=0;
         // Stage genuine new work outside the measured interval. Measure the nonempty
         // cancellation itself, not existing per-request DeferredHostHit allocation.
         for(int i=0;i<N+256;i++){
@@ -499,18 +548,22 @@ __MEMBERS__
     }
     public static int Main(){
         try {
-            Check(ProtocolRevision==255&&WireProtocol.CompatibilityRevision==403,"protocol");
+            Check(ProtocolRevision==255&&WireProtocol.CompatibilityRevision==415,"protocol");
             new Mod().Holes(false);new Mod().Holes(true);new Mod().Rebind();new Mod().Floors();
-            Console.WriteLine("R13A checks={0} failures=0 wire=255 compat=403 nativeUnityExecution=false network=false",checks);
+            Console.WriteLine("R13A checks={0} failures=0 wire={1} compat={2} nativeUnityExecution=false network=false",checks,ProtocolRevision,WireProtocol.CompatibilityRevision);
             return 0;
         }catch(Exception e){Console.Error.WriteLine("R13A checks={0} failures=1: {1}",checks,e);return 1;}
     }
 }}
 '@
-$code = $fixture.Replace('__PEER__',$peer).Replace('__MEMBERS__',($members -join [Environment]::NewLine))
+$code = $fixture.Replace('class Peer {','internal class Peer {').Replace('class SuperhotSample {}','internal class SuperhotSample {}').
+    Replace('sessionEpoch=4,currentEnvelopeBinding;', 'sessionEpoch=4;').Replace(',applyingEffectAttributionSlot,applyingHitSlot=-1','').
+    Replace('Dictionary<Projectile,int> remoteProjectileIds=new Dictionary<Projectile,int>();','').
+    Replace('bool CanBorrowEnvelopeInner(byte t){return false;}','').Replace('byte[] BorrowEnvelopeInnerBuffer(int n){throw new Exception();}','').
+    Replace('__PEER__',$peer).Replace('__MEMBERS__',($members -join [Environment]::NewLine))
 $code += [Environment]::NewLine + ($files -join [Environment]::NewLine)
 $fw = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319'
-$scratch = Join-Path $PSScriptRoot ('.r13a-' + [guid]::NewGuid().ToString('N'))
+$scratch = Join-Path $env:TEMP ('.r13a-' + [guid]::NewGuid().ToString('N'))
 $cs = Join-Path $scratch 'R13A.cs'
 $exe = Join-Path $scratch 'R13A.exe'
 $oldTemp,$oldTmp = $env:TEMP,$env:TMP

@@ -36,22 +36,56 @@ function Member($s, $prefix) {
     $m[0].Value
 }
 function Consts($s, $names) {
-    [regex]::Matches($s, '(?m)^        (?:public|private) const \w+ (?:'+$names+') = [^;]+;') | ForEach-Object Value
+    [regex]::Matches($s, '(?m)^        (?:public|private|internal) const \w+ (?:'+$names+') = [^;]+;') | ForEach-Object Value
+}
+Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.CSharp.dll')
+function TypeNode($file, $name = 'EtgMultiplayerPlugin') {
+    $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText((Source $file))
+    $types = @($tree.GetRoot().Members[0].Members | Where-Object { $_.Identifier.ValueText -ceq $name })
+    if ($types.Count -ne 1) { throw "Expected one $name in $file" }
+    $types[0]
+}
+function Parts($type, [string]$names) {
+    foreach ($name in $names.Split(' ',[StringSplitOptions]::RemoveEmptyEntries)) {
+        $nodes = @($type.Members | Where-Object {
+            $_.Identifier.ValueText -ceq $name -or $_.Declaration.Variables.Identifier.ValueText -ccontains $name
+        })
+        if (!$nodes.Count) { throw "Missing $($type.Identifier).$name" }
+        $nodes | ForEach-Object ToString
+    }
 }
 $a = Source ActiveEffects
 $c = Source Combat
 $x = Source PlayerExplosionDamage
 $d = Source Devolver
 $f = Source FreezeHits
-$identity = Source Identity
+$identity = TypeNode Identity ParticipantIdentityFlow
+$access = TypeNode SessionAuthorityAccess
+$authority = TypeNode ActiveEffectAuthority ActiveItemAuthorityFlow
+$world = TypeNode ActiveEffectWorld ActiveItemWorldFlow
+$protocolFlow = TypeNode ActiveEffectProtocol ActiveItemProtocolFlow
+$txns = TypeNode ItemSustainedTxns
+$active = TypeNode ActiveEffects
+$feedback = TypeNode ActiveEffectFeedback
+$combat = TypeNode Combat
 $protocol = Source Protocol
 $iterator = Resolve-EtgmSrc $repo 'EtgMultiplayerScopedNativeIterator.cs'
 Plain $iterator
+$units = foreach ($leaf in 'ActiveItemWire','FreezeHitWire','EtgMultiplayerActiveEffectRetirementRules',
+    'EtgMultiplayerActiveItemResendTraceCore','EtgMultiplayerCombatHitScopeCore','EtgMultiplayerCombatReplicationProgressCore',
+    'EtgMultiplayerEffectAttributionState','EtgMultiplayerStatusDamageAttributionScopeCore') {
+    $path = Resolve-EtgmSrc $repo "$leaf.cs"
+    Plain $path
+    $path
+}
 if (($c + $a) -cmatch '\b(effectCauseSlot|effectCauseUntil|EffectCauseSeconds)\b') { throw 'Shared activation window remains' }
 if (!$c.Contains('harmony.Patch(AccessTools.Method(typeof(Exploder), "HandleExplosion"), postfix: wrap);')) {
     throw 'Missing native iterator hook'
 }
 $code = @(
+'using V = EtgMultiplayer.EtgMultiplayerPlugin.AuthorityValues;'
+'using Limits = EtgMultiplayer.EtgMultiplayerPlugin.ActiveItemProtocolLimits;'
+'using ValidationValues = EtgMultiplayer.EtgMultiplayerPlugin;'
 @'
 using System;
 using System.Collections;
@@ -137,7 +171,6 @@ public class CorpseExplodeActiveItem:PlayerItem {
 }
 public class TargetedAttackPlayerItem:PlayerItem {public ExplosionData strikeExplosionData=new ExplosionData();}
 class TeleporterPrototypeItem:PlayerItem {}
-class TeleporterUse {public PlayerItem Item;}
 class PickupObjectDatabase {public static PlayerItem GetById(int id){return null;}}
 public class PlayerStats {public enum StatType {DamageToBosses} public float GetStatValue(StatType t){return 1f;}}
 public class PlayerController:GameActor {
@@ -173,7 +206,7 @@ public class HealthHaver {
 public class EtgMultiplayerPlugin {
     static EtgMultiplayerPlugin Instance;
     const uint Magic=WireProtocol.Magic; const byte ProtocolRevision=WireProtocol.Revision;
-    class Peer {public int assignedSlot; public uint originBinding;public Guid incarnationId,participantId;}
+    internal class Peer {public int assignedSlot; public uint originBinding;public Guid incarnationId,participantId;}
     readonly Dictionary<PeerHandle,Peer> peers=new Dictionary<PeerHandle,Peer>();
     readonly Dictionary<Guid,Peer> participants=new Dictionary<Guid,Peer>();
     readonly Dictionary<int,Peer> remotePlayers=new Dictionary<int,Peer>();
@@ -187,19 +220,22 @@ public class EtgMultiplayerPlugin {
     static class WireSessionKey {public static string ShortId(Guid g){return "";}}
     void LogBoth(string s){}
 '@
-foreach ($prefix in 'internal static Guid DeriveGuid(', 'private Guid EnsureLocalIncarnation(',
-    'private void RotateLocalIncarnation(', 'private uint LocalOriginBinding(', 'private Guid ParticipantForSlot(') {
-    Member $identity $prefix
-}
+Parts (TypeNode Mod) 'PluginVersion'
+'struct ParticipantIdentityPort {'
+Parts ($access.Members | Where-Object { $_.Identifier.ValueText -ceq 'ParticipantIdentityPort' }) 'owner ParticipantIdentityPort participantId localIncarnationId wireSessionId connectionNonce localOriginBinding IsClient mySlot originBindings participants remotePlayers LogBoth ClearLocalAttempts'
+'} static class ParticipantIdentityFlow {'
+Parts $identity 'DeriveGuid EnsureLocalIncarnation RotateLocalIncarnation LocalOriginBinding ParticipantForSlot'
+'}'
+(Parts $access 'EnsureLocalIncarnation RotateLocalIncarnation LocalOriginBinding ParticipantForSlot') -creplace 'EtgMultiplayer\.ParticipantIdentityFlow','ParticipantIdentityFlow'
 # The binding update of a same-session/same-slot assignment; recovery callbacks are no-ops.
 @'
     void ResetRatMazeRecoveryBaseline(){} void EnsureBlankRequestNamespace(){} void ClearStatusCrystals(){}
     void Rebind(uint announcedBinding) {
         bool firstSlotAssignment=false,sessionChanged=false,bindingChanged;
 '@
-Span (Source Session) 'bindingChanged = announcedBinding != 0u' '                            ResetRemotePoseState('
+Span (Source Session) 'bindingChanged = announcedBinding != 0u' 'ResetRemotePoseState('
 '        } }'
-Member $a 'private bool TryPeerBySlot('
+(Parts $txns 'TryPeerBySlot') -creplace 'global::EtgMultiplayer\.',''
 Span $x '        private const byte EnemyHitNativePlayerExplosion' '        private void InstallPlayerExplosionDamageHooks'
 Span $x '        private static PlayerExplosionSource CapturePlayerExplosionSource(' '        public static IEnumerable<CodeInstruction> PlayerExplosionDamageTranspiler'
 foreach ($prefix in 'public static void ApplyPlayerExplosionDamage(', 'private bool ShouldHoldPlayerExplosionHit(',
@@ -218,7 +254,7 @@ Member $d 'private sealed class DevolverHit'
 Member $d 'private void FinishHeldHits('
 Member $f 'private sealed class FreezeHitAction'
 Member $f 'private static byte[] BuildFreezeHitPacket('
-'private sealed class KillSynergyCollision { [ThreadStatic] internal static KillSynergyCollision current; internal int enemy; internal HitTicket hit; }'
+'internal sealed class KillSynergyCollision { [ThreadStatic] internal static KillSynergyCollision current; internal int enemy; internal HitTicket hit; internal bool beam; }'
 Member (Source StatusMorphKillSynergies) 'private static void NoteKillSynergyHitPublished('
 Member (Source World) 'private bool IsWorldSessionEnvelopeReady('
 foreach ($prefix in 'private static bool IsFinite(', 'private bool ActiveHit(', 'private static uint EncodeEnemyHitEffects(',
@@ -230,17 +266,25 @@ foreach ($prefix in 'private static bool IsFinite(', 'private bool ActiveHit(', 
 }
 Span $c '        private int hostAttributionSlot' '        // R11（计划 14.3.1）'
 '    static class DelayedCombatOwnerPatch { public static void Create(ref IEnumerator it){ Wrap(ref it); }'
-Span $c '            private static void Wrap(ref IEnumerator __result)' '        // 正在替客户端落地'
+Parts ($combat.Members | Where-Object { $_.Identifier.ValueText -ceq 'DelayedCombatOwnerPatch' }) 'Wrap'
+'}'
+Parts $combat 'combatHitScope applyingHitSlot combatProgress RemoteHitDamage remoteHitDamage'
+Parts $combat 'effectAttributionState applyingEffectAttributionSlot BeginEffectAttributionScope EndEffectAttributionScope'
+Parts (TypeNode HealthEffects) 'statusDamageScope'
+(TypeNode FreezeHits FreezeHitAttributionSlotCore).ToString()
+Parts (TypeNode FreezeHits) 'freezeHitAttribution'
+'class CombatState {'
+Parts ($combat.Members | Where-Object { $_.Identifier.ValueText -ceq 'CombatState' }) 'preHitHealth landingRemoteHit effectAttributedDamageEvents worldUnknownDamageEvents'
+'} readonly CombatState combatState = new CombatState();'
 @'
     [ThreadStatic] static NativeCombatOwner nativeCombatOwner;
     const byte EnemyHitNativePlayerSword=128,EnemyHitInstantSingle=8,EnemyHitNativePlayerRoll=12,
         EnemyHitNativePlayerFrozenRoll=16,EnemyHitWolf=20,EnemyHitNativeBlueGuon=24;
     const int MaxPeers=3; const string MineCartCrushSource="Minecart";
-    int applyingEffectAttributionSlot=-1,applyingHitSlot=-1,applyingFreezeHitSlot=-1,environment=-1;
-    Guid? statusDamageParticipant;
+    int environment=-1;
     DamageObservation spareDamageObservation;
-    int statsRevision,sentHits,freezeHits; long enemyHitsReported,pendingEnemyHitsDroppedNoSession;
-    uint nextHitSequence,lastOrigin;byte lastSlot;
+    int sentHits,freezeHits; long enemyHitsReported,pendingEnemyHitsDroppedNoSession;
+    uint lastOrigin;byte lastSlot;
     bool verboseLogs;
     readonly Dictionary<uint,PendingEnemyHit> pendingEnemyHits=new Dictionary<uint,PendingEnemyHit>(HitCapacity);
     class PlayerDamageObservation {}
@@ -256,7 +300,7 @@ Span $c '            private static void Wrap(ref IEnumerator __result)' '      
         if(id!=Guid.Empty)foreach(var record in stats)if(record.participantId==id)return record;
         return null;
     }
-    void MarkStatsBroadcastDirty(){}
+    void BroadcastEnemyDamage(DamageObservation observation,float applied,bool dead){}
     void RecordRoomHit(HealthHaver h,float d,PlayerRunStats s){}
     void NoteEnemyDeathCredit(HealthHaver h,DamageObservation o){}
     void AfterPlayerDamage(HealthHaver h,PlayerDamageObservation o){}
@@ -273,7 +317,7 @@ Span $c '            private static void Wrap(ref IEnumerator __result)' '      
         id=5;enemy=target;return health==target.actor.healthHaver;
     }
     HealthHaver devolvingHealth;
-    class PunchoutGunController{}
+    internal class PunchoutGunController{}
     PunchoutGunController punchoutDamageController;
     static class CorpseHit {public static bool Matches(HealthHaver h){return false;}}
     static class GlitterProjectileHit {public static bool Matches(HealthHaver h){return false;}}
@@ -302,45 +346,68 @@ Span $c '            private static void Wrap(ref IEnumerator __result)' '      
 '@
 # The actual request, answer cache and cooldown protocol. Keep the strike and corpse
 # branches and omit unrelated game item families from the offline projection.
-Span $a '        private const byte MsgActiveItemUse =' '        private const byte ActiveItemRequestFlagsCheeseEnded'
-Consts $a 'ActiveItemRequestFlagsCheeseEnded|MsgCorpseBlastFx|CorpseBlast\w+|ActiveItemRequestFlagsOffset|ActiveItemResult\w+|ActiveItemReason\w+|ActiveItemRequestFlagsReceipt|ActiveItemReceiptRejected|ActiveItemAnswerResendInterval|ActiveItemResendQuota|ActiveItemMinInterval|ActiveItemRetryInterval|ActiveItemGiveUpSeconds'
+Consts $a 'MsgActiveItemUse|MsgActiveItemUsed|ActiveProfile\w+|ActiveItem\w+|MsgCorpseBlastFx|CorpseBlast\w+'
+Parts $active 'ActiveEffectWord'
 Consts (Source ActiveShield) 'ActiveItemRequestFlagsShieldEnded'
 Consts (Source FriendshipCookie) 'ActiveProfileRevive'
-Span $a '        private long activeItemUseSent,' '        private float activeItemHealAmountLast'
-Span $a '        private long activeItemCorpseBlastAccepted' '        private long activeItemSummonAnnounced'
-Span $a '        private string activeItemUseLast =' '        private void ClearActiveItemSlotReceipts('
-Span $a '        private sealed class PendingActiveItemRequest' '        private void InstallActiveItemHooks('
-Span $a '        private void RememberActiveItemAnswer(' '        // The two answers that carry no outcome'
-foreach ($prefix in 'private void CollectCorpseBlastTargets(', 'private int ExplodeCorpsesInRoom(',
-    'private void SendCorpseBlastFx(', 'public static bool ActiveItemCorpseBlastPrefix(', 'private bool AnyCorpseInUserRoom(',
-    'private PlayerController LocalOwnerForActiveItem(', 'public static void ActiveItemUsePostfix(',
-    'private void RejectActiveItemUse(', 'private void ReportActiveItemUnknown(', 'private void MarkActiveItemRetired(',
-    'private Dictionary<uint, ActiveItemAnswer> ActiveItemAnswerTable(', 'private bool EnsureActiveItemAnswerRoom(',
-    'private void PruneActiveItemAnswerOrder(', 'private static bool ActiveProfileHasSharedHalf(',
-    'private byte[] BuildActiveItemRequest(', 'private byte[] BuildActiveItemUsedPacket(',
-    'private void SendActiveItemReceipt(', 'private byte[] ActiveItemAckLookup(', 'private bool RememberActiveItemAck(',
-    'private void RollbackRejectedActiveItem(') {Member $a $prefix}
+Consts (Source TeleporterPrototype) 'TeleporterNextFloor|TeleporterSewer|TeleporterCathedral|TeleporterFlash'
+'internal class TeleporterUse { public PlayerItem Item; }'
+'internal class EtgMultiplayerActiveEffectsState {'
+$state = TypeNode ActiveEffectsState EtgMultiplayerActiveEffectsState
+Parts $state 'activeUseLedger activeItemResendTrace activeItemUseAccepted activeItemUseExecuted activeItemUseReplays activeItemUseUnknown activeItemUseDeferred activeItemUseConflicts activeItemUseDeferredAnswers activeItemAnswerReacks activeItemStrikeAccepted'
+Parts $state 'activeItemCorpseBlastAccepted corpseBlastScratch corpseBlastPoints corpseBlastFlags corpseBlastDirections corpseBlastSynergyBullets corpseBlastSynergyShieldMissing corpseBlastFxSent'
+Parts $state 'activeItemUseLast activeItemUseLastReject activeItemUseLastUnknown activeItemUseOrdinal activeItemRestoredOrdinal lastActiveItemRequestByProfile activeItemWatermarks activeItemRetiredBits MarkActiveItemRetired IsActiveItemRetired'
+Parts $state 'activeItemAnswers activeItemAnswerOrder activeItemAnswerIncarnation activeItemAckPackets activeItemAckOrder activeItemAnswerGeneration activeItemNextAllowed activeItemPending activeItemUseInFlightBatch'
+'} readonly EtgMultiplayerActiveEffectsState activeEffectsState = new EtgMultiplayerActiveEffectsState();'
+'internal class ActiveUseLedgerCore {'
+Parts (TypeNode ActiveUseLedgerCore ActiveUseLedgerCore) 'activeItemUseOrdinal activeItemUseInFlightBatch activeItemUseInvalid activeItemStrikeSuppressed lastActiveItemRequestPacket activeItemUseLast UseLast UseOrdinal UseInFlightBatch NextOrdinal BeginBatch EndBatch RecordUse RecordRequest RecordInvalidUse RecordSuppressedStrike'
+'}'
+Parts (TypeNode ActiveEffectNativeHooks) 'ActiveItemCorpseBlastPrefix ActiveItemUsePostfix RollbackRejectedActiveItem'
+Parts $txns 'ActiveItemAnswer AuthorityValues AuthorityPeerView AuthorityPeers AuthorityState AuthorityIsClient AuthorityHosting AuthoritySessionStarted AuthorityVerboseLogs AuthorityLogBoth AuthorityIsFinite AuthorityReadActiveItem AuthorityIsManagedActiveProfile AuthorityBuildActiveItemUsedPacket AuthorityExecuteAuthoritativeActiveProfile AuthorityPendingTeleporterResult'
+(Parts $txns 'HandleActiveItemUse ActiveItemRateKey') -creplace 'global::EtgMultiplayer\.',''
+(Parts $feedback 'PendingActiveItemRequest PendingActiveUseBatch BuildActiveItemRequest BuildActiveItemUsedPacket HandleActiveItemUsed') -creplace 'global::EtgMultiplayer\.',''
+Parts $feedback 'PutActiveItemFields ProtocolSendToHost ProtocolSlot ProtocolHasHost ProtocolRollback ActiveItemProtocolLimits ProtocolDrillEntered ProtocolRestoreEscape ProtocolForgetEscape'
+Parts $active 'ActiveWorldHitScope ActiveWorldTeleporters ActiveWorldRevive ActiveWorldSendRequest ActiveWorldWireId ActiveWorldBroadcast ActiveWorldWrite32 ActiveWorldWritePosition ActiveWorldWriteDirection'
+'internal static class ActiveWorldValues {'
+Parts ($active.Members | Where-Object { $_.Identifier.ValueText -ceq 'ActiveWorldValues' }) 'ActiveItemGiveUpSeconds CorpseBlastFxFlagBullet CorpseBlastFxFlagShield CorpseBlastFxHeader CorpseBlastFxMaxPoints CorpseBlastFxPointSize CorpseBlastRequestShield CorpseBlastRequestShoot MsgCorpseBlastFx'
+'}'
+(Parts $active 'SubmitActiveProfile AnyCorpseInUserRoom LocalOwnerForActiveItem ExplodeCorpsesInRoom ExecuteAuthoritativeActiveProfile') -creplace 'global::EtgMultiplayer\.ActiveItemWorldFlow','ActiveItemWorldFlow'
 '[StructLayout(LayoutKind.Explicit)]'
 Member $c 'private struct StatsBytes'
-Span $a '        private uint SubmitActiveProfile(PlayerItem item, byte profile, Vector2 point, bool replacedLocalEffect,' '        private static ulong ActiveItemHealKey('
-$execute = Member $a 'private Vector2 ExecuteAuthoritativeActiveProfile('
-Span $execute '        private Vector2 ExecuteAuthoritativeActiveProfile(' '                if (profile == ActiveProfileDrill)'
-Span $execute '                if (profile == ActiveProfileStrike)' '                if (profile == ActiveProfileGoopCircle)'
-$execute.Substring($execute.IndexOf('            if (profile == ActiveProfileCorpseBlast)'))
-$handle = Member $a 'private void HandleActiveItemUse('
-Span $handle '        private void HandleActiveItemUse(' '            if ((requestFlags & ActiveItemRequestFlagsReceipt)'
-Span $handle '            Dictionary<uint, ActiveItemAnswer> answers =' '            if (HandleActiveItemShieldEndRequest'
+'static class ActiveItemWorldFlow {'
+Parts $world 'SubmitActiveProfile AnyCorpseInUserRoom LocalOwnerForActiveItem CollectCorpseBlastTargets ExplodeCorpsesInRoom SendCorpseBlastFx'
+'static void FireCorpseSynergyBullet(EtgMultiplayerActiveEffectsState state,CorpseExplodeActiveItem item,Vector2 at,Vector2 dir,PlayerController pc){}'
+$execute = Parts $world 'ExecuteAuthoritativeActiveProfile'
+Span $execute 'internal static Vector2 ExecuteAuthoritativeActiveProfile(' 'if (profile == EtgMultiplayerPlugin.AuthorityValues.ActiveProfileDrill)'
+Span $execute 'if (profile == EtgMultiplayerPlugin.AuthorityValues.ActiveProfileStrike)' 'if (profile == EtgMultiplayerPlugin.AuthorityValues.ActiveProfileGoopCircle)'
+$execute.Substring($execute.IndexOf('if (profile == EtgMultiplayerPlugin.AuthorityValues.ActiveProfileCorpseBlast)'))
+'} static class ActiveItemAuthorityFlow {'
+Parts $authority 'TryPeerBySlot ActiveItemRateKey ActiveItemAnswerTable EnsureActiveItemAnswerRoom PruneActiveItemAnswerOrder ActiveProfileHasSharedHalf RememberActiveItemAnswer AnswerActiveItemUse RejectActiveItemUse ReportActiveItemUnknown'
+@'
+    static void RetireActiveItemAnswersForRebind(EtgMultiplayerPlugin host,int slot,Guid incarnation){host.RetireActiveItemAnswersForRebind(slot,incarnation);}
+    static void SendActiveItemAnswerToConsumers(EtgMultiplayerPlugin host,ActiveItemAnswer answer,uint ordinal,bool retry=false,bool only=false){host.SendActiveItemAnswerToConsumers(answer,ordinal,retry,only);}
+    static void AnswerActiveItemDeferred(EtgMultiplayerPlugin host,Peer peer,int item,uint ordinal,byte profile,Vector2 point){host.AnswerActiveItemDeferred(peer,item,ordinal,profile,point);}
+    static void AnswerActiveItemIndeterminate(EtgMultiplayerPlugin host,Peer peer,int item,uint ordinal,byte profile,Vector2 point){host.AnswerActiveItemIndeterminate(peer,item,ordinal,profile,point);}
+'@
+$handle = Parts $authority 'HandleActiveItemUse'
+Span $handle 'internal static void HandleActiveItemUse(' '            if ((requestFlags & V.ActiveItemRequestFlagsReceipt)'
+Span $handle '            Dictionary<uint, ActiveItemAnswer> answers =' '            if (host.AuthorityHandleActiveItemShieldEndRequest'
 Span $handle '            ActiveItemAnswer recorded;' '            CheeseWheelLease lease;'
 '            Vector2 origin=Vector2.zero,effectPoint=point;'
 Span $handle '            long rateKey = ActiveItemRateKey(' '            Func<byte> roomEffect = null;'
 '            Func<byte> roomEffect=null;'
-Span $handle '            MarkActiveItemRetired(connection.assignedSlot, ordinal);' '            if (profile == ActiveProfileEscape)'
-'        }'
-$receive = Member $a 'private void HandleActiveItemUsed('
-Span $receive '        private void HandleActiveItemUsed(' '            if (HandleActiveItemShieldEndResult'
+Span $handle '            host.AuthorityState.MarkActiveItemRetired(connection.assignedSlot, ordinal);' '            if (profile == V.ActiveProfileEscape)'
+'} } static class ActiveItemProtocolFlow {'
+Parts $protocolFlow 'EncodeLineAim ResolveLineAim Capture Begin Supersede Settle BuildActiveItemRequest BuildActiveItemUsedPacket ActiveItemAckLookup RememberActiveItemAck SendActiveItemReceipt'
+@'
+    static int ActiveItemWireId(EtgMultiplayerPlugin host,int id){return host.ActiveItemWireId(id);}
+    static PlayerItem ReadActiveItem(EtgMultiplayerPlugin host,int id){return host.ReadActiveItem(id);}
+'@
+$receive = Parts $protocolFlow 'HandleActiveItemUsed'
+Span $receive 'internal static void HandleActiveItemUsed(' '            if (host.ProtocolHandledEnd'
 Span $receive '            bool ordinaryRejection =' '            // Shared answers reach other peers'
 Span $receive '            bool ackPending = false;' '                // A first answer can also arrive'
-'            } if(ackPending && ackOwnerSlot==mySlot) SendActiveItemReceipt(ackFrom,1); }'
+'            } if(ackPending && ackOwnerSlot==host.ProtocolSlot) SendActiveItemReceipt(host,ackFrom,1); } }'
 @'
     readonly Dictionary<uint,TeleporterUse> teleporterUses=new Dictionary<uint,TeleporterUse>();
     class DrillTransitionContext { public bool LocalEntered; public Vector2 OriginalChestPosition; }
@@ -361,10 +428,9 @@ Span $receive '            bool ackPending = false;' '                // A first
     void AnswerActiveItemDeferred(Peer p,int item,uint ord,byte profile,Vector2 point){throw new Exception("unexpected deferred");}
     void AnswerActiveItemIndeterminate(Peer p,int item,uint ord,byte profile,Vector2 point){throw new Exception("missing record");}
     void RetireActiveItemAnswersForRebind(int slot,Guid id){}
-    void FireCorpseSynergyBullet(CorpseExplodeActiveItem item,Vector2 at,Vector2 dir,PlayerController pc){}
     bool ExecuteCookieRevival(Vector2 origin,int slot){return revive;}
-    short QuantiseCorpsePosition(float n){return 0;}
-    short QuantiseCorpseDirection(float n){return 0;}
+    static short QuantiseCorpsePosition(float n){return 0;}
+    static short QuantiseCorpseDirection(float n){return 0;}
     void BroadcastWorldPacket(byte[] data){
         if(throwFx)throw new InvalidOperationException("after removal");
         fx=data;sends++;
@@ -432,7 +498,7 @@ Span $receive '            bool ackPending = false;' '                // A first
         bool applied;byte detail=0;
         ExecuteAuthoritativeActiveProfile(slot,444,new TargetedAttackPlayerItem(),ActiveProfileStrike,
             Vector2.zero,Vector2.zero,5,0,null,ref detail,out applied);
-        Check(applied && applyingEffectSlot==-1 && applyingEffectCause=="none","activation scope restored");
+        Check(applied && applyingEffectSlot==-1 && combatHitScope.CaptureEffect().Cause=="none","activation scope restored");
         return Exploder.last;
     }
     static void LocalOwnership(){
@@ -455,7 +521,7 @@ Span $receive '            bool ackPending = false;' '                // A first
             nativeCombatOwner=p.CaptureNativeCombatOwner(0,true);
             both.MoveNext();plain.MoveNext();only.MoveNext();
             nativeCombatOwner=null;
-            Check(p.sentHits==0 && p.nextHitSequence==0 && p.pendingEnemyHits.Count==0 && p.target.actor.effects==0
+            Check(p.sentHits==0 && p.combatProgress.HitSequence==0 && p.pendingEnemyHits.Count==0 && p.target.actor.effects==0
                 && p.target.actor.healthHaver.calls==0 && activePlayerExplosionSource==null,"stale identity "+mode);
             Start(new Probe{hit=true,freeze=true},true).MoveNext();
             Start(new Probe{freeze=true},true).MoveNext();
@@ -471,7 +537,7 @@ Span $receive '            bool ackPending = false;' '                // A first
         Check(local.hp==993 && client.target.actor.effects==1,"unscoped native path");
         var host=Instance=Host();
         Start(new Probe{hit=true,freeze=true},true).MoveNext();
-        Check(host.stats[0].damageDealt==7 && host.applyingEffectAttributionSlot==-1 && host.applyingFreezeHitSlot==-1,
+        Check(host.stats[0].damageDealt==7 && host.applyingEffectAttributionSlot==-1 && host.freezeHitAttribution.Current==-1,
             "host local path preserved");
     }
     static void Attribution(){
@@ -488,10 +554,10 @@ Span $receive '            bool ackPending = false;' '                // A first
         b.MoveNext();a.MoveNext();
         Check(h.stats[1].damageDealt==14 && h.stats[2].damageDealt==7 && h.effectAttributedDamage==21,
             "owners persist across long yields and interleaving");
-        var inner=new Probe();h.applyingEffectSlot=2;
+        var inner=new Probe();h.combatHitScope.BeginEffect(2);
         IEnumerator nested=Start(inner,false);
-        var outer=new Probe{nested=nested};h.applyingEffectSlot=1;
-        IEnumerator scoped=Start(outer,false);h.applyingEffectSlot=-1;
+        var outer=new Probe{nested=nested};h.combatHitScope.BeginEffect(1);
+        IEnumerator scoped=Start(outer,false);h.combatHitScope.ResetEffect();
         var previous=nativeCombatOwner=h.CaptureNativeCombatOwner(0,false);
         scoped.MoveNext();
         Check(outer.observed==1 && inner.observed==2 && outer.after==1 && nativeCombatOwner==previous,"nested restoration");
@@ -504,7 +570,7 @@ Span $receive '            bool ackPending = false;' '                // A first
         h.Strike(2).MoveNext();
         Check(h.stats[0].damageDealt==7,"explicit native owner wins");
         nativeCombatOwner=null;
-        h.statusDamageParticipant=h.ParticipantForSlot(2);a.MoveNext();h.statusDamageParticipant=null;
+        h.statusDamageScope.EnterStatusDamage(h.ParticipantForSlot(2));a.MoveNext();h.statusDamageScope.RestoreStatusDamage(null);
         Check(h.stats[2].damageDealt==14,"explicit health owner wins");
         h.environment=2;Damage(h.target.actor.healthHaver);
         Check(h.stats[2].damageDealt==21 && h.effectAttributedDamage==28,"separate environment fallback remains");
@@ -520,7 +586,7 @@ Span $receive '            bool ackPending = false;' '                // A first
                 case 5:h.wireSessionId=Guid.NewGuid();break;
                 case 6:h.hostFloorCounter++;h.target.floor++;break;
             }
-            h.environment=2;h.applyingEffectSlot=2;
+            h.environment=2;h.combatHitScope.BeginEffect(2);
             a.MoveNext();
             Check(h.worldUnknownDamage==7 && h.stats[1].damageDealt==0 && h.stats[2].damageDealt==0
                 && nativeCombatOwner==null,"retired delayed owner "+mode);
@@ -558,30 +624,31 @@ Span $receive '            bool ackPending = false;' '                // A first
         byte[] lose=h.Apply(rb);
         Check(lose[5]==ActiveItemResultRejected && lose[6]==ActiveItemReasonProfile && lose[25]==2 && lose[26]==1,
             "loser gets definitive rejection");
-        Check(h.activeItemUseAccepted==1 && h.activeItemUseRejected==1 && h.activeItemUseExecuted==1
-            && h.activeItemCorpseBlastAccepted==1 && h.activeItemUseUnknown==0 && h.sends==1
-            && SpawnManager.despawns==1 && h.activeItemNextAllowed.Count==1
-            && !h.activeItemNextAllowed.ContainsKey(ActiveItemRateKey(2,403,ActiveProfileCorpseBlast)),"no FX/spend/rate debt");
+        var ledger=h.activeEffectsState;
+        Check(ledger.activeItemUseAccepted==1 && ledger.activeItemUseRejected==1 && ledger.activeItemUseExecuted==1
+            && ledger.activeItemCorpseBlastAccepted==1 && ledger.activeItemUseUnknown==0 && h.sends==1
+            && SpawnManager.despawns==1 && ledger.activeItemNextAllowed.Count==1
+            && !ledger.activeItemNextAllowed.ContainsKey(ActiveItemRateKey(2,403,ActiveProfileCorpseBlast)),"no FX/spend/rate debt");
         h.Strike(2);delayed.MoveNext();
         Check(h.stats[1].damageDealt==7 && h.stats[2].damageDealt==0,"corpse attribution beats newer strike");
         b.Receive(win);
-        Check(b.activeItemPending.Count==1 && b.template.CurrentDamageCooldown==120,"other owner cannot settle");
+        Check(b.activeEffectsState.activeItemPending.Count==1 && b.template.CurrentDamageCooldown==120,"other owner cannot settle");
         a.Receive(win);b.Receive(lose);
         Check(a.template.CurrentDamageCooldown==120 && a.template.numberOfUses==2 && a.receipt[6]==1,
             "winner cooldown stays");
         Check(b.template.CurrentDamageCooldown==0 && b.template.CurrentTimeCooldown==0 && b.template.CurrentRoomCooldown==0
-            && b.template.numberOfUses==3 && b.activeItemPending.Count==0 && b.receipt[6]==3,"loser cooldown restored");
+            && b.template.numberOfUses==3 && b.activeEffectsState.activeItemPending.Count==0 && b.receipt[6]==3,"loser cooldown restored");
         Instance=b;
         Check(ActiveItemCorpseBlastPrefix(b.template,player),"local no-target keeps native path");
         list.Add(Corpse(player.CurrentRoom));
         Check(h.Apply(rb)==lose && list.Count==3 && h.sends==1,"same request replays rejection after new corpse");
         b.template.CurrentDamageCooldown=45;b.Receive(lose);
-        Check(b.template.CurrentDamageCooldown==45 && b.activeItemAnswerReacks==1,"duplicate cannot refund again");
+        Check(b.template.CurrentDamageCooldown==45 && b.activeEffectsState.activeItemAnswerReacks==1,"duplicate cannot refund again");
         b.template.CurrentDamageCooldown=0;
         byte[] next=b.Press();
         h.throwFx=true;
         var partial=h.Apply(next);
-        Check(partial[6]==ActiveItemReasonIndeterminate && h.activeItemUseUnknown==1 && list.Count==2
+        Check(partial[6]==ActiveItemReasonIndeterminate && ledger.activeItemUseUnknown==1 && list.Count==2
             && h.applyingEffectSlot==-1 && h.Apply(next)==partial,"partial failure unknown, no second execution");
         b.Receive(partial);
         Check(b.template.CurrentDamageCooldown==120 && b.receipt[6]==2,"unknown not refundable");
@@ -608,10 +675,10 @@ Span $receive '            bool ackPending = false;' '                // A first
         c.Rebind(44);
         var fresh=Start(new Probe{hit=true},true);
         var h=Instance=Host();
-        h.applyingEffectSlot=1;
+        h.combatHitScope.BeginEffect(1);
         var probe=new Probe();var scope=Start(probe,false);
-        var invalid=new Probe();h.applyingEffectSlot=2;var retired=Start(invalid,false);
-        h.peers[2].originBinding++;h.applyingEffectSlot=-1;
+        var invalid=new Probe();h.combatHitScope.BeginEffect(2);var retired=Start(invalid,false);
+        h.peers[2].originBinding++;h.combatHitScope.ResetEffect();
         var pc=GameManager.Instance.PrimaryPlayer;
         var item=c.template;pc.activeItems.Add(item);
         var batch=PendingActiveUseBatch.Capture(item);
@@ -638,7 +705,7 @@ Span $receive '            bool ackPending = false;' '                // A first
     }
     static int Main(){
         try{
-            Check(ProtocolRevision==255 && WireProtocol.CompatibilityRevision==403,"wire versions");
+            Check(ProtocolRevision==255 && new Version(PluginVersion).Minor==WireProtocol.CompatibilityRevision,"wire versions");
             LocalOwnership();Attribution();Contest();Warm();
         }catch(Exception e){failures++;Console.WriteLine(e);}
         Console.WriteLine("R29B checks="+checks+" failures="+failures+" wire="+ProtocolRevision+
@@ -661,7 +728,7 @@ try {
     $env:TEMP=$env:TMP=$dir
     [IO.File]::WriteAllText($cs,$code)
     Plain $cs
-    & "$fw\csc.exe" /nologo /noconfig /target:exe /langversion:5 /optimize+ /codepage:65001 /nowarn:0649,0414,0169 "/r:$fw\System.dll" "/r:$fw\System.Core.dll" "/out:$exe" $cs $iterator
+    & "$fw\csc.exe" /nologo /noconfig /utf8output /target:exe /langversion:5 /optimize+ /codepage:65001 /nowarn:0649,0414,0169 "/r:$fw\System.dll" "/r:$fw\System.Core.dll" "/out:$exe" $cs $iterator $units
     if ($LASTEXITCODE -ne 0) { throw "Framework C# 5 compilation failed: $LASTEXITCODE" }
     Plain $exe
     & $exe

@@ -46,12 +46,17 @@ function Member($s,$prefix) {
     if($m.Count -ne 1){throw "Missing or ambiguous: $prefix"}
     $m[0].Value
 }
-$units=@(foreach($name in 'ProjectileWire','Transport','TransportPolicy','Protocol','ReliableStream'){Unit $name})
+$units=@(foreach($name in 'ProjectileWire','Transport','TransportPolicy','Protocol','ReliableStream','EnemyReplicaRecoveryCore'){Unit $name})
 $world=Source (Unit World)
 $vfx=Source (Unit EnemyVfx)
+$native=Source (Unit NativeCorpseCapture)
 $fixture=Source (Join-Path $PSScriptRoot 'test_r29_c_corpses.ps1')
 $code=@(
-    Span $fixture 'using System;' '    const string DeathFxDisplacerGuid'
+    (Span $fixture 'using System;' '    const string DeathFxDisplacerGuid').Replace(
+        'const int MaxPeers=', 'internal const int MaxPeers=').Replace(
+        'class Peer {', 'internal sealed class Peer {').Replace(
+        'long worldPacketsDroppedNoSession;', 'readonly EnemyReplicaRecoveryCore enemyReplicaRecovery = new EnemyReplicaRecoveryCore();')
+    Span $native '        internal const byte MsgCorpseState =' "`n    }`n}"
     Member $world 'private byte[] WrapWithScope('
     Member $world 'private byte[] WrapWorldPacket('
     Member $world 'private bool IsWorldSessionEnvelopeReady('
@@ -256,7 +261,7 @@ $code=@(
     }
 
     public static int Main(){
-        Check(WireProtocol.Revision==255&&WireProtocol.CompatibilityRevision==403,"protocol");
+        Check(WireProtocol.Revision==255&&WireProtocol.CompatibilityRevision==415,"protocol");
         LostTail(false);LostTail(true);InFlight();Retry();Lifecycle();
         long bytes=Warm();
         Console.WriteLine("R34B {0} checks={1} failures={2} warm={3} allocatedBytes={4} wire={5} compat={6} nativeUnityExecution=false network=false",
@@ -268,7 +273,7 @@ $code=@(
 '@
 )
 $fw=Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
-$scratch=Join-Path $PSScriptRoot ('.r34b-'+[guid]::NewGuid().ToString('N'))
+$scratch=Join-Path $env:TEMP ('.r34b-'+[guid]::NewGuid().ToString('N'))
 $oldTemp,$oldTmp=$env:TEMP,$env:TMP
 $created=(New-Item -Path $scratch -ItemType Directory).CreationTimeUtc
 try {
