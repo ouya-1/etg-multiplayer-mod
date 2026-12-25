@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.Reflection;
 using Dungeonator;
 using HarmonyLib;
@@ -47,12 +46,12 @@ namespace EtgMultiplayer
         private sealed class SynergyEquipment
         {
             internal string text;
-            internal readonly HashSet<int> ids = new HashSet<int>();
+            internal readonly System.Collections.Generic.HashSet<int> ids = new System.Collections.Generic.HashSet<int>();
         }
 
         private readonly SynergyEquipment[] synergyEquipment = new SynergyEquipment[MaxPeers + 1];
 
-        private static int CountEquipped(List<int> options, HashSet<int> items)
+        private static int CountEquipped(System.Collections.Generic.List<int> options, System.Collections.Generic.HashSet<int> items)
         {
             int count = 0;
             for (int index = 0; index < options.Count; index++)
@@ -83,7 +82,7 @@ namespace EtgMultiplayer
             int secondaryGun = gun != null && gun.present && (gun.secondaryFlags & 1) != 0 ? gun.secondaryGunId : -1;
             SynergyEquipment equipment = synergyEquipment[slot];
             if (equipment == null) synergyEquipment[slot] = equipment = new SynergyEquipment();
-            HashSet<int> items = equipment.ids;
+            var items = equipment.ids;
             if (equipment.text != v.equipText)
             {
                 items.Clear();
