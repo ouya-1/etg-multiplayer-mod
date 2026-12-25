@@ -918,6 +918,7 @@ namespace EtgMultiplayer
 
         private void WorldCoinReset()
         {
+            PersonalCoinPitfallRespawnScope.Reset();
             currencyState.coinIncomeProgress.ResetSpawnResend();
             currencyState.rejectedCoinObjects.Clear();
             currencyState.rejectedCoinRefs.Clear();

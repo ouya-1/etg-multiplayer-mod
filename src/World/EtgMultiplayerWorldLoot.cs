@@ -364,8 +364,17 @@ namespace EtgMultiplayer
             MethodInfo maybeRespawn = AccessTools.Method(typeof(DebrisObject), "MaybeRespawnIfImportant");
             if (maybeRespawn != null)
             {
-                InstallPatch(harmony, "DebrisObject.MaybeRespawnIfImportant", maybeRespawn,
-                    "ClientDebrisRespawnPrefix", null);
+                try
+                {
+                    harmony.Patch(maybeRespawn,
+                        prefix: new HarmonyMethod(hooks.GetMethod("ClientDebrisRespawnPrefix")),
+                        finalizer: new HarmonyMethod(hooks.GetMethod("ClientDebrisRespawnFinalizer")));
+                    InstallTrace("OK DebrisObject.MaybeRespawnIfImportant");
+                }
+                catch (Exception error)
+                {
+                    InstallTrace("ERR DebrisObject.MaybeRespawnIfImportant: " + error.GetType().Name + ": " + error.Message);
+                }
             }
             MethodInfo coinStart = AccessTools.Method(typeof(CurrencyPickup), "Start");
             if (coinStart != null)
@@ -1221,15 +1230,29 @@ namespace EtgMultiplayer
             return true;
         }
 
-        public static bool ClientDebrisRespawnPrefix(DebrisObject __instance)
+        public static bool ClientDebrisRespawnPrefix(DebrisObject __instance, out PersonalCoinRespawnGuard __state)
         {
+            __state = default(PersonalCoinRespawnGuard);
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || !plugin.sessionStarted || !plugin.IsClient || __instance == null)
+            if (plugin == null || !plugin.sessionStarted || __instance == null)
                 return true;
-            CurrencyPickup coin = __instance.GetComponent<CurrencyPickup>();
-            if (coin != null && !coin.IsMetaCurrency)
+            CurrencyPickup coin = __instance.GetComponentInChildren<CurrencyPickup>();
+            if (ReferenceEquals(coin, null))
+                return true;
+            if (coin == null)
+                return !PersonalCoinPitfallRespawnScope.IsRetiredInstance(coin.GetInstanceID());
+            if (coin.IsMetaCurrency)
+                return true;
+            if (plugin.IsClient)
                 return false;
-            return true;
+            return WorldCoinPresentation.BeginHostCoinPitfallRespawn(new WorldCoinViewPort(plugin), coin, out __state);
+        }
+
+        public static Exception ClientDebrisRespawnFinalizer(Exception __exception, PersonalCoinRespawnGuard __state)
+        {
+            if (__state.Entered)
+                PersonalCoinPitfallRespawnScope.Leave(__state.Previous);
+            return __exception;
         }
 
         public static Exception DeathRewardFinalizer(Exception __exception)

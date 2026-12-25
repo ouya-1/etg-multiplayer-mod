@@ -6794,6 +6794,11 @@
       "path": "offline/World/test_drill_room_tilemap_physics.ps1",
       "capabilities": ["offline", "source", "compiler"],
       "review": "Split-room Drill OverrideTilemap physics queries, consecutive runtime rooms, bouncing enemy containment, main-floor wall preservation, and cached zero-alloc hot path."
+    },
+    {
+      "path": "offline/Gameplay/test_personal_coin_pitfall_respawn.ps1",
+      "capabilities": ["offline", "source", "compiler"],
+      "review": "Loot Bag personal coin pitfall respawn identity/owner/lifespan inheritance, host/client self and teammate rescue, expired/duplicate suppression, and normal shared/2x controls."
     }
   ]
 }

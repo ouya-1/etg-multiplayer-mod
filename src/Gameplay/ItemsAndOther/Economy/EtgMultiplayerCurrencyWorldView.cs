@@ -53,6 +53,8 @@ namespace EtgMultiplayer
                 || port.IsPendingDrop(coin.GetInstanceID())
                 || port.IsNetworkPickup(coin.GetInstanceID())
                 || ContainsAnnouncedCoin(currencyState, coin.GetInstanceID())) return;
+            if (!port.IsClient && !coin.IsMetaCurrency && PersonalCoinPitfallRespawnScope.HasPending
+                && TryRebindPersonalCoinOnRespawn(port, coin)) return;
             currencyState.coinSpawnsObserved++;
             int coinInstId = coin.GetInstanceID();
             bool isPersonal = (Port.PersonalSpill || currencyState.personalSpawnedCoinIds.Contains(coinInstId)) && !coin.IsMetaCurrency;
@@ -88,6 +90,101 @@ namespace EtgMultiplayer
                 return;
             }
             RegisterHostWorldCoin(port, coin, (Vector2)coin.transform.position, isPersonal ? 0 : -1);
+        }
+
+        internal static bool BeginHostCoinPitfallRespawn(
+            Port port, CurrencyPickup coin, out PersonalCoinRespawnGuard guard)
+        {
+            guard = default(PersonalCoinRespawnGuard);
+            EtgMultiplayerCurrencyState currencyState = port.State;
+            if (!port.Started || port.IsClient || ReferenceEquals(coin, null))
+                return true;
+            int instId = coin.GetInstanceID();
+            if (PersonalCoinPitfallRespawnScope.IsRetiredInstance(instId) || coin == null)
+                return false;
+            if (coin.IsMetaCurrency)
+                return true;
+            uint coinId;
+            if (!currencyState.coinIdByObject.TryGetValue(instId, out coinId))
+            {
+                // An unadmitted personal-spill coin (e.g., held by capacity) must never
+                // respawn as an unattributed team coin.
+                if (currencyState.personalSpawnedCoinIds.Contains(instId))
+                    return false;
+                return true;
+            }
+            if (currencyState.coinTerminals.IsTerminal(coinId))
+                return false;
+            WorldCoin world;
+            if (!currencyState.worldCoins.TryGetValue(coinId, out world))
+                return false;
+            if (world.personalOwnerSlot < 0)
+                return true;
+            if (world.phase != Port.CoinPhaseGrounded
+                || (world.personalLifespan > 0f && world.personalElapsed >= world.personalLifespan))
+            {
+                TryExpireWorldCoin(port, world, true);
+                return false;
+            }
+            guard = new PersonalCoinRespawnGuard
+            {
+                Entered = true,
+                Previous = PersonalCoinPitfallRespawnScope.Enter(coinId, instId)
+            };
+            return true;
+        }
+
+        internal static bool TryRebindPersonalCoinOnRespawn(Port port, CurrencyPickup replacement)
+        {
+            uint coinId;
+            int oldInstId;
+            if (!PersonalCoinPitfallRespawnScope.TryTake(out coinId, out oldInstId))
+                return false;
+            EtgMultiplayerCurrencyState currencyState = port.State;
+            WorldCoin world;
+            if (currencyState.coinTerminals.IsTerminal(coinId)
+                || !currencyState.worldCoins.TryGetValue(coinId, out world)
+                || world.personalOwnerSlot < 0
+                || world.phase != Port.CoinPhaseGrounded
+                || (world.personalLifespan > 0f && world.personalElapsed >= world.personalLifespan))
+            {
+                if (replacement != null && replacement.gameObject != null)
+                    Port.Destroy(replacement.gameObject);
+                return true;
+            }
+            int newInstId = replacement.GetInstanceID();
+            PersonalCoinPitfallRespawnScope.ClearRetiredInstance(newInstId);
+            uint mappedId;
+            if (oldInstId != 0)
+            {
+                currencyState.personalSpawnedCoinIds.Remove(oldInstId);
+                if (currencyState.coinIdByObject.TryGetValue(oldInstId, out mappedId) && mappedId == coinId)
+                    currencyState.coinIdByObject.Remove(oldInstId);
+            }
+            replacement.currencyValue = world.amount;
+            world.pickup = replacement;
+            world.instanceId = newInstId;
+            // Native HandleManualCoinSpawnLifespan only held the destroyed pre-pitfall instance.
+            // Hand remaining flicker and expiration over to TickCurrency using preserved elapsed/lifespan.
+            world.personalLocalNative = false;
+            Vector2 respawnPos = (Vector2)replacement.transform.position;
+            if (Port.Finite(respawnPos.x) && Port.Finite(respawnPos.y))
+                world.position = respawnPos;
+            world.poseRepairUntil = Port.Now + Port.CoinSpawnResendWindowSeconds;
+            currencyState.coinIdByObject[newInstId] = coinId;
+            if (currencyState.personalSpawnedCoinIds.Count >= 1024)
+                currencyState.personalSpawnedCoinIds.Clear();
+            currencyState.personalSpawnedCoinIds.Add(newInstId);
+            Port.CacheNativeView(world, replacement);
+            Port.DisablePersonalMover(world);
+            if (currencyState.coinTerminals.IssueGroundedPose(coinId, ref world.revision))
+                port.PublishSpawn(world);
+            if (Port.Tracing)
+                Port.Trace("host-personal-respawn-rebind coin=" + coinId
+                    + " owner=slot" + world.personalOwnerSlot
+                    + " oldInst=" + oldInstId + " newInst=" + newInstId
+                    + " elapsed=" + world.personalElapsed + "/" + world.personalLifespan);
+            return true;
         }
 
         internal static bool ContainsAnnouncedCoin(EtgMultiplayerCurrencyState currencyState, int instanceId)
@@ -131,6 +228,7 @@ namespace EtgMultiplayer
             // so the value and the identity are both authoritative.
             world.spawnedAt = Port.Now;
             world.instanceId = coin.GetInstanceID();
+            PersonalCoinPitfallRespawnScope.ClearRetiredInstance(world.instanceId);
             Port.CacheNativeView(world, coin);
             if (personalOwnerSlot >= 0)
             {
@@ -216,6 +314,26 @@ namespace EtgMultiplayer
                     return;
                 }
                 known.revision = revision;
+                if (ReferenceEquals(known.pickup, null) || known.pickup == null)
+                {
+                    bool inFlight = false;
+                    for (int i = 0; i < currencyState.coinFlights.Count; i++)
+                        if (currencyState.coinFlights[i] != null && currencyState.coinFlights[i].coin == known)
+                        {
+                            inFlight = true;
+                            break;
+                        }
+                    if (!inFlight)
+                    {
+                        CurrencyPickup respawnTemplate = port.PickupFromWire(pickupObjectId);
+                        if (respawnTemplate != null)
+                        {
+                            known.position = position;
+                            CreateCoinReplica(port, known, respawnTemplate);
+                            return;
+                        }
+                    }
+                }
                 FollowCoinWirePose(currencyState, known, position);
                 return;
             }
@@ -446,6 +564,7 @@ namespace EtgMultiplayer
                 if (currencyState.coinIdByObject.TryGetValue(instId, out owner) && owner == coin.coinId)
                 {
                     currencyState.coinIdByObject.Remove(instId);
+                    PersonalCoinPitfallRespawnScope.NoteRetiredInstance(instId);
                     if (coin.pickup != null)
                         Port.Destroy(coin.pickup.gameObject);
                 }

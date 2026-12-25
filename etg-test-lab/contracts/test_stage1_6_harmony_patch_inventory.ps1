@@ -2642,11 +2642,25 @@ namespace Fixture { class H {
     static void IncludeReviewed20261225Hooks(Dictionary<string,CompilationUnitSyntax> reference)
     {
         const string rooms="World/EtgMultiplayerRooms.cs",
-            tilemapPhysics="World/EtgMultiplayerRoomTilemapPhysics.cs";
+            tilemapPhysics="World/EtgMultiplayerRoomTilemapPhysics.cs",
+            loot="World/EtgMultiplayerWorldLoot.cs";
         reference[rooms]=Parse(rooms,ReplaceOnce(reference[rooms].ToFullString(),
             "LogBoth(\"Per-room authority and remote room activation hooks applied.\");",
             "InstallRoomTilemapPhysicsHooks(harmony);\n            LogBoth(\"Per-room authority and remote room activation hooks applied.\");",
             rooms+".tilemap-physics"));
+        string lootSrc=ReplaceOnce(reference[loot].ToFullString(),
+            "InstallPatch(harmony, \"DebrisObject.MaybeRespawnIfImportant\", maybeRespawn,\r\n                    \"ClientDebrisRespawnPrefix\", null);".Replace("\r\n","\n"),
+            "harmony.Patch(maybeRespawn,\n                    prefix: new HarmonyMethod(hooks.GetMethod(\"ClientDebrisRespawnPrefix\")),\n                    finalizer: new HarmonyMethod(hooks.GetMethod(\"ClientDebrisRespawnFinalizer\")));",
+            loot+".pitfall-hook");
+        lootSrc=ReplaceOnce(lootSrc,
+            "public static bool ClientDebrisRespawnPrefix(DebrisObject __instance)",
+            "public static Exception ClientDebrisRespawnFinalizer(Exception __exception, PersonalCoinRespawnGuard __state) { return __exception; }\n        public static bool ClientDebrisRespawnPrefix(DebrisObject __instance, out PersonalCoinRespawnGuard __state)",
+            loot+".pitfall-handlers");
+        reference[loot]=Parse(loot,lootSrc);
+        reference["Gameplay/ItemsAndOther/Economy/EtgMultiplayerPersonalCoinRules.cs"]=Parse(
+            "Gameplay/ItemsAndOther/Economy/EtgMultiplayerPersonalCoinRules.cs",
+            reference["Gameplay/ItemsAndOther/Economy/EtgMultiplayerPersonalCoinRules.cs"].ToFullString()
+            + "\nnamespace EtgMultiplayer { public struct PersonalCoinRespawnGuard {} }");
         reference[tilemapPhysics]=Parse(tilemapPhysics,@"using System;
 using Dungeonator;
 using HarmonyLib;
