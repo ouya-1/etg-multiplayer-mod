@@ -2,9 +2,14 @@
 # Actual compiled C#5 destination flag routing and frozen per-owner draw ledger.
 # Exercises negotiated sender/receiver production methods and actual envelope bytes at the send boundary.
 # Unity renderers are offline doubles; no live game result is asserted.
-param([string]$Product=(Join-Path $PSScriptRoot '../../../build/EtgMultiplayerMod.dll'),[string]$GameRoot=(Join-Path ${env:ProgramFiles(x86)} 'Steam/steamapps/common/Enter the Gungeon'))
+param([string]$Product, [string]$GameRoot)
 $ErrorActionPreference='Stop'
-$a=[Reflection.Assembly]::LoadFrom((Resolve-Path $Product).Path)
+$a = if ($Product) {
+ [Reflection.Assembly]::LoadFrom((Resolve-Path -LiteralPath $Product).Path)
+} else {
+ $projection = & "$PSScriptRoot/../Networking/AssocTrailProjection.ps1"
+ [Reflection.Assembly]::Load($projection)
+}
 $book=$a.GetType('EtgMultiplayer.RemoteTrailBindingBook',$true)
 $flags=$a.GetType('EtgMultiplayer.CompatShotShell',$true).GetMethod('ForTrailTarget',[Reflection.BindingFlags]'NonPublic,Static')
 $checks=0
@@ -41,18 +46,40 @@ $readyField=$a.GetType('EtgMultiplayer.TeamEntryWire',$true).GetField('Associati
 $shipped=[bool]$readyField.GetValue($null)
 $savedCandidate=$env:ETGM_ASSOC_CANDIDATE_READY
 $savedGame=$env:ETGM_ASSOC_GAMEROOT;$savedProduct=$env:ETGM_ASSOC_PRODUCT
+$scratch = $null
 try {
  if ($shipped) {$env:ETGM_ASSOC_CANDIDATE_READY=$null;Write-Output 'HANDOFF mode=product-on'}
  else {$env:ETGM_ASSOC_CANDIDATE_READY='1';Write-Output 'HANDOFF mode=candidate-projection; product advertisement remains OFF'}
  $savedP10=$env:ETGM_ASSOC_P10_ONLY
  try {
   $env:ETGM_ASSOC_P10_ONLY='1'
-  & (Join-Path $PSHOME 'pwsh.exe') -NoProfile -File (Join-Path $PSScriptRoot '../Networking/test_t3_p3_w20_12.ps1')
-  if($LASTEXITCODE -ne 0){throw "real 77 relay test exit=$LASTEXITCODE"}
+  $relay = @(& (Join-Path $PSHOME 'pwsh.exe') -NoProfile -NonInteractive -File (Join-Path $PSScriptRoot '../Networking/test_t3_p3_w20_12.ps1'))
+  $relay
+  if ($LASTEXITCODE -or !($relay -match 'frozen 77 peer byte equality; checks=[1-9]\d*$')) { throw "real 77 relay missing or failed (exit $LASTEXITCODE)" }
  }finally{$env:ETGM_ASSOC_P10_ONLY=$savedP10}
- $env:ETGM_ASSOC_GAMEROOT=(Resolve-Path $GameRoot).Path
- $env:ETGM_ASSOC_PRODUCT=(Resolve-Path $Product).Path
- & (Join-Path $PSHOME 'pwsh.exe') -NoProfile -File (Join-Path $PSScriptRoot '../Networking/test_compat_beam_relay.ps1') -AssocHandoff
- $result=$LASTEXITCODE
-} finally {$env:ETGM_ASSOC_CANDIDATE_READY=$savedCandidate;$env:ETGM_ASSOC_GAMEROOT=$savedGame;$env:ETGM_ASSOC_PRODUCT=$savedProduct}
-exit $result
+ if ($Product) {
+  $env:ETGM_ASSOC_GAMEROOT=(Resolve-Path -LiteralPath $GameRoot).Path
+  $env:ETGM_ASSOC_PRODUCT=(Resolve-Path -LiteralPath $Product).Path
+ } else {
+  . (Join-Path $PSScriptRoot '../../../tools/test_input_index.ps1')
+  $root = Get-TestInputPlainItem ([IO.Path]::GetTempPath())
+  $scratch = New-Item -ItemType Directory -Path (Join-Path $root.FullName ('trail-' + [guid]::NewGuid().ToString('N')))
+  $owner = (Get-Acl -LiteralPath $scratch.FullName).Owner
+  $assembly = Join-Path $scratch.FullName 'AssocTrail.dll'
+  [IO.File]::WriteAllBytes($assembly,$projection)
+  $env:ETGM_ASSOC_GAMEROOT = $scratch.FullName
+  $env:ETGM_ASSOC_PRODUCT = $assembly
+ }
+ $handoff = @(& (Join-Path $PSHOME 'pwsh.exe') -NoProfile -NonInteractive -File (Join-Path $PSScriptRoot '../Networking/test_compat_beam_relay.ps1') -AssocHandoff)
+ $handoff
+ if ($LASTEXITCODE -or !($handoff -match '^HANDOFF checks=[1-9]\d* failures=0$')) { throw "mesh handoff missing or failed (exit $LASTEXITCODE)" }
+} finally {
+ $env:ETGM_ASSOC_CANDIDATE_READY=$savedCandidate;$env:ETGM_ASSOC_GAMEROOT=$savedGame;$env:ETGM_ASSOC_PRODUCT=$savedProduct
+ if ($scratch) {
+  $file = Get-TestInputPlainItem $assembly
+  if ($file.LinkType -or (Get-Acl -LiteralPath $scratch.FullName).Owner -cne $owner) { throw 'Unexpected trail scratch ownership' }
+  $file.Open('Open','Read','None').Dispose()
+  $file.Delete()
+  $scratch.Delete()
+ }
+}
