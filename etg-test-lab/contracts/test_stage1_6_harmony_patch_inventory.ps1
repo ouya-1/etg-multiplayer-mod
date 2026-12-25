@@ -2528,6 +2528,7 @@ namespace EtgMultiplayer {
     static void IncludeReviewedCompatibilityHooks(Dictionary<string,CompilationUnitSyntax> reference)
     {
         const string dock="Gameplay/ItemsAndOther/UI/EtgMultiplayerMinimapDockDrop.cs",
+            cart="World/EtgMultiplayerMineCart.cs",
             npc="World/EtgMultiplayerNpcPersonalRewards.cs",
             punch="Gameplay/ItemsAndOther/Quest/EtgMultiplayerPunchoutStars.cs",
             blank="Gameplay/ItemsAndOther/Weapons/EtgMultiplayerBlanks.cs",
@@ -2535,6 +2536,13 @@ namespace EtgMultiplayer {
             hunt="Gameplay/ItemsAndOther/Quest/EtgMultiplayerHuntProgress.cs",
             death="Gameplay/Combat/EtgMultiplayerDeathSummary.cs",
             startup="Runtime/EtgMultiplayerMod.cs";
+        const string installCart="private void InstallMineCartHooks(Harmony harmony)\n        {";
+        reference[cart]=Parse(cart,ReplaceOnce(reference[cart].ToFullString(),installCart,
+            @"public static bool MineCartRiderInputPrefix(MineCartController __instance, GameActor targetRider,
+            float targetElapsed, PathMover ___m_pathMover) { return true; }
+        "+installCart+@"
+            harmony.Patch(AccessTools.Method(typeof(MineCartController), ""HandlePlayerRiderInput""),
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod(""MineCartRiderInputPrefix"")));",cart+".rider-input"));
         reference[dock]=Parse(dock,ReplaceOnce(reference[dock].ToFullString(),
             "MinimapSelectDockItemPostfix(MinimapUIController __instance)",
             "MinimapSelectDockItemPostfix(MinimapUIController __instance, bool __runOriginal)",dock+".abi"));
@@ -2647,7 +2655,7 @@ namespace Fixture { class H {
         bool audit=AuditPair(ReviewedReflection,ReviewedUncalled,expected.ReflectionRecords,expected.UncalledRecords,actual.ReflectionRecords,actual.UncalledRecords,true) && FourRoles(actual.Rows);
         foreach(string row in actual.Errors)Console.WriteLine("WIRING-DIAGNOSTIC "+row);
         foreach(string row in actual.HardErrors)Console.WriteLine("WIRING-ERROR "+row);
-        Console.WriteLine("PINNED {0} + reviewed #3281/#3285/#3296-#3309/#3340/#3342/#3459/#3470/#3472/#3479 rows={1} anomalies={2}; candidate rows={3}; missing={4} extra={5} orderedMultisetEqual={6}",
+        Console.WriteLine("PINNED {0} + reviewed #3281/#3285/#3296-#3309/#3340/#3342/#3459/#3470/#3472/#3479/#3487 rows={1} anomalies={2}; candidate rows={3}; missing={4} extra={5} orderedMultisetEqual={6}",
             commit,expected.Rows.Count,expected.Errors.Count,actual.Rows.Count,missing.Length,extra.Length,same);
         Console.WriteLine("SOURCE INVENTORY reached={0}, expandedPatchCalls={1}, roleRows={2} [prefix/postfix/transpiler/finalizer/ilmanipulator={3}]; unresolvedPhysicalSites={4}, distinctDiagnostics={5}, externalNameOnlySelectors={6}, negativesRejected={7}",
             actual.Reach,actual.Instances,actual.Rows.Count,string.Join("/",actual.RoleCounts.Skip(1)),actual.OpenSites,actual.Errors.Count,actual.ExternalNameOnly,negatives);
