@@ -120,6 +120,8 @@ $chest = @(
     Members-M6 env 'ChestEnd ChestEndFor ChestTerminalView MsgEnvironmentState EnvironmentPacketSize ChestFuseDuration EnvironmentMinor EnvironmentMajor EnvironmentObject EnvironmentTableSpawn EnvironmentTrap EnvironmentAlive EnvironmentBroken EnvironmentSpawned EnvironmentOpened EnvironmentTriggered EnvironmentFlipDirectionOffset EnvironmentColumn EnvironmentColumnCracked EnvironmentPedestal'
     Members-M6 carry 'EnvironmentChestCarried'
     Members-M6 requests 'EnvironmentChestFuseLit EnvironmentChestFuseKilled EnvironmentChestFuseExploded EnvironmentChestMimicTransformed IsChestFuseStatus'
+    Members-M6 estate 'pendingEnvironmentReplayAttempts pendingEnvironmentReplayFirstAt' EtgMultiplayerEnvironmentState
+    Members-M6 requests 'EnvironmentReplayEpisodeClear'
     Members-M6 identity 'CurrentChestEnd ChestLedgerEnd'
     Members-M6 views 'BuildEnvironmentStatePacket HandleEnvironmentState TryReplayMajorHitPoints TryReplayBrokenMajor ClampMajorBreakDirection'
     Members-M6 scene 'ChestTerminalSpawnPostfix GuardChestSpawn ChestBreakAnimation ChestClip ChestView StopChestIdle TrackChestEnd RepairChestView RepairTerminalChests ReplayRetiredChestCarry TryReplayBrokenChest TryReplayChestOpen TryReplayChestFuse'

@@ -1153,8 +1153,13 @@ namespace EtgMultiplayer
                     "postMoveCalls=" + postMoveCalls);
 
                 // Check ShadowBeamEffectEnter return type and blocking behavior on BasicBeamController.FrameUpdate
-                MethodInfo enterMethod = typeof(EtgMultiplayerPlugin).GetMethod("ShadowBeamEffectEnter",
-                    BindingFlags.Public | BindingFlags.Static);
+#if PR14_BASELINE
+                Type beamHooks = typeof(EtgMultiplayerPlugin);
+#else
+                Type beamHooks = typeof(ShadowBeamHooks);
+#endif
+                MethodInfo enterMethod = beamHooks.GetMethod("ShadowBeamEffectEnter", BindingFlags.Public | BindingFlags.Static);
+                MethodInfo exitMethod = beamHooks.GetMethod("ShadowBeamEffectExit", BindingFlags.Public | BindingFlags.Static);
                 Check("redlight3/beam-enter-is-bool-prefix", enterMethod != null && enterMethod.ReturnType == typeof(bool),
                     "returnType=" + (enterMethod != null ? enterMethod.ReturnType.Name : "null"));
 
@@ -1176,7 +1181,7 @@ namespace EtgMultiplayer
                     shadowBeams.Add(approvedShadowBeam);
                     object[] args3 = enterTakesState ? new object[] { approvedShadowBeam, false } : new object[] { approvedShadowBeam };
                     bool allowApproved = (bool)enterMethod.Invoke(null, args3);
-                    ShadowBeamEffectExit(enterTakesState ? (bool)args3[1] : allowApproved);
+                    exitMethod.Invoke(null, new object[] { enterTakesState ? (bool)args3[1] : allowApproved });
                     Check("redlight3/allow-declared-safe-shadow-beam-frameupdate", allowApproved);
 
                     BasicBeamController localPlayerBeam = new BasicBeamController { Gun = undeclaredExtGun, Owner = GameManager.Instance.PrimaryPlayer };

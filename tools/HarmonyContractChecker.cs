@@ -157,7 +157,7 @@ internal static class HarmonyContractChecker
             if(plugin==null)issues.Add(new Issue{Severity="ERROR",Category="MissingPatchSites",Location="module",Message="expected EtgMultiplayerPlugin"});
             else
             {
-                new BaselineAudit().Apply(plugin,issues);
+                new BaselineAudit().Apply(plugin,issues,flow);
                 if(flow.SiteCount<1543)issues.Add(new Issue{Severity="ERROR",Category="MissingPatchSites",Location="module",Message="fewer direct Harmony.Patch calls than b57e37182 (1543): "+flow.SiteCount});
             }
         }
@@ -202,9 +202,7 @@ internal static class HarmonyContractChecker
             {"TryPatchNamed","2AC5C09830FC08458552ECC5AD02C2B29EB1828812513A96D2F5415018D1C4AD"},
             {"InstallProjectileReflectionCallerHooks","176C120A68F699909FA5B4D7346A9C3677D6BD6265508F1E98370D8F796A7131"},
             {"PatchProjectileReflectionCaller","B0D6DAE5A4DB1FD32221C08F44B3C76DE9D893791A0A296D530FB3A516BCFD36"},
-            {"InstallDevolverHooks","801B4A03421DE85B6E0BFC4D9255992763B87CE9C9EFC4F906C3F42133A2B821"},
             {"InstallPlayerMeshHooks","98EFD282BEDDC94963C82F13CDABE9F0FACE7C25C9B9BF5252379057FF07708E"}, // #3379: reviewed TrailController.Start prefix
-            {"InstallShadowPlayerHooks","56F2DBB32FF1A70FE3BDB851D4E91BD80C34A62004633125C1E931E31CDA5CA3"},
             {"CollectConcreteBeamControllerTypes","59BF544CDA4A9A12174FED1009DE51802254752E0300D7B8DF846C8ED4A83B08"},
             {"InstallNpcMuncherCycleHooks","01731B6F057B10962C23506CB6904DD97A8956CF973F2D13F9788BACBB0CD4B8"},
             {"InstallNpcMuncherPersonalRewardHook","9490E2C60EF5B17DADA13F7697BA57ADDB30E25AA66F78E090CA8C44AB4B5FCE"}
@@ -219,7 +217,9 @@ internal static class HarmonyContractChecker
         }
         private const string Unresolved="ContractUnresolved";
         private const string TimerRoles=" | roles: prefix "+V+P+"::AllocMethodPrefix(System.Reflection.MethodBase)[__originalMethod:0]; finalizer "+E+P+"::AllocMethodFinalizer(System.Exception)[__exception:0]";
-        private const string BeamEnterRoles=" | roles: prefix "+B+P+"::ShadowBeamEffectEnter(BeamController,System.Boolean&)[__instance:0,__state:2]; finalizer "+V+P+"::ShadowBeamEffectExit(System.Boolean)[__state:0]";
+        private const string BeamEnter=B+P+"/ShadowBeamHooks::ShadowBeamEffectEnter(BeamController,System.Boolean&)";
+        private const string BeamExit=V+P+"/ShadowBeamHooks::ShadowBeamEffectExit(System.Boolean)";
+        private const string BeamEnterRoles=" | roles: prefix "+BeamEnter+"[__instance:0,__state:2]; finalizer "+BeamExit+"[__state:0]";
         private const string BeamStartRole=" | roles: postfix "+V+P+"::LocalBeamStarted(BeamController)[__instance:0]";
         private const string BeamEndRole=" | roles: prefix "+V+P+"::LocalBeamDestroying(BeamController)[__instance:0]";
         private const string PickupRole=" | roles: prefix "+B+P+"::EquipmentPickupPrefix(PickupObject,PlayerController)[__instance:0,__0:0]";
@@ -241,15 +241,13 @@ internal static class HarmonyContractChecker
         internal BaselineAudit()
         {
             const string scan="runtime Assembly.GetTypes(array element: AppDomain.GetAssemblies())",partial="array element: ReflectionTypeLoadException.Types",
-                collect="CollectConcreteBeamControllerTypes",timers="InstallAllocMethodTimers",timer="TryPatchTimer",named="TryPatchNamed",mesh="InstallPlayerMeshHooks",shadow="InstallShadowPlayerHooks";
+                collect="CollectConcreteBeamControllerTypes",timers="InstallAllocMethodTimers",timer="TryPatchTimer",named="TryPatchNamed",mesh="InstallPlayerMeshHooks";
             // The runtime assembly set and ReflectionTypeLoadException.Types cannot be known
             // offline. The three explicit native beam fallbacks are still checked normally.
             foreach(var pair in new[]{new[]{"Update","030B"},new[]{"LateUpdate","0319"}})
                 foreach(string src in new[]{scan,partial}) Dynamic(At(timer,"00A6",H+",System.Type,System.String")+" <- "+At(timers,pair[1],""),src,pair[0],"[]",62,TimerRoles,timer,timers);
             foreach(var pair in new[]{new[]{"Start","0135"},new[]{"DestroyBeam","0178"},new[]{"OnDestroy","01BB"}})
                 foreach(string src in new[]{"array element: "+scan,partial}) Dynamic(At(mesh,pair[1]),src,pair[0],"null",62,pair[0]=="Start"?BeamStartRole:BeamEndRole,mesh,collect);
-            foreach(string name in new[]{"Update","LateUpdatePosition","FrameUpdate","HandleBeamFrame"})
-                foreach(string src in new[]{"array element: "+scan,partial}) Dynamic(At(shadow,"047C"),src,name,"null",62,BeamEnterRoles,shadow,collect);
 
             // Known optional probes on this game image: no zero-arg Update on either
             // sprite, no declared FrameUpdate on these two beams, and all three declared
@@ -257,9 +255,6 @@ internal static class HarmonyContractChecker
             string probe=At(named,"006B",H+",System.Type,System.String,System.String")+" <- ";
             Pin(Unresolved,probe+At(timers,"004C",""),"original: missing tk2dSprite::Update()"+TimerRoles,named,timers);
             Pin(Unresolved,probe+At(timers,"0082",""),"original: missing tk2dBaseSprite::Update()"+TimerRoles,named,timers);
-            foreach(string owner in new[]{"RaidenBeamController","ReverseBeamController"})
-                Pin(Unresolved,At(shadow,"047C"),"original: missing "+owner+"::FrameUpdate (unspecified overload)"+BeamEnterRoles,shadow,collect);
-            Pin(Unresolved,At(shadow,"0662"),"call: no reachable registration in any closed caller context",shadow);
 
             // Actual, pre-existing target/signature conflicts; keep them visible.
             string abs=" -> System.Void tk2dBaseSprite::Build(): abstract/open original",loc=probe+At(timers,"0067","");
@@ -270,11 +265,82 @@ internal static class HarmonyContractChecker
             string handler="prefix "+B+P+"::ProjectileReflectionCallerPrefix(System.Boolean,System.Object&,System.Object,System.Object[],System.Reflection.MethodBase) -> ";
             Pin("StaticTargetHasInstance",loc+At(install,"00D3"),handler+"System.Int32 PassiveReflectItem::ReflectBulletsInRange(UnityEngine.Vector2,System.Single,System.Boolean,GameActor,System.Single,System.Single,System.Single,System.Boolean): __instance",reflect,install);
             Pin("StaticTargetHasInstance",loc+At(install,"020D"),handler+"System.Void SilencerInstance::DestroyBulletsInRange(UnityEngine.Vector2,System.Single,System.Boolean,System.Boolean,PlayerController,System.Boolean,System.Nullable`1<System.Single>,System.Boolean,System.Action`1<Projectile>): __instance",reflect,install);
-            string core="@mscorlib, Version=2.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089",obj="System.Object"+core,boolean="System.Boolean"+core;
-            string dev=At("InstallDevolverHooks","00A2"),beam=At(shadow,"047C");
-            State(V+"BasicBeamController::FrameUpdate()",new[]{dev+" prefix "+V+P+"::DevolverBeamPrefix(BasicBeamController,System.Object&)",
-                dev+" finalizer "+V+P+"::DevolverScopeFinalizer(System.Object)",beam+" prefix "+B+P+"::ShadowBeamEffectEnter(BeamController,System.Boolean&)",
-                beam+" finalizer "+V+P+"::ShadowBeamEffectExit(System.Boolean)"},new[]{obj,obj,boolean,boolean},"InstallDevolverHooks",shadow,collect);
+        }
+        private static bool VoidKnockbackSelector(Site site)
+        {
+            var il=site.M.Body.Instructions.Take(site.I).Where(ins=>ins.OpCode!=OpCodes.Nop).ToList();
+            int methods=il.FindLastIndex(ins=>Calls(ins,"System.Reflection.MethodInfo[] System.Type::GetMethods(System.Reflection.BindingFlags)"));
+            int name=il.FindLastIndex(ins=>Equals(ins.Operand,"ApplyKnockback"));
+            int result=il.FindLastIndex(ins=>Calls(ins,"System.Type System.Reflection.MethodInfo::get_ReturnType()"));
+            if(methods<3 || name<methods+6 || result!=name+6 || il.Count!=result+14) return false;
+            var owner=il[methods-3].Operand as TypeReference;
+            var returnType=il[result+1].Operand as TypeReference;
+            if(owner==null || owner.FullName!="KnockbackDoer" || owner.Scope.Name!="Assembly-CSharp" ||
+                !Calls(il[methods-2],TypeHandle) || Number(il[methods-1])!=54) return false;
+            int? array=TryGetStlocIndex(il[methods+1]),index=TryGetLdlocIndex(il[name-3]);
+            foreach(int load in new[]{name-4,result-3,result+5})
+                if(!array.HasValue || !index.HasValue || TryGetLdlocIndex(il[load])!=array ||
+                    TryGetLdlocIndex(il[load+1])!=index || il[load+2].OpCode!=OpCodes.Ldelem_Ref) return false;
+            var nameGuard=il[name+2];var returnGuard=il[result+3];
+            var skip=nameGuard.Operand as Instruction;
+            if(!Calls(il[name-1],"System.String System.Reflection.MemberInfo::get_Name()") ||
+                !Calls(il[name+1],"System.Boolean System.String::op_Equality(System.String,System.String)") ||
+                (nameGuard.OpCode!=OpCodes.Brfalse && nameGuard.OpCode!=OpCodes.Brfalse_S) ||
+                il[result+1].OpCode!=OpCodes.Ldtoken || returnType==null || returnType.FullName!="System.Void" ||
+                !Calls(il[result+2],TypeHandle) || (returnGuard.OpCode!=OpCodes.Bne_Un && returnGuard.OpCode!=OpCodes.Bne_Un_S) ||
+                skip==null || skip.Offset<=site.M.Body.Instructions[site.I].Offset || returnGuard.Operand!=skip) return false;
+            int? prefix=TryGetLdlocIndex(il[result+8]);
+            var stores=il.Where(ins=>prefix.HasValue && TryGetStlocIndex(ins)==prefix).ToArray();
+            return stores.Length==1 && Calls(stores[0].Previous,"System.Reflection.MethodInfo System.Type::GetMethod(System.String)")
+                && Equals(stores[0].Previous.Previous.Operand,"ShadowEffectVoidPrefix")
+                && il[result+9].OpCode==OpCodes.Newobj && il.Skip(result+10).All(ins=>ins.OpCode==OpCodes.Ldnull);
+        }
+        private void AuditShadow(List<Issue> issues,Contracts flow)
+        {
+            const string installer=V+P+"::InstallShadowPlayerHooks("+H+")", collect="CollectConcreteBeamControllerTypes";
+            var gaps=issues.Where(issue=>issue.Category==Unresolved && issue.Registration!=null &&
+                issue.Registration.M.FullName==installer && issue.Location==issue.Registration.Label).ToArray();
+            var knockback=gaps.Where(issue=>issue.Message=="call: no reachable registration in any closed caller context").ToArray();
+            if(knockback.Length==1 && VoidKnockbackSelector(knockback[0].Registration)) knockback[0].Severity="BASELINE";
+            else issues.Add(new Issue{Severity="ERROR",Category="AuditedBaselineMismatch",Location=installer,
+                Message="Expected the unbound void ApplyKnockback selector with ShadowEffectVoidPrefix"});
+
+            const string scan="array element: runtime Assembly.GetTypes(array element: AppDomain.GetAssemblies())",
+                partial="array element: ReflectionTypeLoadException.Types";
+            var beams=gaps.Where(issue=>issue.Message==LookupEvidence(scan,"HandleBeamFrame","null",62,BeamEnterRoles)).ToArray();
+            if(beams.Length!=1 || !BeamBindings(beams[0].Registration,flow))
+            {
+                issues.Add(new Issue{Severity="ERROR",Category="AuditedBaselineMismatch",Location=installer,
+                    Message="Expected guarded Shadow beam registration and independent Shadow, targeting and Devolver state pairs"});
+                return;
+            }
+            string location=beams[0].Location;
+            foreach(string name in new[]{"Update","LateUpdatePosition","FrameUpdate","HandleBeamFrame"})
+                foreach(string source in new[]{scan,partial}) Dynamic(location,source,name,"null",62,BeamEnterRoles,collect);
+            foreach(string owner in new[]{"RaidenBeamController","ReverseBeamController"})
+                Pin(Unresolved,location,"original: missing "+owner+"::FrameUpdate (unspecified overload)"+BeamEnterRoles,collect);
+        }
+        private static bool BeamBindings(Site site,Contracts flow)
+        {
+            var il=site.M.Body.Instructions;
+            var lookup=il.Take(site.I).LastOrDefault(ins=>Calls(ins,"System.Reflection.MethodInfo HarmonyLib.AccessTools::DeclaredMethod(System.Type,System.String,System.Type[],System.Type[])"));
+            if(lookup==null || !site.M.Body.ExceptionHandlers.Any(handler=>handler.CatchType!=null && handler.CatchType.FullName=="System.Exception"
+                && handler.TryStart.Offset<=lookup.Offset && handler.TryEnd.Offset>il[site.I].Offset)) return false;
+            var selector=il.SkipWhile(ins=>ins!=lookup).TakeWhile(ins=>ins!=il[site.I]);
+            if(!selector.Any(ins=>Calls(ins,"System.Boolean System.Reflection.MethodBase::get_IsAbstract()")) ||
+                !selector.Any(ins=>Calls(ins,"System.Boolean System.Reflection.MethodBase::get_ContainsGenericParameters()"))) return false;
+            foreach(string owner in new[]{"BasicBeamController","RaidenBeamController","ReverseBeamController"})
+            {
+                bool basic=owner=="BasicBeamController";
+                string handle=basic ? "System.Collections.Generic.List`1<SpeculativeRigidbody> BasicBeamController::HandleBeamFrame(UnityEngine.Vector2,UnityEngine.Vector2,System.Boolean,System.Boolean,System.Boolean,PixelCollider&,SpeculativeRigidbody[])"
+                    : V+owner+"::HandleBeamFrame(UnityEngine.Vector2,UnityEngine.Vector2,System.Boolean)";
+                foreach(string target in new[]{V+owner+"::Update()",V+owner+"::LateUpdatePosition(UnityEngine.Vector3)",handle})
+                    if(!flow.StatePair(target,BeamEnter,BeamExit,site)) return false;
+                string tracking=basic ? "ClientBasicBeamHomingTargetsPrefix(BasicBeamController,System.Boolean,System.Boolean&)" : "ClientAutoLockBeamTargetsPrefix(BeamController,System.Boolean&)";
+                if(!flow.StatePair(handle,V+P+"::"+tracking,V+P+"::ClientProjectileTargetsScopeFinalizer(System.Boolean)")) return false;
+            }
+            const string frame=V+"BasicBeamController::FrameUpdate()";
+            return flow.StatePair(frame,BeamEnter,BeamExit,site) && flow.StatePair(frame,V+P+"::DevolverBeamPrefix(BasicBeamController,System.Object&)",V+P+"::DevolverScopeFinalizer(System.Object)");
         }
         private void PinMuncher(TypeDefinition plugin,List<Issue> issues)
         {
@@ -538,10 +604,11 @@ internal static class HarmonyContractChecker
             using(var sha=System.Security.Cryptography.SHA256.Create())
                 return BitConverter.ToString(sha.ComputeHash(System.Text.Encoding.UTF8.GetBytes(string.Join("\n",lines)))).Replace("-","");
         }
-        internal void Apply(TypeDefinition plugin,List<Issue> issues)
+        internal void Apply(TypeDefinition plugin,List<Issue> issues,Contracts flow)
         {
             AuditPickup(issues);
             AuditWheel(plugin,issues);
+            AuditShadow(issues,flow);
             PinMuncher(plugin,issues);
             var valid=new Dictionary<string,bool>();
             foreach(var seal in seals)
@@ -1116,6 +1183,19 @@ internal static class HarmonyContractChecker
                 foreach(int j in prev[k]) todo.Push(j);foreach(int j in exceptions[k]) todo.Push(j);
             }
             return true;
+        }
+        internal bool CanPrecede(int first,int second)
+        {
+            var todo=new Stack<int>();var seen=new HashSet<int>();todo.Push(second);
+            while(todo.Count!=0)
+            {
+                int current=todo.Pop();
+                if(current==first) return true;
+                if(!seen.Add(current)) continue;
+                foreach(int parent in prev[current]) todo.Push(parent);
+                foreach(int parent in exceptions[current]) todo.Push(parent);
+            }
+            return false;
         }
         internal int[] Stack(int at, int depth) { return Trace(at, depth, false); }
         internal int[] Locals(int at, int local) { return Trace(at, local, true); }
@@ -2121,7 +2201,7 @@ internal static class HarmonyContractChecker
             }
             return result;
         }
-        private void Gap(Site s, string role, string why) { Issue("ContractUnresolved",s.Label,role+": "+why); }
+        private void Gap(Site s, string role, string why) { Issue("ContractUnresolved",s.Label,role+": "+why,s); }
         private static string RoleEvidence(List<object>[] handlers)
         {
             var abi=new List<string>();
@@ -2310,7 +2390,21 @@ internal static class HarmonyContractChecker
             }
             if(inputs!=1) Issue("HandlerABI",loc,label+(tr?"requires one instruction sequence":"requires one ILContext"));
         }
-        private sealed class StateUse {internal string Type,Loc;internal bool Writer;}
+        private sealed class StateUse
+        {
+            internal string Type,Location,Role;
+            internal string Loc {get{return Location+" "+Role+" "+Handler.FullName+" -> "+Target.FullName+": ";}}
+            internal bool Writer;
+            internal MethodDefinition Target,Handler;
+            internal Site Installer;
+        }
+        internal bool StatePair(string target,string prefix,string finalizer,Site site=null)
+        {
+            return state.Values.Any(group=>group[0].Target.FullName==target && group.Count==2
+                && (site==null || group.All(use=>use.Installer==site))
+                && group.Any(use=>use.Writer && use.Handler.FullName==prefix)
+                && group.Any(use=>use.Role=="finalizer" && use.Handler.FullName==finalizer));
+        }
         private void Binding(string loc,string role,MethodDefinition t,MethodDefinition p)
         {
             string label=role+" "+p.FullName+" -> "+t.FullName+": ";
@@ -2341,7 +2435,8 @@ internal static class HarmonyContractChecker
                 {
                     string key=MethodId(t)+"/"+TypeId(p.DeclaringType);List<StateUse> uses;
                     if(!state.TryGetValue(key,out uses)) state[key]=uses=new List<StateUse>();
-                    uses.Add(new StateUse{Type=TypeId(Element(arg)),Loc=loc+" "+label,Writer=role=="prefix" && by});
+                    uses.Add(new StateUse{Type=TypeId(Element(arg)),Location=loc,Writer=role=="prefix" && by,
+                        Target=t,Handler=p,Role=role,Installer=activeSite});
                     continue;
                 }
                 if(n=="__instance") { if(t.IsStatic) Issue("StaticTargetHasInstance",loc,label+n); else actual=t.DeclaringType; }
@@ -2381,8 +2476,27 @@ internal static class HarmonyContractChecker
         {
             if(sites==0) Issue("MissingPatchSites","module","No Harmony.Patch registration found");
             foreach(var group in state.Values)
-                if(!group.Any(u=>u.Writer) || group.Select(u=>u.Type).Distinct().Count()!=1)
+            {
+                var writers=group.Where(use=>use.Writer).ToArray();
+                int distinct=writers.Select(use=>MethodId(use.Handler)).Distinct().Count();
+                if(distinct>1)
+                {
+                    var installers=writers.Select(use=>use.Installer).ToArray();
+                    var unwired=installers.Select(site=>site.M).Distinct().Where(method=>method.IsPrivate && !method.IsVirtual &&
+                        !callers.ContainsKey(method) && !addressed.Contains(method)).Select(method=>method.FullName).ToArray();
+                    bool disjoint=installers.All(first=>installers.All(second=>first==second || (first.M==second.M &&
+                        !G(first.M).CanPrecede(first.I,second.I)))) && installers.Distinct().Count()==installers.Length;
+                    string review=unwired.Length>0 ? "no static caller (verify wiring): "+string.Join(", ",unwired)
+                        : disjoint ? "exclusive paths per installer call (verify repeated installs)"
+                        : "verify co-installation and intentional sharing";
+                    var evidence=writers.Select(use=>use.Location+" prefix "+use.Handler.FullName+
+                        (use.Handler.Parameters.First(param=>param.Name=="__state").IsOut?" out":" ref")+" __state");
+                    Console.WriteLine("[REVIEW][StateProducers] "+group[0].Target.FullName+" | owner="+group[0].Handler.DeclaringType.FullName+
+                        " | distinct="+distinct+" | "+review+" | "+string.Join(" | ",evidence.Distinct().OrderBy(text=>text,StringComparer.Ordinal)));
+                }
+                if(writers.Length==0 || group.Select(u=>u.Type).Distinct().Count()!=1)
                     Issue("SharedState",group[0].Loc,"no matching byref prefix producer or incompatible shared __state: "+string.Join(", ",group.Select(x=>x.Type).Distinct())+"; uses: "+string.Join(" | ",group.Select(u=>u.Loc.Trim()+" "+u.Type).Distinct().OrderBy(x=>x,StringComparer.Ordinal)));
+            }
             Console.WriteLine("PATCH SITES: "+sites+"; checked pairs by role: "+string.Join(" ",Roles.Select(r=>r+"="+(roleCounts.ContainsKey(r)?roleCounts[r]:0))));
         }
     }

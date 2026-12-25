@@ -47,6 +47,21 @@
       "review": "Exercises rescue anchors, trap cadence and hammer knockback with read-only original source projections."
     },
     {
+      "path": "offline/World/test_door_lock_commit.ps1",
+      "capabilities": ["offline", "source", "compiler"],
+      "review": "Checks real door request, host settlement, client relock and replay across duplicate and failed unlocks."
+    },
+    {
+      "path": "offline/World/test_environment_recovery_replay.ps1",
+      "capabilities": ["offline", "source", "compiler"],
+      "review": "Drives received revisions through the recovery queue, retry clock, drain and acknowledgement."
+    },
+    {
+      "path": "offline/World/test_brazier_flip_commit.ps1",
+      "capabilities": ["offline", "source", "compiler"],
+      "review": "Exercises the first brazier flip and its publication and ACK with injected engine and transport faults."
+    },
+    {
       "path": "offline/Gameplay/test_duel_hit_batch.ps1",
       "capabilities": ["offline", "source", "compiler", "scratch"],
       "review": "Checks batch-start duel eligibility, mutual hits, deduplication, retirement and overtime."
