@@ -1,14 +1,8 @@
 #requires -Version 7.0
 [CmdletBinding()]
-param([string]$CoreDir = $env:ETGM_BEPINEX_CORE)
+param([ValidateNotNullOrEmpty()][string]$CoreDir)
 $ErrorActionPreference = 'Stop'
 $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
-if (!$CoreDir) { $CoreDir = Join-Path (Split-Path -Parent $root) 'BepInEx/core' }
-$CoreDir = (Resolve-Path -LiteralPath $CoreDir).Path
-foreach ($pair in @('0Harmony.dll=2.9.0.0','MonoMod.Utils.dll=22.1.29.1')) {
-    $dll,$version = $pair.Split('=')
-    if ([Reflection.AssemblyName]::GetAssemblyName((Join-Path $CoreDir $dll)).Version.ToString() -ne $version) { throw "Unexpected $dll version" }
-}
 $source = [IO.File]::ReadAllText((Join-Path $root 'src/Gameplay/ItemsAndOther/Weapons/EtgMultiplayerBlanks.cs'))
 $begin = $source.IndexOf('        private static IEnumerable<CodeInstruction> BlankRangeTranspiler(')
 $end = $source.IndexOf('        private static void ForgetBlankReflection(', $begin)
@@ -16,25 +10,19 @@ if ($begin -lt 0 -or $end -le $begin) { throw 'Product method projection unavail
 $product = $source.Substring($begin,$end-$begin)
 $fixture = @'
 using System;
-using System.IO;
 using System.Reflection;
 using System.Reflection.Emit;
 using System.Runtime.CompilerServices;
 using System.Collections.Generic;
 using HarmonyLib;
+#if HARMONY_X
 using HarmonyLib.Public.Patching;
 using MonoMod.Cil;
 using MonoMod.Utils;
 using COp = Mono.Cecil.Cil.OpCodes;
+#endif
 
-public class Entry {
-    public static int Main(string[] args) {
-        AppDomain.CurrentDomain.AssemblyResolve += delegate(object sender, ResolveEventArgs e) {
-            string file = Path.Combine(args[0], new AssemblyName(e.Name).Name + ".dll");
-            return File.Exists(file) ? Assembly.LoadFrom(file) : null;
-        };
-        try { return RunFixture(); } catch(Exception e) { Console.Error.WriteLine(e); return 1; }
-    }
+public static partial class Entry {
     [MethodImpl(MethodImplOptions.NoInlining)]
     static int RunFixture() { return EtgMultiplayerPlugin.Run(); }
 }
@@ -81,6 +69,7 @@ __PRODUCT__
         }
     }
     public static float ReflexSpeed(float v, GameActor owner) { bonus++; return owner==null ? v : v+5f; }
+#if HARMONY_X
     public static void ReflexAmmoletIL(ILContext il) {
         int owner=-1; var cursor=new ILCursor(il);
         if(!cursor.TryGotoNext(MoveType.After,
@@ -92,18 +81,57 @@ __PRODUCT__
         var method=typeof(EtgMultiplayerPlugin).GetMethod(name,BindingFlags.Static|BindingFlags.NonPublic|BindingFlags.Public);
         typeof(PatchInfo).GetMethod(registration,BindingFlags.NonPublic|BindingFlags.Instance).Invoke(info,new object[]{name,new HarmonyMethod[]{new HarmonyMethod(method)}});
     }
-    static void Case(bool old,bool reverse) {
-        var target=typeof(EtgMultiplayerPlugin).GetMethod("Target");
+    static MethodInfo Patch(MethodInfo target,bool old,bool reverse) {
         var info=new PatchInfo();
         string transpiler=old?"Old":"BlankRangeTranspiler";
         if(reverse) AddPatch(info,"AddILManipulators","ReflexAmmoletIL");
         AddPatch(info,"AddTranspilers",transpiler);
         if(!reverse) AddPatch(info,"AddILManipulators","ReflexAmmoletIL");
-        matches=0;
         using(var method=new DynamicMethodDefinition(target)) {
             using(var ctx=new ILContext(method.Definition)) ctx.Invoke(il=>HarmonyManipulator.Manipulate(target,info,il));
-            Check(matches==(old?0:1),"matcher registration order");
-            var generated=method.Generate();
+            return method.Generate();
+        }
+    }
+#else
+    static void ReflexAmmoletIL(List<CodeInstruction> code) {
+        var reflect=typeof(PassiveReflectItem).GetMethod("ReflectBullet");
+        for(int start=0;start+5<code.Count;start++) {
+            if(!code[start].IsLdarg(null) || code[start+5].opcode!=OpCodes.Call || !code[start+5].Calls(reflect)) continue;
+            float[] values={10f,1f,1f,0f};
+            int offset=0;
+            while(offset<values.Length && code[start+1+offset].opcode==OpCodes.Ldc_R4
+                && Equals(code[start+1+offset].operand,values[offset])) offset++;
+            if(offset!=values.Length)continue;
+            matches++;
+            code.Insert(start+2,new CodeInstruction(code[start].opcode,code[start].operand));
+            code.Insert(start+3,new CodeInstruction(OpCodes.Call,typeof(EtgMultiplayerPlugin).GetMethod("ReflexSpeed")));
+            return;
+        }
+    }
+    static MethodInfo Patch(MethodInfo target,bool old,bool reverse) {
+        return GungeonCraftPatchBody.Apply(target,(code,generator)=>{
+            if(reverse) ReflexAmmoletIL(code);
+            var result=new List<CodeInstruction>(old?Old(code):BlankRangeTranspiler(code,generator));
+            if(!reverse) ReflexAmmoletIL(result);
+            return result;
+        });
+    }
+#endif
+    static void Case(bool old,bool reverse) {
+            var target=typeof(EtgMultiplayerPlugin).GetMethod("Target");
+            matches=0;
+            bool hasBonus=!old;
+#if !HARMONY_X
+            if(reverse && !old) {
+                try { Patch(target,false,true); throw new Exception("displaced reflection arguments accepted"); }
+                catch(InvalidOperationException error) { Check(matches==1 && error.Message.Contains("reflection call site"),"reject prepatched argument sequence"); }
+                Console.WriteLine("Reflex before transpiler: displaced call site rejected");
+                return;
+            }
+            if(reverse) hasBonus=true;
+#endif
+            var generated=Patch(target,old,reverse);
+            Check(matches==(hasBonus?1:0),"reflection anchor");
             var signature=typeof(Action<List<Projectile>,int,bool,object,GameActor>);
             var dynamicBody=generated as DynamicMethod;
             var run=(Action<List<Projectile>,int,bool,object,GameActor>)(dynamicBody!=null ? dynamicBody.CreateDelegate(signature) : Delegate.CreateDelegate(signature,generated));
@@ -112,10 +140,11 @@ __PRODUCT__
                 var owner=withOwner?new GameActor():null;
                 native=bonus=0;effect=null;remoteBlankReflections.Clear();
                 run(list,0,false,null,owner);
-                Check(native==1 && bonus==(old?0:1) && speed==(!old&&withOwner?15f:10f),"native/speed");
+                Check(native==1 && bonus==(hasBonus?1:0) && speed==(hasBonus&&withOwner?15f:10f),"native/speed");
                 Check(remoteBlankReflections.Count==(withOwner?0:1) && (withOwner||remoteBlankReflections[0]==selected),"owner gate");
                 Check(list.Count==1&&list[0]==selected,"no list mutation");
             }
+            Console.WriteLine("Reflex old={0} reverse={1} matches={2} owned speed={3}; delegate executed",old,reverse,matches,speed);
             var items=new List<Projectile>{selected};
             native=0;remoteBlankReflections.Clear(); effect=delegate {throw new InvalidOperationException("native-stop");};
             try {run(items,0,false,null,null);throw new Exception("missing native exception");} catch(InvalidOperationException ex){if(ex.Message!="native-stop")throw;}
@@ -132,11 +161,14 @@ __PRODUCT__
                 activeHandleSilenceInstance=new object(); observingReflectiveBlanks.Add(activeHandleSilenceInstance);
                 run(items,0,false,null,null);
                 Check(native==0&&bonus==0&&remoteBlankReflections.Count==0,"matching observer blank: expected native=0, actual="+native);
+                blankDamageSilencer=activeHandleSilenceInstance;activeHandleSilenceInstance=null;
+                run(items,0,false,null,null);
+                Check(native==0&&bonus==0&&remoteBlankReflections.Count==0,"matching fallback silencer");
                 activeHandleSilenceInstance=new object();
                 run(items,0,false,null,null);
                 Check(native==1&&bonus==1&&remoteBlankReflections.Count==0,"nonmatching observer blank: expected native=1, actual="+native);
                 native=bonus=0;selected.collidesWithPlayer=false;
-                Instance.projectilesState.remoteProjectileIds.Clear();observingReflectiveBlanks.Clear();activeHandleSilenceInstance=null;
+                Instance.projectilesState.remoteProjectileIds.Clear();observingReflectiveBlanks.Clear();activeHandleSilenceInstance=blankDamageSilencer=null;
                 Instance.IsClient=false;
                 run(items,0,false,null,null);Check(native==1&&remoteBlankReflections.Count==0,"non-host");
                 Instance.hosting=true;Instance.sessionStarted=false;
@@ -148,11 +180,10 @@ __PRODUCT__
                 selected.collidesWithPlayer=false;selected.collidesWithEnemies=false;
                 run(items,0,false,null,null);Check(native==5&&remoteBlankReflections.Count==0,"no enemy collision");
             }
-        }
     }
     public static int Run() {
         foreach(bool old in new[]{true,false}) foreach(bool reverse in new[]{false,true}) Case(old,reverse);
-        Console.WriteLine("PASS: old/new x both registration orders; "+checks+" checks");return 0;
+        Console.WriteLine("PASS reflex old/new, "+checks+" checks");return 0;
     }
 }
 '@
@@ -162,8 +193,13 @@ $cs = Join-Path $dir 'Fixture.cs'
 $exe = Join-Path $dir 'Fixture.exe'
 try {
     [IO.File]::WriteAllText($cs,$fixture.Replace('__PRODUCT__',$product))
-    $refs=@('0Harmony.dll','MonoMod.Utils.dll','Mono.Cecil.dll','MonoMod.RuntimeDetour.dll') | ForEach-Object {'/r:'+(Join-Path $CoreDir $_)}
-    & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /optimize+ /target:exe "/out:$exe" @refs $cs
+    $refs=@()
+    if ($CoreDir) {
+        $CoreDir=(Resolve-Path -LiteralPath $CoreDir).Path
+        $refs+='/define:HARMONY_X'
+        $refs+=@('0Harmony.dll','MonoMod.Utils.dll','Mono.Cecil.dll','MonoMod.RuntimeDetour.dll') | ForEach-Object { '/r:'+(Join-Path $CoreDir $_) }
+    }
+    & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /optimize+ /target:exe "/out:$exe" @refs $cs (Join-Path $PSScriptRoot 'GungeonCraftPatchFixture.cs')
     if ($LASTEXITCODE -ne 0) { throw "Fixture compilation exit $LASTEXITCODE" }
     & $exe $CoreDir
     if ($LASTEXITCODE -ne 0) { throw "Fixture exit $LASTEXITCODE" }

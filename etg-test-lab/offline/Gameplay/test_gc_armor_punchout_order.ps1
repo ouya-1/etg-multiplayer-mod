@@ -1,9 +1,6 @@
-param([string]$CoreDir=(Join-Path ${env:ProgramFiles(x86)} 'Steam/steamapps/common/Enter the Gungeon/BepInEx/core'))
+#requires -Version 7.0
+[CmdletBinding()] param([ValidateNotNullOrEmpty()][string]$CoreDir)
 $ErrorActionPreference = 'Stop'
-foreach ($pair in @('0Harmony.dll=2.9.0.0','MonoMod.Utils.dll=22.1.29.1')) {
-    $dll,$version = $pair.Split('=')
-    if ([Reflection.AssemblyName]::GetAssemblyName((Join-Path $CoreDir $dll)).Version.ToString() -ne $version) { throw "Unexpected $dll version" }
-}
 
 $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
 $file = Join-Path $root 'src/Gameplay/ItemsAndOther/Quest/EtgMultiplayerPunchoutStars.cs'
@@ -17,21 +14,15 @@ using System.Collections.Generic;
 using System.Reflection;
 using System.Reflection.Emit;
 using System.Runtime.CompilerServices;
-using System.IO;
 using HarmonyLib;
+#if HARMONY_X
 using HarmonyLib.Public.Patching;
 using MonoMod.Cil;
 using MonoMod.Utils;
 using COp = Mono.Cecil.Cil.OpCodes;
+#endif
 
-public class Entry {
-    public static int Main(string[] args) {
-        AppDomain.CurrentDomain.AssemblyResolve += delegate(object sender, ResolveEventArgs e) {
-            string file = Path.Combine(args[0], new AssemblyName(e.Name).Name + ".dll");
-            return File.Exists(file) ? Assembly.LoadFrom(file) : null;
-        };
-        try { return RunFixture(); } catch(Exception e) { Console.Error.WriteLine(e); return 1; }
-    }
+public static partial class Entry {
     [MethodImpl(MethodImplOptions.NoInlining)]
     static int RunFixture() { Run.MainTest();return 0; }
 }
@@ -40,7 +31,7 @@ public enum CoreDamageTypes { X }
 public enum DamageCategory { X }
 public struct Vector2 { public int x; }
 public class PixelCollider {}
-public class SpeculativeRigidbody { public virtual bool get_ReflectProjectiles(){return false;} }
+public class SpeculativeRigidbody { public Projectile Shot; public bool Force; public virtual bool get_ReflectProjectiles(){return false;} }
 public class tk2dSpriteAnimator { public virtual bool QueryInvulnerabilityFrame(){return false;} }
 public class Projectile { public Action<Projectile,SpeculativeRigidbody,bool> OnHitEnemy; }
 public class PunchoutGunController { public void Hit(Projectile p,SpeculativeRigidbody r,bool f) {} public void Other(Projectile p,SpeculativeRigidbody r,bool f) {} }
@@ -65,23 +56,30 @@ public static class Run {
  public static void Check(bool x,string tag){checks++;if(!x)throw new Exception(tag);}
  static readonly Type[] probes={typeof(SpeculativeRigidbody),typeof(tk2dSpriteAnimator)};
  static readonly string[] names={"get_ReflectProjectiles","QueryInvulnerabilityFrame"};
- public static void AndNot(){early++;} public static void MaybeForceVulnerable(){before++;} public static void ClearForceVulnerable(){after++;}
- public static void OldWrapper(){} static MethodInfo M(string n){return typeof(Run).GetMethod(n);}
+ public static void OldWrapper(HealthHaver target,float amount,Vector2 direction,string source,CoreDamageTypes type,DamageCategory category,bool ignore,PixelCollider collider,bool cap,Projectile shot){
+  var scope=EtgMultiplayerPlugin.EnterPunchoutDamage(shot);
+  try {target.ApplyDamage(amount,direction,source,type,category,ignore,collider,cap);}
+  finally {EtgMultiplayerPlugin.ExitPunchoutDamage(scope);}
+ }
+ static MethodInfo M(string n){return typeof(Run).GetMethod(n);}
  static CodeInstruction I(OpCode op,object v=null){return new CodeInstruction(op,v);}
  static readonly MethodInfo damage=typeof(HealthHaver).GetMethod("ApplyDamage");
  static bool Match(CodeInstruction x,OpCode code,MethodInfo m){return x.opcode==code && Equals(x.operand,m);}
  // GC 1.35.1 ArmorPiercingIL: five sequential single-predicate TryGotoNext calls,
  // After Reflect, After Query, After stloc 9, Before ApplyDamage, After the same ApplyDamage.
- static void GC(List<CodeInstruction>x) {
-  int p=0;
+ static void GC(List<CodeInstruction>x,ILGenerator generator) {
+  var flag=generator.DeclareLocal(typeof(bool));
+  x.InsertRange(0,new[]{I(OpCodes.Ldarg_0),I(OpCodes.Ldarg_1),I(OpCodes.Call,M("PossiblyDisableArmor")),I(OpCodes.Stloc,flag)});
+  int p=4;
   for(int i=0;i<probes.Length;i++) {
    int k=x.FindIndex(p,z=>Match(z,OpCodes.Callvirt,probes[i].GetMethod(names[i]))); if(k<0)return;
-   x.Insert(k+1,I(OpCodes.Call,M("AndNot")));p=k+2;
+   x.InsertRange(k+1,new[]{I(OpCodes.Ldloc,flag),I(OpCodes.Call,M("GCAndNot"))});p=k+3;
   }
   p=x.FindIndex(p,z=>z.opcode==OpCodes.Stloc && ((LocalBuilder)z.operand).LocalIndex==9);if(p<0)return;
   p=x.FindIndex(p+1,z=>Match(z,OpCodes.Callvirt,damage));if(p<0)return;
-  x.Insert(p,I(OpCodes.Call,M("MaybeForceVulnerable")));p=x.FindIndex(p+1,z=>Match(z,OpCodes.Callvirt,damage));if(p<0)return;
-  x.Insert(p+1,I(OpCodes.Call,M("ClearForceVulnerable")));
+  x.InsertRange(p,new[]{I(OpCodes.Ldloc,flag),I(OpCodes.Ldarg_1),I(OpCodes.Call,M("GCMaybe"))});
+  p=x.FindIndex(p+3,z=>Match(z,OpCodes.Callvirt,damage));if(p<0)return;
+  x.InsertRange(p+1,new[]{I(OpCodes.Ldarg_1),I(OpCodes.Call,M("GCClear"))});
  }
  static List<CodeInstruction> Wrap(List<CodeInstruction>x,ILGenerator g){return new List<CodeInstruction>(EtgMultiplayerPlugin.PunchoutDamageTranspiler(x,g));}
  // Capture values before invoking product code: comparing a shared CodeInstruction to itself cannot detect mutation.
@@ -99,17 +97,19 @@ public static class Run {
  static Snap[] Freeze(List<CodeInstruction> x){return x.ConvertAll(c=>new Snap(c)).ToArray();}
  static bool Same(Snap[] saved,List<CodeInstruction>x){if(saved.Length!=x.Count)return false;for(int i=0;i<saved.Length;i++)if(!saved[i].Same(x[i]))return false;return true;}
  static int consumed; public static void Consume(int n){Check(n==1,"live value changed: "+n);consumed++;}
+#if HARMONY_X
  static string phases; static bool phaseLive;
  public static IEnumerable<CodeInstruction> Tracked(IEnumerable<CodeInstruction> instructions,ILGenerator generator){phases+="P";var x=new List<CodeInstruction>(instructions);var saved=Freeze(x);var y=Wrap(x,generator);if(phaseLive)Check(Same(saved,x)&&Same(saved,y),"actual rejected phase changed IL");return y;}
- static Action<Projectile> Fixture(int mode) {
-  DynamicMethod dm=new DynamicMethod("HandleDamage",typeof(void),new[]{typeof(Projectile)},typeof(Run).Module,true);
+#endif
+ static Action<Projectile> Fixture(int mode,bool live=false) {
+  DynamicMethod dm=new DynamicMethod("HandleDamage",typeof(void),new[]{typeof(Projectile),typeof(SpeculativeRigidbody)},typeof(Run).Module,true);
   ILGenerator g=dm.GetILGenerator(); LocalBuilder v=null;for(int i=0;i<10;i++)v=g.DeclareLocal(typeof(int));
   var x=new List<CodeInstruction>();for(int i=0;i<probes.Length;i++){x.Add(I(OpCodes.Newobj,probes[i].GetConstructor(Type.EmptyTypes)));x.Add(I(OpCodes.Callvirt,probes[i].GetMethod(names[i])));x.Add(I(OpCodes.Pop));}
   x.Add(I(OpCodes.Call,M("H")));x.Add(I(OpCodes.Ldc_I4_0));x.Add(I(OpCodes.Stloc,v));
   foreach(string n in new[]{"D","V","S","T","C","B","P","N"})x.Add(I(OpCodes.Call,M(n)));
   x.Add(I(OpCodes.Callvirt,damage));x.Add(I(OpCodes.Ret));
-  if(mode==5){int q=x.Count-2;x[q]=I(OpCodes.Ldarg_0);x.Insert(q+1,I(OpCodes.Call,M("OldWrapper")));GC(x);
-   Check(x.FindAll(z=>Match(z,OpCodes.Call,M("AndNot"))).Count==2 && !x.Exists(z=>Match(z,OpCodes.Call,M("MaybeForceVulnerable"))||Match(z,OpCodes.Call,M("ClearForceVulnerable"))),"old transform loses late hooks only");return null;}
+  if(mode==5){int q=x.Count-2;x[q]=I(OpCodes.Ldarg_0);x.Insert(q+1,I(OpCodes.Call,M("OldWrapper")));GC(x,g);
+   Check(x.FindAll(z=>Match(z,OpCodes.Call,M("GCAndNot"))).Count==2 && !x.Exists(z=>Match(z,OpCodes.Call,M("GCMaybe"))||Match(z,OpCodes.Call,M("GCClear"))),"old transform loses late hooks only");}
   if(mode==6||mode==7){if(mode==6)x.Insert(x.Count-1,I(OpCodes.Callvirt,damage));else x[x.Count-2]=I(OpCodes.Callvirt,typeof(object).GetMethod("ToString"));var saved=Freeze(x);var y=Wrap(x,g);Check(y.Count==x.Count && !y.Exists(z=>z.blocks.Count!=0) && Same(saved,x) && Same(saved,y),"ambiguous/missing fail closed");return null;}
   if(mode==9 || mode==10){Label join=g.DefineLabel();x[0].labels.Add(join);
    x.Insert(0,I(mode==9?OpCodes.Ldc_I4_1:OpCodes.Nop));x.Insert(0,I(OpCodes.Brtrue,join));x.Insert(0,I(OpCodes.Ldc_I4_0));
@@ -120,27 +120,34 @@ public static class Run {
    if(mode==13)x.Insert(0,I(OpCodes.Br,new Label[]{start}));if(mode==14)x[0].blocks.Add(new ExceptionBlock(ExceptionBlockType.BeginCatchBlock,typeof(InvalidOperationException)));
    if(mode==15)x.Insert(0,I(OpCodes.Nop,23));if(mode==16){x.Insert(0,I(OpCodes.Switch,new Label[]{start,start}));x.Insert(0,I(OpCodes.Ldc_I4_0));x.Insert(0,I(OpCodes.Ldc_I4_1));}
    var saved=Freeze(x);var y=Wrap(x,g);Check(Same(saved,x)&&Same(saved,y),"illegal/unsupported stream changed: "+mode);return null;}
-  if(mode==8){x[x.Count-2].labels.Add(g.DefineLabel());x.Insert(0,I(OpCodes.Ldc_I4_1));x.Insert(x.Count-1,I(OpCodes.Call,M("Consume")));var saved=Freeze(x);var unchanged=Wrap(x,g);
+  if(mode==8 || live){x[x.Count-2].labels.Add(g.DefineLabel());x.Insert(0,I(OpCodes.Ldc_I4_1));x.Insert(x.Count-1,I(OpCodes.Call,M("Consume")));}
+  if(mode==4)GC(x,g);
+  if(mode==8 || live){var saved=Freeze(x);var unchanged=Wrap(x,g);
    Check(unchanged.Count==x.Count && Same(saved,x),"live bottom count");for(int j=0;j<x.Count;j++)Check(saved[j].Same(unchanged[j]),"live bottom immutable instruction");x=unchanged;}
-  if(mode==4)GC(x);
-  if(mode==1||mode==3||mode==4)x=Wrap(x,g);
-  if(mode==2||mode==3)GC(x);
-  Check(x.FindAll(z=>Match(z,OpCodes.Callvirt,damage)).Count==1,"one original call");
+  else if(mode==1||mode==3||mode==4)x=Wrap(x,g);
+  if(mode==2||mode==3)GC(x,g);
+  Check(x.FindAll(z=>Match(z,OpCodes.Callvirt,damage)).Count==(mode==5?0:1),"original call site");
   foreach(var z in x){
    foreach(var label in z.labels)g.MarkLabel(label);
    foreach(var e in z.blocks){if(e.blockType==ExceptionBlockType.BeginExceptionBlock)g.BeginExceptionBlock();if(e.blockType==ExceptionBlockType.BeginFinallyBlock)g.BeginFinallyBlock();}
    if(z.operand==null)g.Emit(z.opcode);else if(z.operand is MethodInfo)g.Emit(z.opcode,(MethodInfo)z.operand);else if(z.operand is ConstructorInfo)g.Emit(z.opcode,(ConstructorInfo)z.operand);else g.Emit(z.opcode,(LocalBuilder)z.operand);
    foreach(var e in z.blocks)if(e.blockType==ExceptionBlockType.EndExceptionBlock)g.EndExceptionBlock();
   }
-  return (Action<Projectile>)dm.CreateDelegate(typeof(Action<Projectile>));
+  var run=(Action<Projectile,SpeculativeRigidbody>)dm.CreateDelegate(typeof(Action<Projectile,SpeculativeRigidbody>));
+  return shot=>{
+   var previous=expectedBody;expectedBody=new SpeculativeRigidbody{Shot=shot};
+   try {run(shot,expectedBody);Check(!expectedBody.Force,"armor not restored after normal return");}
+   finally {expectedBody=previous;}
+  };
  }
  // Only framework libraries execute: these instrumented methods preserve the GC 1.35.1
  // callback signatures, operands and order observed in its assembly metadata.
- static SpeculativeRigidbody expectedBody; static Projectile expectedShot; static bool force;
- public static bool PossiblyDisableArmor(Projectile p,SpeculativeRigidbody b){Check(p==expectedShot && b==expectedBody,"GC initializer args");return true;}
+ static SpeculativeRigidbody expectedBody;
+ public static bool PossiblyDisableArmor(Projectile p,SpeculativeRigidbody b){Check(p==expectedBody.Shot && b==expectedBody,"GC initializer args");return true;}
  public static bool GCAndNot(bool a,bool b){Check(b,"GC local");early++;return a && !b;}
- public static void GCMaybe(bool b,SpeculativeRigidbody target){Check(b && target==expectedBody && !force,"GC before args/order");force=true;before++;}
- public static void GCClear(SpeculativeRigidbody target){Check(target==expectedBody && force,"GC after args/order");force=false;after++;}
+ public static void GCMaybe(bool b,SpeculativeRigidbody target){Check(b && target==expectedBody && !target.Force,"GC before args/order");target.Force=true;before++;}
+ public static void GCClear(SpeculativeRigidbody target){Check(target==expectedBody && target.Force,"GC after args/order");target.Force=false;after++;}
+#if HARMONY_X
  public static void Target(Projectile p,SpeculativeRigidbody b){}
  static int gcMatches;
  public static void Armor(ILContext il){phases+="A";
@@ -179,21 +186,22 @@ public static class Run {
    if(!live){var h=body.ExceptionHandlers[0];Check(h.HandlerType==Mono.Cecil.Cil.ExceptionHandlerType.Finally && h.TryStart!=null && h.HandlerStart!=null,"finally regions");int leaves=0,ends=0,targets=0;
     foreach(var ins in body.Instructions){if(ins.OpCode==COp.Leave || ins.OpCode==COp.Leave_S)leaves++;if(ins.OpCode==COp.Endfinally)ends++;if(ins.MatchCallvirt<HealthHaver>("ApplyDamage"))targets++;}
     Check(leaves>=1 && ends==1 && targets==1,"EH leave/endfinally + unique target");}
-   expectedBody=new SpeculativeRigidbody();expectedShot=sample;force=false;
+   expectedBody=new SpeculativeRigidbody{Shot=sample};
    var generated=dm.Generate();var dyn=generated as DynamicMethod;var kind=typeof(Action<Projectile,SpeculativeRigidbody>);var f=(Action<Projectile,SpeculativeRigidbody>)(dyn==null?Delegate.CreateDelegate(kind,generated):dyn.CreateDelegate(kind));
-   var plug=EtgMultiplayerPlugin.Instance;inputs=before=after=calls=early=0;atDamage=delegate{Check(plug.punchoutDamageController==(live?sentinel:owner) && force,"real attribution/GC prehook");};f(sample,expectedBody);
-   Check(inputs==9 && calls==1 && before==1 && after==1 && early==2 && !force && plug.punchoutDamageController==sentinel,"real counts/restore");
+   var plug=EtgMultiplayerPlugin.Instance;inputs=before=after=calls=early=0;atDamage=delegate{Check(plug.punchoutDamageController==(live?sentinel:owner) && expectedBody.Force,"real attribution/GC prehook");};f(sample,expectedBody);
+   Check(inputs==9 && calls==1 && before==1 && after==1 && early==2 && !expectedBody.Force && plug.punchoutDamageController==sentinel,"real counts/restore");
    if(!live){atDamage=delegate{throw new InvalidOperationException("original");};try{f(sample,expectedBody);throw new Exception("missing throw");}catch(InvalidOperationException ex){Check(ex.Message=="original" && plug.punchoutDamageController==sentinel,"real unwind");}}
    Check(consumed==(live?1:0),"consumed live bottom once");Console.WriteLine("forced="+forced+" reverse="+reverse+" actual="+phases+" live-bottom="+live+" five matches; delegate executed");
   }
  }
+#endif
  public static void MainTest(){
   var plug=new EtgMultiplayerPlugin{IsClient=true,sessionStarted=true,punchoutHandleEnemyHit=typeof(PunchoutGunController).GetMethod("Hit")};EtgMultiplayerPlugin.Instance=plug;
   var outer=new PunchoutGunController();var inner=new PunchoutGunController();var sentinel=new PunchoutGunController();
   var p=new Projectile{OnHitEnemy=outer.Hit};p.OnHitEnemy+=inner.Other;
   var q=new Projectile{OnHitEnemy=inner.Hit};plug.punchoutDamageController=sentinel;
   for(int m=0;m<5;m++){var f=Fixture(m);bool scoped=m==1||m>=3;bool hooks=m>=2;
-   before=after=early=calls=inputs=0;atDamage=delegate {Check(plug.punchoutDamageController==(scoped?outer:sentinel),"attribution");};f(p);
+   before=after=early=calls=inputs=0;atDamage=delegate {Check(plug.punchoutDamageController==(scoped?outer:sentinel) && expectedBody.Force==hooks,"attribution and armor at damage");};f(p);
    Check(inputs==9 && calls==1 && before==(hooks?1:0) && after==before && early==(hooks?2:0) && plug.punchoutDamageController==sentinel,"normal order "+m);
    if(!scoped)continue;
    atDamage=delegate {Check(plug.punchoutDamageController==outer,"outer");atDamage=delegate{Check(plug.punchoutDamageController==inner,"inner");throw new InvalidOperationException("original");};
@@ -203,10 +211,19 @@ public static class Run {
    plug.sessionStarted=false;f(q);plug.sessionStarted=true;
    atDamage=delegate {Check(plug.punchoutDamageController==null,"unrelated source");};f(new Projectile{OnHitEnemy=inner.Other});
   }
-  Fixture(5);Fixture(6);Fixture(7);Console.WriteLine("legacy assertions="+checks+" modes=native,our-only,GC-only,our-GC,GC-our,old-red,duplicate,wrong");
+  inputs=early=before=after=calls=0;atDamage=delegate{Check(plug.punchoutDamageController==outer && !expectedBody.Force,"old attribution without armor");};Fixture(5)(p);
+  Check(inputs==9 && calls==1 && early==2 && before==0 && after==0 && plug.punchoutDamageController==sentinel,"old wrapper must lose both late hooks");
+  Console.WriteLine("old wrapper: damage={0} early={1} before={2} after={3}",calls,early,before,after);
+  Fixture(6);Fixture(7);Console.WriteLine("legacy assertions="+checks+" modes=native,our-only,GC-only,our-GC,GC-our,old-red,duplicate,wrong");
   atDamage=delegate{Check(plug.punchoutDamageController==sentinel,"live int refused");};calls=0;Fixture(9);Fixture(10);Fixture(8)(p);Check(calls==1,"live int native call");
   Check(consumed==1,"direct consumed live bottom");for(int m=11;m<=16;m++)Fixture(m);
+  foreach(int mode in new[]{3,4}){
+   inputs=before=after=calls=early=consumed=0;Fixture(mode,true)(p);
+   Check(inputs==9 && calls==1 && before==1 && after==1 && early==2 && consumed==1,"live bottom and both armor hooks");
+  }
+#if HARMONY_X
   foreach(bool forced in new[]{false,true})foreach(bool rev in new[]{false,true})foreach(bool live in new[]{false,true})Actual(rev,live,forced,p,outer,sentinel);
+#endif
   Console.WriteLine("PASS assertions="+checks);
  }
 }
@@ -217,8 +234,13 @@ $cs = Join-Path $dir 'Fixture.cs'
 $exe = Join-Path $dir 'Fixture.exe'
 try {
     [IO.File]::WriteAllText($cs,($parts+[Environment]::NewLine+$source.Substring($a,$b-$a)+$tail))
-    $refs=@('0Harmony.dll','MonoMod.Utils.dll','Mono.Cecil.dll','MonoMod.RuntimeDetour.dll') | ForEach-Object {'/r:'+(Join-Path $CoreDir $_)}
-    & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /langversion:5 /optimize+ /target:exe "/out:$exe" @refs $cs
+    $refs=@()
+    if ($CoreDir) {
+        $CoreDir=(Resolve-Path -LiteralPath $CoreDir).Path
+        $refs+='/define:HARMONY_X'
+        $refs+=@('0Harmony.dll','MonoMod.Utils.dll','Mono.Cecil.dll','MonoMod.RuntimeDetour.dll') | ForEach-Object { '/r:'+(Join-Path $CoreDir $_) }
+    }
+    & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /langversion:5 /optimize+ /target:exe "/out:$exe" @refs $cs (Join-Path $PSScriptRoot 'GungeonCraftPatchFixture.cs')
     if ($LASTEXITCODE -ne 0) { throw "Fixture compilation exit $LASTEXITCODE" }
     & $exe $CoreDir
     if ($LASTEXITCODE -ne 0) { throw "Fixture exit $LASTEXITCODE" }
