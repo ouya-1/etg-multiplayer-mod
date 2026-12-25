@@ -2664,7 +2664,36 @@ namespace Fixture { class H {
         const string activeHooks="Gameplay/ItemsAndOther/Quest/EtgMultiplayerMasteryActiveItemHooks.cs",
             sustained="Gameplay/ItemsAndOther/Items/EtgMultiplayerItemSustainedTxns.cs",
             masteryTrap="World/EtgMultiplayerMasteryTrapAndReplayHooks.cs",
-            decoySync="Gameplay/ItemsAndOther/Items/EtgMultiplayerDecoySync.cs";
+            decoySync="Gameplay/ItemsAndOther/Items/EtgMultiplayerDecoySync.cs",
+            compAdmission="Gameplay/Combat/EtgMultiplayerCompanionAdmission.cs",
+            compWorldReady="Gameplay/Combat/EtgMultiplayerCompanionWorldReady.cs";
+        reference[compAdmission]=Parse(compAdmission,ReplaceOnce(reference[compAdmission].ToFullString(),
+            "h.Patch(target, transpiler: new HarmonyMethod(AccessTools.Method(\n                    typeof(EtgMultiplayerPlugin), \"CompanionCreationTranspiler\")));\n            }",
+            "h.Patch(target, transpiler: new HarmonyMethod(AccessTools.Method(\n                    typeof(EtgMultiplayerPlugin), \"CompanionCreationTranspiler\")));\n            }\n            InstallCompanionWorldReadyHooks(h);",
+            compAdmission+".companion-world-ready"));
+        reference[compWorldReady]=Parse(compWorldReady,@"using System;
+using Dungeonator;
+using HarmonyLib;
+
+namespace EtgMultiplayer
+{
+    public partial class EtgMultiplayerPlugin
+    {
+        private void InstallCompanionWorldReadyHooks(Harmony harmony)
+        {
+            harmony.Patch(AccessTools.Method(typeof(CompanionSynergyProcessor), ""Update""),
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), ""CompanionSynergyProcessorUpdatePrefix""));
+            harmony.Patch(AccessTools.Method(typeof(CompanionItem), ""Update""),
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), ""CompanionItemUpdatePrefix""));
+            harmony.Patch(AccessTools.Method(typeof(OrbitalSynergyProcessor), ""Update""),
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), ""OrbitalSynergyProcessorUpdatePrefix""));
+        }
+
+        public static bool CompanionSynergyProcessorUpdatePrefix() { return true; }
+        public static bool CompanionItemUpdatePrefix() { return true; }
+        public static bool OrbitalSynergyProcessorUpdatePrefix() { return true; }
+    }
+}");
         reference[activeHooks]=Parse(activeHooks,ReplaceOnce(reference[activeHooks].ToFullString(),
             "harmony.Patch(decoyOnBreak, prefix: new HarmonyMethod(hooks, \"ClientMineOrDecoyAuthorityPrefix\"));",
             "harmony.Patch(decoyOnBreak,\n                    prefix: new HarmonyMethod(hooks, \"ClientMineOrDecoyAuthorityPrefix\"),\n                    postfix: new HarmonyMethod(hooks, \"HostDecoyOnBreakPostfix\"));\n            }\n            MethodInfo decoyOnDestroy = AccessTools.Method(typeof(Decoy), \"OnDestroy\", Type.EmptyTypes);\n            if (decoyOnDestroy != null)\n            {\n                harmony.Patch(decoyOnDestroy, prefix: new HarmonyMethod(hooks, \"HostDecoyOnDestroyPrefix\"));",

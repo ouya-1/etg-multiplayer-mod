@@ -6814,6 +6814,11 @@
       "path": "offline/World/test_environment_identity_request_storm.ps1",
       "capabilities": ["offline", "source", "compiler"],
       "review": "Forge environment identity mismatch convergence, idempotent break coalescing, host transient-vs-confirmed-missing classification, StaticReferenceManager discovery, decorative local break, and transient-recovery/adjacent-prop/multi-hit-major negative controls."
+    },
+    {
+      "path": "offline/Gameplay/test_continuation_companion_world_ready.ps1",
+      "capabilities": ["offline", "source", "compiler"],
+      "review": "Continuation companion/orbital synergy world-ready deferral across restore and floor loading, single post-ready activation without duplicate spawns or lost synergy, and strict non-swallowing exception control."
     }
   ]
 }
