@@ -6789,6 +6789,266 @@
       "path": "offline/Diagnostics/test_receive_ui_hot_paths.ps1",
       "capabilities": ["offline", "source", "compiler"],
       "review": "Managed receive leases, recovery dispatch, GUI text, synergy and disabled diagnostics with SDK and GUI doubles."
+    },
+    {
+      "path": "offline/Gameplay/restored/test_t3_p2_w4_05.ps1",
+      "capabilities": ["offline", "source", "compiler"],
+      "review": "Compiles settlement state and views in memory and checks packet ownership, escaped writes and cleanup."
+    },
+    {
+      "path": "offline/Gameplay/restored/test_track_p3_state.ps1",
+      "capabilities": ["offline", "source", "compiler"],
+      "review": "Checks enemy status wire boundaries, mimic beams and boss camera reset with managed actors."
+    },
+    {
+      "path": "offline/Gameplay/test_bashellisk_side_wave_native_options.ps1",
+      "capabilities": ["offline", "source"],
+      "review": "Exercises wrapper and runner option parsing, authorization and rejected input without launching the native runner."
+    },
+    {
+      "path": "offline/Gameplay/test_gc_armor_punchout_order.ps1",
+      "capabilities": ["offline", "source", "compiler", "scratch"],
+      "review": "Executes punchout damage transforms in both managed compositions; actual Harmony registration requires an explicit CoreDir."
+    },
+    {
+      "path": "offline/Gameplay/test_gc_pogo_ghost_order.ps1",
+      "capabilities": ["offline", "source", "compiler", "scratch"],
+      "review": "Checks ghost animation and Pogo transforms in both managed orders without loading installed patch libraries."
+    },
+    {
+      "path": "offline/Gameplay/test_gc_reflex_blank_order.ps1",
+      "capabilities": ["offline", "source", "compiler", "scratch"],
+      "review": "Exercises blank reflection and Reflex insertion with generated instructions in both orders, not real Harmony registration."
+    },
+    {
+      "path": "offline/Gameplay/test_player_shot_flush.ps1",
+      "capabilities": ["offline", "source", "compiler", "scratch"],
+      "review": "Compares shot queue flush, recipient order, lease priority and allocations against local Git references using managed transports."
+    },
+    {
+      "path": "offline/Gameplay/test_projectile_case_offline.ps1",
+      "capabilities": ["offline", "source", "compiler", "scratch"],
+      "review": "Runs the offline projectile catalog mappings in isolated scratch directories and checks individual case results."
+    },
+    {
+      "path": "offline/Gameplay/test_projectile_motion.ps1",
+      "capabilities": ["offline", "source", "compiler", "scratch"],
+      "review": "Tests production projectile routing, motion clocks and lifecycle projections with managed fixtures."
+    },
+    {
+      "path": "offline/Gameplay/test_r15_c_playershotproducti.ps1",
+      "capabilities": ["offline", "source", "compiler", "scratch"],
+      "review": "Verifies shot production, recipient leases, blocked retries, reentrant cleanup and allocations with transport doubles."
+    },
+    {
+      "path": "offline/Gameplay/test_r17_a_compatpersistentvi.ps1",
+      "capabilities": ["offline", "source", "compiler", "scratch"],
+      "review": "Checks paged visual replay, reordered repair, floor changes and shot retries against a local Git reference."
+    },
+    {
+      "path": "offline/Gameplay/test_r18_b_playershotproducti.ps1",
+      "capabilities": ["offline", "source", "compiler", "scratch"],
+      "review": "Runs sender and receiver projections with simulated clocks to check lease renewals, independent retries and capacity limits."
+    },
+    {
+      "path": "offline/Gameplay/test_r2_active_items_sync_stress.ps1",
+      "capabilities": ["offline", "source", "compiler", "scratch"],
+      "review": "Exercises active item quotas, fair retransmission, deferred work, healing reservations and stable compaction with managed peers."
+    },
+    {
+      "path": "offline/Gameplay/test_r2_beams_mh_sync_stress.ps1",
+      "capabilities": ["offline", "source", "compiler", "scratch"],
+      "review": "Runs the managed beam relay stress fixture for fragment admission, duplicate rejection and completion."
+    },
+    {
+      "path": "offline/Gameplay/test_r2_weapons_shots_sync_stress.ps1",
+      "capabilities": ["offline", "source", "compiler", "scratch"],
+      "review": "Covers pooled projectile ranges, volley timeouts, hit deduplication and owner changes with simulated weapon events."
+    },
+    {
+      "path": "offline/Gameplay/test_r22_b_mod.ps1",
+      "capabilities": ["offline", "source", "compiler", "scratch"],
+      "review": "Projects Gun Soul reset, paused update and boss flag relay; checks replay ordering and stale acknowledgements."
+    },
+    {
+      "path": "offline/Gameplay/test_r26_b_weapons.ps1",
+      "capabilities": ["offline", "source", "compiler", "scratch"],
+      "review": "Checks descriptor relay, distinct connection and slot bindings, shot leases and delayed reload cancellation on floor changes."
+    },
+    {
+      "path": "offline/Gameplay/test_r29_b_playerexplosiondam.ps1",
+      "capabilities": ["offline", "source", "compiler", "scratch"],
+      "review": "Exercises delayed explosion attribution, held hits, freeze publication and cooldown rollback with managed damage events."
+    },
+    {
+      "path": "offline/Gameplay/test_r3_weapons_stutter_stress.ps1",
+      "capabilities": ["offline", "source", "compiler"],
+      "review": "Tests charge and shot playback, child updates, bounded scans, logging and allocations entirely in memory."
+    },
+    {
+      "path": "offline/Gameplay/test_r31_b_playershots.ps1",
+      "capabilities": ["offline", "source", "compiler", "scratch"],
+      "review": "Checks shot admission, leases, source clocks, relay packing, derived visuals and late arrivals in managed code."
+    },
+    {
+      "path": "offline/Gameplay/test_r32_b_playershots.ps1",
+      "capabilities": ["offline", "source", "compiler", "scratch"],
+      "review": "Exercises shot sender and receiver capacity, owner changes, target leases and stale timeout rejection."
+    },
+    {
+      "path": "offline/Gameplay/test_r33_a_playershots.ps1",
+      "capabilities": ["offline", "source", "compiler", "scratch"],
+      "review": "Checks friendly fire, consumption, prediction reconciliation and lease retirement with simulated peers."
+    },
+    {
+      "path": "offline/Gameplay/test_r34_c_playershotproducti.ps1",
+      "capabilities": ["offline", "source", "compiler", "scratch"],
+      "review": "Runs the managed shot relay through final reception and checks retry fairness, stale groups and hot allocations."
+    },
+    {
+      "path": "offline/Gameplay/test_r36_b_playershotproducti.ps1",
+      "capabilities": ["offline", "source", "compiler", "scratch"],
+      "review": "Compiles managed shot and corpse recovery probes for send budgets, old query nonces, retry timing and recipient rebinding."
+    },
+    {
+      "path": "offline/Gameplay/test_r4_shots_projectiles.ps1",
+      "capabilities": ["offline", "source", "compiler"],
+      "review": "Checks watcher and range ordering on pooled projectiles, nested reuse, casing emission and volley rejection in memory."
+    },
+    {
+      "path": "offline/Gameplay/test_r5_weapons_r4d.ps1",
+      "capabilities": ["offline", "source", "compiler"],
+      "review": "Exercises failed attachment backoff, template and component probes, repair, short shots and casing suppression."
+    },
+    {
+      "path": "offline/Gameplay/test_r7_melee_shield_weapons.ps1",
+      "capabilities": ["offline", "source", "compiler", "scratch"],
+      "review": "Checks friendly melee reflection, stale shield bindings, nested reloads and pooled shot history on managed objects."
+    },
+    {
+      "path": "offline/Gameplay/test_state_hot_paths.ps1",
+      "capabilities": ["offline", "source", "compiler", "scratch"],
+      "review": "Projects environment ledger updates, packet writers and equipment state to check queue deduplication and allocations."
+    },
+    {
+      "path": "offline/Gameplay/test_sync_2397_gunslinger_seats.ps1",
+      "capabilities": ["offline", "source", "compiler", "scratch"],
+      "review": "Compiles restart and seat reservation projections with a local Git comparison for identity and participant masks."
+    },
+    {
+      "path": "offline/Gameplay/test_sync_2410_agunim_past_guard.ps1",
+      "capabilities": ["offline", "source", "compiler", "scratch"],
+      "review": "Checks Agunim wiring, Past boss retention, playback timeout and cleanup of replaced roots with a simulated clock."
+    },
+    {
+      "path": "offline/Networking/restored/test_p3b_04.ps1",
+      "capabilities": ["offline", "source", "compiler", "scratch"],
+      "review": "Exercises World routes and nested single and batch acknowledgements, including direction and rejection mutations."
+    },
+    {
+      "path": "offline/Networking/restored/test_packet_world.ps1",
+      "capabilities": ["offline", "source", "compiler", "scratch"],
+      "review": "Checks World opcode ownership, packet shape and stride against a local Git reference without network traffic."
+    },
+    {
+      "path": "offline/Networking/restored/test_t3_p2_w8_02.ps1",
+      "capabilities": ["offline", "source", "compiler"],
+      "review": "Runs identity and session bridge behavior in memory and checks wire ownership and forbidden packet writes."
+    },
+    {
+      "path": "offline/Networking/test_assoc_trail_wire.ps1",
+      "capabilities": ["offline", "source", "compiler"],
+      "review": "Compiles trail codec and mesh envelope ingress from source by default and checks negotiated recipient flags."
+    },
+    {
+      "path": "offline/Networking/test_r13_a_blackholepresentat.ps1",
+      "capabilities": ["offline", "source", "compiler", "scratch"],
+      "review": "Checks black hole host relay, presentation, floor and binding rejection, duplicate suppression and retirement."
+    },
+    {
+      "path": "offline/Networking/test_r27_b_playermeshes.ps1",
+      "capabilities": ["offline", "source", "compiler", "scratch"],
+      "review": "Exercises mesh assembly and owner leases with managed fragments, checking reordered headers and blocked senders."
+    },
+    {
+      "path": "offline/Networking/test_r29_c_corpses.ps1",
+      "capabilities": ["offline", "source", "compiler", "scratch"],
+      "review": "Covers death sample ordering, floor isolation, recipient generations, retries and fanout with managed bodies."
+    },
+    {
+      "path": "offline/Networking/test_r34_b_corpses.ps1",
+      "capabilities": ["offline", "source", "compiler", "scratch"],
+      "review": "Uses simulated peers to check stale corpse replies, recovery queries, lost updates and removal."
+    },
+    {
+      "path": "offline/Networking/test_r4_active_quota_window.ps1",
+      "capabilities": ["offline", "source", "compiler", "scratch"],
+      "review": "Checks receive polling order, rejection charges, reserved quota, sequence boundaries and deferred FIFO order."
+    },
+    {
+      "path": "offline/Networking/test_r4_beams_relay_lease.ps1",
+      "capabilities": ["offline", "source", "compiler", "scratch"],
+      "review": "Projects beam relay, registry and codec behavior and checks expiry after lost ends using simulated time."
+    },
+    {
+      "path": "offline/Networking/test_r9_a_mod.ps1",
+      "capabilities": ["offline", "source", "compiler"],
+      "review": "Checks wire identity, Goop session reset, dispatch and reverse watermark handling with in-memory projections."
+    },
+    {
+      "path": "offline/Networking/test_track_j1_state.ps1",
+      "capabilities": ["offline", "source", "compiler"],
+      "review": "Uses Roslyn projections to verify writable Steam state and instance isolation without loading the Steam runtime."
+    },
+    {
+      "path": "offline/Presentation/test_assoc_trail_handoff.ps1",
+      "capabilities": ["offline", "source", "compiler", "scratch"],
+      "review": "Tests relay to ingress and draw ownership, including suppressed visuals, using the source-only default projection."
+    },
+    {
+      "path": "offline/Presentation/test_owned_presentation.ps1",
+      "capabilities": ["offline", "source", "compiler", "scratch"],
+      "review": "Compiles companion proxy lifecycle and presentation ownership with managed stand-ins and checks visibility retirement."
+    },
+    {
+      "path": "offline/Session/restored/test_t3_fast_self.ps1",
+      "capabilities": ["offline", "source", "scratch"],
+      "review": "Audits T3 routing and explicit missing contracts using isolated controls, without executing routed suites."
+    },
+    {
+      "path": "offline/Session/test_foyer_lobby_diagnostics.ps1",
+      "capabilities": ["offline", "source", "compiler", "scratch"],
+      "review": "Exercises managed foyer gates, lobby handlers and diagnostic rejection paths with a local compiler."
+    },
+    {
+      "path": "offline/Session/test_r18_a_session.ps1",
+      "capabilities": ["offline", "source", "compiler", "scratch"],
+      "review": "Checks identity admission, deferred black hole ends, active item requests and independent session state."
+    },
+    {
+      "path": "offline/Session/test_replace_stop_session.ps1",
+      "capabilities": ["offline", "source", "compiler", "scratch"],
+      "review": "Verifies replacement and stop ordering, peer retirement and notification with managed transport and Steam doubles."
+    },
+    {
+      "path": "offline/Session/test_track_k6_state.ps1",
+      "capabilities": ["offline", "source", "compiler"],
+      "review": "Checks state slices for UI and prewarm retries, epoch ownership and cleanup entirely in memory."
+    },
+    {
+      "path": "offline/Session/test_track_q8_sites.ps1",
+      "capabilities": ["offline", "source", "compiler"],
+      "review": "Checks roster publication, binding ownership and stale lease rejection using managed source projections."
+    },
+    {
+      "path": "offline/Session/test_v8_c4_local_pose_refs.ps1",
+      "capabilities": ["offline", "source", "compiler"],
+      "review": "Projects the live local pose sampler, reference caching and cleanup with managed actors."
+    },
+    {
+      "path": "offline/World/test_plan_255_goop_transform_timers.ps1",
+      "capabilities": ["offline", "source", "compiler", "scratch"],
+      "review": "Compiles Goop transform hooks and live and replay timer paths with simulated clocks, checking expiry and stale updates."
     }
   ]
 }
