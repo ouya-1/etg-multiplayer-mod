@@ -6789,6 +6789,11 @@
       "path": "offline/Diagnostics/test_receive_ui_hot_paths.ps1",
       "capabilities": ["offline", "source", "compiler"],
       "review": "Managed receive leases, recovery dispatch, GUI text, synergy and disabled diagnostics with SDK and GUI doubles."
+    },
+    {
+      "path": "offline/World/test_drill_room_tilemap_physics.ps1",
+      "capabilities": ["offline", "source", "compiler"],
+      "review": "Split-room Drill OverrideTilemap physics queries, consecutive runtime rooms, bouncing enemy containment, main-floor wall preservation, and cached zero-alloc hot path."
     }
   ]
 }

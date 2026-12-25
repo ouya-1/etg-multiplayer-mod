@@ -215,6 +215,7 @@ namespace EtgMultiplayer
             }
             harmony.Patch(AccessTools.Method(typeof(RoomHandler), "TriggerReinforcementLayer"),
                 postfix: new HarmonyMethod(hooks, "YellowChamberReinforcementPostfix"));
+            InstallRoomTilemapPhysicsHooks(harmony);
             LogBoth("Per-room authority and remote room activation hooks applied.");
         }
 

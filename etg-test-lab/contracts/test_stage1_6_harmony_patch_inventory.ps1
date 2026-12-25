@@ -2639,6 +2639,50 @@ namespace Fixture { class H {
         Console.WriteLine("REVIEWED ILMANIPULATOR ABI 2 positive / 7 negative controls.");
     }
 
+    static void IncludeReviewed20261225Hooks(Dictionary<string,CompilationUnitSyntax> reference)
+    {
+        const string rooms="World/EtgMultiplayerRooms.cs",
+            tilemapPhysics="World/EtgMultiplayerRoomTilemapPhysics.cs";
+        reference[rooms]=Parse(rooms,ReplaceOnce(reference[rooms].ToFullString(),
+            "LogBoth(\"Per-room authority and remote room activation hooks applied.\");",
+            "InstallRoomTilemapPhysicsHooks(harmony);\n            LogBoth(\"Per-room authority and remote room activation hooks applied.\");",
+            rooms+".tilemap-physics"));
+        reference[tilemapPhysics]=Parse(tilemapPhysics,@"using System;
+using Dungeonator;
+using HarmonyLib;
+
+namespace EtgMultiplayer
+{
+    public partial class EtgMultiplayerPlugin
+    {
+        private void InstallRoomTilemapPhysicsHooks(Harmony harmony)
+        {
+            harmony.Patch(
+                AccessTools.Method(typeof(PhysicsEngine), ""GetTile"", new Type[] {
+                    typeof(int), typeof(int), typeof(tk2dTileMap), typeof(int), typeof(string), typeof(DungeonData) }),
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), ""RoomTilemapPhysicsGetTilePrefix""),
+                finalizer: new HarmonyMethod(typeof(EtgMultiplayerPlugin), ""RoomTilemapPhysicsGetTileFinalizer""));
+        }
+
+        public static void RoomTilemapPhysicsGetTilePrefix(
+            PhysicsEngine __instance,
+            int __0, int __1,
+            ref tk2dTileMap __2, ref int __3,
+            string __4, DungeonData __5,
+            out tk2dTileMap __state)
+        {
+            __state = null;
+        }
+
+        public static Exception RoomTilemapPhysicsGetTileFinalizer(
+            PhysicsEngine __instance, Exception __exception, tk2dTileMap __state)
+        {
+            return __exception;
+        }
+    }
+}");
+    }
+
     static void ContractGate(IDictionary<string,CompilationUnitSyntax> roots,Dictionary<string,string> pinned,string startupError)
     {
         int negatives=ContractControls();
@@ -2659,6 +2703,7 @@ namespace Fixture { class H {
         IncludeReviewedCombatAndRewardHooks(referenceRoots);
         IncludeReviewedMechanismHooks(referenceRoots);
         IncludeReviewedPickupAndScopeHooks(referenceRoots);
+        IncludeReviewed20261225Hooks(referenceRoots);
         ReviewedRoleFiveControls();
         var expected=new Wiring(referenceRoots,Gates);
         SwapProductionFinders(referenceRoots,expected);

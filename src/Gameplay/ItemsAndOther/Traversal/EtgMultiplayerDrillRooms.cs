@@ -191,6 +191,7 @@ namespace EtgMultiplayer
 
         public static void DrillRuntimeRoomCreatedPostfix(RoomHandler __result)
         {
+            OnDrillRuntimeRoomCreated(__result);
             EtgMultiplayerPlugin plugin = Instance;
             DrillTransitionContext context = plugin == null ? null : plugin.activeDrillTransition;
             if (context == null) return;
@@ -718,5 +719,6 @@ namespace EtgMultiplayer
         }
 
         static partial void OnDrillObstacleReinitialized(SpeculativeRigidbody obstacle);
+        static partial void OnDrillRuntimeRoomCreated(RoomHandler room);
     }
 }
