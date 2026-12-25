@@ -51,7 +51,7 @@ public class Trail3328 {
  static Trail3328 Instance;
  class Scope {public Guid Session=Guid.NewGuid();public uint Epoch=1,binding=1;public uint LocalBinding(){return binding;}public int Slot,Floor;public object Lifetime;public bool Client,Blocked;}
  readonly Scope scopeFixture=new Scope();Scope ShotLeasePort{get{scopeFixture.Lifetime=playerShotLifetime;return scopeFixture;}}
- bool sessionStarted=true;bool LocalVitalsReady(){return true;}object playerShotLifetime=new object();readonly List<PlayerTrailSource> startingTrails=new List<PlayerTrailSource>();bool shadowDraw;static bool IsShadowProjectile(Projectile p){return p.shadow;}bool ShadowDrawsPlayerShot(object o,Projectile p){return shadowDraw;}
+ bool sessionStarted=true;bool LocalVitalsReady(){return true;}object playerShotLifetime=new object();readonly PlayerTrailSource.ByOwner startingTrails=new PlayerTrailSource.ByOwner();bool shadowDraw;static bool IsShadowProjectile(Projectile p){return p.shadow;}bool ShadowDrawsPlayerShot(object o,Projectile p){return shadowDraw;}
  class PlayerShot{public float height;public Color32 color;public NetworkProjectile frame;public ulong productionLease;public bool shell,fallbackFormat,fallbackEligible;public tk2dBaseSprite sampledTrailArt,boundTrailArt;}
  readonly Dictionary<Projectile,PlayerShot> localPlayerShots=new Dictionary<Projectile,PlayerShot>();
  class NetworkProjectile{public float angle;public Vector2 velocity,scale;public Projectile projectile;public byte flags;public int owner;public byte kind,module,variant;public ushort template,spriteId;public uint id,sequence;public float lastPacket;public Vector3 position;}
@@ -69,7 +69,7 @@ public class Trail3328 {
  ulong PlayerShotKey(int s,uint id){return ((ulong)s<<32)|id;}void ReturnPlayerMeshFrame(PlayerMeshFrame f){}void DestroyPlayerMesh(ulong k){teammateMeshes.Remove(k);}
  static List<int> playerMeshIndices=new List<int>();static List<Vector2> playerMeshUvs=new List<Vector2>();static List<Color32> playerMeshColors=new List<Color32>();static List<Vector3> playerMeshVertices=new List<Vector3>();
  const byte PlayerMeshFlagPrimaryBeam=16;const int MaxPlayerMeshVertices=512,MaxLiveBeamChildren=12;static bool IsFinite(float a){return !float.IsNaN(a)&&!float.IsInfinity(a);}
- LocalPlayerMesh.Registry localPlayerMeshes=new LocalPlayerMesh.Registry();Dictionary<TrailController,PlayerTrailSource> localPlayerTrails=new Dictionary<TrailController,PlayerTrailSource>();
+ LocalPlayerMesh.Registry localPlayerMeshes=new LocalPlayerMesh.Registry();PlayerTrailSource.Registry localPlayerTrails=new PlayerTrailSource.Registry();
  List<KeyValuePair<MeshFilter,LocalPlayerMesh>> scratchMeshSnapshot=new List<KeyValuePair<MeshFilter,LocalPlayerMesh>>();Stack<LocalPlayerMesh> recycledBeamMeshes=new Stack<LocalPlayerMesh>();
  Dictionary<uint,float> pendingPlayerMeshEnds=new Dictionary<uint,float>();bool perfP2Patched;int PerfP2MeshForgets,PerfP2ReuseInvalidations,meshQueuedSendBytes;float playerMeshTimer;void ReturnSendQueueBuffers(LocalPlayerMesh l){l.sendQueue.Clear();}
  class Cursor{uint id;public uint AllocateMeshId(){return ++id;}} Cursor playerMeshIdCursor=new Cursor();
@@ -101,7 +101,7 @@ $post=@'
  Ok(s.wire==oldId,"adoption");Scan(p2);ForgetReusedPlayerMeshes(owner);Ok(!localPlayerMeshes.ContainsKey(ordinary.filter)&&pendingPlayerMeshEnds.ContainsKey(bodyId),"body ended");Ok(localPlayerMeshes.ContainsKey(old.filter)&&!pendingPlayerMeshEnds.ContainsKey(oldId),"trail retained");Ok(!p2||s.trailSprite==null,"memo invalidated");
  var n=Start(fresh,owner,new NetworkProjectile{kind=2,template=93});Scan(p2);Ok(n.wire!=oldId&&s.wire==oldId&&s.binding.frame.shot.template==27,"new borrow");Ok(ReadPlayerMeshLifetime(old.filter,s.binding)==LocalMeshRead.Readable,"read actual quad");old.sprite.renderer.enabled=false;Ok(ReadPlayerMeshLifetime(old.filter,s.binding)==LocalMeshRead.Unknown,"missing view");old.sprite.renderer.enabled=true;old.filter.sharedMesh.mode=MeshTopology.Lines;Ok(ReadPlayerMeshLifetime(old.filter,s.binding)==LocalMeshRead.Unknown,"wrong topology cannot be sent");old.filter.sharedMesh.mode=MeshTopology.Triangles;
  old.filter.sharedMesh.indices=new int[12];Ok(ReadPlayerMeshLifetime(old.filter,s.binding)==LocalMeshRead.Unknown,"live trail can regrow");s.originalBody=null;old.filter.sharedMesh.indices=new int[]{1,0};Ok(ReadPlayerMeshLifetime(old.filter,s.binding)==LocalMeshRead.Unknown,"invalid draw");old.filter.sharedMesh.indices=new int[12];Ok(ReadPlayerMeshLifetime(old.filter,s.binding)==LocalMeshRead.Terminal,"retired plus empty indices with 8 raw vertices");
- Time.unscaledTime=3;ForgetLocalPlayerMesh(old.filter);Time.unscaledTime=3.5f;ForgetLocalPlayerMesh(old.filter);Scan(p2);Ok(s.closed&&!localPlayerMeshes.ContainsKey(old.filter)&&pendingPlayerMeshEnds[oldId]==4,"end once and no reopen");Ok(localPlayerMeshes.HasOwner(owner),"owner count new");n.component=null;Ok(ReadPlayerMeshLifetime(fresh.filter,n.binding)==LocalMeshRead.Terminal,"destroyed");ForgetLocalPlayerMesh(fresh.filter);Ok(!localPlayerMeshes.HasOwner(owner),"exact owner retired");ForgetReusedPlayerMeshes(owner);Ok(!p2||PerfP2ReuseInvalidations==2,"early return memo");
+ Time.unscaledTime=3;ForgetLocalPlayerMesh(old.filter);Time.unscaledTime=3.5f;ForgetLocalPlayerMesh(old.filter);Scan(p2);Ok(s.closed&&!localPlayerMeshes.ContainsKey(old.filter)&&pendingPlayerMeshEnds[oldId]==4,"end once and no reopen");Ok(localPlayerMeshes.First(owner)!=null,"owner count new");n.component=null;Ok(ReadPlayerMeshLifetime(fresh.filter,n.binding)==LocalMeshRead.Terminal,"destroyed");ForgetLocalPlayerMesh(fresh.filter);Ok(localPlayerMeshes.First(owner)==null,"exact owner retired");ForgetReusedPlayerMeshes(owner);Ok(!p2||PerfP2ReuseInvalidations==2,"early return memo");
  byte[] pkt=new byte[12];pkt[5]=1;pkt[6]=1;Array.Copy(BitConverter.GetBytes(oldId),0,pkt,8,4);ulong key=PlayerShotKey(1,oldId),other=PlayerShotKey(2,oldId);pendingPlayerMeshes[key]=new PlayerMeshFrame();supersededPlayerMeshes[key]=new PlayerMeshFrame();teammateMeshes[key]=new RemotePlayerMesh();teammateMeshes[other]=new RemotePlayerMesh{frame=new PlayerMeshFrame()};PlayerShotOwnerLease lease;Ok(HandlePlayerMeshEnds(pkt,out lease)&&HandlePlayerMeshEnds(pkt,out lease),"duplicate ends");Ok(Late(key)&&!Late(other)&&!pendingPlayerMeshes.ContainsKey(key)&&!supersededPlayerMeshes.ContainsKey(key)&&!teammateMeshes.ContainsKey(key),"late blocked by slot");Ttl(other,0.5f);Ok(teammateMeshes.ContainsKey(other),"ttl before");Ttl(other,0.6f);Ok(!teammateMeshes.ContainsKey(other)&&!Late(other),"ttl is not End");
  }
  void BeamChildHandoff(bool p2) {
@@ -122,14 +122,14 @@ $post=@'
   Ok(!localPlayerMeshes.ContainsKey(body.filter)&&pendingPlayerMeshEnds.ContainsKey(mainId),"primary retired by beam tree");
   Ok(localPlayerMeshes[child.filter]==prior&&prior.trackedBeam==null&&!pendingPlayerMeshEnds.ContainsKey(oldId),"detached child not retired by beam tree");
   ForgetReusedPlayerMeshes(owner);
-  Ok(localPlayerMeshes[child.filter]==prior&&localPlayerMeshes.HasOwner(owner)&&!pendingPlayerMeshEnds.ContainsKey(oldId),"owner pool boundary preserves child");
+  Ok(localPlayerMeshes[child.filter]==prior&&localPlayerMeshes.First(owner)!=null&&!pendingPlayerMeshEnds.ContainsKey(oldId),"owner pool boundary preserves child");
   // Remove the rejected primary's test component before rescanning the live child.
   localPlayerTrails.Remove(body.trail);Scan(p2);
   Ok(s.wire==oldId&&localPlayerMeshes[child.filter]==prior&&ReadPlayerMeshLifetime(child.filter,prior)==LocalMeshRead.Readable,"live child keeps old wire after rescan");
   s.component=null;
   Ok(ReadPlayerMeshLifetime(child.filter,prior)==LocalMeshRead.Terminal,"detached child's own end");
   Time.unscaledTime=5;ForgetLocalPlayerMesh(child.filter);Scan(p2);
-  Ok(s.closed&&s.binding==null&&!localPlayerMeshes.HasOwner(owner)&&!localPlayerMeshes.ContainsKey(child.filter)&&pendingPlayerMeshEnds[oldId]==6,"only own termination queues old wire End");
+  Ok(s.closed&&s.binding==null&&localPlayerMeshes.First(owner)==null&&!localPlayerMeshes.ContainsKey(child.filter)&&pendingPlayerMeshEnds[oldId]==6,"only own termination queues old wire End");
  }
  void GenericChild(bool p2) {
   perfP2Patched=p2;
@@ -209,10 +209,20 @@ $post=@'
   if(mode==8)shot.productionLease++;
   if(mode==9)child.filter=new MeshFilter{gameObject=child};
   if(mode==10)child.trail.specRigidbody=new SpeculativeRigidbody();
+  if(mode==35){child.sprite.renderer.enabled=false;child.trail.UsesDispersalParticles=true;child.trail.DispersalParticleSystemPrefab=new G();playerMeshTimer=.12f;}
   if(mode==12||mode==13||mode>=26)child.filter.sharedMesh.indices=new int[6];
   PlayerTrailStarted(child.trail,mode!=11,state);
   if((mode>=6&&mode<=11)||mode==14||mode==15||mode==24){Ok(localPlayerTrails.Count==0&&localPlayerMeshes.Count==0,"refuse changed start "+mode);return;}
   if(mode==16){Ok(localPlayerMeshes.Count==0,"no wire for non-quad topology");return;}
+  if(mode==35){
+   var particles=localPlayerTrails[child.trail];
+   Ok(particles.particleOnly&&playerMeshTimer==.025f&&particles.wire==0,"particle-only wake before geometry");
+   ForgetReusedPlayerMeshes(owner);
+   child.filter.sharedMesh.indices=new int[]{0,1,2,2,1,3};Scan(false);
+   Ok(particles.wire!=0&&ReadPlayerMeshLifetime(child.filter,particles.binding)==LocalMeshRead.Readable
+    &&(particles.binding.frame.flags&CompatBeamMeshWire.FlagVisible)==0,"particle-only geometry survives pool without visible trail");
+   return;
+  }
   if(mode>=32){
    var s=localPlayerTrails[child.trail];bool confirmed=mode==34;
    if(!confirmed){owner.Owner=new object();ForgetLocalPlayerShot(owner);} // owner setter already retired the mapping
@@ -239,7 +249,7 @@ $post=@'
   if(mode==18)Ok(source.wire==existing,"true hook adopts original registration");
   uint id=source.wire;PlayerTrailStarted(child.trail,true,state);Ok(localPlayerMeshes.Count==1&&source.wire==id,"duplicate callback");
  }
- public static int Test(){for(int i=0;i<35;i++)new Trail3328().Paired(i);new Trail3328().Run(false);new Trail3328().Run(true);new Trail3328().BeamChildHandoff(false);new Trail3328().BeamChildHandoff(true);new Trail3328().GenericChild(false);new Trail3328().GenericChild(true);return count;}
+ public static int Test(){for(int i=0;i<36;i++)new Trail3328().Paired(i);new Trail3328().Run(false);new Trail3328().Run(true);new Trail3328().BeamChildHandoff(false);new Trail3328().BeamChildHandoff(true);new Trail3328().GenericChild(false);new Trail3328().GenericChild(true);return count;}
 }
 '@
 Add-Type -TypeDefinition ($pre+$prod+$capture+$helpers+$post) -WarningAction SilentlyContinue -CompilerOptions '/langversion:5','/nowarn:0649,0169,0414'

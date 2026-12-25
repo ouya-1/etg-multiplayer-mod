@@ -18,6 +18,13 @@ namespace EtgMultiplayer
             public Color32 StartColor;
         }
 
+        private struct BeamBinding
+        {
+            public BasicBeamController Basic;
+            public ReverseBeamController Reverse;
+        }
+
+        private readonly Dictionary<Projectile, BeamBinding> beamBindings = new Dictionary<Projectile, BeamBinding>(16);
         private readonly Dictionary<GameObject, CachedSystemInfo> systemCache =
             new Dictionary<GameObject, CachedSystemInfo>(16);
         private readonly List<CompatBeamMeshFrame> genericFrameScratch =
@@ -31,6 +38,7 @@ namespace EtgMultiplayer
 
         public void Clear()
         {
+            beamBindings.Clear();
             systemCache.Clear();
             genericFrameScratch.Clear();
             dispersalBeamCursor = 0;
@@ -101,29 +109,34 @@ namespace EtgMultiplayer
             }
         }
 
-        private static bool TryResolveDispersalConfig(Projectile prefab, out GameObject particlePrefab,
-            out float density, out float minCoh, out float maxCoh, out bool onlyOnDestruction)
+        private bool TryResolveDispersalConfig(Projectile prefab, out GameObject particlePrefab,
+            out float minCoh, out float maxCoh, out bool onlyOnDestruction)
         {
             particlePrefab = null;
-            density = 3f;
             minCoh = 0.2f;
             maxCoh = 1f;
             onlyOnDestruction = false;
             if (prefab == null) return false;
-            BasicBeamController basic = prefab.GetComponent<BasicBeamController>();
+            BeamBinding binding;
+            if (!beamBindings.TryGetValue(prefab, out binding) || (binding.Basic == null && binding.Reverse == null))
+            {
+                binding.Basic = prefab.GetComponent<BasicBeamController>();
+                binding.Reverse = prefab.GetComponent<ReverseBeamController>();
+                if (binding.Basic == null && binding.Reverse == null) return false;
+                beamBindings[prefab] = binding;
+            }
+            BasicBeamController basic = binding.Basic;
             if (basic != null && basic.UsesDispersalParticles && basic.DispersalParticleSystemPrefab != null)
             {
                 particlePrefab = basic.DispersalParticleSystemPrefab;
-                density = basic.DispersalDensity;
                 minCoh = basic.DispersalMinCoherency;
                 maxCoh = basic.DispersalMaxCoherency;
                 return true;
             }
-            ReverseBeamController rev = prefab.GetComponent<ReverseBeamController>();
+            ReverseBeamController rev = binding.Reverse;
             if (rev != null && rev.UsesDispersalParticles && rev.DispersalParticleSystemPrefab != null)
             {
                 particlePrefab = rev.DispersalParticleSystemPrefab;
-                density = rev.DispersalDensity;
                 minCoh = rev.DispersalMinCoherency;
                 maxCoh = rev.DispersalMaxCoherency;
                 onlyOnDestruction = rev.OnlyParticlesOnDestruction;
@@ -145,9 +158,8 @@ namespace EtgMultiplayer
             }
             else
             {
-                float density;
                 bool onlyOnDestruction;
-                if (!TryResolveDispersalConfig(prefab, out particlePrefab, out density, out minCoh, out maxCoh,
+                if (!TryResolveDispersalConfig(prefab, out particlePrefab, out minCoh, out maxCoh,
                     out onlyOnDestruction) || onlyOnDestruction) return false;
             }
             return particlePrefab != null && TryGetSafeDispersalSystem(particlePrefab, out info);
@@ -285,9 +297,9 @@ namespace EtgMultiplayer
                         if ((gFrame.Header.Flags & CompatBeamMeshWire.FlagVisible) == 0) continue;
                         Projectile prefab = plugin.ResolveRemoteDispersalProjectile(gFrame);
                         GameObject particlePrefab;
-                        float density, minCoh, maxCoh;
+                        float minCoh, maxCoh;
                         bool onlyOnDestruction;
-                        if (!TryResolveDispersalConfig(prefab, out particlePrefab, out density, out minCoh, out maxCoh, out onlyOnDestruction))
+                        if (!TryResolveDispersalConfig(prefab, out particlePrefab, out minCoh, out maxCoh, out onlyOnDestruction))
                             continue;
                         if (onlyOnDestruction) continue;
                         CachedSystemInfo info;
@@ -311,9 +323,9 @@ namespace EtgMultiplayer
         {
             if (plugin == null || dispersalFailed || ageSeconds < 0f || ageSeconds > 0.35f || !plugin.CanEmitRemoteDispersal()) return;
             GameObject particlePrefab;
-            float density, minCoh, maxCoh;
+            float minCoh, maxCoh;
             bool onlyOnDestruction;
-            if (!TryResolveDispersalConfig(prefab, out particlePrefab, out density, out minCoh, out maxCoh, out onlyOnDestruction))
+            if (!TryResolveDispersalConfig(prefab, out particlePrefab, out minCoh, out maxCoh, out onlyOnDestruction))
                 return;
             if (!onlyOnDestruction || particlePrefab == null) return;
             int budget = ComputeFrameBudget();
@@ -337,9 +349,9 @@ namespace EtgMultiplayer
             if (plugin == null || dispersalFailed || gFrame == null || ageSeconds < 0f || ageSeconds > 0.35f || !plugin.CanEmitRemoteDispersal()) return;
             Projectile prefab = plugin.ResolveRemoteDispersalProjectile(gFrame);
             GameObject particlePrefab;
-            float density, minCoh, maxCoh;
+            float minCoh, maxCoh;
             bool onlyOnDestruction;
-            if (!TryResolveDispersalConfig(prefab, out particlePrefab, out density, out minCoh, out maxCoh, out onlyOnDestruction))
+            if (!TryResolveDispersalConfig(prefab, out particlePrefab, out minCoh, out maxCoh, out onlyOnDestruction))
                 return;
             if (!onlyOnDestruction || particlePrefab == null) return;
             int budget = ComputeFrameBudget();

@@ -216,14 +216,14 @@ $body += @'
         Require(other.probes-probes==8192 && invalidations==8193 && scratchMeshSnapshot.Count==0
             && localPlayerMeshes.Count==128 && delta==0,"unrelated borrow scanned or allocated: "+delta);
         ForgetLocalPlayerMesh(localBeamRegistry[owner.beam].bodySprite.filter);
-        Require(localPlayerMeshes.HasOwner(owner),"lost child membership");
+        Require(localPlayerMeshes.First(owner)!=null,"lost child membership");
         ForgetReusedPlayerMeshes(owner);
-        Require(!localPlayerMeshes.HasOwner(owner) && localPlayerMeshes.Count==112 && pendingPlayerMeshEnds.Count==16,
+        Require(localPlayerMeshes.First(owner)==null && localPlayerMeshes.Count==112 && pendingPlayerMeshEnds.Count==16,
             "owner invalidation");
         DiscoverLocalPlayerMeshesFromRegistry(false);
-        Require(localPlayerMeshes.HasOwner(owner) && localPlayerMeshes.Count==128,"re-registration");
+        Require(localPlayerMeshes.First(owner)!=null && localPlayerMeshes.Count==128,"re-registration");
         ClearPlayerMeshState();
-        Require(!localPlayerMeshes.HasOwner(owner) && localPlayerMeshes.Count==0,"stale owner after clear");
+        Require(localPlayerMeshes.First(owner)==null && localPlayerMeshes.Count==0,"stale owner after clear");
         Console.WriteLine("PASS 8192 unrelated borrows with 128 meshes: 1 lookup each, no snapshot, "+delta+" B; unregister/reuse/clear");
     }
 

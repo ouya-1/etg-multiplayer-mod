@@ -96,6 +96,7 @@ class BeamTest {
     class Mathf { public static float Abs(float x) { return Math.Abs(x); } }
     static bool IsFinite(float x) { return CompatBeamMeshCodec.IsFinite(x); }
     class GameObject { public int layer=6; public bool activeInHierarchy=true; }
+    class Projectile {}
     class Shader {
         public int reads;
         public string name { get { reads++; return "Brave/LitTk2dCustomFalloffTintableTiltedCutoutEmissive"; } }
