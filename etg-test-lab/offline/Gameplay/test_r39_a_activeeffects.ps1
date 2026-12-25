@@ -146,7 +146,8 @@ public class EtgMultiplayerPlugin {
  struct Header {public ushort WireGunId,SpriteId;}
  class CompatBeamMeshFrame {public Header Header;public CompatBeamVertex[] Vertices=new CompatBeamVertex[4];public int VertexCount=4;}
  class Map {public int FromWirePickupId(ushort id){return -1;}}
- Map pickupWireMap;
+ Map pickupWireMap=new Map();
+ static class Time {public static float unscaledTime;}
  class PickupObjectDatabase {public static Gun GetById(int id){return null;}}
  class ProjectileModule {
   public List<Projectile> projectiles;
@@ -155,11 +156,12 @@ public class EtgMultiplayerPlugin {
  }
  class Volley {public List<ProjectileModule> projectiles;}
  class FireSubBeamSynergyProcessor {public Projectile SubBeamProjectile;}
- class Gun { public Volley Volley;public ProjectileModule DefaultModule;public T[] GetComponents<T>(){return null;} }
+ class Gun { public Volley Volley;public ProjectileModule DefaultModule;public void GetComponents<T>(List<T> items){items.Clear();} }
  List<Projectile> globalBeamAtlasPrefabs=new List<Projectile>();
  int scans;
- void EnsureGlobalBeamAtlasIndex(){scans++;}
- Dictionary<ulong,GenericBeamAtlasEntry> genericBeamAtlasCache=new Dictionary<ulong,GenericBeamAtlasEntry>();
+ bool globalBeamAtlasIndexBuilt;
+ void EnsureGlobalBeamAtlasIndex(){scans++;globalBeamAtlasIndexBuilt=true;}
+ GenericBeamAtlasEntry.Cache genericBeamAtlasCache=new GenericBeamAtlasEntry.Cache();
  $atlas
  Projectile Atlas(float offset){
   tk2dSpriteDefinition def=new tk2dSpriteDefinition{uvs=new Vector2[]{new Vector2{x=offset},new Vector2{x=offset+0.25f,y=1}}};
@@ -224,6 +226,8 @@ public class EtgMultiplayerPlugin {
   Check(ResolveGenericBeamProjectileForDispersal(f)==null,"miss");
   int before=scans;
   Check(ResolveGenericBeamProjectileForDispersal(f)==null && before==scans,"cached miss");
+  Time.unscaledTime=1;
+  Check(ResolveGenericBeamProjectileForDispersal(f)==null && scans>before,"expired miss retries unresolved art");
   Set(f,.6f);
   Check(ResolveGenericBeamProjectileForDispersal(f)==second,"negative collision");
   Check(ResolveGenericBeamAtlas(0,0,null).SourcePrefab==null,"no blind lookup");
@@ -308,7 +312,7 @@ namespace EtgMultiplayer {
   public void CollectActiveFrames(List<CompatBeamMeshFrame> frames){collects++;if(current!=null)frames.Add(current);} }
  class EtgMultiplayerPlugin {
   class Shot {public Vector3 position;public Projectile prefab;} class Renderer {public bool enabled;}
-  private sealed class PlayerMeshFrame {public Shot shot;public byte part;public Vector3[] vertices=new Vector3[4];public int vertexCount=4;}
+  private sealed class PlayerMeshFrame {public Shot shot;public Projectile sourcePrefab;public byte part;public Vector3[] vertices=new Vector3[4];public int vertexCount=4;}
   private sealed class RemotePlayerMesh {public PlayerMeshFrame frame;public Renderer renderer;public TrailController trailParticles;
    public int generation,uploadedGeneration,trailLimit,trailEmitted;}
   readonly List<KeyValuePair<ulong,RemotePlayerMesh>> scratchTeammateMeshSnapshot=new List<KeyValuePair<ulong,RemotePlayerMesh>>();
