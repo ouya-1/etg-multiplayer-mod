@@ -4,60 +4,43 @@ param([switch]$Before)
 # Stand-ins are limited to unrelated Unity, checkpoint and transport lifecycle calls.
 $ErrorActionPreference = 'Stop'
 $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
-function Resolve-EtgmSrc([string]$fileName, [string]$revision) {
-    if ($revision) {
-        $tree = git --no-optional-locks -c core.fsmonitor=false --no-pager -C $root ls-tree -r --name-only $revision -- src
-        if ($LASTEXITCODE) { throw "Cannot list src at $revision" }
-        $hits = @($tree | Where-Object { [IO.Path]::GetFileName($_) -eq $fileName })
-    } else {
-        $hits = @(Get-ChildItem -LiteralPath (Join-Path $root 'src') -Recurse -File -Force -Filter $fileName | ForEach-Object FullName)
-    }
-    if ($hits.Count -ne 1) { throw "Expected one $fileName under src, found $($hits.Count)" }
-    $hits[0]
-}
-function Plain([string]$path) {
-    $full = [IO.Path]::GetFullPath($path)
-    for ($p = $full; ; $p = Split-Path -Parent $p) {
-        if ($p -eq $root) {
-            if ([IO.File]::GetAttributes($p) -band [IO.FileAttributes]::ReparsePoint) { throw "Reparse: $p" }
-            break
-        }
-        if (!$p.StartsWith($root + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {
-            throw "Outside project: $path"
-        }
-        if ([IO.File]::GetAttributes($p) -band [IO.FileAttributes]::ReparsePoint) { throw "Reparse: $p" }
-    }
-    if ((Resolve-Path -LiteralPath $full).Path -ne $full) { throw "Unexpected resolved path: $path" }
-    $full
-}
-$null = Plain $PSCommandPath
-function Source([string]$name) { [IO.File]::ReadAllText((Plain (Resolve-EtgmSrc "EtgMultiplayer$name.cs"))) }
-function Member([string]$source, [string]$name, [int]$count = 1) {
-    $pattern = '(?m)^(?<indent>[\t ]+)(?:public|private|internal) [^\r\n]*\b' + [regex]::Escape($name) +
-        '\([^)]*\)\s*\{[\s\S]*?^\k<indent>\}'
-    $found = [regex]::Matches($source, $pattern)
-    if ($found.Count -ne $count) { throw "Expected $count declaration(s) of $name; got $($found.Count)" }
-    foreach ($match in $found) { $match.Value }
-}
-$mod = Source 'Mod'
+. (Join-Path $root 'tools/test_input_index.ps1')
+$null = Get-TestInputPlainItem $PSCommandPath
+$index = New-TestInputIndex -SourceDirectory (Join-Path $root 'src')
+$plugin = 'EtgMultiplayer.EtgMultiplayerPlugin'
+$port = "$plugin.ParticipantIdentityPort"
+$state = 'EtgMultiplayer.HostCheckpointCodecAndState'
+$start = Get-TestMember -Index $index -Id "M:$plugin.StartSession(System.Boolean)"
 if ($Before) {
-    $env:GIT_NO_LAZY_FETCH = '1'
-    $headPath = Resolve-EtgmSrc 'EtgMultiplayerMod.cs' 'HEAD'
-    $mod = (git --no-optional-locks -c core.fsmonitor=false --no-pager -C $root show --no-textconv --no-ext-diff "HEAD:$headPath") -join [Environment]::NewLine
+    $headPath = [IO.Path]::GetRelativePath($root, $start.Path).Replace('\','/')
+    $bridge = (git --no-optional-locks --no-lazy-fetch -c core.fsmonitor=false --no-pager -C $root show --no-textconv --no-ext-diff "HEAD:$headPath") -join [Environment]::NewLine
     if ($LASTEXITCODE) { throw "git show exited $LASTEXITCODE" }
+    $head = New-TestInputIndex -VirtualSource @(@{ Path=$headPath; Text=$bridge })
+    $start = Get-TestMember -Index $head -Id $start.Id
 }
-$difficulty = Source 'DifficultyRun'
-$rules = Plain (Resolve-EtgmSrc 'EtgMultiplayerDifficultyRules.cs')
 $code = @(
 @'
 using System;
 using System.Collections.Generic;
+using System.Globalization;
+using System.Net;
 namespace EtgMultiplayer {
-    public static class FoyerLobbyRules {
 '@
-(Member (Source 'LobbyRules') 'Count')
+(New-TestProjection -Index $index -MemberIds @(
+    'T:EtgMultiplayer.PeerHandle','T:EtgMultiplayer.SessionAuthorityCore','T:EtgMultiplayer.FloorArrivalHandoffCore',
+    'T:EtgMultiplayer.DifficultyPresetId','T:EtgMultiplayer.RunDifficultyRules',
+    'T:EtgMultiplayer.RunFloorDifficultySelection','T:EtgMultiplayer.RunFloorDifficultySelectionCore'
+)).Code
+(New-TestProjection -Index $index -Prefix 'static class FoyerLobbyRules {' -Suffix '}' -MemberIds 'M:EtgMultiplayer.FoyerLobbyRules.Count(System.Byte)').Code
+(New-TestProjection -Index $index -Prefix 'static class WireProtocol {' -Suffix '}' -MemberIds 'F:EtgMultiplayer.WireProtocol.MaxPeers').Code
+(New-TestProjection -Index $index -Prefix 'static class ParticipantIdentityFlow {' -Suffix '}' -MemberIds "M:EtgMultiplayer.ParticipantIdentityFlow.ResetParticipantRun($port)").Code
+(New-TestProjection -Index $index -Prefix 'sealed class HostCheckpointCodecAndState {' -Suffix '}' -MemberIds @(
+    "F:$state.runFloorDifficulty", "P:$state.RunFloorDifficulty", "M:$state.ResetRun",
+    "M:$state.LockRun(System.Int32,EtgMultiplayer.RunDifficultyRules)",
+    "M:$state.TrySelectFloor(System.UInt32,System.UInt32,EtgMultiplayer.RunDifficultyRules@)",
+    "M:$state.FreezeFloor(System.UInt32,System.UInt32,System.Int32)"
+)).Code
 @'
-    }
     public static class Time { public static float unscaledTime = 25f; }
     public sealed class GameManager {
         public enum GameMode { NORMAL }
@@ -69,39 +52,37 @@ namespace EtgMultiplayer {
         public void InitializeForRunWithSeed(int seed) {}
     }
     public sealed class EtgMultiplayerPlugin {
-        private const int MaxPeers = 3;
-        private sealed class Peer {
+        internal sealed class Peer {
             public Guid participantId;
             public int assignedSlot, loadedFloor, floorReplayedFloor, lastDropOperation;
             public bool recoveryRequired, hostResumeRequired;
             public object hostResumeSender;
         }
-        private readonly Dictionary<int, Peer> peers = new Dictionary<int, Peer>();
-        private readonly Dictionary<Guid, Peer> participants = new Dictionary<Guid, Peer>();
         private readonly Dictionary<int, object> hostCommittedRecoveryJournals = new Dictionary<int, object>();
-        private object continuingHostCheckpoint;
-        private bool hostContinuationPending, hostContinuationPrepared;
         private bool IsClient { get { return false; } }
-        private bool sessionStarted, lobbyReadyPending, foyerRushFrozen, gunslingerRelayStarting;
-        private int hostSeed, hostFloorCounter, myFloor;
-        private byte lobbyMembers, lobbyLoadMembers, lobbyStage, lobbyAcks, lobbyReady;
-        private float lobbyLoadDeadline, lobbyLoadStartedAt, lobbySeconds, startLoadTimer;
-        private Guid runId, runBranchId;
-        private uint sessionEpoch;
+        private bool foyerRushFrozen, gunslingerRelayStarting;
+        private int hostSeed;
+        private byte lobbyMembers;
         private RunDifficultyRules lobbyDifficulty, gunslingerRelayRules;
-        private RunDifficultyRules lockedRunDifficultyRules, activeFloorDifficultyRules, pendingFloorDifficultyRules;
-        private uint pendingFloorDiffEpoch, pendingFloorDiffGen, lockedFloorDiffEpoch, lockedFloorDiffGen;
-        private bool hasPendingFloorDifficulty, hasLockedFloorDifficulty, legacyContinuationDifficultyMigrated;
+        private sealed class Services {
+            public void AdoptHostSeed(int seed) {}
+            public void ScheduleHostStart(bool immediate) {}
+            public void BindGameplayRun(EtgMultiplayerPlugin owner) {}
+            public void Clear() {}
+            public void EnterSession() {}
+            public void ResetParticipantRun() {}
+        }
+        private readonly Services sessionFloorFollow = new Services(), runIdentityHello = new Services(),
+            gameplayRunBranchIdentity = new Services(), lobbyReadiness = new Services(), checkpointHandoff = new Services();
         private void EndHostCheckpoint() {}
         private void ClearHostChestCarries() {}
         private uint NextSessionEpoch(uint previous, uint now) { return previous + 1; }
         private void EnsureWireSession() {}
-        private Guid GameplayRunId() { return Guid.NewGuid(); }
         private void BeginRecoveryBarrier(string reason, ushort floor) {}
         private void TickRecoveryBarrier() {}
         private void ResetCombatSession() {}
         // Keep the two effects of ResetFloorDescriptors observed by this test.
-        private void ResetFloorDescriptors() { ResetRunDifficultyState(); lobbyLoadMembers = 0; }
+        private void ResetFloorDescriptors() { ResetRunDifficultyState(); floorArrival.ReleaseLobbySeats(); }
         private void ClearTimedOutFloorGate() {}
         private void ResetSharedKeysForNewRun() {}
         private void ResetBlankBossCapForNewRun() {}
@@ -112,14 +93,18 @@ namespace EtgMultiplayer {
         private void LogBoth(string message) {}
         private int DerivedSeed(int seed, int floor) { return seed + floor; }
 '@
-(Member $mod 'StartSession')
-(Member (Source 'Identity') 'ResetParticipantRun')
-(Member (Source 'Floors') 'LobbySeatReservationMask')
-(Member $difficulty 'CountAuthoritativeFloorParticipants')
-(Member $difficulty 'LockRunDifficultyOnSessionStart' 2)
-(Member $difficulty 'LockOrGetFloorDifficulty')
-(Member $difficulty 'ClearPendingFloorDifficulty')
-(Member $difficulty 'ResetRunDifficultyState')
+$start.Source
+(New-TestProjection -Index $index -Prefix 'internal struct ParticipantIdentityPort {' -Suffix '}' -MemberIds @(
+    "F:$port.owner", "M:$port.#ctor($plugin)", "P:$port.IsClient", "P:$port.peers", "P:$port.participants", "M:$port.ResetCheckpoint"
+)).Code
+(New-TestProjection -Index $index -MemberIds @(
+    "F:$plugin.MaxPeers", "F:$plugin.peers", "F:$plugin.participants", "F:$plugin.sessionAuthority", "P:$plugin.sessionEpoch",
+    "F:$plugin.floorArrival", "P:$plugin.lobbyLoadMembers", "M:$plugin.ResetParticipantRun", "M:$plugin.LobbySeatReservationMask",
+    "F:$plugin.checkpointCodecAndState", "P:$plugin.runFloorDifficulty", "P:$plugin.lockedRunDifficultyRules",
+    "M:$plugin.CountAuthoritativeFloorParticipants", "M:$plugin.LockRunDifficultyOnSessionStart(System.Int32)",
+    "M:$plugin.LockRunDifficultyOnSessionStart(System.Int32,EtgMultiplayer.RunDifficultyRules)",
+    "M:$plugin.LockOrGetFloorDifficulty(System.UInt32,System.UInt32)", "M:$plugin.ResetRunDifficultyState"
+)).Code
 @'
         private static void Check(bool pass, string message) {
             if (!pass) throw new InvalidOperationException(message);
@@ -129,7 +114,7 @@ namespace EtgMultiplayer {
             var live = new Peer { assignedSlot = 3, participantId = Guid.NewGuid(), loadedFloor = 5 };
             var timedOut = new Peer { assignedSlot = 1, participantId = Guid.NewGuid() };
             // Timeout has removed the first connection but reserved its old run identity.
-            p.peers.Add(3, live);
+            p.peers.Add(new PeerHandle { id = 3 }, live);
             p.participants.Add(live.participantId, live);
             p.participants.Add(timedOut.participantId, timedOut);
             p.lobbyMembers = 0x0B;
@@ -137,12 +122,18 @@ namespace EtgMultiplayer {
             p.gunslingerRelayRules = RunDifficultyRules.CreateNormal();
             p.gunslingerRelayRules.ActiveFloorPlayerCount = 3;
             p.gunslingerRelayRules.ChallengeMode = 2;
-            p.lockedRunDifficultyRules = p.gunslingerRelayRules;
+            p.LockRunDifficultyOnSessionStart(3, p.gunslingerRelayRules);
             Check(p.LobbySeatReservationMask() == 0x0B, "pre-restart reserve must include three seats");
             return p;
         }
         private static void Verify(EtgMultiplayerPlugin p, byte mask, int count, float hp) {
             Check(p.LobbySeatReservationMask() == 0x09, "participant run did not rebuild from live peers");
+            Peer live = p.peers[new PeerHandle { id = 3 }];
+            Peer reserved;
+            Check(p.participants.Count == 1 && p.participants.TryGetValue(live.participantId, out reserved) && reserved == live && live.loadedFloor == 0,
+                "restart must retain only the connected identity and reset its floor");
+            Check(p.runFloorDifficulty.HasPendingFloor && p.runFloorDifficulty.PendingEpoch == p.sessionEpoch
+                && p.runFloorDifficulty.PendingGeneration == 1, "start must freeze the first floor before the next lookup");
             var rules = p.LockOrGetFloorDifficulty(p.sessionEpoch, 1u);
             float actual = rules.ComputeEffectiveMobHpMultiplier(rules.ActiveFloorPlayerCount);
             Check(p.lobbyLoadMembers == mask && rules.ActiveFloorPlayerCount == count
@@ -172,15 +163,15 @@ namespace EtgMultiplayer {
 }
 '@
 )
-$dir = Join-Path (Plain ([IO.Path]::GetTempPath())) ('.sync-2397-' + [Guid]::NewGuid().ToString('N'))
+$dir = Join-Path (Get-TestInputPlainItem ([IO.Path]::GetTempPath())).FullName ('.sync-2397-' + [Guid]::NewGuid().ToString('N'))
 $null = New-Item -ItemType Directory -Path $dir
 try {
-    $null = Plain $dir
+    $null = Get-TestInputPlainItem $dir
     $file = Join-Path $dir 'fixture.cs'
     $exe = Join-Path $dir 'fixture.exe'
     [IO.File]::WriteAllLines($file, [string[]]$code, [Text.UTF8Encoding]::new($false))
     $fw = Join-Path $env:WINDIR 'Microsoft.NET/Framework/v4.0.30319'
-    & (Join-Path $fw 'csc.exe') /nologo /noconfig /utf8output /langversion:5 /codepage:65001 /nowarn:0649,0414 "/r:$fw\System.dll" "/out:$exe" $file $rules
+    & (Join-Path $fw 'csc.exe') /nologo /noconfig /utf8output /langversion:5 /codepage:65001 /nowarn:0649,0414 "/r:$fw\System.dll" "/out:$exe" $file
     $compileExit = $LASTEXITCODE
     Write-Output "Framework csc /langversion:5 exit=$compileExit"
     if ($compileExit) { throw "Compiler exit $compileExit" }
@@ -189,10 +180,10 @@ try {
     Write-Output "Fixture exit=$fixtureExit"
     if ($fixtureExit) { throw "Fixture exit $fixtureExit" }
 } finally {
-    $null = Plain $dir
+    $null = Get-TestInputPlainItem $dir
     foreach ($artifact in @($file, $exe)) {
         if ($artifact -and (Test-Path -LiteralPath $artifact -PathType Leaf)) {
-            Remove-Item -LiteralPath (Plain $artifact)
+            Remove-Item -LiteralPath (Get-TestInputPlainItem $artifact).FullName
         }
     }
     [IO.Directory]::Delete($dir, $false)

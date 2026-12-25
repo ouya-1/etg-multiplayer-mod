@@ -56,7 +56,7 @@ using System.Reflection;
 using UnityEngine;
 namespace UnityEngine {
     static class Time { public const float unscaledTime = 1f; }
-    static class BraveTime { public const float DeltaTime = 1f / 60f; }
+    static class BraveTime { public static float DeltaTime = 1f / 60f; }
     struct Vector2 { public static readonly Vector2 up = new Vector2(); }
     // The watchdog retains the root separately from the actor. Model Unity's destroyed == null.
     class Object {
@@ -255,6 +255,28 @@ namespace EtgMultiplayer {
                 && client.retiringVisuals.Count(RetiringVisualReason.ClipDone) == 1 && client.retiringVisuals.Mismatches == 0
                 && client.retiringVisuals.Count(RetiringVisualReason.Timeout) == 0, label + " ClipDone, never timeout");
         }
+        static void Watchdog(bool replaceOwner) {
+            var controller = new AgunimDeathController();
+            var actor = controller.actor = new AIActor { controller = controller };
+            var client = Instance = new EtgMultiplayerPlugin { IsClient = true, currentFloorDescriptor = new FloorDescriptor { scene = "tt_castle" } };
+            int token = actor.gameObject.GetInstanceID();
+            BraveTime.DeltaTime = 0.5f;
+            Check(!client.Streamed(actor, DeathFlagsBoss, false) && controller.nativeCalls == 1, "watchdog starts generic replay");
+            var routine = client.activeEnemyDeaths[token].routine;
+            if (replaceOwner) {
+                var successor = new EnemyDeathPlayback { body = new GameObject() };
+                client.activeEnemyDeaths[token] = successor;
+                EnemyDeathPlayback current;
+                Check(!routine.MoveNext() && client.activeEnemyDeaths.TryGetValue(token, out current) && current == successor && successor.body.destroyed == 0
+                    && actor.gameObject.destroyed == 0 && client.retiringVisuals.Disposed == 0, "stale watchdog cannot retire a reused token");
+                return;
+            }
+            for (int tick = 1; tick < 12; tick++)
+                Check(routine.MoveNext() && actor.gameObject.destroyed == 0 && client.retiringVisuals.Active == 1, "no early watchdog release");
+            Check(!routine.MoveNext() && actor.gameObject.destroyed == 1 && client.activeEnemyDeaths.Count == 0
+                && client.retiringVisuals.Active == 0 && client.retiringVisuals.Count(RetiringVisualReason.Timeout) == 1
+                && client.retiringVisuals.Disposed == 1 && client.retiringVisuals.Mismatches == 0, "stalled replay retires once at six seconds");
+        }
         public static int Main() {
             Check(DeathFlagsBoss == 1, "boss terminal flag");
             foreach (string scene in new[] { "tt_castle", "tt_bossrush", "fs_robot", "", null })
@@ -262,6 +284,8 @@ namespace EtgMultiplayer {
             Run("fs_bullet", new AgunimDeathController(), true, false, true);
             Run("FS_BULLET", new AgunimDeathController(), true, true, false);
             Run("tt_bullethell", new LichDeathController(), true, false, false);
+            Watchdog(false);
+            Watchdog(true);
             Console.WriteLine("AGUNIM_PAST_GUARD checks=" + checks + " failures=" + failures + " native=false");
             return failures == 0 ? 0 : 1;
         }
@@ -280,5 +304,7 @@ try {
     & $exe
     if ($LASTEXITCODE) { throw 'Agunim Past regression' }
 } finally {
-    Remove-Item -LiteralPath $temp -Recurse -Force
+    [IO.File]::Delete($slice)
+    [IO.File]::Delete($exe)
+    [IO.Directory]::Delete($temp)
 }

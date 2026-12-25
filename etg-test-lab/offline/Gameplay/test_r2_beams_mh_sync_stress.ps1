@@ -12,27 +12,18 @@ if (!$EmitMembers) {
 # Called inside the relay projection, not a separate model of the sender/receiver.
 Get-Members 'EtgMultiplayerShadowPlayer.cs' @('PendingPrimary','PrimaryInbox','primaryInbox','transformedGunTargetIds','EffectiveGunPickupId')
 Get-Members 'EtgMultiplayerPlayerShots.cs' @('CloneShotSource820')
-# The relay fixture has no Unity synergy components.
-@'
-private class VolleyReplacementSynergyProcessor : Component {
-    public bool isActiveAndEnabled;
-    public ProjectileVolleyData SynergyVolley;
-    public int RequiredSynergy;
-}
-private class ModifyProjectileSynergyProcessor : global::ModifyProjectileSynergyProcessor {
-    public bool isActiveAndEnabled;
-    public int SynergyToCheck;
-}
-'@
 Get-Members 'EtgMultiplayerPlayerMeshes.cs' @(
     'MeshWireSignature','ServiceLocalPlayerMesh','RelayPlayerMeshPacket','MeshSendFramesPerTick',
     'MaxQueuedMeshSendBytes','meshChunkSends','meshChunkEnvelopes','CreateMeshChunkEnvelopes',
     'meshFramesStartedThisTick','meshSkippedUnchanged','meshBudgetDeferrals',
     'meshFrameSendMsMax','meshFrameBytesMax','meshDirtyLatencyMsMax')
 Get-Members 'EtgMultiplayerWorld.cs' @('IsWorldSessionEnvelopeReady','CurrentWorldFloor','TryWrapWorldPacketInto')
+$hazardIndex = New-TestInputIndex -SourceFiles (Join-Path $src 'Networking/EtgMultiplayerMovingHazardWire.cs')
+(Get-TestMember -Index $hazardIndex -Id 'T:EtgMultiplayer.MovingHazardWire').Source -creplace '\b(StructLayout|LayoutKind|FieldOffset)\b','System.Runtime.InteropServices.$1'
+Get-Members 'EtgMultiplayerMovingHazards.cs' @('NextSequence','AcceptSequence','ComputeMovingHazardCorrection','ShouldCorrectSpinningTrapAngle') 'MovingHazardReplication'
 'private static class WireProtocol {'
 Get-Members 'EtgMultiplayerProtocol.cs' @(
-    'EnvelopeSize','DatagramBudget','MaxInnerPayload','Magic','ReservedMustBeZero','MsgWorldEnvelope',
+    'Revision','EnvelopeSize','DatagramBudget','MaxInnerPayload','Magic','ReservedMustBeZero','MsgWorldEnvelope',
     'OffsetMagic','OffsetEnvelopeType','OffsetScope','OffsetFloor','OffsetSessionEpoch','OffsetWireSessionId',
     'OffsetOriginBinding','OffsetInnerLength','OffsetReserved','ScopeControl','ScopeRun','ScopeFloor',
     'ScopeUnknown','RunScopedTypes','ControlScopedTypes','ScopeOf') 'WireProtocol'
@@ -266,6 +257,30 @@ private void CheckOwnerScope(PlayerController player) {
     nativeCombatOwner=null;
     Console.WriteLine("PASS direct item damage: local owner only, previous scope restored after exception");
 }
+private static void CheckMovingHazards() {
+    var hazards=new[] {
+        new MovingHazardWire.Record { Id=7, Kind=MovingHazardWire.KindMovingPlatform, CurrentIndex=3, X=2f, Y=-1f,
+            Flags=MovingHazardWire.FlagNodeDelay, WaitSeconds=.75f, WaitSequence=9 },
+        new MovingHazardWire.Record { Id=8, Kind=MovingHazardWire.KindSpinningTrap, Value=3f }
+    };
+    uint sent=uint.MaxValue, last=uint.MaxValue, received;
+    byte[] packet=MovingHazardWire.Encode(NextSequence(ref sent),WireProtocol.Revision,hazards);
+    MovingHazardWire.Record[] rows;
+    Require(packet.Length==68 && packet[4]==0x7f && packet[7]==255 && packet[6]==2,"hazard wire layout");
+    Require(MovingHazardWire.TryRead(packet,WireProtocol.Revision,out received,out rows)
+        && received==1 && AcceptSequence(ref last,received) && !AcceptSequence(ref last,received)
+        && !AcceptSequence(ref last,uint.MaxValue) && last==1,"hazard wrap/duplicate/stale");
+    Require(rows.Length==2 && rows[0].Id==7 && rows[0].WaitSeconds==.75f && rows[0].WaitSequence==9
+        && rows[1].Id==8 && rows[1].Value==3f,"hazard round trip");
+    float correctedX,correctedY;
+    Require(ComputeMovingHazardCorrection(0,0,rows[0].X,rows[0].Y,3,rows[0].CurrentIndex,out correctedX,out correctedY)==1
+        && correctedX==1f && correctedY==-.5f && !ShouldCorrectSpinningTrapAngle(358,rows[1].Value)
+        && ShouldCorrectSpinningTrapAngle(357,rows[1].Value),"hazard phase correction");
+    packet[17]=0;
+    Require(!MovingHazardWire.Valid(packet,WireProtocol.Revision)
+        && !MovingHazardWire.TryRead(packet,WireProtocol.Revision,out received,out rows) && rows==null,"delay without flag");
+    Console.WriteLine("PASS moving hazards: 0x7F platform wait and spin, wrap, duplicate/stale rejection, unflagged delay rejected");
+}
 private int RunR2Stress() {
     var method=typeof(GC).GetMethod("GetAllocatedBytesForCurrentThread",Type.EmptyTypes);
     Require(method!=null,"allocation counter required");
@@ -275,6 +290,7 @@ private int RunR2Stress() {
     CheckRelay();
     CheckBatch(allocated);
     CheckChildren(allocated);
+    CheckMovingHazards();
     CheckItems(GameManager.Instance.PrimaryPlayer);
     CheckOwnerScope(GameManager.Instance.PrimaryPlayer);
     return 0;

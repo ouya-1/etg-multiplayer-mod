@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using UnityEngine;
+using Port = EtgMultiplayer.EtgMultiplayerPlugin.ProjectileLifecyclePort;
+using NetworkProjectile = EtgMultiplayer.EtgMultiplayerPlugin.NetworkProjectile;
 
 // Only containers and native physics integration are fixtures. The packet decoder
 // and complete host/client sync members are extracted verbatim by the runner.
@@ -16,6 +18,7 @@ namespace UnityEngine
         public static Vector2 one { get { return new Vector2(1, 1); } }
         public float sqrMagnitude { get { return x * x + y * y; } }
         public float magnitude { get { return (float)Math.Sqrt(sqrMagnitude); } }
+        public Vector2 normalized { get { return magnitude > 0 ? this / magnitude : zero; } }
         public static Vector2 operator +(Vector2 a, Vector2 b) { return new Vector2(a.x + b.x, a.y + b.y); }
         public static Vector2 operator -(Vector2 a, Vector2 b) { return new Vector2(a.x - b.x, a.y - b.y); }
         public static Vector2 operator *(Vector2 a, float b) { return new Vector2(a.x * b, a.y * b); }
@@ -74,7 +77,11 @@ public sealed class SpeculativeRigidbody
     public int reinitializations;
     public void Reinitialize() { reinitializations++; }
 }
-public sealed class ProjectileData { public float damage; }
+public sealed class ProjectileData { public float damage, speed; }
+public sealed class AIActor { }
+public sealed class tk2dSpriteAnimationClip { public float fps; public Sprite[] frames; }
+public enum CollisionLayer { PlayerHitBox }
+public static class CollisionMask { public static int LayerToMask(CollisionLayer layer) { return 1; } }
 public sealed class SpriteCollection { public int[] spriteDefinitions = new int[8]; }
 public sealed class Sprite
 {
@@ -101,6 +108,8 @@ public sealed class Projectile
     public readonly SpeculativeRigidbody specRigidbody = new SpeculativeRigidbody();
     public readonly Sprite sprite = new Sprite();
     public bool IsReflectedBySword;
+    public int LastReflectedSlashId;
+    public Action<Projectile> OnDestruction;
     public ProjectileTrailRendererController TrailRendererController;
     public CoreDamageTypes damageTypes;
     public bool IsBlackBullet, collidesWithPlayer = true;
@@ -124,14 +133,45 @@ namespace EtgMultiplayer
     public sealed class ProjectileReflectionAgunimState { }
     public sealed class ProjectileReflectionLeaseLookup { }
     public sealed class ProjectileReflectionMessageDelivery { }
+    internal static class ProjectileReflectionAgunimNative
+    {
+        internal static bool IsReflectable(Projectile projectile) { return false; }
+    }
+    internal sealed partial class ProjectileReplicaLifecycle
+    {
+        private static tk2dSpriteAnimationClip FindLoop(NetworkProjectile state, int id, bool host, out int index)
+        { index = 0; return null; }
+        private Projectile ResolveProjectilePrefab(Port port, NetworkProjectile state, object owner)
+        { return port.Fixture.ResolveProjectilePrefab(state, owner); }
+        private bool CreateRemoteProjectile(Port port, NetworkProjectile state)
+        { return port.Fixture.CreateRemoteProjectile(state); }
+        private void TickRemoteProjectilePresentation(Port port, Projectile projectile, float delta) { }
+        private void ReplayPreparedRemoteProjectileTerminal(Port port, uint id, NetworkProjectile state, byte effects)
+        { port.Fixture.ReplayPreparedRemoteProjectileTerminal(id, state, effects); }
+        private void StopRemoteProjectilePresentation(Port port, Projectile projectile, bool tombstone, byte effects)
+        { port.Fixture.StopRemoteProjectilePresentation(projectile, tombstone, effects); }
+    }
     public partial class EtgMultiplayerPlugin
     {
-        private sealed class RemoteProjectileExplosion { }
+        internal partial struct ProjectileLifecyclePort
+        {
+            internal EtgMultiplayerPlugin Fixture { get { return owner; } }
+            internal static bool LoopHasFrame(tk2dSpriteAnimationClip clip, int id) { throw new NotSupportedException(); }
+            internal static bool MatchesCorpseSprite(SpriteCollection collection, uint key, int id) { throw new NotSupportedException(); }
+            internal static uint TrapBulletHash(NetworkProjectile state) { throw new NotSupportedException(); }
+            internal object ResolveCorpseCollection(NetworkProjectile state, object actor) { throw new NotSupportedException(); }
+            internal bool TickClientReflectionPrediction(NetworkProjectile state, Projectile projectile, float now, float delta) { throw new NotSupportedException(); }
+            internal void AbortClientReflectionPrediction(NetworkProjectile state, string reason) { throw new NotSupportedException(); }
+            internal float Tier0ReflectionPresentationDelay() { throw new NotSupportedException(); }
+            internal void RestoreProjectileRange(Projectile projectile) { }
+            internal void AddTrackedCollisionLayerIgnoreOverride(Projectile projectile, int mask) { }
+        }
         private enum ProjectileReflectionPhase { AwaitingApplication }
         private sealed class HostProjectileReflection
         {
             public ReflectionAuthority authority;
             public ReflectionEndpoint endpoint;
+            public float applicationDeadline, nextStoppedSample;
         }
         private sealed class ReflectionAuthority
         {
@@ -161,26 +201,20 @@ namespace EtgMultiplayer
         private bool HostReflectionCurrent(HostProjectileReflection state) { return false; }
         private bool ReflectionTransportPeerCurrent(ReflectionTransportPeer peer) { return false; }
         // #246：生成路径引用的 Lease.cs 诊断/时钟成员在 PlayerShotLease.cs（不在本编译集），按边界补齐。
-        private long sourceClockNetGaps, sourceClockSourceStalls, sourceClockRelocations, sourceClockAnomalies;
         private void SourceClockDiagLog() { }
         private static uint SourceMillisNow() { return 0u; }
         private void SourceClockCountMode(byte mode) { }
         private void LogBoth(string message) { }
         // #920：snapshot/remove/TTL/pending 分支抽取产品成员；原生创建与终点效果仍是边界夹具。
         // 多变量声明字段未进抽取名单，按产品签名补最小 stub（星饥饿诊断分支，本夹具不判读数）。
-        private float replicaStarveSince, replicaStarveMaxAge;
-        private int replicaStarveEvents, replicaStarveFrames, replicaStarveCoalesced, replicaStarveLogs;
-        private long projectileTombstoneSkips;
         private bool hosting, IsClient = true;
         private const uint Magic = 0x4D475445;
         private const byte ProtocolRevision = 255;
         // Challenge bank resolution is not instantiated by this general motion fixture.
         private const byte RoomChallengeProjectileKind = 4;
-        private long pendingProjectileTemplateDrops, pendingProjectileOverflowDrops, pendingProjectileTemplateRetries;
-        private long trapBulletIndexMisses;
         private double currentDatagramQueueDelay;
         private readonly HashSet<int> missingEnemyIds = new HashSet<int>();
-        private sealed class EnemyState { public object actor; }
+        private sealed class EnemyState { public AIActor actor; }
         private readonly Dictionary<int, EnemyState> enemyStates = new Dictionary<int, EnemyState>();
         private static int checks, failures;
         private static string selectedCase = "all";
@@ -191,7 +225,6 @@ namespace EtgMultiplayer
         private void ApplyMeduziProjectileVisual(uint id, Projectile projectile) { }
         private void CaptureMeduziProjectileVisual(uint id, Projectile projectile) { }
         private void TickMeduziProjectileVisuals() { }
-        private void TickRemoteProjectilePresentation(Projectile projectile, float delta) { }
         // Exercise the normal packet writer, not the optional performance experiment.
         private static class PerfArms { public static bool Candidate(string name) { return false; } }
         // #246：提取的 HandleProjectileSnapshot 调 Lease 文件的 trace 记录；本测不编译 Lease，最小 stub。
@@ -207,18 +240,18 @@ namespace EtgMultiplayer
         private int fixtureRestores, fixturePoolReturns;
         private byte fixtureTerminalEffects;
         private readonly Projectile fixturePrefab = new Projectile();
-        private Projectile ResolveProjectilePrefab(NetworkProjectile state, object owner)
+        internal Projectile ResolveProjectilePrefab(NetworkProjectile state, object owner)
         {
             if (!fixtureCreationEnabled) throw new InvalidOperationException("Unexpected native template resolution");
             return fixturePrefab;
         }
-        private bool CreateRemoteProjectile(NetworkProjectile state)
+        internal bool CreateRemoteProjectile(NetworkProjectile state)
         {
             if (!fixtureCreationEnabled) throw new InvalidOperationException("Unexpected native create");
             state.projectile = new Projectile();
             state.createdAt = Time.unscaledTime;
-            remoteProjectiles.Add(state.id, state);
-            remoteProjectileIds.Add(state.projectile, state.id);
+            projectilesState.remoteProjectiles.Add(state.id, state);
+            projectilesState.remoteProjectileIds.Add(state.projectile, state.id);
             ApplyProjectileVisual(state);
             fixtureCreates++;
             return true;
@@ -227,27 +260,25 @@ namespace EtgMultiplayer
         private void ForgetMeduziProjectileVisual(uint id) { }
         private void PerfDangerTerminal(double milliseconds) { }
         private void RememberClientReflectionProjection(Projectile projectile, uint id) { fixtureRetiredProjections++; }
-        private void StopRemoteProjectilePresentation(Projectile projectile, bool tombstone, byte terminalEffects)
+        internal void StopRemoteProjectilePresentation(Projectile projectile, bool tombstone, byte terminalEffects)
         {
             fixtureLiveTerminals++; fixtureTerminalEffects = terminalEffects;
             projectile.gameObject.activeInHierarchy = false; projectile.collidesWithPlayer = false;
         }
         private void RestoreReusedComponentState(Projectile projectile) { fixtureRestores++; }
         private bool TryReturnProjectileToPool(Projectile projectile) { fixturePoolReturns++; return true; }
-        private void ReplayPreparedRemoteProjectileTerminal(uint id, NetworkProjectile state, byte terminalEffects)
+        internal void ReplayPreparedRemoteProjectileTerminal(uint id, NetworkProjectile state, byte terminalEffects)
         { fixturePreparedTerminals++; fixtureTerminalEffects = terminalEffects; }
         private void AbandonPreparedProjectile(NetworkProjectile state, bool destroy)
         {
             state.projectile.gameObject.activeInHierarchy = false; state.projectile.collidesWithPlayer = false;
-            preparedProjectiles.Remove(state.id);
+            projectilesState.preparedProjectiles.Remove(state.id);
         }
-        private void CaptureEnemyProjectile(Projectile projectile) { }
-        private void RemoveHostProjectile(uint id) { hostProjectiles.Remove(id); }
-        private void BroadcastWorldPacket(byte[] packet) { published = packet; }
+        private void RecycleHostProjectileStates() { }
+        private void RescanEnemyProjectiles() { throw new NotSupportedException(); }
+        private void RemoveHostProjectilesBatched(List<uint> removed) { throw new NotSupportedException(); }
+        private bool BroadcastWorldPacket(byte[] packet) { published = packet; return true; }
         // #248 夹具 stub：本测不验证原生组调度，仅验证 handler 对三类映射的既有终点分支。
-        private readonly Dictionary<uint, NetworkProjectile> preparedProjectiles = new Dictionary<uint, NetworkProjectile>();
-        private readonly BirthGroupLedger birthGroupLedger = new BirthGroupLedger();
-        private bool birthGroupScanCapture;
         private void BirthGroupDiagLog() { }
         private bool FlushBirthGroupBatch(bool fallback) { return false; }
         private void TickBirthGroups() { }
@@ -257,8 +288,8 @@ namespace EtgMultiplayer
         {
             NetworkProjectile state = new NetworkProjectile { id = id, projectile = new Projectile() };
             state.projectile.transform.position = new Vector3(x, y, -1);
-            remoteProjectiles.Add(id, state);
-            remoteProjectileIds.Add(state.projectile, id);
+            projectilesState.remoteProjectiles.Add(id, state);
+            projectilesState.remoteProjectileIds.Add(state.projectile, id);
             return state;
         }
         private void Receive(uint id, uint sequence, float x, float y, float vx, float vy, float arrival, float apply,
@@ -268,6 +299,7 @@ namespace EtgMultiplayer
             currentDatagramQueueDelay = apply - arrival;
             // #246（Revision 135）：0x30 头 12→16B（[5]=Revision、[7]=0、[12..15] 源时刻）；记录起点 +4。
             byte[] packet = new byte[ProjectileHeaderSize + ProjectileRecordSize];
+            Array.Copy(BitConverter.GetBytes(Magic), packet, 4);
             Array.Copy(BitConverter.GetBytes(sequence), 0, packet, 8, 4);
             packet[4] = 0x30; packet[5] = ProtocolRevision; packet[6] = 1; packet[7] = 0;
             // 旧轨迹用例默认无网络延迟（departure=arrival）；弱网用例显式给真实发车时刻，
@@ -291,7 +323,7 @@ namespace EtgMultiplayer
             Time.unscaledDeltaTime = dt;
             Time.frameCount++;
             TickProjectileSync(dt);
-            foreach (NetworkProjectile state in remoteProjectiles.Values)
+            foreach (NetworkProjectile state in projectilesState.remoteProjectiles.Values)
             {
                 Projectile p = state.projectile;
                 Vector2 delta = p.specRigidbody.Velocity * BraveTime.DeltaTime;
@@ -377,7 +409,7 @@ namespace EtgMultiplayer
                 source.projectile.TrailRendererController.customTrailRenderer.lifeTime = 0f;
                 source.projectile.TrailRendererController.customTrailRenderer.emit = false;
                 host.ReadHostProjectile(source);
-                byte[] previous = host.published;
+                byte[] previous = (byte[])host.published.Clone();
                 host.BroadcastProjectileChunk(new List<NetworkProjectile> { source }, 0, 1, 10000u);
                 client.HandleProjectileSnapshot(host.published);
                 client.ApplyProjectileVisual(replica);
@@ -385,7 +417,7 @@ namespace EtgMultiplayer
                 client.ApplyProjectileVisual(replica);
                 Require(replica.projectile.TrailRendererController.customTrailRenderer.lifeTime == 0f
                     && !replica.projectile.TrailRendererController.customTrailRenderer.emit
-                    && client.remoteProjectiles.ContainsKey(1),
+                    && client.projectilesState.remoteProjectiles.ContainsKey(1),
                     "Terminal stop was restarted by a stale packet or retired the live projectile.");
             });
             Case("trail-stop-lifetime-boundary-rejects-invalid-values", delegate {
@@ -453,7 +485,7 @@ namespace EtgMultiplayer
                             i % 2 == 0 ? 260 : 0, i % 3 == 0 ? -44 : 0, 10 + n * .05f, 10 + n * .05f);
                     }
                 p.Step(10.12f, 1f / 60);
-                foreach (NetworkProjectile s in p.remoteProjectiles.Values)
+                foreach (NetworkProjectile s in p.projectilesState.remoteProjectiles.Values)
                 {
                     Vector2 xy = s.projectile.transform.position;
                     Require(xy.magnitude > 5.98f && xy.magnitude < 6.01f, "Uniform ring was deformed by per-bullet velocity.");
@@ -589,29 +621,33 @@ namespace EtgMultiplayer
                         p.Receive(1, (uint)sample + 1, sample * .25f, 0, 0, 0, arrival, now, departure);
                         Require(s.sequence == (uint)sample + 1 && s.sourceMillis == SourceClock.ToMillis(departure)
                             && s.position.x == sample * .25f && s.motion.Count == Math.Min(sample + 1, 8)
-                            && Math.Abs(s.motion.NewestTime - SourceClock.Map(s.sourceMillis, p.projectileSourceOffset.Offset)) < .001f,
+                            && Math.Abs(s.motion.NewestTime - SourceClock.Map(s.sourceMillis, p.projectilesState.projectileSourceOffset.Offset)) < .001f,
                             "An ordered delayed sample failed to update the complete handler's sequence/source/history.");
                         sample++;
                     }
                     p.Step(now, 1f / 60f);
-                    Require(s.clock.DisplayTime >= previousDisplay && p.remoteProjectiles.ContainsKey(1),
+                    Require(s.clock.DisplayTime >= previousDisplay && p.projectilesState.remoteProjectiles.ContainsKey(1),
                         "The 60Hz display clock rewound or the delayed live replica expired.");
                     previousDisplay = s.clock.DisplayTime;
                 }
-                Require(sample == 40 && negativeDrifts > 0 && p.sourceClockAnomalies == 0,
+                Require(sample == 40 && negativeDrifts > 0 && p.playerShotSourceClock.Anomalies == 0,
                     "The stream did not exercise accepted negative drift beyond 250ms.");
                 uint sequence = s.sequence, sourceMillis = s.sourceMillis;
-                float newest = s.motion.NewestTime, position = s.position.x;
+                float newest = s.motion.NewestTime, position = s.position.x, lastPacket = s.lastPacket;
                 p.Receive(1, sequence + 1, 999, 0, 0, 0, now + .01f, now + .01f, now + 1f);
                 Require(s.sequence == sequence && s.sourceMillis == sourceMillis && s.position.x == position
-                    && s.motion.NewestTime == newest && p.sourceClockAnomalies == 1
-                    && Math.Abs(s.lastPacket - (now + .01f)) < .001f,
-                    "Positive drift no longer rejects the sample while refreshing freshness.");
+                    && s.motion.NewestTime == newest && p.playerShotSourceClock.Anomalies == 1
+                    && s.lastPacket == lastPacket && p.projectilesState.projectileSourceOffset.RejectedAges == 1,
+                    "A future sample changed accepted state or refreshed freshness.");
                 p.Receive(1, sequence + 2, 1000, 0, 0, 0, now + .02f, now + .02f, now + 1f, 0x82);
-                Require(s.sequence == sequence + 2 && s.position.x == 1000 && s.relocateFrame
-                    && p.sourceClockRelocations == 1 && p.sourceClockAnomalies == 1
-                    && Math.Abs(s.clock.DisplayTime - (now + .02f - ProjectileMotionHistory.Delay)) < .001f,
-                    "Explicit relocation lost its existing history/clock exemption.");
+                Require(s.sequence == sequence && s.lastPacket == lastPacket && s.motion.NewestTime == newest
+                    && !s.relocateFrame && p.playerShotSourceClock.Relocations == 0 && p.playerShotSourceClock.Anomalies == 2,
+                    "Relocation bypassed the packet source-clock gate.");
+                p.Receive(1, sequence + 3, 1000, 0, 0, 0, now + .03f, now + .03f, now - .02f, 0x82);
+                Require(s.sequence == sequence + 3 && s.position.x == 1000 && s.relocateFrame
+                    && p.playerShotSourceClock.Relocations == 1 && p.playerShotSourceClock.Anomalies == 2
+                    && Math.Abs(s.clock.DisplayTime - (now + .03f - ProjectileMotionHistory.Delay)) < .001f,
+                    "Valid relocation did not realign the display clock.");
             });
             Case("unknown-reliable-remove-before-snapshot-never-creates-live-bullet", delegate {
                 EtgMultiplayerPlugin p = new EtgMultiplayerPlugin { fixtureCreationEnabled = true };
@@ -620,14 +656,14 @@ namespace EtgMultiplayer
                 {
                     p.Receive(1, arrival < 11f ? 1u : 2u, 7, 0, 20, 0, arrival, arrival, 10f);
                     p.Step(arrival, 1f / 60f);
-                    Require(p.removedProjectileIds.Contains(1) && p.pendingProjectiles.Count == 0
-                        && p.preparedProjectiles.Count == 0 && p.remoteProjectiles.Count == 0
-                        && p.remoteProjectileIds.Count == 0 && p.fixtureCreates == 0,
+                    Require(p.projectilesState.removedProjectileIds.Contains(1) && p.projectilesState.pendingProjectiles.Count == 0
+                        && p.projectilesState.preparedProjectiles.Count == 0 && p.projectilesState.remoteProjectiles.Count == 0
+                        && p.projectilesState.remoteProjectileIds.Count == 0 && p.fixtureCreates == 0,
                         "A snapshot after the unknown terminal remove created pending/live damage, including after 2s.");
                 }
-                Require(p.projectileUnknownRemovals == 1 && p.projectileTombstoneSkips == 2
-                    && p.lateCreateProjectileIds.Count == 0 && p.projectileLateCreateAttempted == 0
-                    && p.projectileLateCreateRecovered == 0 && p.fixtureLiveTerminals == 0 && p.fixturePreparedTerminals == 0,
+                Require(p.projectilesState.projectileUnknownRemovals == 1 && p.projectilesState.captureLedger.TombstoneSkips == 2
+                    && p.projectilesState.lateCreateProjectileIds.Count == 0 && p.projectilesState.captureLedger.LateCreateAttempts == 0
+                    && p.projectilesState.projectileLateCreateRecovered == 0 && p.fixtureLiveTerminals == 0 && p.fixturePreparedTerminals == 0,
                     "Unknown removal fabricated a recovered create or a terminal object.");
             });
             Case("reliable-remove-preserves-live-pending-prepared-endpoints", delegate {
@@ -635,7 +671,7 @@ namespace EtgMultiplayer
                 {
                     EtgMultiplayerPlugin p = new EtgMultiplayerPlugin { fixtureCreationEnabled = true };
                     p.Receive(1, 7, 3, 0, 20, 0, 10, 10);
-                    NetworkProjectile state = p.pendingProjectiles[1];
+                    NetworkProjectile state = p.projectilesState.pendingProjectiles[1];
                     state.birthGroupKey = 0; // Ordinary pending boundary; native birth-group scheduling is outside this fixture.
                     if (stage == "live")
                     {
@@ -646,17 +682,18 @@ namespace EtgMultiplayer
                     }
                     else if (stage == "prepared")
                     {
-                        p.pendingProjectiles.Remove(1);
+                        p.projectilesState.pendingProjectiles.Remove(1);
                         state.projectile = new Projectile();
-                        p.preparedProjectiles.Add(1, state);
+                        p.projectilesState.preparedProjectiles.Add(1, state);
                     }
+                    Projectile retired = state.projectile;
                     Time.unscaledTime = 10.01f;
                     p.DestroyRemoteProjectile(1, true, 8);
                     p.Receive(1, 8, 99, 0, 20, 0, 10.02f, 10.02f);
                     p.Step(10.02f, 1f / 60f);
-                    Require(p.removedProjectileIds.Contains(1) && p.pendingProjectiles.Count == 0
-                        && p.preparedProjectiles.Count == 0 && p.remoteProjectiles.Count == 0
-                        && p.remoteProjectileIds.Count == 0 && p.projectileUnknownRemovals == 0
+                    Require(p.projectilesState.removedProjectileIds.Contains(1) && p.projectilesState.pendingProjectiles.Count == 0
+                        && p.projectilesState.preparedProjectiles.Count == 0 && p.projectilesState.remoteProjectiles.Count == 0
+                        && p.projectilesState.remoteProjectileIds.Count == 0 && p.projectilesState.projectileUnknownRemovals == 0
                         && p.fixtureCreates == (stage == "live" ? 1 : 0),
                         stage + " terminal did not close all mappings or allowed a stale snapshot resurrection.");
                     Require(p.fixtureLiveTerminals == (stage == "live" ? 1 : 0)
@@ -665,8 +702,11 @@ namespace EtgMultiplayer
                         && p.fixtureRestores == (stage == "live" ? 1 : 0)
                         && p.fixturePoolReturns == (stage == "live" ? 1 : 0)
                         && (stage == "pending" || (p.fixtureTerminalEffects == 8
-                            && !state.projectile.gameObject.activeInHierarchy && !state.projectile.collidesWithPlayer)),
+                            && !retired.gameObject.activeInHierarchy && !retired.collidesWithPlayer)),
                         stage + " lost its existing terminal callback/retirement path.");
+                    if (stage != "prepared")
+                        Require(state.projectile == null && state.id == 0 && p.projectilesState.clientProjectileStatePool.Peek() == state,
+                            stage + " did not reset and release the detached state.");
                 }
             });
             Case("queued-packets-use-arrival-not-drain-time", delegate {
@@ -711,7 +751,7 @@ namespace EtgMultiplayer
                 p.Receive(1, 1, 0, 0, 0, 0, 10f, 10f);
                 p.Step(10.05f, 1f / 60f);
                 p.Step(10.10f, 1f / 60f, 0f);
-                float pausedDisplayTime = p.replicaPresentationTime;
+                float pausedDisplayTime = p.projectilesState.replicaPresentationTime;
                 NetworkProjectile arriving = p.Replica(2);
                 p.Receive(2, 1, 12, 0, 0, 0, 10.30f, 10.30f);
                 Require(arriving.clock.DisplayTime == pausedDisplayTime,
@@ -724,7 +764,7 @@ namespace EtgMultiplayer
                 p.Step(10.05f, 1f / 60f);
                 p.Step(10.10f, 1f / 60f, 0f);
                 p.Receive(1, 2, 1, 0, 0, 0, 10.40f, 10.40f, 10.35f);
-                Require(state.sequence == 2 && state.motion.Count == 2 && p.sourceClockAnomalies == 0,
+                Require(state.sequence == 2 && state.motion.Count == 2 && p.playerShotSourceClock.Anomalies == 0,
                     "A current source sample was rejected against the frozen local presentation clock.");
                 Require(state.clock.DisplayTime < 10.0f,
                     "Receiving an authoritative sample advanced presentation during local hit-stop.");
@@ -733,11 +773,17 @@ namespace EtgMultiplayer
                 EtgMultiplayerPlugin p = new EtgMultiplayerPlugin();
                 NetworkProjectile s = p.Replica(1);
                 for (int n = 0; n < 3; n++) p.Receive(1, (uint)n + 1, n, 0, 20, 0, 10 + n * .05f, 10 + n * .05f);
-                // 0Hz 直线续飞：停包 1.0 秒（60 帧）仍稳定沿直线飞到 ~20.56，不掉线也不失控。
-                for (int n = 0; n < 60; n++) p.Step(10.1f + n / 60f, 1f / 60);
-                float expected1s = 2f + 20f * (10.1f + 59f / 60f - ProjectileMotionHistory.Delay - 10.10f);
-                Require(Math.Abs(s.projectile.transform.position.x - expected1s) < .05f,
-                    "0Hz straight-line cruise diverged over 1s silence.");
+                Require(RemoteProjectileExtrapolationLimit == .5f, "Unexpected extrapolation horizon.");
+                for (int frame = 0; frame < 60; frame++)
+                {
+                    p.Step(10.1f + frame / 60f, 1f / 60);
+                    if (frame < 15) continue;
+                    float expected = 2f + 20f * Math.Min(.5f, s.clock.DisplayTime - 10.1f);
+                    Require(Math.Abs(s.projectile.transform.position.x - expected) < .05f,
+                        "Missing-sample cruise failed to extrapolate then hold at frame " + frame);
+                }
+                Require(Math.Abs(s.projectile.transform.position.x - 12f) < .02f && s.projectile.specRigidbody.Velocity.x == 0f,
+                    "The replica did not hold at the 0.5s horizon during 1s silence.");
                 // 超过 RemoteProjectileExtrapolationLimit 上限后封顶 HOLD。
                 s.clock.Align(10.10f + RemoteProjectileExtrapolationLimit + 1.0f);
                 float cx, cy, cz;
@@ -752,32 +798,46 @@ namespace EtgMultiplayer
                     id = 1, position = new Vector3(0, 0, 0), velocity = new Vector2(10, 0), flags = 2, scale = new Vector2(1, 1)
                 };
                 EtgMultiplayerPlugin.MarkHostProjectileSent(s, 10.00f);
+                Require(HostProjectileKeepaliveSeconds == .4f, "Unexpected keepalive interval.");
+                ResetEnemySendReasons();
                 int sends = 0;
                 for (int tick = 1; tick <= 60; tick++)
                 {
                     float now = 10.00f + tick * 0.05f;
                     s.position = new Vector3(10f * (now - 10.00f), 0f, 0f);
-                    if (EtgMultiplayerPlugin.HostProjectileNeedsSend(s, now))
+                    bool due = EtgMultiplayerPlugin.HostProjectileNeedsSend(s, now);
+                    Require(due == (tick > 1 && tick % 8 == 1), "Unexpected straight-flight send decision at tick " + tick);
+                    if (due)
                     {
                         EtgMultiplayerPlugin.MarkHostProjectileSent(s, now);
                         sends++;
                     }
                 }
-                Require(sends == 0, "Expected 0 follow-up sends (1 birth packet total) across 3s straight flight, got " + sends);
-                // 3.05s 时突然 90 度拐弯：超漂移立即发包，下一 tick 补发 1 个测速确认包，随后再次回到 0Hz。
+                Require(sends == 7 && enemySendReasons.keepalive == sends, "Straight flight sent a non-keepalive update.");
                 Vector3 turnOrigin = new Vector3(30.0f, 0f, 0f);
+                s.velocity = new Vector2(0, 10);
                 int turnSends = 0;
                 for (int tick = 61; tick <= 80; tick++)
                 {
                     float now = 10.00f + tick * 0.05f;
                     s.position = new Vector3(turnOrigin.x, 10f * (now - 13.00f), 0f);
-                    if (EtgMultiplayerPlugin.HostProjectileNeedsSend(s, now))
+                    bool due = EtgMultiplayerPlugin.HostProjectileNeedsSend(s, now);
+                    Require(due == (tick <= 62 || tick % 8 == 1), "Unexpected turn send decision at tick " + tick);
+                    if (due)
                     {
                         EtgMultiplayerPlugin.MarkHostProjectileSent(s, now);
                         turnSends++;
                     }
                 }
-                Require(turnSends == 2, "Expected 1 turn send + 1 reseed confirmation then 0Hz, got " + turnSends);
+                Require(turnSends == 4 && enemySendReasons.velocity == 1 && enemySendReasons.confirm == 1
+                    && enemySendReasons.keepalive == 9, "Expected one turn and one confirmation in addition to the scheduled keepalives.");
+                s.position = new Vector3(30.5f, 10f, 0f);
+                Require(HostProjectileNeedsSend(s, 14.05f) && enemySendReasons.drift == 1,
+                    "A position-only turn did not send the drift correction immediately.");
+                MarkHostProjectileSent(s, 14.05f);
+                s.position = new Vector3(30.5f, 10.5f, 0f);
+                Require(HostProjectileNeedsSend(s, 14.10f) && enemySendReasons.confirm == 2,
+                    "Drift correction did not trigger the follow-up confirmation.");
             });
             Case("wire-layout-remains-compatible", delegate {
                 EtgMultiplayerPlugin p = new EtgMultiplayerPlugin();
@@ -805,11 +865,13 @@ namespace EtgMultiplayer
                         spriteId = (ushort)(65535 - i), angle = -720.25f + i * 37.125f,
                         scale = new Vector2(-.5f + i, 1.25f + i), stoppingTrailLifetime = .03125f * i
                     });
-                p.projectileSequence = uint.MaxValue - 1;
+                typeof(ProjectileCaptureLedgerCore).GetField("projectileSequence",
+                    System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
+                    .SetValue(p.projectilesState.captureLedger, uint.MaxValue - 1);
                 byte[] held = null, heldExpected = null;
                 foreach (int count in new[] { 1, 2, 22 })
                 {
-                    uint sequence = unchecked(p.projectileSequence + 1);
+                    uint sequence = unchecked(p.projectilesState.projectileSequence + 1);
                     byte[] expected;
                     using (MemoryStream stream = new MemoryStream())
                     using (BinaryWriter writer = new BinaryWriter(stream))
@@ -871,15 +933,16 @@ namespace EtgMultiplayer
                 }
                 for (int i = 0; i < 40; i++) p.Step(10.1f, 1f / 60);
                 var method = typeof(GC).GetMethod("GetAllocatedBytesForCurrentThread", Type.EmptyTypes);
-                Func<long> allocated = method == null ? null : (Func<long>)Delegate.CreateDelegate(typeof(Func<long>), method);
-                long before = allocated == null ? 0 : allocated();
+                Require(method != null, "CLR allocation counter is unavailable; dense-sync allocations were not measured.");
+                Func<long> allocated = (Func<long>)Delegate.CreateDelegate(typeof(Func<long>), method);
+                long before = allocated();
                 long start = Stopwatch.GetTimestamp();
                 for (int i = 0; i < 240; i++) p.Step(10.1f, 1f / 60);
                 double ms = (Stopwatch.GetTimestamp() - start) * 1000.0 / Stopwatch.Frequency;
-                long bytes = allocated == null ? -1 : allocated() - before;
+                long bytes = allocated() - before;
                 Console.WriteLine("PERF replicas=1024 frames=240 milliseconds=" + ms + " allocatedBytes=" + bytes
                     + " nativePhysics=false nativeRendering=false");
-                if (allocated != null) Require(bytes < 1024, "The steady-state sync loop allocated per-frame collections: " + bytes);
+                Require(bytes < 1024, "The steady-state sync loop allocated per-frame collections: " + bytes);
             });
             // #279：distance-ring 长帧拆分预算（PLAN-279-A1 rev5 §4 O1–O8；行为断言，不读 private splitActive）。
             // 夹具事实：Step(now,dt) 先 BraveTime.DeltaTime=dt*timeScale 再 TickProjectileSync(dt)，mover 按 Velocity*BraveTime 积分
@@ -932,7 +995,6 @@ namespace EtgMultiplayer
                 Require(Math.Abs(longFrameStep - cap) <= 5e-4f,
                     "O2 split budget mismatch (expected 1.45*n=" + cap.ToString("F6") + "): " + longFrameStep);
 
-                // O3：追平有界（≤60 帧、每帧≤cap、单调、|pos-target|≤2e-3）。
                 now = nowAfterWarm + 0.1f;
                 int caught = 0;
                 float maxCatchStep = 0f;
@@ -946,13 +1008,16 @@ namespace EtgMultiplayer
                     float step = x - previousX;
                     previousX = x;
                     if (step > maxCatchStep) maxCatchStep = step;
-                    Require(step <= cap + 5e-4f, "O3 catch-up frame exceeded cap: " + step);
+                    float budget = k < 8 ? cap : 2f * normalStep;
+                    float remaining = 1.4f * (s.clock.DisplayTime - 10f) - (x - step);
+                    Require(Math.Abs(step - Math.Min(remaining, budget)) <= 5e-4f,
+                        "O3 catch-up step did not follow the eight-frame budget at frame " + k + ": " + step);
                     Require(step >= -1e-6f, "O3 position moved backwards during catch-up: " + step);
                     float targetX = 1.4f * (s.clock.DisplayTime - 10f);
                     if (Math.Abs(x - targetX) <= 2e-3f) { caught = k; break; }
                 }
                 Console.WriteLine("INFO O3 catchUpFrames=" + caught + " maxStep=" + maxCatchStep.ToString("F6"));
-                Require(caught >= 1, "O3 did not converge within 60 frames.");
+                Require(caught == 9, "O3 expected convergence after eight split frames and bounded catch-up.");
 
                 // O4b：追平循环最后一帧（distance≤limit 的 exit 帧）会把 target 一次对齐，step 略大于自然步；
                 // 先走 2 帧 settle（继续喂包、不断言），再从下一帧起断言连续 10 帧 step==1.4/60。
@@ -972,8 +1037,6 @@ namespace EtgMultiplayer
                         "O4 post-catch normal frame step differs from 1.4/60.");
                 }
 
-                // O5：冷 clock（sampleCount=0）首帧长帧 => legacy clamp 0.28，而非 split cap。
-                // Receive 会用首包 seed clock；Reset() 强制 unseeded，使 displayTime=goal 落在历史内（11.975 -> target≈2.765）。
                 EtgMultiplayerPlugin p2 = new EtgMultiplayerPlugin();
                 NetworkProjectile s2 = p2.Replica(1);
                 uint seq2 = 0;
@@ -994,8 +1057,8 @@ namespace EtgMultiplayer
                 float coldStep = s2.projectile.transform.position.x - beforeCold;
                 Console.WriteLine("INFO O5 coldClockStep=" + coldStep.ToString("F6"));
                 Require(!float.IsNaN(coldStep) && !float.IsInfinity(coldStep), "O5 cold-clock step is not finite.");
-                Require(Math.Abs(coldStep - 0.28f) <= 1e-3f,
-                    "O5 sample-starved clock did not use legacy clamp 0.28: " + coldStep);
+                Require(Math.Abs(coldStep - 2f * 1.4f / 30f) <= 1e-3f,
+                    "O5 cold-clock step did not use the 1/30s first-frame bound: " + coldStep);
 
                 // O6：Reset() 清拆分状态 => 立刻长帧走 legacy（不做 split cap）；再流动预热 30 帧后可重新触发拆分。
                 s.clock.Reset();
@@ -1006,7 +1069,7 @@ namespace EtgMultiplayer
                 float resetStep = s.projectile.transform.position.x - beforeResetFrame;
                 Console.WriteLine("INFO O6 resetLongFrameStep=" + resetStep.ToString("F6"));
                 Require(Math.Abs(resetStep - cap) > 1e-3f, "O6 Reset did not clear the split state.");
-                Require(!float.IsNaN(resetStep) && !float.IsInfinity(resetStep) && resetStep <= 0.28f + 1e-3f,
+                Require(!float.IsNaN(resetStep) && !float.IsInfinity(resetStep) && resetStep <= 2f * 1.4f / 30f + 1e-3f,
                     "O6 reset long-frame step is not legacy behavior: " + resetStep);
                 for (int k = 0; k < 30; k++)
                 {

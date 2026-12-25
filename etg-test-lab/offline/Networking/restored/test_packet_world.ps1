@@ -2,6 +2,7 @@
 param([ValidatePattern('^[0-9a-f]{8,40}$')][string]$Baseline = '68f9f7f9')
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot '../../../contracts/PacketDomainProjection.ps1')
+. (Join-Path $PSScriptRoot '../../../support/steam-evidence/OfflineFixture.ps1')
 $repo=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../../..'))
 $sourceDir = Join-Path $repo 'src'
 $sourceFiles = @(Get-ChildItem -LiteralPath $sourceDir -Recurse -File -Force)
@@ -74,13 +75,6 @@ $want=@(Get-PacketDomainMap -Domain B05 | ForEach-Object Opcode)
 if ($from.Count -ne 39 -or @(Compare-Object ($want | Sort-Object) ($from.Opcode | Sort-Object)).Count) {
     throw 'World ownership differs from the B05 opcode map'
 }
-foreach($record in $from | Where-Object {$_.Opcode -in 0x0B,0x0F}){
-    if($record.Section.ToString() -notmatch 'if \(entry == PacketEntry\.Shape\) return false;'){
-        throw "Special case $($record.Opcode) incorrectly handles ordinary Shape"
-    }
-}
-'B05_OWNERSHIP PASS opcodes=39 specialShapeUnhandled=2'
-
 # Compile the real pinned switch sections and candidate sections for these routes.
 # Whole, offset-zero Shape, and nonzero slices are checked independently.
 $exec=@(Expand-PacketOpcodes '0C 12 48-49 4C-4F 6C 74 7C 85-8A 8C-8D A0-A3 DD EC EE F9')
@@ -97,22 +91,13 @@ foreach($field in 'Magic','ProtocolRevision','PacketSize','MaxPeers','Environmen
     'CorpseMaxRecordsPerPacket','CorpseRemovalMaxPerPacket','CorpseRecordSize','CorpseKickRecordSize',
     'CorpseBlastFxHeader','CorpseBlastFxMaxPoints','CorpseBlastFxPointSize','MineCartPacketSize','MineCartOpBoard',
     'MineCartOpPose','MineCartKindState','MineCartRiderCountOffset','MineCartCapacity','MineCartDriverOffset',
-    'MineCartNoDriver','RoomStateHeader','RoomStateEntrySize','MaxRoomStatesPerPacket'){
-    try {$members+=(Get-TestMember -Index $base -TypeName $owner -Kind Field -Name $field).Source}
-    catch {if($field -notin 'RoomStateHeader','RoomStateEntrySize','MaxRoomStatesPerPacket'){throw}}
+    'MineCartNoDriver','RoomRecordSize'){
+    $members+=(Get-TestMember -Index $base -TypeName $owner -Kind Field -Name $field).Source
 }
-$room=Get-TestMember -Index $base -TypeName $owner -Kind Method -Name IsCompleteRoomStatePacket
-foreach($id in [regex]::Matches($room.Source,'\b[A-Z][\w]+\b') | ForEach-Object Value | Sort-Object -Unique){
-    $present=$members -match ('\b'+$id+'\b')
-    if($present -or $id -eq 'IsCompleteRoomStatePacket'){continue}
-    $members+=(Get-TestMember -Index $base -TypeName $owner -Kind Field -Name $id).Source
-}
-$members+=$room.Source
+$members+=(Get-TestMember -Index $base -TypeName $owner -Kind Method -Name IsCompleteRoomStatePacket).Source
 $members+=(Get-TestMember -Index $base -TypeName $owner -Kind Method -Name IsCompleteTableFlipSlice).Source
-# Keep the policy's real method, aliases, grouped cases and default. Project
-# only the original matrix's routes; ownership above still checks all 39.
 $switch = @($validator.Node.Body.Statements | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.SwitchStatementSyntax] })[0]
-$keep = @($exec | ForEach-Object { if (!$index[$_]) { throw "Missing live case $_" }; $index[$_].Name })
+$keep = @(($exec + @(0x0B,0x0F)) | ForEach-Object { if (!$index[$_]) { throw "Missing live case $_" }; $index[$_].Name })
 $projected = @(
     $validator.Source.Substring(0,$switch.OpenBraceToken.Span.End - $validator.Start)
     foreach ($section in $switch.Sections) {
@@ -136,9 +121,11 @@ $candidate = @(
     $projected
     $flip
     $roomRule
-    '} internal static class PacketInput {'
-    (Get-TestMember -Index $now -Id 'M:EtgMultiplayer.PacketInput.Slice(System.Byte[],System.Int32,System.Int32)').Source
-    '} public partial class EtgMultiplayerPlugin {'
+    '}'
+    (Get-PacketInputProjection $now).Source
+    'internal static class CompatCustomFloorWire { internal static bool IsCompletePacket(byte[] data) { throw new Exception("Shape reached floor validator"); } }'
+    'internal static class WorldEnvelopeReceiver { internal static bool IsComplete(byte[] data,int offset,int length) { throw new Exception("Shape reached envelope validator"); } }'
+    'public partial class EtgMultiplayerPlugin {'
     (New-TestProjection -Index $now -MemberIds @($fields | ForEach-Object { "F:$owner.$_" })).Code
     'internal static class WorldPacketAccess {'
     (New-TestProjection -Index $now -MemberIds @($fields | ForEach-Object { "F:$owner.WorldPacketAccess.$_" })).Code
@@ -163,24 +150,41 @@ public sealed class WorldDifferential {
 $run=@'
  private static void SetMagic(byte[] b) { Buffer.BlockCopy(BitConverter.GetBytes(Magic),0,b,0,4); }
  private static int checks, accepted;
+ private const int RoomRecordWithClearStamp=RoomRecordSize+1;
  private static void Expect(bool ok,string why) { if(!ok)throw new Exception(why); checks++; }
+ private static bool Expected(byte[] packet,bool legacy) {
+  if(packet[4]!=0x74) return legacy;
+  int count=packet[6];
+  bool header=packet[7]==ProtocolRevision && count<=128;
+  Expect(legacy==(header && packet.Length==12+count*RoomRecordSize),"legacy room shape");
+  return header && packet.Length==12+count*RoomRecordWithClearStamp;
+ }
  private static void Compare(byte[] exact) {
   byte op=exact[4]; int n=exact.Length;
   bool v, old, claimed;
   diagnostics=0; old=LegacyWhole(exact); int logs=diagnostics;
   diagnostics=0; claimed=Current.TryValidate(exact,0,n,op,PacketEntry.Whole,out v);
-  Expect(claimed && v==old && diagnostics==logs,"Whole 0x"+op.ToString("X2")+" len="+n);
+  Expect(claimed && v==Expected(exact,old) && diagnostics==logs,"Whole 0x"+op.ToString("X2")+" len="+n);
   if(v)accepted++;
   byte[] guarded=new byte[n+29]; for(int i=0;i<guarded.Length;i++)guarded[i]=0xD3;
   Buffer.BlockCopy(exact,0,guarded,11,n);
   diagnostics=0; bool handled=LegacyShape(guarded,11,n,op,out old);logs=diagnostics;
   diagnostics=0; claimed=Current.TryValidate(guarded,11,n,op,PacketEntry.Slice,out v);
-  Expect(handled && claimed && v==old && diagnostics==logs,"Slice 0x"+op.ToString("X2")+" len="+n);
+  Expect(handled && claimed && v==Expected(exact,old) && diagnostics==logs,"Slice 0x"+op.ToString("X2")+" len="+n);
   diagnostics=0; bool expected=LegacyShape(exact,0,n,op,out old); logs=diagnostics;
   diagnostics=0; claimed=Current.TryValidate(exact,0,n,op,PacketEntry.Shape,out v);
-  Expect(expected && claimed && v==old && diagnostics==logs,"Shape 0x"+op.ToString("X2")+" len="+n);
+  Expect(expected && claimed && v==Expected(exact,old) && diagnostics==logs,"Shape 0x"+op.ToString("X2")+" len="+n);
  }
- public static void Main() {
+ public static int Main() {
+  try { Run(); return 0; } catch(Exception ex) { Console.Error.WriteLine(ex.Message); return 1; }
+ }
+ private static void Run() {
+  foreach(byte special in new byte[]{0x0B,0x0F}) {
+   byte[] header=new byte[8]; SetMagic(header); header[4]=special; header[7]=ProtocolRevision;
+   bool valid;
+   Expect(!Current.TryValidate(header,0,header.Length,special,PacketEntry.Shape,out valid) && !valid,"special Shape handled");
+  }
+  Console.WriteLine("B05_OWNERSHIP PASS opcodes=39 specialShapeUnhandled=2");
   byte[] ops={__OPS__};
   Random rng=new Random(2489);
   foreach(byte op in ops) {
@@ -192,6 +196,13 @@ $run=@'
      b[5]=ProtocolRevision; b[6]=(byte)(j==1?1:j==2?255:j==3?7:0); b[7]=ProtocolRevision;
      Compare(b);
     }
+   }
+  }
+  foreach(byte count in new byte[]{2,128,129}) {
+   int size=12+count*RoomRecordWithClearStamp;
+   foreach(int length in new int[]{12+count*RoomRecordSize,size-1,size,size+1}) {
+    byte[] room=new byte[length]; SetMagic(room); room[4]=0x74; room[6]=count; room[7]=ProtocolRevision;
+    Compare(room); room[7]^=1; Compare(room);
    }
   }
   byte[] table=new byte[32];SetMagic(table);table[4]=0x7C;table[7]=ProtocolRevision;table[27]=255;
@@ -210,23 +221,19 @@ $src = (@($prefix) + $members + @('private static bool LegacyWhole(byte[] data) 
     @(Cases $legacy.Whole) + @('default: return false; } }',
     'private static bool LegacyShape(byte[] data,int offset,int length,byte opcode,out bool valid) { valid=false; int header=offset+6; byte count=data[header]; byte revision=data[offset+7]; PacketSlice packet=new PacketSlice(data,offset,length); switch(opcode){') +
     @(Cases $legacy.Shape) + @('default: return false; } }',$run,$candidate)) -join [char]10
-$workspace=Get-Item -LiteralPath $repo
-for($dir=$workspace;$null -ne $dir;$dir=$dir.Parent){if($dir.Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Reparse scratch path'}}
-$scratch=Join-Path $repo ('.b05-packet-'+[Guid]::NewGuid().ToString('N'))
-if(Test-Path -LiteralPath $scratch){throw 'scratch already exists'}
-$null=New-Item -ItemType Directory -Path $scratch
+$fixtureRun=New-OfflineFixture '' 'etgm-world-diff-'
 try {
-    $env:TEMP=$scratch; $env:TMP=$scratch
-    $cs=Join-Path $scratch 'WorldDifferential.cs'
-    $exe=Join-Path $scratch 'WorldDifferential.exe'
+    $cs=Join-Path $fixtureRun.Scratch 'WorldDifferential.cs'
+    $exe=Join-Path $fixtureRun.Scratch 'WorldDifferential.exe'
     [IO.File]::WriteAllText($cs,$src,[Text.UTF8Encoding]::new($true))
     $wire=@('PacketSlice','Protocol','GoopWire','ForgeHammerWire','CrestOfferingWire','DoorLockWire','SharedKeysCore','DifficultyRules','MapTeleportWire','ChallengeRoomWire','ChallengePlaceableWire','ChallengeCircleWire','MinigameAuthorityWire','ReliableStream') |
         ForEach-Object { Resolve-CurrentSource "EtgMultiplayer$_.cs" }
-    $csc='C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe'
-    & $csc /nologo /langversion:5 /optimize+ /warn:0 ("/out:"+$exe) $cs @wire
-    if($LASTEXITCODE){throw "C#5 compile failed: $LASTEXITCODE"}
-    & $exe
-    if($LASTEXITCODE){throw "B05 differential failed: $LASTEXITCODE"}
+    $csc=Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
+    $compile=Invoke-OfflineFixtureProcess $fixtureRun $csc (@('/nologo','/langversion:5','/optimize+','/warn:0','/codepage:65001','/utf8output',"/out:$exe",$cs) + $wire) 'compile'
+    if($compile.ExitCode){throw "C#5 compile failed: $($compile.Text)"}
+    $test=Invoke-OfflineFixtureProcess $fixtureRun $exe @() 'test'
+    $test.Text
+    if($test.ExitCode){throw "B05 differential failed: $($test.ExitCode)"}
 } finally {
-    Remove-Item -LiteralPath $scratch -Recurse -Force
+    Remove-OfflineFixtureScratch $fixtureRun
 }

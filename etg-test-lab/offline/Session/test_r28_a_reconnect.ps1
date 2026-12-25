@@ -213,9 +213,14 @@ function Session-Probe {
             Check(h.damageCreditDirtySlots==0,"generation reset");
         }
         static int Main(){
-            Check(Revision==255,"wire");
-            Admission();LastCredit();var file=Save();Reconnect(file);Combined(file,false);Combined(file,true);
-            Console.WriteLine("R28A session checks="+checks+" failures=0");return 0;
+            try {
+                Check(Revision==255,"wire");
+                Admission();LastCredit();var file=Save();Reconnect(file);Combined(file,false);Combined(file,true);
+                Console.WriteLine("R28A session checks="+checks+" failures=0");return 0;
+            } catch(Exception ex) {
+                Console.Error.WriteLine("R28A session checks="+checks+" failures=1 "+ex);
+                return 1;
+            }
         }
     }
 }

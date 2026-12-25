@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Text;
 using UnityEngine;
 
@@ -75,17 +76,48 @@ namespace EtgMultiplayer
     {
         private const int MaxPeers = 3;
         private const float PeerTimeout = 8f;
-        private const byte ProtocolRevision = 1, MsgLobbyAck = 0xA7;
         private FoyerGungeonDoor foyerPartyDoor;
         private float foyerGateScanTimer;
         private bool hosting = true, IsClient, sessionStarted, personalPauseActive;
         private int mySlot;
-        private uint lobbyEpoch = 77, lobbyRevision = 5, lobbyStartId = 10,
-            lobbySeenRevision = 5, lobbyRequestId = 9, lobbyRetiredEpoch = 66;
-        private byte lobbyMembers = 3, lobbyReady = 3, lobbyAcks, lobbyStage,
-            lobbySeconds, lobbyFoyerMask = 3, lobbyRules = 1, lobbyConflictMask;
-        private bool lobbyReturning, lobbyReadyPending, lobbyReadyDesired;
-        private float lobbyBroadcastAt, lobbyPrepareAt, lobbyHostLostAt = -1;
+        private uint lobbyStartId = 10, lobbySeenRevision = 5, lobbyRequestId = 9, lobbyRetiredEpoch = 66;
+        private byte lobbyConflictMask;
+        private bool lobbyReturning, lobbyReadyDesired;
+        private float lobbyBroadcastAt, lobbyPrepareAt;
+#if HISTORIC
+        private const byte ProtocolRevision = 1, MsgLobbyAck = 0xA7, ResetRules = 1;
+        private uint lobbyEpoch = 77, lobbyRevision = 5;
+        private byte lobbyMembers, lobbyReady, lobbyAcks, lobbyStage, lobbySeconds, lobbyFoyerMask, lobbyRules = 1;
+        private bool lobbyReadyPending;
+        private float lobbyHostLostAt = -1;
+        private bool foyerLobbyCollapsed, teamEntryCommitted, clientTeamEntryGranted, teamRoomJoined;
+        private float teamLeaveConfirmUntil;
+        private int teamOwnSlot, foyerLanIndex;
+        private void SetEpoch(uint epoch) { lobbyEpoch = epoch; }
+        private void ReserveGate(float now) { foyerGateDiagnosticAt = now + 1; }
+        private void CancelLobbyStart() { cancelCalls++; lobbyStage = 0; }
+        private void SeedSeats(byte members = 3, byte ready = 3, byte stage = 0, byte foyer = 3)
+        {
+            lobbyMembers = members; lobbyReady = ready; lobbyStage = stage; lobbyFoyerMask = foyer;
+        }
+#else
+        private const byte ResetRules = 3;
+        private static class Foyer { internal static bool DoMainMenu; }
+        private void ReturnTeamToLobbyForRuleEdit() { throw new Exception("unexpected rule edit"); }
+        private void SendFoyerShortcutStateToPeer(Peer peer) { shortcutTarget = peer; }
+        private Peer shortcutTarget;
+        private void SetEpoch(uint epoch) { lobbyMembership.AcceptHostEpoch(epoch); }
+        private void ReserveGate(float now)
+        {
+            if (!foyerGateDiagnostics.TryReserveRefusal(now)) throw new Exception("unexpected gate throttle");
+        }
+        private void CancelLobbyStart() { cancelCalls++; lobbyReadiness.CancelDeparture(); }
+        private void SeedSeats(byte members = 3, byte ready = 3, byte stage = 0, byte foyer = 3)
+        {
+            lobbyMembership.ReconcileMembers(members);
+            lobbyReadiness.AcceptHostSnapshot(ready, stage, 0, foyer);
+        }
+#endif
         private readonly Dictionary<PeerHandle, Peer> peers = new Dictionary<PeerHandle, Peer>();
         private readonly Dictionary<int, Peer> remotePlayers = new Dictionary<int, Peer>();
         private readonly Dictionary<int, string> lobbyNames = new Dictionary<int, string>();
@@ -95,14 +127,11 @@ namespace EtgMultiplayer
         private readonly byte[] lobbyHoldSeconds = new byte[4];
         private readonly uint[] lobbyAcknowledgedRequests = new uint[4];
         private readonly float[] lobbyReadyRequestTimes = new float[4];
-        private bool foyerLobbyCollapsed, teamEntryCommitted, clientTeamEntryGranted, teamRoomJoined;
-        private float teamLeaveConfirmUntil;
-        private int teamOwnSlot, foyerKickConfirmSlot = -1;
+        private int foyerKickConfirmSlot = -1;
         private Guid foyerKickConfirmIdentity;
         private byte lobbyLocalCharacter = 255;
         private bool foyerLanScanned;
         private readonly List<string> foyerLanAddresses = new List<string>();
-        private int foyerLanIndex;
         private PeerHandle manualPeer = new PeerHandle(1);
 
         private bool admissions = true, characters = true, work = true, local = true,
@@ -126,7 +155,6 @@ namespace EtgMultiplayer
         private void HideFoyerLobby() { hideCalls++; }
         private void SendLobbyState() { sendCalls++; }
         private void SendLobbyStateTo(PeerHandle target) { sendTargetCalls++; }
-        private void CancelLobbyStart() { cancelCalls++; lobbyStage = 0; }
         private bool SetSteamRoomJoinable(bool value, string phase) { joinCalls++; return steamJoinableResult; }
         private void NoteLobbyEvent(string text) { events.Add(text); }
         private void NoteMemberMaskChange(byte previous, byte current) { events.Add("members"); }
@@ -149,6 +177,11 @@ namespace EtgMultiplayer
             Time.unscaledTime = time;
             GameManager.Instance = new GameManager();
             EtgMultiplayerPlugin p = new EtgMultiplayerPlugin();
+#if !HISTORIC
+            p.lobbyMembership.BeginHostEpoch(77, 66);
+            for (int revision = 1; revision < 5; revision++) p.lobbyMembership.AdvanceRevision();
+#endif
+            p.SeedSeats();
             p.foyerPartyDoor = new FoyerGungeonDoor();
             GameManager.Instance.PrimaryPlayer.transform.position = new Vector3(0, -1.5f, 0);
             Peer peer = new Peer { assignedSlot = 1, lastPacketTime = time, netPos = new Vector2(0, -1.5f) };
@@ -170,7 +203,7 @@ namespace EtgMultiplayer
         }
         private static byte[] Packet(uint epoch, uint request)
         {
-            byte[] packet = new byte[148];
+            byte[] packet = new byte[24];
             Array.Copy(BitConverter.GetBytes(epoch), 0, packet, 8, 4);
             Array.Copy(BitConverter.GetBytes(request), 0, packet, 12, 4);
             packet[6] = 1; return packet;
@@ -181,7 +214,7 @@ namespace EtgMultiplayer
             else if (entry == 1 || entry == 2) p.RequestLobbyStart();
             else if (entry == 3) p.AcceptLobbyReady(Packet(76, 1), new PeerHandle(1));
             else if (entry == 4) p.AcceptFoyerReady(Packet(76, 1), new PeerHandle(1));
-            else p.AcceptLobbyState(Packet(76, 1));
+            else p.AcceptLobbyState(Snapshot(76, 1));
         }
         private static void SetRejection(EtgMultiplayerPlugin p, int entry)
         {
@@ -227,7 +260,7 @@ namespace EtgMultiplayer
             independent.AcceptFoyerReady(Packet(76, 1), new PeerHandle(1));
             Check("log.epoch.independent.foyer", independent.logs.Count == 2);
             independent.IsClient = true; independent.mySlot = 1;
-            independent.AcceptLobbyState(Packet(76, 1));
+            independent.AcceptLobbyState(Snapshot(76, 1));
             Check("log.epoch.independent.state", independent.logs.Count == 3);
             Check("epoch.independent.state", independent.State() == independentBefore);
         }
@@ -239,12 +272,12 @@ namespace EtgMultiplayer
             int[] expectedWork = { 0, 0, 0, 0, 0, 1 };
             for (int i = 0; i < names.Length; i++)
             {
-                EtgMultiplayerPlugin p = NewHost(10); p.foyerGateDiagnosticAt = 11;
+                EtgMultiplayerPlugin p = NewHost(10); p.ReserveGate(10);
                 if (i == 0) p.remotePlayers[1].netPos = new Vector2(10, 10);
                 if (i == 1) p.remotePlayers.Clear();
                 if (i == 2) p.admissions = false;
                 if (i == 3) p.characters = false;
-                if (i == 4) p.lobbyFoyerMask = 1;
+                if (i == 4) p.SeedSeats(foyer: 1);
                 if (i == 5) p.work = false;
                 string before = p.State(); p.TickFoyerGate(0);
                 Check("gate." + names[i] + ".state", p.State() == before);
@@ -261,14 +294,14 @@ namespace EtgMultiplayer
                 if (i == 4) p.hosting = false;
                 if (i == 5) p.IsClient = true;
                 if (i == 6) p.sessionStarted = true;
-                if (i == 7) p.lobbyStage = 1;
+                if (i == 7) p.SeedSeats(stage: 1);
                 if (i == 8) GameManager.Instance.IsPaused = true;
                 string before = p.State(); p.TickFoyerGate(0);
                 Check("gate.early." + i + ".state", p.State() == before);
                 Check("gate.early." + i + ".silent", p.logs.Count == 0 && p.admissionReads == 0
                     && p.characterReads == 0 && p.workReads == 0);
             }
-            EtgMultiplayerPlugin scan = NewHost(10); scan.foyerPartyDoor = null; scan.lobbyStage = 1;
+            EtgMultiplayerPlugin scan = NewHost(10); scan.foyerPartyDoor = null; scan.SeedSeats(stage: 1);
             FoyerGungeonDoor custom = new FoyerGungeonDoor { LoadsCustomLevel = true };
             FoyerGungeonDoor main = new FoyerGungeonDoor();
             UnityEngine.Object.Doors = new FoyerGungeonDoor[] { custom, main };
@@ -283,7 +316,7 @@ namespace EtgMultiplayer
             Check("gate.rush.wait", rush.State() == rushBefore && rush.logs.Count == 0);
             rush.rushMask = 3; rush.TickFoyerGate(0);
             Check("gate.rush.start", rush.lobbyStage == 1 && rush.freezeCalls == 1 && rush.sendCalls == 1);
-            EtgMultiplayerPlugin one = NewHost(10); one.rush = true; one.lobbyMembers = 1;
+            EtgMultiplayerPlugin one = NewHost(10); one.rush = true; one.SeedSeats(members: 1);
             string oneBefore = one.State(); one.TickFoyerGate(0);
             Check("gate.rush.minimum", one.State() == oneBefore && one.logs.Count == 0);
             EtgMultiplayerPlugin success = NewHost(10); success.TickFoyerGate(0);
@@ -349,14 +382,14 @@ namespace EtgMultiplayer
                 if (i == 3) p.local = false;
                 if (i == 4) p.admissions = false;
                 if (i == 5) p.characters = false;
-                if (i == 6) p.lobbyFoyerMask = 1;
+                if (i == 6) p.SeedSeats(foyer: 1);
                 if (i == 7) p.work = false;
                 if (i == 8) p.assemblyMask = 1;
-                if (i == 9) p.lobbyStage = 1;
-                if (i == 10) p.lobbyMembers = 6;
-                if (i == 11) p.lobbyMembers = 19;
-                if (i == 12) p.lobbyMembers = 1;
-                if (i == 13) p.lobbyReady = 1;
+                if (i == 9) p.SeedSeats(stage: 1);
+                if (i == 10) p.SeedSeats(members: 6);
+                if (i == 11) p.SeedSeats(members: 19);
+                if (i == 12) p.SeedSeats(members: 1);
+                if (i == 13) p.SeedSeats(ready: 1);
                 string before = p.State(); p.RequestLobbyStart();
                 Check("start." + names[i] + ".state", p.State() == before);
             }
@@ -382,15 +415,22 @@ namespace EtgMultiplayer
                 if (i == 6) p.peers[new PeerHandle(1)].assignedSlot = 4;
                 if (i == 7) p.peers[new PeerHandle(1)].contentVerified = false;
                 if (i == 8) p.peers[new PeerHandle(1)].lastRx = 8;
-                if (i == 9) p.lobbyMembers = 1;
-                if (i == 10) p.lobbyFoyerMask = 1;
+                if (i == 9) p.SeedSeats(members: 1);
+                if (i == 10) p.SeedSeats(foyer: 1);
                 if (i == 11) p.lobbyAcknowledgedRequests[1] = 2;
                 if (i == 12) p.lobbyReadyRequestTimes[1] = 9.95f;
                 string before = p.State(); p.AcceptLobbyReady(packet, new PeerHandle(1));
                 Check("ready.guard." + i, p.State() == before && p.logs.Count == 0);
             }
-            EtgMultiplayerPlugin success = NewHost(10); success.lobbyReady = 1;
-            success.AcceptLobbyReady(Packet(77, 1), new PeerHandle(1));
+            EtgMultiplayerPlugin success = NewHost(10); success.SeedSeats(ready: 1);
+            byte[] ready = Packet(77, 1);
+#if !HISTORIC
+            success.lobbyConfigRevision = 4;
+            string beforeConfig = success.State(); success.AcceptLobbyReady(ready, new PeerHandle(1));
+            if (success.State() != beforeConfig) throw new Exception("stale config accepted a ready vote");
+            ready[16] = 4;
+#endif
+            success.AcceptLobbyReady(ready, new PeerHandle(1));
             Check("ready.success.mask", success.lobbyReady == 3 && success.lobbyAcknowledgedRequests[1] == 1);
             Check("ready.success.effects", success.lobbyRevision == 6 && success.sendCalls == 1
                 && success.lobbyReadyRequestTimes[1] == 10 && success.logs.Count == 0);
@@ -398,7 +438,7 @@ namespace EtgMultiplayer
             duplicate.AcceptLobbyReady(Packet(77, 1), new PeerHandle(1));
             Check("ready.duplicate", duplicate.sendTargetCalls == 1 && duplicate.sendCalls == 0
                 && duplicate.lobbyRevision == 5 && duplicate.lobbyReady == 3 && duplicate.lobbyReadyRequestTimes[1] == 10);
-            EtgMultiplayerPlugin cancel = NewHost(10); cancel.lobbyStage = 2; byte[] clear = Packet(77, 1); clear[6] = 0;
+            EtgMultiplayerPlugin cancel = NewHost(10); cancel.SeedSeats(stage: 2); byte[] clear = Packet(77, 1); clear[6] = 0;
             cancel.AcceptLobbyReady(clear, new PeerHandle(1));
             Check("ready.cancel", cancel.cancelCalls == 1 && cancel.lobbyStage == 0 && cancel.lobbyReady == 1
                 && cancel.lobbyAcknowledgedRequests[1] == 1 && cancel.lobbyRevision == 6 && cancel.sendCalls == 1);
@@ -407,7 +447,7 @@ namespace EtgMultiplayer
         {
             for (int i = 0; i < 10; i++)
             {
-                EtgMultiplayerPlugin p = NewHost(10); p.lobbyFoyerMask = 1;
+                EtgMultiplayerPlugin p = NewHost(10); p.SeedSeats(foyer: 1);
                 if (i == 0) p.hosting = false;
                 if (i == 1) p.IsClient = true;
                 if (i == 2) p.sessionStarted = true;
@@ -416,23 +456,39 @@ namespace EtgMultiplayer
                 if (i == 5) p.peers[new PeerHandle(1)].assignedSlot = 4;
                 if (i == 6) p.peers[new PeerHandle(1)].contentVerified = false;
                 if (i == 7) p.peers[new PeerHandle(1)].lastRx = 8;
-                if (i == 8) p.lobbyMembers = 1;
-                if (i == 9) p.lobbyFoyerMask = 3;
+                if (i == 8) p.SeedSeats(members: 1, foyer: 1);
+                if (i == 9) p.SeedSeats();
                 string before = p.State(); p.AcceptFoyerReady(Packet(i <= 2 ? 76u : 77u, 1), new PeerHandle(1));
                 Check("foyer.guard." + i, p.State() == before && p.logs.Count == 0);
             }
-            EtgMultiplayerPlugin success = NewHost(10); success.lobbyFoyerMask = 1;
+            EtgMultiplayerPlugin success = NewHost(10); success.SeedSeats(foyer: 1);
             success.AcceptFoyerReady(Packet(77, 1), new PeerHandle(1));
             Check("foyer.success", success.lobbyFoyerMask == 3 && success.lobbyRevision == 6
+#if !HISTORIC
+                && success.shortcutTarget == success.peers[new PeerHandle(1)]
+#endif
                 && success.sendCalls == 1 && success.lobbyReady == 3 && success.logs.Count == 0);
         }
         private static byte[] Snapshot(uint epoch, uint revision)
         {
-            byte[] packet = Packet(epoch, revision); packet[6] = 7; packet[16] = 3; packet[17] = 1;
+            byte[] packet = Packet(epoch, revision);
+#if HISTORIC
+            Array.Resize(ref packet, 148);
+#else
+            Array.Resize(ref packet, 184);
+            DifficultyRulesWire.Write(packet, 148, RunDifficultyRules.CreateNormal());
+            packet[180] = 4;
+#endif
+            packet[4] = 0xA6; packet[7] = ProtocolRevision;
+            packet[6] = 7; packet[16] = 3; packet[17] = 1;
             packet[18] = 2; packet[19] = 7; packet[140] = 4; packet[142] = 12; packet[144] = 0;
             Array.Copy(BitConverter.GetBytes((uint)11), 0, packet, 20, 4);
             packet[49] = 3; packet[50] = (byte)'B'; packet[51] = (byte)'o'; packet[52] = (byte)'b';
-            Array.Copy(BitConverter.GetBytes((uint)9), 0, packet, 128, 4); return packet;
+            Array.Copy(BitConverter.GetBytes((uint)9), 0, packet, 128, 4);
+#if !HISTORIC
+            if (!FoyerLobbyRules.ValidateShape(packet, ProtocolRevision)) throw new Exception("invalid snapshot fixture");
+#endif
+            return packet;
         }
         private static void StatePaths()
         {
@@ -445,19 +501,32 @@ namespace EtgMultiplayer
                 string before = p.State(); p.AcceptLobbyState(Snapshot(i <= 2 ? 76u : 77u, i == 3 ? 4u : 6u));
                 Check("state.guard." + i, p.State() == before && p.logs.Count == 0);
             }
-            EtgMultiplayerPlugin retired = NewHost(10); retired.IsClient = true; retired.mySlot = 1; retired.lobbyEpoch = 0;
+            EtgMultiplayerPlugin retired = NewHost(10); retired.IsClient = true; retired.mySlot = 1; retired.SetEpoch(0);
             string retiredBefore = retired.State(); retired.AcceptLobbyState(Snapshot(66, 6));
             Check("state.retired", retired.State() == retiredBefore);
             Check("log.state.retired.detail", retired.logs.Count == 1
                 && retired.logs[0] == "Lobby epoch refused: source=AcceptLobbyState received=66 current=0 retired=66");
-            EtgMultiplayerPlugin fresh = NewHost(10); fresh.IsClient = true; fresh.mySlot = 1; fresh.lobbyEpoch = 0;
+            EtgMultiplayerPlugin fresh = NewHost(10); fresh.IsClient = true; fresh.mySlot = 1; fresh.SetEpoch(0);
             fresh.AcceptLobbyState(Snapshot(88, 6));
             Check("state.new.epoch", fresh.lobbyEpoch == 88 && fresh.lobbySeenRevision == 6 && fresh.logs.Count == 0);
             Check("state.new.members", fresh.lobbyMembers == 7 && fresh.lobbyReady == 3 && fresh.lobbyStage == 1);
             EtgMultiplayerPlugin current = NewHost(10); current.IsClient = true; current.mySlot = 1;
-            current.lobbyReadyPending = true; current.lobbyReadyDesired = true; current.lobbyNames[0] = "old";
+#if HISTORIC
+            current.lobbyReadyPending = true;
+#else
+            current.lobbyReadiness.RequestReadyChange();
+            byte[] invalid = Snapshot(77, 6); invalid[154] = invalid[155] = 0;
+            if (!FoyerLobbyRules.ValidateShape(invalid, ProtocolRevision)) throw new Exception("expected a framed invalid difficulty");
+            string beforeInvalid = current.State(); current.AcceptLobbyState(invalid);
+            if (current.State() != beforeInvalid || current.lobbyDifficultyKnown || current.lobbyConfigRevision != 0)
+                throw new Exception("invalid difficulty changed state");
+#endif
+            current.lobbyReadyDesired = true; current.lobbyNames[0] = "old";
             current.AcceptLobbyState(Snapshot(77, 6));
             Check("state.current.fields", current.lobbyEpoch == 77 && current.lobbySeenRevision == 6
+#if !HISTORIC
+                && current.lobbyDifficultyKnown && current.lobbyConfigRevision == 4
+#endif
                 && current.lobbyMembers == 7 && current.lobbyReady == 3 && current.lobbyStage == 1
                 && current.lobbySeconds == 2 && current.lobbyFoyerMask == 7 && current.lobbyStartId == 11);
             Check("state.current.holds", current.lobbyHoldMask == 4 && current.lobbyHoldSeconds[2] == 12 && current.lobbyRules == 0);
@@ -465,6 +534,9 @@ namespace EtgMultiplayer
             Check("state.current.pending", !current.lobbyReadyPending);
             Check("state.current.ack", current.sendTargetCalls == 1 && current.sentPacket != null
                 && current.sentPacket[4] == 0xA7 && current.sentPacket[5] == 1
+#if !HISTORIC
+                && current.sentPacket[7] == 255 && FoyerLobbyRules.ValidateShape(current.sentPacket, ProtocolRevision)
+#endif
                 && BitConverter.ToUInt32(current.sentPacket, 8) == 77 && BitConverter.ToUInt32(current.sentPacket, 12) == 11);
             EtgMultiplayerPlugin offline = NewHost(10); offline.IsClient = true; offline.mySlot = 1; offline.local = false;
             offline.AcceptLobbyState(Snapshot(77, 6));
@@ -477,21 +549,35 @@ namespace EtgMultiplayer
             for (int i = 0; i < entries.Length; i++)
             {
                 EtgMultiplayerPlugin p = NewHost(0);
-                p.foyerGateDiagnosticAt = p.lobbyStartDiagnosticAt = p.lobbyReadyEpochDiagnosticAt =
+                p.ReserveGate(99);
+                p.lobbyStartDiagnosticAt = p.lobbyReadyEpochDiagnosticAt =
                     p.foyerReadyEpochDiagnosticAt = p.lobbyStateEpochDiagnosticAt = 100;
                 p.lobbyNames[1] = "old"; p.foyerLobbyEvents.Add("old"); p.lobbyHolds[1] = 30;
                 p.lobbyHoldMask = 2; p.lobbyHoldSeconds[1] = 30; p.lobbyAcknowledgedRequests[1] = 1;
+#if !HISTORIC
+                p.lobbyRuleSnapshot.ApplySnapshot(0);
+                p.sessionAdmission.ObserveTeamEntryGrant(1); p.teamEntry.CommitEntry(); p.teamEntry.JoinRoom(1);
+#endif
                 p.ResetFoyerLobby();
-                Check("log.reset." + names[i] + ".timers", p.foyerGateDiagnosticAt == 0 && p.lobbyStartDiagnosticAt == 0
+#if HISTORIC
+                bool gateReset = p.foyerGateDiagnosticAt == 0;
+#else
+                bool gateReset = !p.foyerGateDiagnostics.TryReserveRefusal(-float.Epsilon)
+                    && (entries[i] == 0 || p.foyerGateDiagnostics.TryReserveRefusal(0));
+#endif
+                Check("log.reset." + names[i] + ".timers", gateReset && p.lobbyStartDiagnosticAt == 0
                     && p.lobbyReadyEpochDiagnosticAt == 0 && p.foyerReadyEpochDiagnosticAt == 0 && p.lobbyStateEpochDiagnosticAt == 0);
                 Check("reset." + names[i] + ".fields", p.lobbyEpoch == 0 && p.lobbyRevision == 0 && p.lobbyStartId == 0
                     && p.lobbySeenRevision == 0 && p.lobbyMembers == 0 && p.lobbyReady == 0 && p.lobbyAcks == 0
-                    && p.lobbyStage == 0 && p.lobbyFoyerMask == 0 && p.lobbyRules == 1 && p.lobbyHoldMask == 0
+                    && p.lobbyStage == 0 && p.lobbyFoyerMask == 0 && p.lobbyRules == ResetRules && p.lobbyHoldMask == 0
+#if !HISTORIC
+                    && !p.sessionAdmission.ClientTeamEntryGranted && !p.teamEntry.Committed && !p.teamEntry.RoomJoined
+#endif
                     && p.lobbyHostLostAt == -1 && p.foyerLobbyCollapsed);
                 Check("reset." + names[i] + ".collections", p.lobbyNames.Count == 0 && p.foyerLobbyEvents.Count == 0
                     && p.lobbyHolds.Count == 0 && p.lobbyHoldSeconds[1] == 0 && p.lobbyAcknowledgedRequests[1] == 0);
                 Check("reset." + names[i] + ".effects", p.resetRushCalls == 1 && p.hideCalls == 1 && p.lobbyRetiredEpoch == 66);
-                p.lobbyEpoch = 77; p.lobbyMembers = p.lobbyReady = p.lobbyFoyerMask = 3;
+                p.SetEpoch(77); p.SeedSeats();
                 SetRejection(p, entries[i]); Reject(p, entries[i]);
                 Check("log.reset." + names[i] + ".first", p.logs.Count == 1);
             }

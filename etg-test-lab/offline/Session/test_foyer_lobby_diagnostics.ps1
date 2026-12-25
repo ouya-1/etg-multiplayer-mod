@@ -4,14 +4,6 @@ param(
     [string]$Out = (Join-Path ([IO.Path]::GetTempPath()) ('etgm-foyer-diagnostics-' + [Guid]::NewGuid().ToString('N'))),
     [string]$BaselineCommit = '625160ae209a3aa12af1b59f2e104ca290059bd5'
 )
-function Resolve-EtgmSrc([string]$srcRoot, [string]$fileName) {
-    $direct = Join-Path $srcRoot $fileName
-    if (Test-Path -LiteralPath $direct -PathType Leaf) { return $direct }
-    $found = @(Get-ChildItem -LiteralPath $srcRoot -File -Recurse -Filter $fileName -ErrorAction Stop |
-        Where-Object { $_.Name -eq $fileName })
-    if ($found.Count -ne 1) { throw "Expected one $fileName under $srcRoot, found $($found.Count)" }
-    return $found[0].FullName
-}
 
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'POWERSHELL_7_REQUIRED' }
@@ -54,13 +46,14 @@ $result = [ordered]@{
     limits = @('Six entry/reset methods, five timer fields, geometry/observation helpers and LobbyRules come from real source.',
         'Unity/time/scanning and local/admission/character/work/roster/assembly inputs are boundary stubs.',
         'Transport, Steam joinability, Rush side effects, events and UI are stubs; this is not a game or reconnect test.',
-        'Baseline reads the specified Git commit from BaselineSourceRoot, not its dirty working files, using the same candidate fixture.',
+        'Baseline reads the specified local Git commit and uses the historic 148-byte state layout; current cases use the 184-byte snapshot.',
         'Missing baseline timer declarations are zero-initialized fixture fields only; no baseline method is replaced.',
         'No-log removes only six LogBoth expression statements from parsed candidate slices; product files and timers are unchanged.')
 }
 try {
     Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.dll')
     Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.CSharp.dll')
+    . (Join-Path $PSScriptRoot '../../support/t3/Session/HighLockSources.ps1') (Join-Path $root 'src')
     $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
     if (-not (Test-Path -LiteralPath $compiler -PathType Leaf)) { throw 'FRAMEWORK_CSC_MISSING' }
     $fixture = [IO.File]::ReadAllText($result.fixture)
@@ -132,21 +125,52 @@ try {
         if ($found.Count -ne 1) { throw ('PRODUCT_MEMBER_NOT_UNIQUE_' + $name) }
         return $found[0]
     }
-    function Source([string]$variant, [string]$fileName) {
+    function Read-DiagnosticSource([string]$variant, [string]$fileName) {
         $relative = 'src/' + $fileName
         if ($variant -ceq 'baseline') {
-            $lines = @(git --no-optional-locks --no-lazy-fetch -C $baselineRoot show ($baselineCommit + ':' + $relative) 2>&1)
+            $lines = @(git --no-optional-locks --no-lazy-fetch -C $baselineRoot show --no-textconv --no-ext-diff ($baselineCommit + ':' + $relative) 2>&1)
             if ($LASTEXITCODE -ne 0) { throw ('BASELINE_SOURCE_UNAVAILABLE_' + $relative) }
             return (($lines | ForEach-Object { $_.ToString() }) -join "`n")
         }
-        return [IO.File]::ReadAllText((Resolve-EtgmSrc (Join-Path $root 'src') $fileName))
+        return [IO.File]::ReadAllText((Source-File $fileName))
     }
+    $currentTypes = @(
+        Get-T3Members FoyerGate FoyerGateDiagnosticCadenceCore ''
+        'internal static class FoyerRestartCoordinator { internal sealed class State {} }'
+        Get-T3Members FoyerLobby LobbyRuleSnapshotCore ''
+        foreach ($unit in 'FoyerLobbyMembershipCore','LobbyReadinessCore','FoyerLobbyNavigationCore',
+            'FoyerTeamEntryStateCore','SessionAdmissionTransitionsCore') { Get-T3Members $unit $unit '' }
+        Get-T3Members DifficultyRules 'DifficultyPresetId RunDifficultyRules' ''
+        Get-T3Members DifficultyWire DifficultyRulesWire ''
+        'static class WireProtocol {'
+        Get-T3Members Protocol Revision WireProtocol
+        '} static class ParticipantIdentityFlow {'
+        Get-T3Members Identity ProtocolRevision ParticipantIdentityFlow
+        '}'
+    ) -join "`n"
+    $currentMembers = @(
+        Get-T3Members SessionAuthorityAccess ProtocolRevision
+        Get-T3Members FoyerGate foyerGateDiagnostics
+        Get-T3Members FoyerLobby 'lobbyMembership lobbyEpoch lobbyRevision lobbyMembers lobbyHostLostAt lobbyReadiness
+            lobbyReady lobbyAcks lobbyStage lobbySeconds lobbyFoyerMask lobbyReadyPending lobbyDifficultyKnown lobbyRuleSnapshot
+            lobbyRules lobbyConfigRevision challengeCommitEpoch lobbyStartSuppressed lobbyStartRefusal lobbySteamOriginMask
+            pendingRuleEditMenu foyerLobbySelection foyerLobbyCollapsed MsgLobbyAck FoyerLobbyWireBits CopyFoyerLobbyWire'
+        foreach ($method in (Get-T3Owner FoyerLobby EtgMultiplayerPlugin).Members) {
+            if ($method.Identifier.ValueText -ceq 'WriteFoyerLobbyWire') { $method.ToString() }
+        }
+        Get-T3Members Session sessionAdmission
+        Get-T3Members CultistSelection teamEntry
+    ) -join "`n"
     foreach ($variant in @('candidate', 'baseline', 'no-log')) {
-        $gate = Source $variant 'EtgMultiplayerFoyerGate.cs'
-        $lobby = Source $variant 'EtgMultiplayerFoyerLobby.cs'
-        $exits = Source $variant 'EtgMultiplayerExits.cs'
-        $rules = (Member (Source $variant 'EtgMultiplayerLobbyRules.cs') 'ClassDeclarationSyntax' 'FoyerLobbyRules').ToString()
+        $gate = Read-DiagnosticSource $variant 'EtgMultiplayerFoyerGate.cs'
+        $lobby = Read-DiagnosticSource $variant 'EtgMultiplayerFoyerLobby.cs'
+        $exits = Read-DiagnosticSource $variant 'EtgMultiplayerExits.cs'
+        $rules = (Member (Read-DiagnosticSource $variant 'EtgMultiplayerLobbyRules.cs') 'ClassDeclarationSyntax' 'FoyerLobbyRules').ToString()
         $members = [Collections.Generic.List[string]]::new()
+        if ($variant -cne 'baseline') {
+            $members.Add($currentMembers)
+            $rules += "`n" + $currentTypes
+        }
         $removedLogs = 0
         foreach ($name in $methodNames + $geometryNames + @('ExitGateSatisfied', 'CountLobbyMembers', 'IsFinite')) {
             $source = if ($name -ceq 'TickFoyerGate' -or $name -cin $geometryNames) { $gate } elseif ($name -cin @('ExitGateSatisfied', 'IsFinite')) { $exits } else { $lobby }
@@ -175,6 +199,7 @@ try {
         )
         $missingTimers = [Collections.Generic.List[string]]::new()
         foreach ($name in $timerNames) {
+            if ($variant -cne 'baseline' -and $name -ceq 'foyerGateDiagnosticAt') { continue }
             $declarations = @($fieldNodes | Where-Object {
                 $_.GetType().Name -ceq 'FieldDeclarationSyntax' -and
                 @($_.Declaration.Variables | Where-Object { $_.Identifier.ValueText -ceq $name }).Count -eq 1
@@ -202,15 +227,23 @@ try {
         $generated.Add($sourcePath); $generated.Add($exePath)
         [IO.File]::WriteAllText($sourcePath, $prepared, [Text.UTF8Encoding]::new($false))
         $compileArgs = @('/nologo', '/noconfig', '/target:exe',
+            '/utf8output', '/codepage:65001',
             ('/reference:' + (Join-Path ([IO.Path]::GetDirectoryName($compiler)) 'System.dll')),
             ('/out:' + $exePath), $sourcePath)
+        if ($variant -ceq 'baseline') { $compileArgs += '/define:HISTORIC' }
         [string[]]$expectedFailures = if ($variant -ceq 'baseline') { $baselineFailures.ToArray() } elseif ($variant -ceq 'no-log') { $noLogFailures.ToArray() } else { @() }
         $run = [ordered]@{
             variant = $variant; sourceRoot = $(if ($variant -ceq 'baseline') { $baselineRoot } else { $root })
             sourceRevision = $(if ($variant -ceq 'baseline') { $baselineCommit } else { 'candidate working source' })
             productFiles = @(foreach ($fileName in 'EtgMultiplayerFoyerGate.cs', 'EtgMultiplayerFoyerLobby.cs', 'EtgMultiplayerExits.cs', 'EtgMultiplayerLobbyRules.cs') {
                 if ($variant -ceq 'baseline') { 'src/' + $fileName }
-                else { [IO.Path]::GetRelativePath($root, (Resolve-EtgmSrc (Join-Path $root 'src') $fileName)).Replace('\', '/') }
+                else { [IO.Path]::GetRelativePath($root, (Source-File $fileName)).Replace('\', '/') }
+            }
+            if ($variant -cne 'baseline') {
+                foreach ($unit in 'FoyerLobbyMembershipCore','LobbyReadinessCore','FoyerLobbyNavigationCore','FoyerTeamEntryStateCore',
+                    'SessionAdmissionTransitionsCore','DifficultyRules','DifficultyWire','Protocol','Identity','SessionAuthorityAccess','Session','CultistSelection') {
+                    [IO.Path]::GetRelativePath($root, (Get-T3Path $unit)).Replace('\', '/')
+                }
             })
             baselineMissingTimerFields = $missingTimers.ToArray(); removedLogStatements = $removedLogs
             compileCommand = @($compiler) + $compileArgs; compileExitCode = $null; testCommand = @($exePath); testExitCode = $null

@@ -1,203 +1,134 @@
+#requires -Version 7.0
 param([string]$OutputDirectory = '', [string]$SourceDirectory = '')
 $ErrorActionPreference = 'Stop'
-if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required.' }
-
-# Test the shipping send/apply paths and Harmony callbacks, not a geometry or timer
-# reimplementation. The shared #254 harness extracts the product members via Roslyn.
-# Bring in only the native entry bodies needed here. Rename their declarations (not
-# calls) so the fixture can bracket each real write and coroutine factory as Harmony
-# does. Unity scheduling is simulated by advancing the yielded IEnumerator explicitly.
-$project = (Join-Path $PSScriptRoot '../../..')
-$native = [IO.File]::ReadAllLines((Join-Path $project 'decompiled/DeadlyDeadlyGoopManager.cs'))
-function Native-Entry([string]$name, [int]$first, [int]$last, [switch]$Close) {
-    $lines = $native[($first - 1)..($last - 1)]
-    if (!$lines[0].Contains(" $name(")) { throw "Native signature moved: $name at $first" }
-    $lines[0] = $lines[0].Replace(" $name(", " Native$name(")
-    # The reference ranges end just inside the last line/circle method.
-    if ($Close) { $lines += '}' }
-    $lines -join [Environment]::NewLine
-}
-
-# Exercise the actual receive budget, cut publication and native residual writes.
-# Supply these extra members in memory so the shared #254 extractor stays unchanged.
+$project = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
 $source = if ($SourceDirectory) { (Resolve-Path -LiteralPath $SourceDirectory).Path } else { Join-Path $project 'src' }
+$out = if ($OutputDirectory) { [IO.Path]::GetFullPath($OutputDirectory) } else {
+    Join-Path ([IO.Path]::GetTempPath()) ('goop-transform-' + [guid]::NewGuid().ToString('N')) }
+$null = New-Item -ItemType Directory -Path $out
+$world = Join-Path $PSScriptRoot 'GoopTransformWorld.cs'
+. (Join-Path $PSScriptRoot 'test_goop_cell_capture.ps1') -NativeTransformSource $world
 . (Join-Path $PSScriptRoot '../Gameplay/helpers/GameplayOfflineCompilation.ps1')
 $byLeaf = Get-H2UnitIndex $source
-foreach ($assembly in 'Microsoft.CodeAnalysis', 'Microsoft.CodeAnalysis.CSharp') {
-    Add-Type -Path (Join-Path $PSHOME "$assembly.dll")
+$domain = Join-Path $out 'GoopDomain.txt'
+$extractor = Join-Path $project 'tools/extract_product_members.ps1'
+[IO.File]::WriteAllText($domain, (& $extractor -Source $source -Domain Goop))
+$adapter = $byLeaf.get_Item('EtgMultiplayerGoopNativeAdapter.cs')
+$nativeTypes = Get-GoopCausalityTypes $source 'EtgMultiplayerGoopNativeAdapter.cs'
+$capacity = (Get-GoopCausalityTypes $source 'EtgMultiplayerGoop.cs').Members | Where-Object { $_.Declaration.Variables.Identifier.ValueText -ccontains 'GoopJournalCapacity' }
+$selection = @{
+    Capture = @(
+        'GoopCirclePostfix','GoopRingPostfix','GoopLinePostfix','GoopRectPostfix','GoopRemoveCirclePostfix',
+        'GoopPrimitivePrefix','GoopTransformPrefix','GoopTransformCirclePrefix','GoopTransformPostfix','GoopTransformLinePostfix',
+        'GoopAddPointsPrefix','GoopAddPointsPostfix','GoopAddPositionPrefix','GoopAddPositionPostfix',
+        'GoopRemovePositionPrefix','GoopRemovePositionPostfix','GoopForceClearPrefix','GoopForceClearPostfix',
+        'GoopIgniteCellPrefix','GoopIgniteCellPostfix','GoopFreezeCellPrefix','GoopFreezeCellPostfix',
+        'GoopAddObservationHook','GoopObserveAddCreation','GoopObserveAddRefresh','GoopCausalAddPrefix',
+        'GoopRecursiveElectrifyPostfix','GoopObserveHostFlood','GoopReadAddRefresh','GoopPlayerStepAllowed','GoopApplyPlayerStep',
+        'GoopRecord','GoopRecordCell','GoopAppend','GoopHostRequestSlots','GoopMinimumLiveTicks','GoopLiveLimit',
+        'GoopLiveDatagramsPerFrame','GoopBaselineProactiveSeconds','GoopTransformLifespanSeconds','GoopChargeRepair',
+        'GoopTickClock','goopHostTick','GoopTransformWrite','GoopNativeLightToWire','GoopNativeTryReadLight',
+        'GoopNativeWrite','GoopNativeRestoreBatch','GoopNativeCollectCells','GoopNativeRemoveCell','ResetGoopFloods',
+        'GoopClearBurnsPrefix','goopTransformTiming','QuantizeSeconds')
+    Replay = @(
+        'ApplyGoopOp','BuildGoopOps','RemainingTicks','HandleGoopOps','DrainReceivedGoopOps','TickGoop',
+        'TickGoopWatermark','CreateWatermarkPacket','PublishWatermark','QueueGoopProactiveCutOffer',
+        'GoopRecoveryPort','GoopUnresolvedCapacity','Repair','GoopCut','GoopRepairSettled','NoteGoopUnresolved',
+        'PublishGoopBaselineCut','RequestGoopBaseline','RequestGoopReplay','NoteGoopDefinitionNeed',
+        'NoteGoopHostRequest','StartGoopReplayJob','BuildGoopReplayDatagrams','GoopChargeRepairFor','QueueGoopChargeRepair',
+        'goopLiveCoverage','goopLiveBuffers','goopFreeCells','goopLiveFlushPaced','goopHostRequests','goopDefinitionTablesReceived',
+        'goopRestoredBurns','goopCellBurns','goopSequence','goopDefinitionTableNeed','goopPrimitiveChanged','goopCutCollecting',
+        'goopDefinitionNeedEpisodes','goopExpiredReplaySettled')
+    Baseline = @(
+        'BeginGoopCutStaging','GoopBaselineCutCollectStep','GoopBaselineCutPrepareStep','GoopBaselineCutEncodeStep',
+        'GoopBaselineCutFinalizeStep','GoopBaselineCutHasPendingWork','BuildGoopCutBegin','GoopBeginForSend',
+        'GoopBaselineCutSelect','TickGoopBaselineCutImpl','DriveGoopBaselineCutToCompletion','HandleGoopBaselineApplied',
+        'BaselineTransfers','baselineTransfers','baselineReceipts','OpenBaselineTransfers','CanOpenBaselineTransfers',
+        'HandleGoopBaselineBegin','ProcessGoopChunkNow','ProcessGoopBaselineEndNow','GoopBaselineCommitStep',
+        'GoopBaselineManifestSweepStep','GoopBaselineDrainStep','GoopBaselineSweepStep','GoopBaselineCoverStep',
+        'GoopBaselineReportStep','GoopWireCellToNative','GoopAgeCountdown','GoopDecodeCountdown','installation',
+        'SortCells','BuildChunkRaster','EncodeCellParts','SameCell','BaselineStreamPeer',
+        'RememberSentBaselineAggregate','ReleaseSentBaselineAggregate','PruneSentBaselineAggregates')
 }
-function Receiver-Members([string]$file, [string[]]$names) {
-    $code = [IO.File]::ReadAllText($byLeaf.get_Item($file))
-    $root = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($code).GetRoot()
-    $plugin = $root.Members[0].Members | Where-Object { $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' }
-    foreach ($name in $names) {
-        $match = @($plugin.Members | Where-Object {
-            ($_.PSObject.Properties['Identifier'] -and $_.Identifier.ValueText -ceq $name) -or
-            ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and
-                $_.Declaration.Variables.Identifier.ValueText -ccontains $name)
-        })
-        if ($match.Count -ne 1) { throw "Expected one receiver member: $file $name" }
-        $match[0].ToFullString()
+$fixture = Join-Path $PSScriptRoot 'GoopCellCaptureTests.cs'
+$projection = Add-CurrentGoopProjection $source $out $fixture $selection $true $true
+$fixture = Join-Path $out 'CurrentFixture.cs'
+$cases = [IO.File]::ReadAllText($fixture).
+    Replace('nativeBodiesExtracted=true','nativeBodiesExtracted=false managedWorld=true').
+    Replace('const byte ProtocolRevision = 139;', 'const byte ProtocolRevision = WireProtocol.Revision;').
+    Replace('private const int GoopJournalCapacity = 512;', $capacity.ToString()).
+    Replace('private sealed class Peer','internal sealed class Peer').
+    Replace('goopSourceCauseReplays, goopReplayAgedCells, goopReplayAgedOps;', 'goopSourceCauseReplays, goopReplayAgedOps;').
+    Replace('GoopBaselineElapsed()', 'GoopBaselineElapsed(BraveTime.ScaledTimeSinceStartup)').
+    Replace('private const int sessionEpoch = 1;', 'private uint sessionEpoch = 1;').
+    Replace(', GoopTransferFloor = 1;', ';').
+    Replace('host.goopCutFloor = GoopTransferFloor;', 'host.goopCutFloor = host.GoopTransferFloor;').
+    Replace('if (host.goopCutStage == GoopCutStagePrepare) host.GoopBaselineCutPrepareStep();',
+        'for (int slice=0; slice<Math.Max(1,(host.goopCutTotalCells+127)/128) && host.goopCutStage==GoopCutStagePrepare; slice++) host.GoopBaselineCutPrepareStep();').
+    Replace('cells[4].remainingLife == 0 && cells[4].freezeTimer == 0 && cells[4].electrifiedTime == 0',
+        'cells[4].remainingLife == GoopWire.TicksPerSecond && cells[4].freezeTimer == GoopWire.TicksPerSecond / 2 && cells[4].electrifiedTime == GoopWire.TicksPerSecond / 2').
+    Replace('(cells[4].stateFlags & (GoopCellFlags.Frozen | GoopCellFlags.Electrified)) == 0',
+        '(cells[4].stateFlags & (GoopCellFlags.Frozen | GoopCellFlags.Electrified)) == (GoopCellFlags.Frozen | GoopCellFlags.Electrified)').
+    Replace('baseline-faded-and-expired-status-cleared', 'baseline-faded-fire-cleared-and-overlapping-holds-active').
+    Replace('wrapped.remainingLife == 125', 'wrapped.remainingLife == GoopWire.TicksPerSecond').
+    Replace('wrapped.stateFlags == GoopCellFlags.OnFire', 'wrapped.stateFlags == (GoopCellFlags.OnFire | GoopCellFlags.Frozen)').
+    Replace('BaselineProducerBurnDeadline();','BaselineProducerBurnDeadline(); CheckTimerExpiry();').
+    Replace('private const int myFloor = 1;', 'private const int myFloor = 1; private int hostFloorCounter = 1;').
+    Replace('fixtureBroadcasts++; fixtureBroadcast = packet;', 'ObserveTransformPacket(packet);').
+    Replace('client.goopRepairPending','client.Repair.Pending').Replace('client.goopBaselineTailPending','client.Repair.TailPending').
+    Replace('client.goopRepairReason','client.Repair.Reason')
+[IO.File]::WriteAllText($fixture, $cases)
+$journal = Get-GoopCausalityTypes $source 'EtgMultiplayerGoopLiveJournal.cs'
+$journalPort = (Get-GoopCausalityTypes $source 'EtgMultiplayerGoopCausality.cs').Members | Where-Object { $_.Identifier.ValueText -ceq 'GoopLiveJournalPort' }
+$recovery = Get-GoopCausalityTypes $source 'EtgMultiplayerGoopRecovery.cs'
+$methods = @('TickGoopWatermark','NoteGoopDefinitionNeed','RequestGoopBaseline','SettleGoopOp','GoopRepairSettled',
+    'PublishGoopBaselineCut','NoteGoopUnresolved','MinGoopUnresolved','RequestGoopReplay','GoopCut')
+$repair = ($recovery.Members | Where-Object { $_.Identifier.ValueText -cin $methods }) -join "`n"
+$root = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($projection).GetRoot()
+foreach ($node in ($root.Members.Members.Members | Sort-Object SpanStart -Descending)) {
+    $replacement = switch ($node.Identifier.ValueText) {
+        'GoopLiveJournalPolicy' {
+            $journal.ToString().Replace('GoopDefinitionCatalog.IndexFor(goopState, ', 'goopState.GoopDefinitionIndexFor(').
+                Replace('EtgMultiplayerGoopState','EtgMultiplayerPlugin').Replace('Port port','GoopLiveJournalPort port').Replace('Port.','GoopLiveJournalPort.')
+        }
+        'GoopLiveJournalPort' { $journalPort.ToString().Replace('EtgMultiplayerGoopState','EtgMultiplayerPlugin') }
+        'GoopRecoveryPort' {
+            $port = $node.Members | Where-Object { $_.Identifier.ValueText -cin 'GoopRecoveryPort','State','Now','BroadcastWatermark',
+                'hostFloorCounter','sessionEpoch','IsClient','sessionStarted','clientGoopBaselineId','ResetGoopFloods' -or
+                $_.Declaration.Variables.Identifier.ValueText -cin 'p','GoopUnresolvedCapacity' }
+            "private struct GoopRecoveryPort { $($port -join "`n") }"
+        }
     }
+    if ($replacement) { $projection = $projection.Remove($node.SpanStart,$node.Span.Length).Insert($node.SpanStart,$replacement) }
 }
-
-$fixture = @(
-    'using System; using System.Collections; using UnityEngine;'
-    # Native cell and adapter maps both use this non-boxing key comparer.
-    [IO.File]::ReadAllText((Join-Path $project 'decompiled/IntVector2EqualityComparer.cs'))
-    'public partial class DeadlyDeadlyGoopManager {'
-    'private uint m_lastElecSemaphore;'
-    # One LateUpdate lifetime step. Skip VFX and audio, but use the game's actual
-    # fade/expiry comparisons, including the zero-at-entry removal branch.
-    'public void NativeLifetimeStep(IntVector2 goopedPosition, float num) {'
-    'var goopPositionData = m_goopedCells[goopedPosition];'
-    'var m_removalPositions = new List<IntVector2>(); bool flag2 = false;'
-    'do {'
-    $native[(1193 - 1)..(1196 - 1)]
-    $native[(1209 - 1)..(1254 - 1)]
-    '}' # close the native IsElectrified block before particle handling
-    $native[(1383 - 1)..(1387 - 1)]
-    '} while (false); RemoveGoopedPosition(m_removalPositions); }'
-    Native-Entry IgniteGoopLine 335 342
-    Native-Entry ElectrifyGoopLine 360 367
-    Native-Entry FreezeGoopLine 369 375 -Close
-    Native-Entry ElectrifyCell 643 654
-    Native-Entry HandleRecursiveElectrification 656 692
-    Native-Entry FreezeCell 694 702
-    Native-Entry ElectrifyGoopCircle 704 734
-    Native-Entry FreezeGoopCircle 736 759
-    Native-Entry IgniteCell 761 773
-    Native-Entry IgniteGoopCircle 775 795 -Close
-    Native-Entry AddGoopCircle 2099 2126
-    Native-Entry AddGoopRing 2128 2156
-    Native-Entry AddGoopLine 2183 2244
-    Native-Entry AddGoopRect 2282 2296
-    '}'
-    'namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {'
-    $requestFile = $byLeaf.get_Item('EtgMultiplayerGoopBaselineRequestCore.cs')
-    $requestType = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText($requestFile)).GetRoot().Members[0].Members[0]
-    foreach ($member in $requestType.Members) { $member.ToString() }
-    'private EtgMultiplayerPlugin goopState { get { return this; } }'
-    Receiver-Members 'EtgMultiplayerGoop.cs' @(
-        'GoopHostRequestWork', 'goopHostRequests', 'goopHostRequestQueued', 'goopFreshBaselineThrottled',
-        'NoteGoopHostRequest', 'ConsumeGoopHostRequest', 'goopUncoverableReroutes', 'goopExpiredReplayMarkers',
-        'StartGoopReplayJob', 'BuildGoopReplayDatagrams', 'FinishGoopReplayJob', 'GoopResendJobSlotOwned',
-        'goopReplayJobActive', 'goopReplayJobSlot', 'goopReplayJobPeer', 'goopReplayJobIncarnation',
-        'goopReplayJobFloor', 'goopReplayJobCut', 'goopReplayJobValid', 'goopReplayJobIndex', 'goopReplayJobs',
-        'goopResendQueue', 'goopSequence', 'TickGoop', 'goopSelfTestFrame', 'goopBatchSent', 'goopLiveFlushPaced',
-        'goopBaselineProactiveAt', 'goopBaselineProactiveOffers', 'GoopBaselineProactiveSeconds', 'GoopLiveDatagramsPerFrame',
-        'GoopReceiveOpsPerFrame', 'PendingGoopOp', 'pendingGoopOps', 'DrainReceivedGoopOps',
-        'HandleGoopOps', 'receivedGoopOps', 'appliedGoopSequence', 'hasAppliedGoopSequence', 'goopStaleDatagramDrops',
-        'LogGoopOpsAreaOutOfRange', 'goopOpsAreaOutOfRangeLogs', 'MaxGoopOpsAreaOutOfRangeLogs',
-        'goopRestoredBurnId', 'goopRestoredBurns', 'goopBaselineUnknownLogged',
-        'goopGapDetected', 'GoopUnresolvedCapacity', 'goopCellRecvAdd', 'goopOpsReceived', 'goopOpApplyFaults',
-        'PublishGoopBaselineCut', 'goopBaselineTailPending',
-        'goopTransformBaselineCut', 'goopCellBurns', 'GoopClearBurnsPrefix',
-        'goopRepairNoProgress', 'goopRepairSnapshotWait', 'goopRepairPending', 'goopRepairReason',
-        'RequestGoopBaseline', 'RequestGoopReplay', 'GoopReplayRequestSeconds', 'NoteGoopUnresolved', 'goopUnresolvedDropped',
-        'MinGoopUnresolved', 'GoopCut', 'GoopRepairSettled', 'SettleGoopOp', 'goopExpiredReplaySettled',
-        'goopDefinitionTablesReceived', 'goopRepairStalls',
-        'NoteGoopDefinitionNeed', 'goopDefinitionTableNeed', 'goopDefinitionNeedAt', 'goopDefinitionNeedEpisodes')
-    # Exercise the actual staged producer through chunk encoding and Begin creation.
-    # The fixture supplies the room, floor and catalog, not a replacement clock.
-    Receiver-Members 'EtgMultiplayerGoopBaseline.cs' @(
-        'BeginGoopCutStaging', 'GoopBaselineCutCollectStep', 'FinishGoopCutManagerRead',
-        'ResetGoopCutManagerStaging', 'GoopBaselineCutPrepareStep', 'GoopBaselineCutManagersConsistent',
-        'GoopManagersMatchRegistry', 'GoopBaselineCutManagerList', 'GoopBaselineCutEncodeStep',
-        'BuildGoopCutBegin', 'GoopBeginForSend', 'GoopCutSample', 'GoopBaselineCutHasPendingWork',
-        'NoteGoopUnjournaledMutation', 'GoopBaselinePinTag', 'GoopBaselinePin',
-        'GoopCutStageCollect', 'GoopCutStagePrepare', 'GoopCutStageEncode', 'GoopCutStageFinalize',
-        'GoopCutSoftBudgetMs', 'GoopCutCollectBatchCells', 'GoopCutManagerReadRetries', 'GoopCutJobRestarts',
-        'goopCutGlobalClearWatermark', 'goopCutStagingRestarts', 'NoteGoopCutManagerMutation',
-        'goopCutHasTimers', 'goopBaselineLastSnapshotTick',
-        'GoopBaselineMaxCells', 'GoopBaselineChunkCells', 'GoopBaselinePartPayload',
-        'GoopBaselineChunkKeyBias', 'GoopBaselineChunkKeyMask', 'GoopBaselineChunkKey', 'GoopBaselineChunkKeyParts',
-        'SortCells', 'BuildChunkRaster', 'EncodeCellParts', 'SameCell', 'GoopWireCellToNative',
-        'goopBaselineRasterScratch', 'goopBaselineRasterDefinitions', 'goopBaselinePartCellCounts',
-        'goopBaselineCutManagers', 'goopBaselineCutManagerFloor', 'goopBaselineCutManagerAllGoops',
-        'goopCutId', 'goopCutFloor', 'goopCutDefFingerprint', 'goopCutOpCut', 'goopCutSnapshotTick',
-        'goopCutAllGoops', 'goopCutManagers', 'goopCutManagerIndex', 'goopCutManagerKeys',
-        'goopCutManagerKeyIndex', 'goopCutManagerCurrentWm', 'goopCutManagerReadDone', 'goopCutManagerWmStart',
-        'goopCutManagerRetries', 'goopCutManagerCells', 'goopCutManagerPositions', 'goopCutManagerChunkKeys',
-        'goopCutManagerRevision', 'goopCutChunkCells', 'goopCutChunkPositions', 'goopCutTotalCells',
-        'goopCutOrder', 'goopCutOrderIndex', 'goopCutHashes', 'goopCutDatagrams', 'goopCutDecodedCells',
-        'goopCutEncodedBytes', 'goopCutCollectMs', 'goopCutJobs', 'goopCutRetryAbandons')
-    # Exercise real selection, the served window, per-peer transfer credit and receipts.
-    Receiver-Members 'EtgMultiplayerGoopBaseline.cs' @(
-        'GoopBaselineCutSelect', 'StartGoopCutJob', 'TickGoopBaselineCutImpl', 'DriveGoopBaselineCutToCompletion',
-        'GoopBaselineCutFinalizeStep', 'GoopBaselineCutJournalCovers', 'ClearGoopCutJobState', 'AbandonGoopBaselineCut',
-        'GoopCutStarvationMs', 'GoopCutHardBudgetMs', 'goopCutWaitingSince', 'goopCutFrames', 'goopCutAbandons',
-        'goopCutRequesterSlot', 'goopCutRequesterPeer', 'goopCutRequesterIncarnation', 'goopCutFresh',
-        'GoopBaselineServedWindowSeconds', 'goopBaselineServedAt', 'GoopBaselineReserveSeconds', 'goopBaselineReserves',
-        'goopBaselineLastDatagrams', 'goopBaselineLastId', 'goopBaselineLastFloor', 'goopBaselineLastAt',
-        'goopBaselineLastSequence', 'baselineReceipts', 'goopBaselineWindowRefused', 'goopBaselineTransfersRefused',
-        'goopBaselinesSent', 'goopBaselineChunksSent', 'goopBaselineCutFresh', 'goopBaselineCutPeakMs',
-        'BaselineTransfers', 'baselineTransfers', 'BaselineStreamPeer', 'OpenBaselineTransfers', 'CanOpenBaselineTransfers',
-        'NoteGoopChargeTransfer', 'HandleGoopBaselineApplied', 'RememberSentBaselineAggregate',
-        'PruneSentBaselineAggregates', 'ReleaseSentBaselineAggregate', 'goopBaselineSentAggregates',
-        'goopBaselineSentOrder', 'GoopBaselineSentHistory', 'goopBaselineRetiredReports', 'goopBaselineInstalledCells',
-        'goopBaselineRefusedReports', 'goopBaselineVerifiedReports', 'goopBaselineLastAppliedHash',
-        'goopBaselineLastAppliedCells', 'goopBaselineLastAppliedSlot', 'goopBaselineLastAppliedFloor')
-    # Exercise aggregate-checked chunk revisions and the real multi-batch installer,
-    # through its coverage decision and Applied report (transport is a stub).
-    Receiver-Members 'EtgMultiplayerGoopBaseline.cs' @(
-        'HandleGoopBaselineBegin', 'clientGoopBaselineId', 'clientGoopBaselineSnapshotTick',
-        'goopBaselineAppliedPeer', 'goopBaselineAppliedEpoch', 'goopBaselineReplyAt', 'goopBaselineReplyBuffers',
-        'ClearPendingGoopBaselineRefusal', 'pendingGoopBaselineRefuseId', 'pendingGoopBaselineRefuseFloor', 'pendingGoopBaselineRefuseHash',
-        'clientGoopBaselineSampleAt', 'GoopBaselineElapsed', 'GoopAgeCountdown',
-        'GoopBaselineClaimDeadline', 'GoopDecodeCountdown',
-        'clientGoopBaselineOpCut', 'clientGoopBaselineChunks', 'clientGoopBaselineDecodedCells',
-        'clientGoopBaselineReceivedCells', 'clientGoopBaselineHash', 'clientGoopBaselineFloor',
-        'clientGoopBaselineAt', 'goopBaselineProgressAt', 'GoopBaselineChunk', 'clientGoopBaselineParts',
-        'clientGoopBaselineVerifiedIds', 'goopBaselineRepeatsIgnored', 'goopBaselineStaleDrops',
-        'goopBaselineBackpressureRejects', 'goopBaselineKeep', 'goopBaselineKeepForId',
-        'GoopBaselineInstallCellsPerFrame', 'goopBaselineInstallStallLogged', 'clientGoopBaselinePhase',
-        'GoopBaselinePhaseIdle', 'GoopBaselinePhaseAwaitingParts', 'GoopBaselinePhaseAwaitingEnd',
-        'GoopBaselinePhaseInstalling', 'GoopBaselinePhaseCommitting')
-    Receiver-Members 'EtgMultiplayerGoopBaseline.cs' @(
-        'ReadGoopBaselineId', 'ProcessGoopChunkNow', 'ProcessGoopBaselineEndNow', 'GoopBaselineChunkReady',
-        'GoopBaselineAllChunksReady', 'RetireGoopBaselineIfFloorChanged', 'AbandonGoopBaselineAssembly', 'MarkGoopBaselineVerified',
-        'goopBaselineFloorBarrier', 'goopBaselineChunksReceived', 'goopBaselineMissingChunks',
-        'goopChunkPartCountMismatch', 'goopChunkPartIndexReject', 'goopChunkDuplicateParts', 'goopChunkGuardSample',
-        'GoopBaselineBeginCommit', 'GoopBaselineCommitStep', 'GoopBaselineCompleteCommit', 'GoopBaselineBudgetMath',
-        'GoopBaselineManifestSweepStep', 'GoopBaselineManifestSweepNextManager', 'GoopBaselineDrainStep',
-        'GoopBaselineSweepStep', 'GoopBaselineSweepComplete', 'GoopBaselineCoverStep', 'GoopBaselineReportStep',
-        'GoopBaselineStageIdle', 'GoopBaselineStageCommit', 'GoopBaselineStageManifestSweep', 'GoopBaselineStageDrain',
-        'GoopBaselineStageSweep', 'GoopBaselineStageCover', 'GoopBaselineStageReport', 'goopBaselineInstallStage',
-        'GoopBaselineCommitCellsPerStep', 'GoopBaselineCommitBudgetCheckCells', 'GoopBaselineCommitUnitBudgetMs',
-        'GoopBaselineManifestSweepKeysPerStep', 'GoopBaselineManifestSweepRemovesPerStep', 'GoopBaselineInstallBatchCells',
-        'GoopBaselineSweepKeysPerStep', 'GoopBaselineSweepRemovesPerStep', 'GoopBaselineCoverageReadsPerStep',
-        'GoopBaselineRemovalSampleLogs', 'GoopBaselineExpiryMarginSeconds', 'goopBaselineInstallTickStarted',
-        'goopBaselineInstallYield', 'goopBaselineCommitChunks', 'goopBaselineCommitChunkIndex', 'goopBaselineCommitPartIndex',
-        'goopBaselineCommitCellIndex', 'goopBaselineCommitRasterIndex', 'goopBaselineCommitAggregate',
-        'goopBaselineCommitDecodedCells', 'goopBaselineCommitClaimed', 'goopBaselineCommitConverted',
-        'goopBaselineCommitDropped', 'goopBaselineInstallDropLogged', 'goopBaselineManifestSweepIndex',
-        'goopBaselineManifestSweepManager', 'goopBaselineManifestSweepKeys', 'goopBaselineManifestSweepKeyIndex',
-        'goopBaselineManifestSweepKeysScanned', 'goopBaselineManifestSweepRemoved', 'goopBaselineManifestSweepFailures',
-        'GoopDefinitionByIndexForClaim', 'GoopManagerForClaim', 'goopBaselineClaimDefinitions',
-        'goopBaselineClaimDefinitionValid', 'goopBaselineClaimManagers', 'goopBaselineClaimDefinitionTables',
-        'goopBaselineClaim', 'goopBaselineClaimId', 'goopBaselineClaimWanted', 'goopBaselineClaimUnexplained',
-        'goopBaselineClaimRemovalsLogged', 'goopBaselineClaimTicks',
-        'goopBaselineClaimFirstWriteAt', 'goopBaselineClaimLastWriteAt', 'goopBaselineClaimRefused',
-        'goopBaselineClaimHoleSample', 'goopBaselineClaimPeakMs',
-        'GoopInstallQueued', 'CompactGoopInstallQueue', 'EnqueueGoopInstall', 'DropSupersededGoopInstall',
-        'goopBaselineInstall', 'goopBaselineInstallHead', 'goopBaselineInstallBaseline', 'goopBaselineInstallPeak',
-        'goopBaselineInstallSuperseded', 'goopBaselineInstallDrainPeak', 'goopBaselineSupersededLogged',
-        'goopBaselineKeepCells', 'GoopBaselineInstallation', 'installation', 'goopBaselineInstallTimeouts',
-        'ResetGoopBaselineInstallLedger', 'goopBaselineTickBatches', 'goopBaselineTickDrainCells',
-        'goopBaselineVerifyCells', 'goopBaselineVerifyEmptyBatches', 'goopBaselineVerifySample',
-        'goopBaselineSweepManagers', 'goopBaselineSweepManagerIndex', 'goopBaselineSweepCurrent',
-        'goopBaselineSweepKeyList', 'goopBaselineSweepKeyIndex', 'goopBaselineSweepKeys', 'goopBaselineSweepRemoves',
-        'goopBaselineSweepMapPeak', 'goopBaselineFinalCells', 'goopBaselineFinalEmpty', 'goopBaselineFinalSample',
-        'goopBaselineCoverManagers', 'goopBaselineCoverManagerIndex', 'goopBaselineCoverCells',
-        'goopBaselineCoverCellIndex', 'goopBaselineCoverReads', 'goopBaselineAcceptedExpiredTotal',
-        'goopBaselineAcceptedRemovedTotal', 'goopBaselineExpiryWindowMax')
-    Receiver-Members 'EtgMultiplayerGoopNativeAdapter.cs' @(
-        'GoopCellComparer', 'GoopNativeCell', 'GoopNativeWrite', 'GoopNativeLightToWire', 'QuantizeSeconds',
-        'GoopReplayCellRemove', 'GoopReplayCellForceClear')
-    '} }'
-) -join [Environment]::NewLine
-
-& (Join-Path $PSScriptRoot 'test_goop_cell_capture.ps1') -SourceDirectory $SourceDirectory `
-    -OutputDirectory $OutputDirectory -NativeTransformSource $fixture
-if ($LASTEXITCODE -ne 0) { throw "Plan 255 failed: exit=$LASTEXITCODE" }
+$members = Join-Path $out 'ProductMembers.cs'
+$projection += @(
+    'namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin : GoopRepairWatermarkCore.IPublisher {'
+    'private object clientLoadingFloor; private bool pendingStartSeen;'
+    'private bool HasManualPeer { get { return manualPeer.id != 0; } }'
+    'private readonly Guid wireSessionId = Guid.NewGuid();'
+    (Get-GoopCausalityTypes $source 'EtgMultiplayerWorld.cs').Members | Where-Object { $_.Identifier.ValueText -ceq 'IsWorldSessionEnvelopeReady' }
+    (Get-GoopCausalityTypes $source 'EtgMultiplayerGoopBaseline.cs').Members | Where-Object { $_.Identifier.ValueText -ceq 'GoopTransferFloor' }
+    ($nativeTypes.Members | Where-Object { $_.Declaration.Variables.Identifier.ValueText -ccontains 'GoopCellComparer' })
+    ($nativeTypes.Members | Where-Object { $_.Identifier.ValueText -ceq 'goopReplayAgedCells' })
+    (Get-GoopCausalityTypes $source 'EtgMultiplayerGoopBaselineRequestCore.cs').Members | Where-Object { $_.Identifier.ValueText -cne 'goopBaselineRequested' }
+    'private static class GoopRecoveryFlow {'
+    $repair.Replace('Port port','GoopRecoveryPort port').Replace('Port.', 'GoopRecoveryPort.')
+    '} } }'
+) -join "`n"
+[IO.File]::WriteAllText($members, $projection)
+$units = foreach ($part in 'GoopWire','Protocol','ReliableStream','Transport','TransportPolicy','WorkScheduler','BaselineTransfer',
+    'GoopBaselineReceiptCore','GoopRepairWatermarkCore','GoopReplayTimingRules','ScopedNativeIterator') {
+    $byLeaf.get_Item("EtgMultiplayer$part.cs")
+}
+$framework = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319'
+$exe = Join-Path $out 'GoopTransformTests.exe'
+$compile = @(& (Join-Path $framework 'csc.exe') /nologo /noconfig /utf8output /langversion:5 /optimize+ /target:exe "/out:$exe" `
+    "-r:$framework/System.dll" "-r:$framework/System.Core.dll" '/define:GOOP_OBSERVED_ADD,GOOP_TYPED_ADAPTER,GOOP_TRANSFORM_TIMERS' `
+    $units $members $fixture $world (Join-Path $PSScriptRoot '../../fixtures/GoopObservedAddFixture.cs') 2>&1)
+if ($LASTEXITCODE -ne 0) { $compile; throw "Plan 255 compile failed: exit=$LASTEXITCODE" }
+$result = @(& $exe $domain $adapter --transform-only)
+$result
+if ($LASTEXITCODE -ne 0 -or !($result -match '^SUMMARY #255 checks=[1-9]\d* failures=0 ') -or !($result -match '^GOOP_SCOPE_ALLOCATIONS ')) {
+    throw "Plan 255 failed or incomplete: exit=$LASTEXITCODE"
+}

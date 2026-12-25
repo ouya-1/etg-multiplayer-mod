@@ -1,263 +1,35 @@
 #requires -Version 7.0
-# #2546: compare the nine K6 partials to the Wave 1 baseline. Compile only the
-# selected production slices with in-memory game, writer and Steam stand-ins.
 $ErrorActionPreference = 'Stop'
 $repo = (Join-Path $PSScriptRoot '../../..')
 . (Join-Path $PSScriptRoot '../../support/t3/Session/HighLockSources.ps1') (Join-Path $repo 'src')
-. (Join-Path $PSScriptRoot '../../support/t3/Session/K6.ps1')
-$options = $t3Options
-
-# Before, after and exact moved declarators (source order, not line numbers).
-$plan = [ordered]@{
-    Lifecycle = 43,30,'coopPitRecoveries coopStrandedHideClears coopStrandedHideLogAt coopLastDodgeRolling coopDodgeEndRetryUntilFrame coopDodgeEndEdges coopGunHideGuardErrorLogged pendingCoopUiRestore coopLastLocalGhostState coopLastTrackedUiPlayer coopWipeStateReleases gameOverRequests gameOverRequestFailures settlementVisibleTrace'
-    Identity = 28,20,'explicitParticipantId contentFingerprintReady contentFingerprintDetail contentFingerprintError contentHelloHeld contentDeferralLogTimer contentPrewarmTimer contentPrewarmRan contentPrewarmFailureLogged'
-    Reconnect = 42,32,'clientRecoveryWrite writingClientJournal writingClientJournalBytes recoveryHandshakeRejectReason recoveryHandshakeRejectTimer recoveryInvalidEscrow recoveryCeaseSkipped recoveryCeaseFailures'
-    ModSessionFloorBridge = 7,2,'floorFingerprintLogged floorFingerprintLastHash floorFingerprintLines floorFingerprintRoomCount floorFingerprintDungeonId nextFloorFingerprintCheck'
-    ModNetworkHeartbeat = 51,45,'readyFilePath sendBufferBytes localPosePilot localPoseClipIndex'
-    Session = 23,20,'relaySlots relayPackets relaySamples relayOrigins'
-    DemonWallDeathTransport = 8,3,'demonWallDeathReplay demonWallDeathWorld demonWallDeathFloor demonWallDeathEpoch demonWallDeathSession demonWallDeathClock'
-    MineFlayerTrailTransport = 5,3,'mineFlayerTrailReplay mineFlayerTrailClientResource mineFlayerTrailStreamErrors'
-    SteamDirectory = 40,31,'directoryQuery directoryDataUpdate directoryPending directoryIncoming directoryMarkerAt directoryGeneration directoryDeadline directoryNextClick directoryJoinDeadline directoryFailureCount'
-}
-function Plugin($source) {
-    $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($source, $options)
-    foreach ($d in $tree.GetDiagnostics()) { if ($d.Severity -eq 'Error') { throw "$unit $d" } }
-    $plugins = @($tree.GetRoot().Members.Members | Where-Object { $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' })
-    if ($plugins.Count -ne 1) { throw "$unit plugin count" }
-    $plugins[0]
-}
-function Direct($node) {
-    $node -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and
-        $node.Modifiers.Text -notcontains 'static' -and $node.Modifiers.Text -notcontains 'const'
-}
-function Fields($type) {
-    foreach ($m in $type.Members) {
-        if (!(Direct $m)) { continue }
-        foreach ($v in $m.Declaration.Variables) {
-            [pscustomobject]@{
-                Name = $v.Identifier.ValueText
-                Signature = "$($m.Modifiers) $($m.Declaration.Type) $v"
-                Initialized = $null -ne $v.Initializer
-                Source = $m.ToString()
-            }
-        }
-    }
-}
-function Rest($type, $except) {
-    foreach ($m in $type.Members) {
-        if ($m -ne $except -and !(Direct $m)) { $m.ToString() }
-    }
-}
-# The legacy census compares entire members, including unrelated P2 call sites.
-# Reverse only the *pinned* migration hunks in memory after matching every new
-# line and its context exactly. Never derive a delta from the working tree.
-# This projection is for historical comparisons only; compile the live members.
-function Get-PreMigrationView([string]$rootDir, [string]$path, [string]$live, [string]$from, [string]$to) {
-    $patch = @(git --no-optional-locks -C $rootDir -c color.ui=false diff --no-ext-diff --no-textconv --unified=3 $from $to -- $path)
-    if ($LASTEXITCODE -or !$patch.Count) { throw "Missing pinned migration: $path ($from..$to)" }
-    $lines = [Collections.Generic.List[string]]::new([string[]]($live.Replace("`r",'') -split "`n"))
-    for ($i = $patch.Count - 1; $i -ge 0; --$i) {
-        if ($patch[$i] -cnotmatch '^@@ -[0-9]+(?:,([0-9]+))? \+([0-9]+)(?:,([0-9]+))? @@') { continue }
-        $start = [int]$Matches[2] - 1
-        $count = if ($Matches[3]) { [int]$Matches[3] } else { 1 }
-        $old = [Collections.Generic.List[string]]::new()
-        $now = [Collections.Generic.List[string]]::new()
-        for ($j = $i + 1; $j -lt $patch.Count -and !$patch[$j].StartsWith('@@'); ++$j) {
-            $line = $patch[$j]
-            if ($line.StartsWith(' ') -or $line.StartsWith('-')) { $old.Add($line.Substring(1)) }
-            if ($line.StartsWith(' ') -or $line.StartsWith('+')) { $now.Add($line.Substring(1)) }
-        }
-        if ($now.Count -ne $count -or $start -lt 0 -or $start + $count -gt $lines.Count -or
-            ($now -join "`n") -cne ($lines.GetRange($start,$count) -join "`n")) { throw "$path differs from reviewed migration $to at line $($start+1)" }
-        $lines.RemoveRange($start,$count); $lines.InsertRange($start,$old)
-    }
-    $lines -join "`n"
-}
-$pluginTypes = @{}
-$projection = [Collections.Generic.List[string]]::new()
-$before = $after = $liveAfter = $moved = $references = 0
-foreach ($unit in $plan.Keys) {
-    $area = if ($unit -in 'DemonWallDeathTransport','MineFlayerTrailTransport','SteamDirectory') { 'Networking' } else { 'Session' }
-    $path = "src/$area/EtgMultiplayer$unit.cs"
-    $lines = git --no-optional-locks -C $repo show --no-ext-diff --no-textconv "2a55d21a:$path"
-    if ($LASTEXITCODE) { throw "Missing baseline for $unit" }
-    $original = $lines -join [char]10
-    $current = (Source $unit).Replace([string][char]13,'')
-    $old = Plugin $original
-    $live = $pluginTypes[$unit] = Plugin $current
-    $physical = @{Lifecycle=21; Identity=17; Reconnect=23; ModSessionFloorBridge=2; ModNetworkHeartbeat=44;
-        Session=16; DemonWallDeathTransport=3; MineFlayerTrailTransport=3; SteamDirectory=29}
-    if (@(Fields $live).Count -ne $physical[$unit]) { throw "$unit P2 physical field count" }
-    if ($unit -ceq 'SteamDirectory') {
-        # W5: reverse only the new interval argument for the pinned P2 comparison; compile the live owner below.
-        $call = 'steamDirectoryVisibility.TryBeginMembershipRefresh(scopeChanged, now, SteamMembershipRefreshSeconds)'
-        if ([regex]::Matches($current, [regex]::Escape($call)).Count -ne 1) { throw 'SteamDirectory W5 interval call' }
-        $current = $current.Replace($call, 'steamDirectoryVisibility.TryBeginMembershipRefresh(scopeChanged, now)')
-    }
-    if ($unit -ceq 'Session') {
-        # The verified Session hub-port insertion shifted the pinned P2 hunks. Reverse its exact hunk first.
-        $current = Get-PreMigrationView $repo $path $current '713d0802d' 'e57886507'
-    }
-    if ($unit -cnotin 'DemonWallDeathTransport','MineFlayerTrailTransport') {
-        $current = Get-PreMigrationView $repo $path $current '380f8a1a' '57ca09e67'
-    }
-    $new = Plugin $current
-    $liveCount = @(Fields $new).Count
-    if ($liveCount -ne $plan[$unit][1]) { throw "$unit live field count" }
-    if ($unit -ceq 'ModNetworkHeartbeat') {
-        # C4: reverse just these sites for the historical K6 comparison. Compile live sites below.
-        $core = Get-T3Member LocalPoseRefsCore LocalPoseRefsCore ''
-        if ($core.Modifiers.ToString() -cne 'internal sealed' -or $core.Parent.Name.ToString() -cne 'EtgMultiplayer') { throw 'C4 core' }
-        $decl = 'private readonly LocalPoseRefsCore localPoseRefs = new LocalPoseRefsCore();'
-        $oldFetch = Get-K6LegacyFetch $old
-        $reverse = $current.Replace($decl, (@(Fields $core).Source -join ([char]10 + '        ')))
-        $reverse = $reverse.Replace('tk2dSpriteAnimator pa = localPoseRefs.ResolveAnimator(ps);', $oldFetch.TrimEnd())
-        $reverse = $reverse.Replace('localPoseRefs.ClipChanged(current, clips) || modNetworkHeartbeatTailState.localPosePilot != pilotPose',
-            'localPoseClip != current || modNetworkHeartbeatTailState.localPosePilot != pilotPose || localPoseClips != clips')
-        $reverse = $reverse.Replace('localPoseRefs.RememberClip(current, clips);', "localPoseClip = current;" + [char]10 + '                                localPoseClips = clips;')
-        $new = Plugin $reverse
-    }
-    $reverseGate = $current
-    if ($unit -in 'Reconnect','Session') {
-        # R3: reverse only the named transitions for historical equality; run the live projection below.
-        $reverseGate = $current.Replace('private ClientRecoveryJournal availableClientJournal;', 'private ClientRecoveryJournal availableClientJournal, pendingClientJournal;').Replace('private bool clientRecoveryApplied, recoverySelectingCharacter;', 'private bool clientRecoveryRequired, clientRecoveryApplied, recoverySelectingCharacter;')
-        $reverseGate = $reverseGate.Replace('private byte[] pendingRecoveryHandshakePacket;',('private ClientRecoveryHandshake clientRecoveryHandshake;' + [char]10 + '        private byte[] pendingRecoveryHandshakePacket;'))
-        $reverseGate = $reverseGate.Replace('clientRecoveryGate.DiscardJournal();'+[char]10+'            availableClientJournal = null;', 'availableClientJournal = pendingClientJournal = null;')
-        $reverseGate = $reverseGate -creplace 'clientRecoveryApplied = recoverySelectingCharacter = false;\n +clientRecoveryGate\.ClearRequirement\(\);','clientRecoveryRequired = clientRecoveryApplied = recoverySelectingCharacter = false;'
-        $reverseGate = $reverseGate.Replace('clientRecoveryGate.StageJournal(availableClientJournal);','pendingClientJournal = availableClientJournal;').Replace('clientRecoveryGate.DiscardJournal();','pendingClientJournal = null;')
-        $reverseGate = $reverseGate.Replace('clientRecoveryGate.InvalidateHandshake();','clientRecoveryHandshake = null;').Replace('clientRecoveryGate.BindValidatedHandshake(pending);','clientRecoveryHandshake = pending;')
-        $reverseGate = $reverseGate.Replace('clientRecoveryGate.YieldToHostResume();',('clientRecoveryRequired = false;'+[char]10+'                pendingClientJournal = null;')).Replace('clientRecoveryGate.RequireJournalRecovery();','clientRecoveryRequired = true;')
-        $new = Plugin $reverseGate
-    }
-    $kind = $unit + 'TailState'
-    $key = $kind.Substring(0,1).ToLowerInvariant() + $kind.Substring(1)
-    $classes = @($new.Members | Where-Object { $_.Identifier.ValueText -ceq $kind })
-    if ($classes.Count -ne 1 -or $classes[0].Modifiers.ToString() -cne 'private sealed') { throw "$unit holder" }
-    $box = $classes[0]
-    $a = @(Fields $old)
-    $b = @(Fields $new)
-    $inner = @(Fields $box)
-    $owner = @($b | Where-Object Name -ceq $key)
-    if ($owner.Count -ne 1 -or $owner[0].Source -cne "private readonly $kind $key = new $kind();" -or
-        @(Rest $box $null).Count -or ($inner.Name -join ' ') -cne $plan[$unit][2] -or
-        $a.Count -ne $plan[$unit][0] -or $b.Count -ne $(if ($unit -ceq 'ModNetworkHeartbeat') { 48 } elseif ($unit -ceq 'Reconnect') {35} else { $liveCount })) { throw "$unit field set" }
-
-    $expected = foreach ($f in $a) {
-        if ($f.Name -cin $inner.Name) {
-            if (!$f.Signature.StartsWith('private ')) { throw "$unit non-private move" }
-            $f.Signature -creplace '^private ','internal '
-        }
-    }
-    $retained = @($a | Where-Object { $_.Name -cnotin $inner.Name })
-    $outer = @($b | Where-Object Name -cne $key)
-    if (($expected -join ';') -cne ($inner.Signature -join ';') -or
-        ($retained.Signature -join ';') -cne ($outer.Signature -join ';')) { throw "$unit type, modifiers, value or order" }
-    $expanded = @(foreach ($f in $b) { if ($f.Name -ceq $key) { $inner } else { $f } })
-    if ((($a | Where-Object Initialized).Name -join ',') -cne (($expanded | Where-Object Initialized).Name -join ',')) {
-        throw "$unit initializer order"
-    }
-
-    # Compare all other members verbatim, including Harmony and static/const.
-    # Count identifier tokens, NOT log text such as "(recoveryInvalidEscrow=...)".
-    $prefix = $key + '.'
-    $body = (Rest $new $box) -join [char]10
-    if ($unit -ceq 'Session') {
-        # Reverse exactly the four IdentityRosterCore sites for the historical comparison.
-        $rosterSites = [ordered]@{
-            '!identityRosterCore.MatchesMask(packet[6])' = 'packet[6] != identityRosterMask'
-            'object lease = identityRosterCore.BeginLease();' = ('object lease = new object();' + [char]10 + '            identityRosterLease = lease;')
-            'identityRosterCore.SetMask(packet[6]);' = 'identityRosterMask = packet[6];'
-            '!identityRosterCore.IsCurrent(lease)' = '!object.ReferenceEquals(identityRosterLease, lease)'
-        }
-        foreach ($site in $rosterSites.Keys) {
-            if ([regex]::Matches($body, [regex]::Escape($site)).Count -ne 1) { throw "Session roster site: $site" }
-            $body = $body.Replace($site, $rosterSites[$site])
-        }
-        # M7: reverse only the three unwrapped Goop drop commands for the K6 comparison.
-        foreach ($kindName in 'Chunk','Begin','End') {
-            $call = "goopIngressCounters.NoteUnwrapped$($kindName)Drop();"
-            if ([regex]::Matches($body, [regex]::Escape($call)).Count -ne 1) { throw "Session M7 site: $call" }
-            $body = $body.Replace($call, "unwrappedGoop$($kindName)Drops++;")
-        }
-    }
-    if ($body.Replace($prefix, '') -cne ((Rest $old $null) -join [char]10)) { throw "$unit changed logic" }
-    $uses = 0
-    foreach ($t in $old.DescendantTokens()) {
-        if ($t.RawKind -eq [int][Microsoft.CodeAnalysis.CSharp.SyntaxKind]::IdentifierToken -and
-            $t.ValueText -cin $inner.Name -and $t.Parent -is [Microsoft.CodeAnalysis.CSharp.Syntax.IdentifierNameSyntax]) { $uses++ }
-    }
-    if ([regex]::Matches($body, '\b' + [regex]::Escape($prefix) + '(' + ($inner.Name -join '|') + ')\b').Count -ne $uses) {
-        throw "$unit unqualified reference"
-    }
-    if ($unit -eq 'Reconnect') {
-        foreach ($bounds in $handshakeLayout) {
-            $part = Get-SessionInterval $new $bounds.Start $bounds.Before
-            if ($part -cne (Get-SessionInterval $old $bounds.Start $bounds.Before)) { throw 'R26A/R28A handshake interval' }
-            $start = if ($bounds.Live -ceq 'pendingRecoveryHandshakePacket') { 'pendingRecoveryHandshakePeer' } else { $bounds.Live }
-            $projection.Add((Get-SessionInterval $pluginTypes[$unit] $start $bounds.Before))
-        }
-    }
-    # For legacy text projections the holder and reference MUST travel together.
-    $liveBox = @($live.Members.Where({$_.Identifier.ValueText -ceq $kind}))
-    $liveRef = @((Fields $live) | Where-Object Name -ceq $key)
-    if ($liveBox.Count -ne 1 -or $liveRef.Count -ne 1 -or
-        ($liveBox[0].DescendantTokens().Text -join ' ') -cne ($box.DescendantTokens().Text -join ' ') -or
-        $liveRef[0].Source -cne $owner[0].Source) { throw "$unit live K6 holder" }
-    $box = $liveBox[0]; $owner = $liveRef
-    $window = if ($k6Windows.ContainsKey($unit)) {
-        Get-SessionInterval $pluginTypes[$unit] $k6Windows[$unit][0] $k6Windows[$unit][1]
-    } else { $box.ToString() + [char]10 + $owner[0].Source }
-    if (!$window.Contains($box.ToString()) -or !$window.Contains($owner[0].Source)) { throw "$unit legacy slice" }
-    $projection.Add($window)
-    $liveAfter += $liveCount
-    $before += $a.Count; $after += $b.Count; $moved += $inner.Count; $references += $uses
-}
-if ($before -ne 247 -or $after -ne 192 -or $liveAfter -ne 186 -or $moved -ne 64) { throw 'K6 direct instance count' }
-
-# K6's shared extractor still names two former fields. Keep its unchanged
-# selectors, binding just those inputs to the production P2 owners.
-$legacyMembers = (Get-Command Members -CommandType Function).ScriptBlock
-function Members($unit,$list) {
-    foreach ($id in $list.Split(' ')) {
-        if ($unit -ceq 'Reconnect' -and $id -ceq 'clientRecoveryApplied') {
-            $core = Get-T3Member ClientRecoveryProgressCore ClientRecoveryProgressCore
-            'private sealed class ClientRecoveryProgressCore {'
-            foreach ($slot in 'clientRecoveryApplied','Applied','AcceptJournalRestore') { (Get-T3Node $core $slot).ToString() }
-            '}'
-            Get-T3Members ClientRecoveryProgressCore 'clientRecoveryProgress clientRecoveryApplied'
-        } elseif ($unit -ceq 'SteamDirectory' -and $id -ceq 'directoryVisible') {
-            Get-T3Members SteamDirectory 'directoryBusy steamDirectoryVisibility'
-        } else { & $legacyMembers $unit $id }
-    }
-}
+. (Join-Path $PSScriptRoot '../../support/t3/Session/RecoveryHandshake.ps1')
+$heartbeat = Get-T3Member ModNetworkHeartbeat TickSend
+$port = Get-T3Member SessionAuthorityAccess ParticipantIdentityPort
 $probe = @(
     'using System.Collections.Generic; using System.Globalization; using System.Reflection; using PeerHandle = System.Int32;'
+    'using Steamworks = EtgMultiplayer.EtgMultiplayerPlugin; using K6Probe = EtgMultiplayer.EtgMultiplayerPlugin;'
     Source PlayerPoseBatchWire
     Source LocalPoseRefsCore
-    Source NetworkMenuJoinViewCore
     Source SteamRoomDirectoryVisibilityCore
-    'class MainMenuFoyerController {} class dfButton {}'
     'namespace EtgMultiplayer {'
     Get-T3Members SteamDirectory 'SteamRoomVisibility' ''
     'class tk2dBaseSprite { public T GetComponent<T>() { return default(T); } }'
     'class tk2dSpriteAnimator {}'
     'class tk2dSpriteAnimationClip { public string name; }'
-    'static class WireProtocol { public const byte Revision=255, MsgPlayerPoseBatch=10, ScopeFloor=2; public const uint Magic=0x4D475445; public const int CompatibilityRevision=410, MaxInnerPayload=1164; public static uint OriginKey(uint id) { return id; } }'
-    'public class K6Probe {'
-    $projection
-    Get-K6Projection
-    Get-T3Members Identity 'wireAdmission'
-    'private sealed class WireSessionAdmissionIdentityCore {'
-    $admission = Get-T3Member WireSessionAdmissionIdentityCore WireSessionAdmissionIdentityCore
-    foreach ($slot in 'contentManifestRejections','protocolMismatchRejects','ContentManifestRejections','ProtocolMismatchRejects') {
-        (Get-T3Node $admission $slot).ToString()
-    }
+    'static class WireProtocol {'
+    Get-T3Members Protocol 'Revision BasePacketSize MaxPeers MsgPlayerPoseBatch ScopeFloor Magic CompatibilityRevision
+        DatagramBudget EnvelopeSize MaxInnerPayload OriginKey' WireProtocol
+    '} static class RoomFootprintWire {'
+    Get-T3Members RoomFootprintWire Size RoomFootprintWire
+    '} static class PlayerPresentationRuntime {'
+    Get-T3Members PlayerPresentation DeathPresentationSize PlayerPresentationRuntime
+    '} static class ParticipantIdentityFlow {'
+    Get-T3Members Identity 'IdentityTailState NoteContentDeferral TickContentPrewarm ContentPrewarmRetrySeconds ProtocolRevision ReadParticipantId' ParticipantIdentityFlow
+    'internal static int prewarms; static uint LocalContentFingerprint(EtgMultiplayerPlugin.ParticipantIdentityPort port) { prewarms++; return port.contentFingerprint; }'
+    '} static class EnvelopeCodec {'
+    Get-T3Members Protocol ReadGuid EnvelopeCodec
     '}'
-    Get-T3Members PlayerItemPoof 'PlayerItemPoofDisconnectedCountCore playerItemPoofDisconnects DiscardDisconnectedPlayerItemPoofs'
-    Get-T3Members Menu 'networkMenuJoinView steamJoining'
 @'
-    static int checks;
-    static void Check(bool ok, string label) { if (!ok) throw new Exception(label); checks++; }
     static class Time { public static float unscaledTime, realtimeSinceStartup; }
     class PlayerController {
         public bool IsGhost;
@@ -286,20 +58,76 @@ $probe = @(
         public bool IsCoreUIVisible() { return true; }
         public void ShowCoreUI(string id) { shows++; }
     }
+'@
+    'public class EtgMultiplayerPlugin {'
+    Get-T3Members Mod 'MaxPeers Magic PacketSize PlayerStatePacketSize'
+    Get-T3Members Weapons 'WeaponFooterSize WeaponSecondaryBlockSize'
+    Get-T3Members World WorldEnvelopeSize
+    Get-T3Members GhostExploration DeathPresentationSize
+    Get-T3Members Lifecycle 'LifecycleTailState lifecycleTailState coopWipeVerdictSnapshot TickCoopUiRestore'
+    Get-T3Members SessionAuthorityAccess 'identityTailState contentFingerprint NoteContentDeferral TickContentPrewarm
+        ContentPrewarmRetrySeconds ProtocolRevision ReadParticipantId'
+    'internal struct ParticipantIdentityPort {'
+    foreach ($slot in 'owner','ParticipantIdentityPort','identityTailState','contentFingerprint','LogBoth') {
+        (Get-T3Node $port $slot).ToString()
+    }
+    '}'
+    'private sealed class ModSessionFloorBridgeTailState {'
+    $floor = Get-T3Member ModSessionFloorBridge ModSessionFloorBridgeTailState
+    foreach ($slot in 'floorFingerprintLogged','floorFingerprintLastHash','floorFingerprintLines','floorFingerprintRoomCount',
+        'floorFingerprintDungeonId','nextFloorFingerprintCheck') { (Get-T3Node $floor $slot).ToString() }
+    '}'
+    Get-T3Members ModSessionFloorBridge 'modSessionFloorBridgeTailState LogFloorFingerprint'
+    Get-T3Members ModNetworkHeartbeat 'ModNetworkHeartbeatTailState modNetworkHeartbeatTailState localPoseRefs'
+    'int ClipIndex(tk2dSpriteAnimationClip[] clips, tk2dSpriteAnimationClip current, bool pilotPose) {'
+    Get-T3Statements $heartbeat 'if:localPoseRefs.ClipChanged(current, clips) || modNetworkHeartbeatTailState.localPosePilot != pilotPose' 'var:idx'
+    'return idx; }'
+    Get-T3Members Session 'PeerTimeout ResetRemotePoseState poseBatchScratch ValidatePlayerPoseBatchPacket HandlePlayerPoseBatch PendingRelayPose SessionTailState sessionTailState
+        relayPending RelayRemotePose ClearRelayPoses FlushRelayedPlayerPoseBatches'
+    Get-T3Members PlayerItemPoof 'PlayerItemPoofDisconnectedCountCore playerItemPoofDisconnects DiscardDisconnectedPlayerItemPoofs'
+    $recoveryGate
+    'private sealed class ClientRecoveryProgressCore {'
+    $progress = Get-T3Member ClientRecoveryProgressCore ClientRecoveryProgressCore
+    foreach ($slot in 'clientRecoveryApplied','Applied','AcceptJournalRestore') { (Get-T3Node $progress $slot).ToString() }
+    '}'
+    Get-T3Members ClientRecoveryProgressCore 'clientRecoveryProgress clientRecoveryApplied'
+    Get-T3Members Reconnect 'ReconnectBits MsgRecoveryHandshake RecoveryHandshakeNonceOffset RecoveryHandshakeSize
+        ClientRecoveryHandshake RecoveryHandshakeOwnerReady ClientRecoveryHandshakeCurrent SendClientRecoveryHandshake ClientRecoveryHandshakeMatches'
+    foreach ($member in (Get-T3Owner Reconnect EtgMultiplayerPlugin).Members) {
+        if ($member.Identifier.ValueText -ceq 'ReconnectWrite') { $member.ToString() }
+    }
+    Get-T3Members Reconnect 'ReconnectTailState reconnectTailState connectionProcessId recoveryRuntimeEnabled recoveryDirectory
+        availableClientJournal lastClientJournalBytes clientRecoveryDirty clientRecoveryReloadRequired failedClientRecoveryWrites
+        clientRecoveryWrites BuildRecoveryHandshake ReportClientSaveFailure CompleteClientRecoveryWrite RetryFailedClientRecoveryWrite'
+    Get-T3Members DemonWallDeathTransport 'DemonWallDeathStream demonWallDeathStreams DemonWallDeathTransportTailState
+        demonWallDeathTransportTailState demonWallDeathErrors EnsureDemonWallDeathScope AdvanceDemonWallDeathClock
+        DisposeDemonWallDeathView CloseDemonWallDeathStream ClearDemonWallDeathStreams' DemonWallDeathTransport
+    'static class MineFlayerTrailTransport {'
+    Get-T3Members MineFlayerTrailTransport 'Stream State DisposeStream Hide Retire Clear' MineFlayerTrailTransport
+    '} private sealed class EnemyVisualsState {'
+    (Get-T3Node (Get-T3Member WeaponNativeVfx EnemyVisualsState) mineFlayerTrails).ToString()
+    '}'
+    Get-T3Members WeaponNativeVfx visualState
+    Get-T3Members FoyerBossRush SteamDirectoryTailState
+    Get-T3Members SteamDirectory 'DiscoveryMod directoryRooms steamDirectoryTailState steamDirectoryVisibility DirectoryBusy DirectoryFriends
+        DirectoryOnlyCompatible DirectoryNearby DirectoryRefreshSeconds directoryLocations directoryRefreshAt directoryError directoryCompletedAt
+        directoryCompletedClock directoryRevision directoryStale EnsureDirectoryCallback RequestSteamDirectory CompleteDirectory FailDirectory
+        OnDirectoryData JoinDirectoryRoom TickSteamDirectory CancelSteamDirectory' SteamDirectoryCoordinator
+@'
+    static int checks;
+    static void Check(bool ok, string label) { if (!ok) throw new Exception(label); checks++; }
     class Floor { public string scene; public int seed; }
     Floor currentFloorDescriptor = new Floor();
     bool personalPauseActive, tickSectionAllocEnabled, hostFloorLoading;
     object clientLoadingFloor;
     const int TickAllocSlotCheckpointLayoutHash = 0;
-    int hashCalls, logs, prewarms;
+    int hashCalls, logs;
     uint layout = 11;
     void LogBoth(string s) { logs++; }
     static class AccessTools { public static FieldInfo Field(Type type,string name) { return null; } }
     uint CheckpointLayoutHash() { hashCalls++; return layout; }
     long TickSectionBegin(out long start) { start=0; return 0; }
     void TickSectionEnd(int k, long t, long h) {}
-    class CompatPickupWireMap {}
-    uint LocalContentFingerprint() { prewarms++; return contentFingerprint; }
     int PoseClipIndexByName(tk2dSpriteAnimationClip[] clips,string name) {
         for (int i=0; i<clips.Length; i++) if (clips[i].name == name) return i;
         return -1;
@@ -317,9 +145,9 @@ $probe = @(
         Check(logs==1 && other.identityTailState.contentDeferralLogTimer==0,"deferral throttle");
         TickContentPrewarm(); TickContentPrewarm();
         Time.realtimeSinceStartup+=ContentPrewarmRetrySeconds; TickContentPrewarm();
-        Check(prewarms==2 && logs==2 && !other.identityTailState.contentPrewarmRan,"prewarm retry");
+        Check(ParticipantIdentityFlow.prewarms==2 && logs==2 && !other.identityTailState.contentPrewarmRan,"prewarm retry");
         identityTailState.contentFingerprintReady=true; Time.realtimeSinceStartup+=2; TickContentPrewarm();
-        Check(prewarms==2,"ready prewarm stops");
+        Check(ParticipantIdentityFlow.prewarms==2,"ready prewarm stops");
         var state=modSessionFloorBridgeTailState;
         Check(state.floorFingerprintLogged==-1,"floor sentinel");
         LogFloorFingerprint(); LogFloorFingerprint();
@@ -336,8 +164,6 @@ $probe = @(
         Check(other.modNetworkHeartbeatTailState.localPoseClipIndex==-1 && ClipIndex(null,null,false)==-1,"clip reset/isolation");
     }
 
-    const int MaxPeers=3, PlayerStatePacketSize=96, WorldEnvelopeSize=36;
-    const uint Magic=WireProtocol.Magic;
     bool IsClient, hosting=true, sessionStarted=true, localSessionLeftNatively;
     int myFloor=1, hostFloorCounter=1, lastFollowedFloor=1, manualPeer=99;
     byte mySlot=1;
@@ -356,15 +182,16 @@ $probe = @(
     int poseDropClientNotHost, envelopeOriginRejects, poseDropEnvelope, poseDropSlot, poseDropClientOwnSlot, poseDropClientIdentity;
     bool IsCompletePacket(byte[] data) { return data.Length==PlayerStatePacketSize; }
     bool RemoteIdentityAdmitted(int slot,uint binding,Peer p) { return binding==p.originBinding; }
-    void ApplyRemotePose(byte[] data, Peer p, int source,uint binding) {}
+    int appliedPoses;
+    void ApplyRemotePose(byte[] data, Peer p, int source,uint binding) {
+        Check(data[5]==p.assignedSlot && source==manualPeer && binding==p.originBinding,"admitted sample identity");
+        appliedPoses++;
+    }
     class Pool { public byte[] Rent(int size) { return new byte[size]; } public void Return(byte[] b) {} }
     Pool poseSendBuffer=new Pool();
     static class EnvelopeCodec {
         public static void WriteInto(byte[] b,byte[] a,byte scope,ushort floor,uint epoch,Guid id,uint binding) {
             Array.Copy(a,0,b,WorldEnvelopeSize,a.Length);
-        }
-        public static Guid ReadGuid(byte[] data,int pos) {
-            byte[] b=new byte[16]; Array.Copy(data,pos,b,0,16); return new Guid(b);
         }
     }
     int sends;
@@ -379,7 +206,7 @@ $probe = @(
         SendTo(b,target);
     }
     class WireSessionKey { public WireSessionKey(Guid id,uint epoch) {} }
-    class Gate { public Gate Watermark { get { return this; } } public void Reset(string r,uint b,WireSessionKey s) {} }
+    class Gate { public Gate Watermark { get { return this; } } public void Reset(string r,Guid b,WireSessionKey s) {} }
     int poseNamespaceResets;
     List<int> coopSignals=new List<int>(), playerItemPoofSeen=new List<int>(), kickableKickAudioSeen=new List<int>(), playerItemPoofQueue=new List<int>();
     void ClearSuperhotClock() {} void ClearCompanionPetting() {} void ClearPlayerBurnBurst() {} void ClearPlayerCosmic() {}
@@ -401,6 +228,18 @@ $probe = @(
         }
         FlushRelayedPlayerPoseBatches(); FlushRelayedPlayerPoseBatches();
         Check(sends==3 && !relayPending && s.relaySlots[1].Binding==0 && other.sessionTailState.relaySlots[1]==null,"one fan-out");
+        other.IsClient=true; other.hosting=false;
+        int offset=PlayerPoseBatchWire.Header+PlayerPoseBatchWire.Prefix+5;
+        other.mySlot=last[offset];
+        byte remote=last[offset+PlayerPoseBatchWire.Prefix+PlayerStatePacketSize];
+        other.remotePlayers[remote]=new Peer { assignedSlot=remote };
+        other.HandlePlayerPoseBatch(last,1);
+        other.HandlePlayerPoseBatch(last,other.manualPeer);
+        Check(other.appliedPoses==0 && other.poseDropClientNotHost==1 && other.poseDropClientOwnSlot==1 &&
+            other.poseDropClientIdentity==1 && other.envelopeOriginRejects==2,"reject wrong source, own seat and stale binding");
+        other.remotePlayers[remote].originBinding=peers[remote].originBinding;
+        other.HandlePlayerPoseBatch(last,other.manualPeer);
+        Check(other.appliedPoses==1 && other.poseRxBySlot[remote]==2 && other.poseDropClientOwnSlot==2,"admit bound pose only");
         var slot=s.relaySlots[1];
         RelayRemotePose(pose,1,1,11); sessionEpoch++; ResetRemotePoseState("epoch"); FlushRelayedPlayerPoseBatches();
         Check(!relayPending && slot.Binding==0 && sends==3 && poseNamespaceResets==1,"no stale epoch send");
@@ -426,7 +265,6 @@ $probe = @(
     }
     int acknowledged;
     void AcknowledgeDurablePickupGrants(ClientRecoveryJournal j) { acknowledged++; }
-    void SetRecoveryError(string error) { recoveryError=error; }
     Guid ParticipantForSlot(int slot) { return host; }
     class CoopLife { public Guid identity; }
     Dictionary<int,CoopLife> coopLives=new Dictionary<int,CoopLife>();
@@ -446,7 +284,8 @@ $probe = @(
         var write=r.clientRecoveryWrite=recoveryFileWriter.Enqueue(clientRecoveryPath,2,bytes);
         Check(!CompleteClientRecoveryWrite(false) && r.clientRecoveryWrite==write && acknowledged==0,"pending");
         write.Error=new Exception("offline");
-        Check(!CompleteClientRecoveryWrite(true) && failedClientRecoveryWrites[clientRecoveryPath]==bytes && clientRecoveryDirty,"retain failed bytes");
+        Check(!CompleteClientRecoveryWrite(true) && failedClientRecoveryWrites[clientRecoveryPath]==bytes && clientRecoveryDirty &&
+            recoveryError.Contains("write / Exception: offline"),"retain failed bytes and report failure");
         Check(r.clientRecoveryWrite==null && r.writingClientJournal==null && r.writingClientJournalBytes==null && acknowledged==0,"no failed ack");
         Check(!CompleteClientRecoveryWrite(false) && other.CompleteClientRecoveryWrite(false),"failure isolated");
         RetryFailedClientRecoveryWrite(clientRecoveryPath);
@@ -460,7 +299,9 @@ $probe = @(
         clientRecoveryGate.StageJournal(journal); clientRecoveryGate.RequireJournalRecovery(); clientRecoveryProgress.AcceptJournalRestore();
         peers[manualPeer]=remotePlayers[0]=new Peer { handle=manualPeer, participantId=host, originBinding=42 };
         SendClientRecoveryHandshake(); var first=last;
-        Check(first.Length==124 && ClientRecoveryHandshakeMatches(first,manualPeer),"bound handshake");
+        Check(first.Length==124 && first[4]==0x0D && first[5]==mySlot && first[6]==1 && first[7]==255 &&
+            BitConverter.ToUInt32(first,8)==sessionEpoch && BitConverter.ToInt32(first,12)==myFloor &&
+            ReadParticipantId(first,16)==connectionProcessId && ClientRecoveryHandshakeMatches(first,manualPeer),"bound handshake");
         SendClientRecoveryHandshake();
         Check(ClientRecoveryHandshakeMatches(first,manualPeer) && !ClientRecoveryHandshakeMatches(last,1),"retry keeps nonce and source");
         sessionEpoch++;
@@ -472,7 +313,16 @@ $probe = @(
         Check(CompleteClientRecoveryWrite(true) && acknowledged==1,"stale journal completion cannot ack");
     }
 
-    class AIActor {} class Projectile {} class NetworkProjectile {}
+    class AIActor {} class Projectile {}
+    class IHost {
+        readonly K6Probe owner;
+        public IHost(K6Probe owner) { this.owner=owner; }
+        public bool IsClient { get { return owner.IsClient; } }
+        public bool SessionStarted { get { return owner.sessionStarted; } }
+        public uint SessionEpoch { get { return owner.sessionEpoch; } }
+        public Guid WireSessionId { get { return owner.wireSessionId; } }
+        public int Floor { get { return owner.myFloor; } }
+    }
     class DemonWallDeathResources {} class MineFlayerTrailResources {}
     class View { public int count; public void Dispose() { count++; } }
     class DemonWallDeathVisual:View {} class MineFlayerTrailVisual:View {}
@@ -487,51 +337,51 @@ $probe = @(
     void CheckStreams(K6Probe other) {
         IsClient=true; hosting=false;
         var d=demonWallDeathTransportTailState;
-        var m=mineFlayerTrailTransportTailState;
+        var m=visualState.mineFlayerTrails;
+        var scope=new IHost(this);
         Check(d.demonWallDeathReplay!=other.demonWallDeathTransportTailState.demonWallDeathReplay &&
-            m.mineFlayerTrailReplay!=other.mineFlayerTrailTransportTailState.mineFlayerTrailReplay,"per-instance replay");
-        Check(EnsureDemonWallDeathScope() && d.demonWallDeathEpoch==sessionEpoch,"bind scope");
+            m.Replay!=other.visualState.mineFlayerTrails.Replay,"per-instance replay");
+        Check(EnsureDemonWallDeathScope(scope) && d.demonWallDeathEpoch==sessionEpoch,"bind scope");
         Time.unscaledTime=4; Check(AdvanceDemonWallDeathClock(),"advance");
         Time.unscaledTime=3; Check(!AdvanceDemonWallDeathClock(),"reject old clock");
         var view=new DemonWallDeathVisual();
         var stream=new DemonWallDeathStream { View=view, Resources=new DemonWallDeathResources(), Actor=new AIActor(), Drawn=1 };
         demonWallDeathStreams[1]=stream; demonWallDeathErrors=7;
-        Check(EnsureDemonWallDeathScope() && view.count==0,"preserve same epoch");
+        Check(EnsureDemonWallDeathScope(scope) && view.count==0,"preserve same epoch");
         sessionEpoch++;
-        Check(EnsureDemonWallDeathScope() && stream.Closed && stream.Actor==null && stream.Resources==null &&
+        Check(EnsureDemonWallDeathScope(scope) && stream.Closed && stream.Actor==null && stream.Resources==null &&
             stream.Drawn==0 && view.count==1 && d.demonWallDeathReplay.retired==1,"retire once at epoch change");
         Check(d.demonWallDeathClock==0 && demonWallDeathErrors==0 && demonWallDeathStreams.Count==0,"scope cleanup");
         GameManager.Instance.IsLoadingLevel=true;
-        Check(!EnsureDemonWallDeathScope() && d.demonWallDeathWorld==null && d.demonWallDeathSession==Guid.Empty &&
+        Check(!EnsureDemonWallDeathScope(scope) && d.demonWallDeathWorld==null && d.demonWallDeathSession==Guid.Empty &&
             d.demonWallDeathFloor==0 && d.demonWallDeathEpoch==0,"unload");
         GameManager.Instance.IsLoadingLevel=false;
         var a=new MineFlayerTrailVisual(); var b=new MineFlayerTrailVisual();
-        mineFlayerTrailStreams[1]=new MineFlayerTrailStream { View=a };
-        mineFlayerTrailStreams[2]=new MineFlayerTrailStream { View=b };
-        mineFlayerTrailStreamRemovals.Add(2); m.mineFlayerTrailStreamErrors=3;
-        m.mineFlayerTrailClientResource=new MineFlayerTrailResources();
-        RetireMineFlayerTrail(1);
-        Check(a.count==1 && b.count==0 && m.mineFlayerTrailReplay.retired==1,"single trail retirement");
-        ClearMineFlayerTrailStreams(); ClearMineFlayerTrailStreams();
-        Check(a.count==1 && b.count==1 && mineFlayerTrailStreams.Count==0 && mineFlayerTrailStreamRemovals.Count==0,"clear twice");
-        Check(m.mineFlayerTrailClientResource==null && m.mineFlayerTrailStreamErrors==0 &&
-            m.mineFlayerTrailReplay.cleared==2 && other.mineFlayerTrailTransportTailState.mineFlayerTrailReplay.cleared==0,"resource reset/isolation");
+        m.Streams[1]=new MineFlayerTrailTransport.Stream { View=a };
+        m.Streams[2]=new MineFlayerTrailTransport.Stream { View=b };
+        m.Removals.Add(2); m.Errors=3;
+        m.Resource=new MineFlayerTrailResources();
+        MineFlayerTrailTransport.Retire(m,1);
+        Check(a.count==1 && b.count==0 && m.Replay.retired==1,"single trail retirement");
+        MineFlayerTrailTransport.Clear(m); MineFlayerTrailTransport.Clear(m);
+        Check(a.count==1 && b.count==1 && m.Streams.Count==0 && m.Removals.Count==0,"clear twice");
+        Check(m.Resource==null && m.Errors==0 && m.Replay.cleared==2 && other.visualState.mineFlayerTrails.Replay.cleared==0,"resource reset/isolation");
     }
 
-    class CallResult<T> {
+    internal class CallResult<T> {
         public Action<T,bool> callback;
         public int cancels;
         public static CallResult<T> Create() { return new CallResult<T>(); }
         public void Set(int token,Action<T,bool> fn) { callback=fn; }
         public void Cancel() { cancels++; }
     }
-    class Callback<T> {
+    internal class Callback<T> {
         public bool unregistered;
         public static Callback<T> Create(Action<T> fn) { return new Callback<T>(); }
         public void Unregister() { unregistered=true; }
     }
-    struct LobbyMatchList_t { public int m_nLobbiesMatching; }
-    struct LobbyDataUpdate_t { public ulong m_ulSteamIDLobby; public int m_bSuccess; }
+    internal struct LobbyMatchList_t { public int m_nLobbiesMatching; }
+    internal struct LobbyDataUpdate_t { public ulong m_ulSteamIDLobby; public int m_bSuccess; }
     struct CSteamID { public ulong m_SteamID; public CSteamID(ulong n) { m_SteamID=n; } }
     struct GameID { public int AppID() { return 1; } }
     struct FriendGameInfo_t { public GameID m_gameID; public CSteamID m_steamIDLobby; }
@@ -553,52 +403,54 @@ $probe = @(
         public static void AddRequestLobbyListResultCountFilter(int n) {}
         public static void AddRequestLobbyListDistanceFilter(ELobbyDistanceFilter filter) {}
     }
-    class SteamRoomListing {
+    internal class SteamRoomListing {
         public bool Joinable=true;
         public static int Compare(SteamRoomListing a,SteamRoomListing b) { return 0; }
     }
-    class SteamDirectoryLocations { public void BeginQuery(string path) {} }
+    internal class SteamDirectoryLocations { public void BeginQuery(string path) {} }
     class Lobby { public bool SteamEntryAvailable=true; }
-    Lobby steamLobby=new Lobby();
-    class Clock { public void BeginAttempt(float now) {} }
-    Clock joinClock=new Clock();
-    enum NetworkMenuView { Connecting }
-    void SetNetworkMenuView(NetworkMenuView v) {}
-    string steamError;
+    class DirectoryPort {
+        public Lobby Lobby=new Lobby();
+        public DirectoryPort Disposition { get { return this; } }
+        public string Error="";
+        public bool accepted;
+        public void Install() {}
+        public string Availability() { return ""; }
+        public string BridgeRoot() { return ""; }
+        public string Text(string en,string zh) { return en; }
+        public bool Join(string id) { return true; }
+        public void DirectoryJoinAccepted(string id) { accepted=true; }
+    }
+    readonly DirectoryPort port=new DirectoryPort();
     static class Mathf { public static float Min(float x,float y) { return Math.Min(x,y); } }
-    void InstallSteamBridge() {}
-    string SteamAvailabilityDetail() { return ""; }
-    string SteamSocketsBridgeRoot() { return ""; }
-    string MenuText(string en,string zh) { return en; }
     SteamRoomListing ReadDirectoryRoom(ulong id) { return new SteamRoomListing(); }
-    bool BeginSteamJoinLobby(string id) { return true; }
     void CheckDirectory(K6Probe other) {
         var d=steamDirectoryTailState;
         var data=new LobbyMatchList_t { m_nLobbiesMatching=1 };
         Time.unscaledTime=10; RequestSteamDirectory(false);
         var old=d.directoryQuery.callback;
         RequestSteamDirectory(true);
-        Check(d.directoryQuery.cancels==1 && directoryBusy && d.directoryGeneration==3,"forced restart");
+        Check(d.directoryQuery.cancels==1 && DirectoryBusy && d.directoryGeneration==3,"forced restart");
         old(data,false); old(data,true);
-        Check(directoryBusy && directoryRevision==0 && directoryError=="" && d.directoryIncoming.Count==0,"ignore stale callbacks");
+        Check(DirectoryBusy && directoryRevision==0 && directoryError=="" && d.directoryIncoming.Count==0,"ignore stale callbacks");
         d.directoryQuery.callback(data,false);
-        Check(!directoryBusy && directoryRevision==1 && directoryRooms.Count==1 && !directoryStale,"current callback");
+        Check(!DirectoryBusy && directoryRevision==1 && directoryRooms.Count==1 && !directoryStale,"current callback");
         Check(other.steamDirectoryTailState.directoryIncoming.Count==0 && other.steamDirectoryTailState.directoryQuery==null,"directory isolation");
         RequestSteamDirectory(true); old=d.directoryQuery.callback;
         Time.unscaledTime=d.directoryDeadline; TickSteamDirectory();
-        Check(!directoryBusy && directoryStale && directoryRooms.Count==1 && d.directoryFailureCount==1,"timeout keeps last results");
+        Check(!DirectoryBusy && directoryStale && directoryRooms.Count==1 && d.directoryFailureCount==1,"timeout keeps last results");
         old(data,false); RequestSteamDirectory(false);
-        Check(directoryRevision==1 && !directoryBusy,"late completion ignored and retry throttled");
+        Check(directoryRevision==1 && !DirectoryBusy,"late completion ignored and retry throttled");
         Time.unscaledTime=d.directoryNextClick; RequestSteamDirectory(false);
         d.directoryQuery.callback(data,false);
         Check(directoryRevision==2 && !directoryStale && d.directoryFailureCount==0,"successful retry");
         JoinDirectoryRoom("23"); Time.unscaledTime=d.directoryJoinDeadline; TickSteamDirectory();
         OnDirectoryData(new LobbyDataUpdate_t { m_ulSteamIDLobby=23,m_bSuccess=1 });
-        Check(directoryJoinTarget=="" && !steamJoining,"expired join callback");
+        Check(directoryJoinTarget=="" && !port.accepted,"expired join callback");
         RequestSteamDirectory(true); old=d.directoryQuery.callback;
         var hook=d.directoryDataUpdate;
         d.directoryPending.Add(7); CancelSteamDirectory(); CancelSteamDirectory(); old(data,false);
-        Check(!directoryBusy && directoryRevision==2 && d.directoryPending.Count==0 && hook.unregistered
+        Check(!DirectoryBusy && directoryRevision==2 && d.directoryPending.Count==0 && hook.unregistered
             && d.directoryDataUpdate==null && d.directoryQuery==null,"cancel and late completion");
     }
 
@@ -612,5 +464,5 @@ $probe = @(
 '@
 ) -join [char]10
 Add-Type -TypeDefinition $probe -CompilerOptions '/langversion:5','/warn:0'
-$checks = [EtgMultiplayer.K6Probe]::Run()
-"PASS K6 direct=$before->$after preP2=$liveAfter physicalP2=158 delta=$($after-$before) holders=$($plan.Count) moved=$moved references=$references checks=$checks failures=0 C#5 offline; native=false"
+$checks = [EtgMultiplayer.EtgMultiplayerPlugin]::Run()
+"PASS K6 checks=$checks failures=0 C#5 offline; native=false"

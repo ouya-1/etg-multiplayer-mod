@@ -41,21 +41,75 @@ try {
             $revision = $revisions[$side]
             $root = $run.Scratch
             foreach ($name in $members.Keys) {
-                $lines = git -C $project show "${revision}:src/$name"
+                $lines = git --no-lazy-fetch --no-optional-locks -C $project show --no-textconv --no-ext-diff "${revision}:src/$name"
                 if ($LASTEXITCODE) { throw "$revision missing $name" }
                 [IO.File]::WriteAllLines((Join-Path $root $name), $lines)
             }
         }
         $slice = Join-Path $run.Scratch "$side.cs"
+        $fixture = Join-Path $PSScriptRoot 'PlayerShotFlushTests.cs'
+        $extra = @()
+        if ($side -eq 'candidate') {
+            . (Join-Path $project 'tools/test_input_index.ps1')
+            $inputs = @(Get-EtgmSourceFile $source | Where-Object Name -in 'EtgMultiplayerPlayerShotProduction.cs',
+                'EtgMultiplayerPlayerShotLease.cs','PlayerShotShapeWire.cs')
+            $index = New-TestInputIndex -SourceFiles $inputs.FullName
+            $types = @{
+                PlayerShotProductionFlow = @('Entry','Target','Context','Route','ShotCaptureCore','shotCapture') +
+                    @($members['EtgMultiplayerPlayerShotProduction.cs'] -replace '^\?' | Where-Object {
+                        $_ -notin 'PlayerShotProductionEntry','PlayerShotProductionContext','PlayerShotProductionTarget','PlayerShotRoute','playerShotProductionCapacityDrops'
+                    })
+                PlayerShotLeasePolicy = @('PlayerShotHeaderSize','WritePlayerShotHeader')
+                PlayerShotShapeWire = @('HeaderSize')
+            }
+            $body = foreach ($type in $types.Keys) {
+                $declaration = (Get-TestMember -Index $index -Id "T:EtgMultiplayer.$type").Node
+                $required = $types[$type]
+                $selected = foreach ($node in $declaration.Members) {
+                    $names = if ($node -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax]) {
+                        $node.Declaration.Variables.Identifier.ValueText
+                    } else { $node.Identifier.ValueText }
+                    if (@($names | Where-Object { $_ -cin $required }).Count) { $node.ToString() }
+                }
+                if ($selected.Count -ne $required.Count) { throw "Missing or ambiguous $type flush dependencies" }
+                if ($type -eq 'PlayerShotShapeWire') { 'static class PlayerShotShapeWire {' }
+                $selected
+                if ($type -eq 'PlayerShotShapeWire') { '}' }
+            }
+            $flow = Join-Path $run.Scratch 'Flow.cs'
+            $code = "using System; using System.Collections.Generic; using UnityEngine;`n" +
+                "using Lease = EtgMultiplayer.EtgMultiplayerPlugin.PlayerShotOwnerLease;`n" +
+                "namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {`n" + ($body -join "`n") + "`n} }"
+            [IO.File]::WriteAllText($flow, $code)
+            $testSource = [IO.File]::ReadAllText($fixture)
+            $shellStart = $testSource.IndexOf('static class CompatShotShell')
+            $testSource = $testSource.Remove($shellStart, $testSource.IndexOf('struct PeerHandle') - $shellStart)
+            $testSource = "using PlayerShotProductionEntry = EtgMultiplayer.EtgMultiplayerPlugin.Entry;`n" + $testSource.
+                Replace('class PlayerController', 'internal class PlayerController').
+                Replace('struct PeerHandle', 'internal struct PeerHandle').Replace('class Peer', 'internal class Peer').
+                Replace('enum SendResult', 'internal enum SendResult').Replace('bool playerShotShell,', 'bool playerShotShell, associatedMeshes,').
+                Replace('= PlayerShotSendDecision.Correction;', '= (byte)PlayerShotSendDecision.Correction;').
+                Replace('= (PlayerShotSendDecision)random.Next(5);', '= (byte)(PlayerShotSendDecision)random.Next(5);')
+            $fixture = Join-Path $run.Scratch 'Flush.cs'
+            [IO.File]::WriteAllText($fixture, ($testSource -creplace '(\w+)\.local\.', '((PlayerShot)$1.local).'))
+            $extra = @($flow, (Join-Path $PSScriptRoot 'PlayerShotFlushPort.cs'), (Join-Path $source 'Networking/EtgMultiplayerCompatShotShellWire.cs'))
+            $members.Remove('EtgMultiplayerPlayerShotProduction.cs')
+            $members.Remove('EtgMultiplayerPlayerShotLease.cs')
+            $members['EtgMultiplayerBigShotgun.cs'] = @('PlayerShotOwnerLease')
+        }
         & (Join-Path $project 'tools/extract_product_members.ps1') -Source $root -Out $slice -Members $members
         $exe = Join-Path $run.Scratch "$side.exe"
-        $layout = if (Select-String -LiteralPath $slice -SimpleMatch 'void WritePlayerShotHeader(' -Quiet) { 'SCALAR_RELAY' } else { 'ARRAY_RELAY' }
-        if (Select-String -LiteralPath $slice -SimpleMatch 'class PlayerShotRoute' -Quiet) { $layout += ',SHARED_ROUTE' }
-        if (Select-String -LiteralPath $slice -SimpleMatch 'int TargetCount {' -Quiet) { $layout += ',INLINE_TARGETS' }
-        if (Select-String -LiteralPath $slice -SimpleMatch 'class PlayerShotEndQueue' -Quiet) { $layout += ',QUEUED_ENDS' }
-        $compile = Invoke-OfflineFixtureProcess $run $compiler @('/nologo','/langversion:5','/utf8output','/optimize+',"/define:$layout",
-            '/nowarn:0649,0414,0169',"/out:$exe",$slice,(Join-Path $source 'Networking/EtgMultiplayerProjectileWire.cs'),
-            (Join-Path $PSScriptRoot 'PlayerShotFlushTests.cs')) "$side-compile"
+        if ($side -eq 'candidate') {
+            $layout = 'SCALAR_RELAY,SHARED_ROUTE,QUEUED_ENDS'
+        } else {
+            $layout = if (Select-String -LiteralPath $slice -SimpleMatch 'void WritePlayerShotHeader(' -Quiet) { 'SCALAR_RELAY' } else { 'ARRAY_RELAY' }
+            if (Select-String -LiteralPath $slice -SimpleMatch 'class PlayerShotRoute' -Quiet) { $layout += ',SHARED_ROUTE' }
+            if (Select-String -LiteralPath $slice -SimpleMatch 'int TargetCount {' -Quiet) { $layout += ',INLINE_TARGETS' }
+            if (Select-String -LiteralPath $slice -SimpleMatch 'class PlayerShotEndQueue' -Quiet) { $layout += ',QUEUED_ENDS' }
+        }
+        $arguments = @('/nologo','/langversion:5','/utf8output','/optimize+',"/define:$layout",
+            '/nowarn:0649,0414,0169',"/out:$exe",$slice,(Join-Path $source 'Networking/EtgMultiplayerProjectileWire.cs'), $fixture) + $extra
+        $compile = Invoke-OfflineFixtureProcess $run $compiler $arguments "$side-compile"
         if ($compile.ExitCode) { throw $compile.Text }
         $test = Invoke-OfflineFixtureProcess $run $exe @() $side
         $test.Text -split '\r?\n' | Where-Object { $_ -and $_ -notlike 'TRACE *' } | Select-Object -Last 12

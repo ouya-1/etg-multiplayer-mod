@@ -3,14 +3,8 @@
 $ErrorActionPreference = 'Stop'
 $root = ([IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..')))
 $src = Join-Path $root 'src'
-function CheckPath($path) {
-    $item = Get-Item -LiteralPath $path -Force
-    if ($item.LinkType -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw "Linked path: $path" }
-}
-function ReadText($path) {
-    CheckPath $path
-    [IO.File]::ReadAllText($path).Replace([string][char]13,'')
-}
+. (Join-Path $root 'tools/test_input_index.ps1')
+function ReadText($path) { [IO.File]::ReadAllText((Get-TestInputPlainItem (Join-Path $src $path)).FullName) }
 function Slice([string]$text, $from, $until) {
     $a = $text.IndexOf($from, [StringComparison]::Ordinal)
     if ($a -lt 0) { throw "Missing start: $from" }
@@ -18,47 +12,36 @@ function Slice([string]$text, $from, $until) {
     if ($b -lt 0) { throw "Missing end: $until" }
     $text.Substring($a, $b-$a)
 }
-for ($p = Get-Item -LiteralPath $PSScriptRoot; $null -ne $p; $p = $p.Parent) { CheckPath $p.FullName }
-CheckPath $src
-$proto = ReadText (Join-Path $src 'EtgMultiplayerProtocol.cs')
-if ($proto -notmatch 'public const byte Revision\s*=\s*255;' -or
-    $proto -notmatch 'public const int CompatibilityRevision\s*=\s*403;') { throw 'Expected 255/402' }
-$packet = Join-Path $src 'EtgMultiplayerPacketSlice.cs'
-$codec = Join-Path $src 'EtgMultiplayerCompatBeamRelay.cs'
-CheckPath $packet
-CheckPath $codec
-$m = ReadText (Join-Path $src 'EtgMultiplayerPlayerMeshes.cs')
-$lease = ReadText (Join-Path $src 'EtgMultiplayerPlayerShotLease.cs')
-$shots = ReadText (Join-Path $src 'EtgMultiplayerPlayerShots.cs')
-$f = ReadText (Join-Path $PSScriptRoot 'CompatBeamRelayTests.cs')
+$projection = & (Join-Path $PSScriptRoot 'test_r4_beams_relay_lease.ps1') -EmitProjection
+$sources = $projection.Sources + (Get-TestInputPlainItem (Join-Path $src 'Gameplay/Combat/EtgMultiplayerPlayerShotLifecycleCountersCore.cs')).FullName
+$m = ReadText 'Presentation/EtgMultiplayerPlayerMeshes.cs'
+$lease = ReadText 'Gameplay/ItemsAndOther/Weapons/EtgMultiplayerPlayerShotLease.cs'
+$leaseHost = ReadText 'Gameplay/ItemsAndOther/Weapons/EtgMultiplayerBigShotgun.cs'
+$shots = ReadText 'Gameplay/Combat/EtgMultiplayerPlayerShots.cs'
 # Unity Vector3 equality is approximate. A packet header is not.
-$unity = (Slice $f 'using System;' 'namespace EtgMultiplayer').Replace(
+$unity = $projection.Unity.Replace(
     'return a.x == b.x && a.y == b.y && a.z == b.z;', 'return (a-b).sqrMagnitude < 1e-10f;')
-$unity = $unity.Replace('public void MarkDynamic()', @'
-    public void GetVertices(List<Vector3> v) { v.Clear(); v.AddRange(vertices); }
-    public void GetUVs(int channel, List<Vector2> v) { v.Clear(); v.AddRange(uv); }
-    public void GetColors(List<Color32> c) { c.Clear(); c.AddRange(colors32); }
-    public void MarkDynamic()
-'@)
 $paths = @(
-    Slice $m 'private const byte MsgPlayerMesh' 'private static void EnsureMeshShaderProps'
-    Slice $m 'private byte[] RentPacketBuffer' 'private void InstallPlayerMeshHooks'
-    Slice $m 'private static tk2dBaseSprite ResolveBeamMainSprite' 'public static void LocalBeamStarted'
-    Slice $m '[System.Runtime.InteropServices.StructLayout' 'private tk2dTiledSprite ResolveDefaultChainLightningVfxSprite'
-    Slice $m 'private tk2dBaseSprite ResolvePlayerMeshSprite' 'private int ResolveLocalBeamGunId('
-    Slice $m 'private static readonly FieldInfo StraightReflection' 'private static bool SpriteDefMatchesFrameUv'
-    Slice $m 'private void OnGenericBeamDirty' 'private void ApplyPlayerMeshVisual'
-    Slice $m 'private void RelayPlayerMeshPacket' ([char]10 + "    }" + [char]10 + "}")
-    Slice $lease 'private sealed class PlayerShotOwnerLease' 'private static bool IsCompletePlayerShotPacket'
-    Slice $lease 'private Peer PlayerShotPeer' 'private bool TryPlayerShotOwner(byte[]'
-    Slice $lease 'private bool TryPlayerShotOwner(int slot' 'private void ForceRetirePlayerShotSlot'
-    Slice $shots 'private static ulong PlayerShotKey' 'private static bool TryGunShotModule'
-    Slice $f 'private sealed class NetworkProjectile' 'private sealed class PlayerShotOwnerLease'
-    Slice $f 'private static byte[] MakeRawGenericBeamPacket' 'private static int totalChecks'
+    $projection.Members
+    Slice $m 'private void DiscoverLocalPlayerMeshes()' 'private void CaptureDawnColumns'
+    Slice $m 'private void CaptureLocalPlayerMesh(' 'private void CaptureLocalPlayerMeshInternal'
+    Slice $shots 'private static tk2dBaseSprite PlayerShotSprite' 'private static bool TryGunShotModule'
+    Slice $leaseHost 'internal struct PlayerShotLeasePort' 'internal PlayerShotOwnerLease Local'
+    Slice $leaseHost 'internal Peer PeerAt(int slot)' 'internal uint LocalBinding()'
+    '}'
+    Slice $leaseHost 'private PlayerShotLeasePort ShotLeasePort' 'internal sealed class RemoteGunOperation'
+    Slice $leaseHost 'internal sealed class PlayerShotOwnerLease' 'private readonly PlayerShotSourceClockCore'
+    Slice $leaseHost 'private Peer PlayerShotPeer' 'private bool PlayerShotPeerOnFloor'
+    Slice $leaseHost 'private bool PlayerShotOwnerContextCurrent' 'private void ForceRetirePlayerShotSlot'
+    'static class PlayerShotLeasePolicy {'
+    Slice $lease 'internal static bool PlayerShotOwnerContextCurrent' 'internal static void RetirePlayerShotPeer'
+    '}'
 ) -join [Environment]::NewLine
 $fixture = @'
 namespace EtgMultiplayer {
 using Stopwatch = System.Diagnostics.Stopwatch;
+using Lease = EtgMultiplayer.EtgMultiplayerPlugin.PlayerShotOwnerLease;
+using Port = EtgMultiplayer.EtgMultiplayerPlugin.PlayerShotLeasePort;
 class CompatPickupWireMap {
     public int ToWirePickupId(int id, bool gun) { return id; }
     public int FromWirePickupId(int id, bool gun) { return -1; }
@@ -74,16 +57,16 @@ class EtgMultiplayerPlugin {
     int myFloor=1, hostFloorCounter=1, relayed, uploads, logs;
     uint sessionEpoch=1, currentEnvelopeBinding=17;
     Guid wireSessionId=Guid.NewGuid();
-    long PerfP2MeshForgets, worldPacketsDroppedNoSession, teammateShotsEnded;
+    long PerfP2MeshForgets, worldPacketsDroppedNoSession;
     CompatPickupWireMap pickupWireMap;
-    readonly List<int> firedShotSources=new List<int>();
-    class Peer {
+    readonly PlayerShotLifecycleCountersCore playerShotLifecycleCounters=new PlayerShotLifecycleCountersCore();
+    internal class Peer {
         public PeerHandle handle;
         public int assignedSlot;
         public uint originBinding, highestPlayerMeshId;
-        public bool recoveryRequired, transportRecoveryPending;
+        public bool recoveryRequired, transportRecoveryPending, associatedMeshes;
     }
-    enum PeerHandle { Source, Recipient }
+    internal enum PeerHandle { Source, Recipient }
     PeerHandle manualPeer;
     readonly Dictionary<PeerHandle,Peer> peers=new Dictionary<PeerHandle,Peer>();
     readonly Dictionary<int,Peer> remotePlayers=new Dictionary<int,Peer>();
@@ -91,12 +74,10 @@ class EtgMultiplayerPlugin {
         foreach (Peer p in peers.Values) if (p.assignedSlot==slot) return p;
         return null;
     }
-    class PlayerShot { public PlayerShotOwnerLease ownerLease; }
     struct Offset { public void Reset() {} }
     Offset[] playerShotSourceOffset=new Offset[4];
     float[] lastCasingTime=new float[4];
     Vector2[] lastCasingPosition=new Vector2[4];
-    Dictionary<ulong,PlayerShot> teammateShots=new Dictionary<ulong,PlayerShot>();
     void ClearEndedTeammateShotsForSlot(int slot) {}
     void DestroyPlayerShotVisual(PlayerShot p) {}
     bool CanCreateEnemyDummies() { return true; }
@@ -105,7 +86,7 @@ class EtgMultiplayerPlugin {
     float SampleArrivalTime() { return Time.unscaledTime; }
     bool ShadowDrawsPlayerShot(PlayerController pc,Projectile p) { return false; }
     bool IsShadowProjectile(Projectile p) { return false; }
-    void PerfP2ForgetTrailSprites(Projectile p) {}
+    void CaptureRegisteredPlayerTrail(PlayerTrailSource trail,tk2dBaseSprite sprite) { throw new Exception("unexpected registered trail"); }
     readonly NetworkProjectile desc=new NetworkProjectile { kind=1, template=7 };
     readonly Projectile prefab=new Projectile();
     NetworkProjectile DescribePlayerShot(Projectile p) { return desc; }
@@ -199,6 +180,7 @@ class EtgMultiplayerPlugin {
         if (b[5]!=1) throw new Exception("changed source slot");
     }
     void Conflicts() {
+        Check(Vector3.zero==new Vector3(.000001f,0f,0f),"Unity approximate equality not active");
         ulong key=PlayerShotKey(2,12);
         byte[] h=Fragment(1,12,1,0),t=Fragment(1,12,1,72);
         Relay(h); Relay(h);
@@ -314,6 +296,7 @@ class EtgMultiplayerPlugin {
     }
     static int Main() {
         try {
+            Check(MeshProtocolMatches(),"mesh protocol mismatch");
             var count=typeof(GC).GetMethod("GetAllocatedBytesForCurrentThread",Type.EmptyTypes);
             if(count==null) throw new Exception("Allocation counter required");
             bytes=(Func<long>)Delegate.CreateDelegate(typeof(Func<long>),count);
@@ -324,7 +307,7 @@ class EtgMultiplayerPlugin {
             new EtgMultiplayerPlugin().RelayStress();
             new EtgMultiplayerPlugin().EndBursts();
             new EtgMultiplayerPlugin().Pool();
-            Console.WriteLine("R27B checks="+checks+" failures="+failures+" wire=255 compat=403 nativeUnityExecution=false");
+            Console.WriteLine("R27B checks="+checks+" failures="+failures+" wire="+ProtocolRevision+" compat="+MeshProtocol.CompatibilityRevision+" nativeUnityExecution=false");
             return failures==0 ? 0 : 1;
         } catch(Exception e) { Console.Error.WriteLine(e); return 1; }
     }
@@ -332,25 +315,30 @@ class EtgMultiplayerPlugin {
 }
 '@
 $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
-$out = Join-Path $PSScriptRoot ('mesh-r27b-' + [guid]::NewGuid().ToString('N'))
+$out = Join-Path (Get-TestInputPlainItem $env:TEMP).FullName ('mesh-r27b-' + [guid]::NewGuid().ToString('N'))
 $source = Join-Path $out 'R27B.cs'
 $exe = Join-Path $out 'R27B.exe'
 $oldTemp,$oldTmp = $env:TEMP,$env:TMP
 $null = New-Item -ItemType Directory -Path $out
+$owner = (Get-Acl -LiteralPath $out).Owner
 try {
-    CheckPath $out
     $env:TEMP = $env:TMP = $out
     [IO.File]::WriteAllText($source, $unity+$fixture.Replace('/*PATHS*/',$paths))
-    & $csc /nologo /noconfig /langversion:5 /optimize+ /nowarn:0649,0169,0414 /r:System.dll /r:System.Core.dll "/out:$exe" $source $packet $codec
+    & $csc /nologo /noconfig /utf8output /langversion:5 /optimize+ /nowarn:0649,0169,0414 /define:R2_STRESS /r:System.dll /r:System.Core.dll "/out:$exe" $source @sources
     if ($LASTEXITCODE -ne 0) { throw 'R27B compilation failed' }
-    CheckPath $exe
+    $null = Get-TestInputPlainItem $exe
     & $exe
     if ($LASTEXITCODE -ne 0) { throw 'R27B regression failed' }
 } finally {
     $env:TEMP,$env:TMP = $oldTemp,$oldTmp
-    CheckPath $out
+    $null = Get-TestInputPlainItem $out
+    if ((Get-Acl -LiteralPath $out).Owner -cne $owner) { throw 'Scratch owner changed' }
     foreach ($file in $source,$exe) {
-        if (Test-Path -LiteralPath $file) { CheckPath $file; [IO.File]::Delete($file) }
+        if (Test-Path -LiteralPath $file) {
+            $null = Get-TestInputPlainItem $file
+            [IO.File]::Open($file,'Open','Read','None').Dispose()
+            [IO.File]::Delete($file)
+        }
     }
     [IO.Directory]::Delete($out,$false)
 }

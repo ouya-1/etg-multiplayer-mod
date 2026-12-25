@@ -29,15 +29,16 @@ namespace UnityEngine { public class GameObject {} public struct Vector3 {} publ
 public class DebrisObject {}
 public class Chest { public bool IsRainbowChest; public void SpewContentsOntoGround(List<Transform> ignored){} }
 public class LootEngine {
-    public static int runs;
     //SPEW_OVERLOADS
     public static List<DebrisObject> SpewLoot(List<GameObject> items){return null;}
 }
 public class EtgMultiplayerPlugin {
     public static EtgMultiplayerPlugin Instance;
     public void LogBoth(string s){throw new Exception(s);}
-    public static int wrappers;
-    public static List<DebrisObject> NpcPersonalChestSpewLoot(List<GameObject> items,Vector3 p,Chest chest){wrappers++;return LootEngine.SpewLoot(items,p);}
+    public static Chest wrapped;
+    public static List<DebrisObject> NpcPersonalChestSpewLoot(List<GameObject> items,Vector3 p,Chest chest){
+        wrapped=chest;Fixture.trace+="wrapper ";return LootEngine.SpewLoot(items,p);
+    }
     //PRODUCT_MEMBER
 }
 public static class Fixture {
@@ -45,9 +46,10 @@ public static class Fixture {
     static MethodInfo Native=typeof(LootEngine).GetMethod("SpewLoot",BindingFlags.Public|BindingFlags.Static|BindingFlags.ExactBinding,
         null,new[]{typeof(List<GameObject>),typeof(Vector3)},null);
     static MethodInfo Get(string n){return typeof(Fixture).GetMethod(n);}
-    static int matches,postfix,which,peerRuns;
+    public static string trace;
+    static int matches,which;
     static bool checkedTargets,sawOwner;
-    public static void PeerMarker(){peerRuns++;}
+    public static void PeerMarker(){trace+="peer ";}
     static Instruction earlyTarget, endTarget;
     static void Need(bool value,string reason){if(!value)throw new Exception(reason);}
     public static IEnumerable<CodeInstruction> Legacy(IEnumerable<CodeInstruction> input){
@@ -57,7 +59,7 @@ public static class Fixture {
             yield return i;
         }
     }
-    public static void Post(){postfix++;}
+    public static void Post(){trace+="postfix";}
     static bool Branch(Instruction i,int ordinal){
         if(i.OpCode!=OpCodes.Brfalse && i.OpCode!=OpCodes.Brfalse_S)return false;
         which=ordinal;
@@ -113,7 +115,7 @@ public static class Fixture {
         return d;
     }
     static void Order(bool old,bool peerFirst){
-        matches=which=peerRuns=postfix=EtgMultiplayerPlugin.wrappers=LootEngine.runs=0;checkedTargets=sawOwner=false;
+        matches=which=0;trace="";checkedTargets=sawOwner=false;
         using(var d=Body(1))using(var il=new ILContext(d.Definition)){
             var p=new PatchInfo();
             if(peerFirst)RegisterIL(p,"peer",Get("Five"));
@@ -132,18 +134,25 @@ public static class Fixture {
                     && body.Instructions.Count(i=>(i.OpCode==OpCodes.Brtrue || i.OpCode==OpCodes.Brtrue_S) && i.Operand==earlyTarget)==1,"final branch destinations: "+String.Join(" | ",body.Instructions.Where(i=>i.OpCode.FlowControl==FlowControl.Cond_Branch).Select(i=>i.OpCode+" "+i.Operand.GetType().Name+" "+(i.Operand==endTarget)+"/"+(i.Operand==earlyTarget)).ToArray()));
                 Need(body.Variables.Count>=3 && body.Variables[1].VariableType.FullName=="System.Boolean"
                     && body.ExceptionHandlers.Count==0,"local/EH");
-                d.Generate().Invoke(null,new object[]{new Chest(),null});
-                Need(EtgMultiplayerPlugin.wrappers==1 && LootEngine.runs==1 && peerRuns==1 && postfix==1,"execution counts");
+                var chest=new Chest();
+                d.Generate().Invoke(null,new object[]{chest,null});
+                Need(ReferenceEquals(EtgMultiplayerPlugin.wrapped,chest),"wrapper lost original chest");
+                Need(trace=="wrapper native peer postfix","execution order/counts: "+trace);
             }
         }
         Console.WriteLine("{0}, {1} first: {2}",old?"legacy":"candidate",peerFirst?"peer":"owner",old?"first brfalse InvalidCastException":"one match, native/wrapper/peer/postfix 1/1/1/1");
     }
     static void Mismatch(int sites,string name,params MethodInfo[] widerCalls){
         using(var d=Body(sites,widerCalls))using(var il=new ILContext(d.Definition)){
+            bool boundary=sites==1;
+            if(boundary){
+                var call=il.Instrs.Single(instruction=>instruction.MatchCall(Native));
+                il.IL.InsertBefore(call,il.IL.Create(OpCodes.Br,call));
+            }
             il.Invoke(delegate(ILContext c){
                 var ins=c.Instrs.ToArray();var op=ins.Select(i=>i.Operand).ToArray();var codes=ins.Select(i=>i.OpCode).ToArray();int warnings=Debug.warnings;
                 EtgMultiplayerPlugin.NpcPersonalChestSpewILManipulator(c);
-                Need(Debug.warnings==warnings+1 && Debug.lastWarning.Contains("count="+sites+" boundary=False"),name+": expected count="+sites+" diagnostic");
+                Need(Debug.warnings==warnings+1 && Debug.lastWarning.Contains("count="+sites+" boundary="+boundary),name+": expected count="+sites+" diagnostic");
                 Need(ins.Length==c.Instrs.Count,name+": changed instruction count");
                 for(int i=0;i<ins.Length;i++)
                     Need(ReferenceEquals(ins[i],c.Instrs[i]) && codes[i]==c.Instrs[i].OpCode
@@ -156,7 +165,7 @@ public static class Fixture {
         if(name=="exact"){
             Need(Native!=null,"positive fixture missing exact overload");
             foreach(bool peerFirst in new[]{false,true}){Order(true,peerFirst);Order(false,peerFirst);}
-            Mismatch(0,"missing call");Mismatch(2,"duplicate exact call");
+            Mismatch(0,"missing call");Mismatch(2,"duplicate exact call");Mismatch(1,"incoming branch to exact call");
         }
         else {
             Need(Native==null,"negative fixture unexpectedly has exact overload");
@@ -192,7 +201,7 @@ try {
     }
     $references = @('Mono.Cecil','0Harmony','MonoMod.Utils','MonoMod.RuntimeDetour') | ForEach-Object { '/r:'+(Join-Path $core "$_.dll") }
     $failures = foreach ($name in $variants.Keys) {
-        $overloads = ($variants[$name] | ForEach-Object { "public static List<DebrisObject> SpewLoot($_){runs++; return new List<DebrisObject>();}" }) -join [Environment]::NewLine
+        $overloads = ($variants[$name] | ForEach-Object { "public static List<DebrisObject> SpewLoot($_){Fixture.trace+=`"native `"; return new List<DebrisObject>();}" }) -join [Environment]::NewLine
         [IO.File]::WriteAllText($cs,$csharp.Replace('//PRODUCT_MEMBER',$member.Value).Replace('//SPEW_OVERLOADS',$overloads))
         & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /langversion:5 /nowarn:0618 "/out:$exe" @references $cs | Write-Host
         if ($LASTEXITCODE -ne 0) { "${name}: compile exit $LASTEXITCODE"; continue }

@@ -4,7 +4,13 @@ $ErrorActionPreference = 'Stop'
 $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
 $ui = Join-Path $root 'src/Gameplay/ItemsAndOther/UI'
 if (!$NativeSource) { $NativeSource = Join-Path $root 'decompiled' }
-$native = [IO.File]::ReadAllText((Join-Path $NativeSource 'MinimapUIController.cs'))
+$nativePath = Join-Path $NativeSource 'MinimapUIController.cs'
+if (!$CoreDir -or ![IO.File]::Exists($nativePath)) {
+    Write-Output 'BLOCKED: requires ETGM_BEPINEX_CORE (-CoreDir) and MinimapUIController.cs under ETGM_DECOMPILED_ROOT (-NativeSource)'
+    exit 2
+}
+$CoreDir = (Resolve-Path -LiteralPath $CoreDir).Path
+$native = [IO.File]::ReadAllText($nativePath)
 $start = $native.IndexOf('Vector2 vector3 = BraveUtility.GetMinimapViewportPosition(vector2);')
 $release = $native.Substring($start, $native.IndexOf('m_isPanning = false;', $start) - $start)
 $mapFixture = & (Join-Path $PSScriptRoot '../World/test_plan_2359_f3_map_teleport.ps1') -DockFixture
@@ -53,7 +59,8 @@ public partial class PlayerController {
     public bool IsGhost,IsInputOverridden;
     public List<PassiveItem> passiveItems=new List<PassiveItem>();
     public PassiveItem dropped;
-    public void DropPassiveItem(PassiveItem item) { dropped=item; passiveItems.Remove(item); }
+    public int drops;
+    public void DropPassiveItem(PassiveItem item) { drops++; dropped=item; passiveItems.Remove(item); }
 }
 public partial class GameManager {
     public bool IsPaused;
@@ -156,9 +163,9 @@ public partial class EtgMultiplayerPlugin {
         string result=(client ? "client " : "host ")+gesture+" dropped="+(player.dropped==item)+" requests="+plugin.sent.Count+" native="+map.nativeEntries;
         Console.WriteLine(result);
         bool drop=!normal && gesture!="click" && gesture!="blocked";
-        if ((player.dropped==item)!=drop || minimapDockDragging || plugin.sent.Count!=(normal && client ? 1 : 0)
+        if (player.drops!=(drop ? 1 : 0) || (player.dropped==item)!=drop || minimapDockDragging || plugin.sent.Count!=(normal && client ? 1 : 0)
             || (plugin.sent.Count!=0 && !plugin.SentRequest(0,1)) || map.nativeEntries!=(normal && !client ? 1 : 0)) releaseErrors++;
-        if (normal || gesture=="click") return;
+        if (normal) return;
         Check(!ConsumeMinimapDockTeleportSuppression(),result+": suppression survived release");
         Input.phase=0; Input.mousePosition=new Vector3(400,350,0); map.Update();
         Input.phase=2; map.Update();
@@ -173,6 +180,8 @@ public partial class EtgMultiplayerPlugin {
         var method=typeof(MinimapUIController).GetMethod("SelectDockItem");
         var peer=new Harmony("fixture.dock.select");
         if(args[0]=="drag-first") New();
+        var prior=Harmony.GetPatchInfo(method);
+        Check((prior!=null && prior.Postfixes.Count==1)==(args[0]=="drag-first"),"dock registration order");
         peer.Patch(method,prefix:new HarmonyMethod(typeof(EtgMultiplayerPlugin),"SelectPrefix"));
         if(args[0]=="select-first") New();
         Check("vanilla first",9.5f,false,0);
@@ -192,21 +201,55 @@ public partial class EtgMultiplayerPlugin {
 }
 }
 "@
-$scratch = [IO.Directory]::CreateTempSubdirectory('dock-selection-').FullName
-try {
-    foreach ($library in '0Harmony','MonoMod.RuntimeDetour','MonoMod.Utils','Mono.Cecil') {
-        Copy-Item -LiteralPath (Join-Path $CoreDir "$library.dll") -Destination $scratch
+$framework = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319'
+$references = [Microsoft.CodeAnalysis.MetadataReference[]]@(
+    foreach ($name in 'mscorlib.dll','System.dll','System.Core.dll') {
+        [Microsoft.CodeAnalysis.MetadataReference]::CreateFromFile((Join-Path $framework $name))
     }
-    $source = Join-Path $scratch 'Dock.cs'
-    $exe = Join-Path $scratch 'Dock.exe'
-    [IO.File]::WriteAllText($source,$fixture)
-    & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /langversion:5 /nowarn:0649,0414 "/out:$exe" "/reference:$scratch\0Harmony.dll" $source (Join-Path $ui 'EtgMultiplayerMinimapDockDragRules.cs')
-    if ($LASTEXITCODE) { throw 'Dock fixture compilation failed' }
+    [Microsoft.CodeAnalysis.MetadataReference]::CreateFromFile((Join-Path $CoreDir '0Harmony.dll'))
+)
+$options = $index.Compilation.SyntaxTrees[0].Options
+$trees = [Microsoft.CodeAnalysis.SyntaxTree[]]@(
+    [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($fixture,$options)
+    [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText((Join-Path $ui 'EtgMultiplayerMinimapDockDragRules.cs')),$options)
+)
+$compilation = [Microsoft.CodeAnalysis.CSharp.CSharpCompilation]::Create('Dock',$trees,$references,
+    [Microsoft.CodeAnalysis.CSharp.CSharpCompilationOptions]::new('ConsoleApplication'))
+$stream = [IO.MemoryStream]::new()
+try {
+    $result = $compilation.Emit($stream)
+    if (!$result.Success) { throw ($result.Diagnostics -join "`n") }
+    $image = [Convert]::ToBase64String($stream.ToArray())
+} finally { $stream.Dispose() }
+$entry = @'
+using System;
+using System.IO;
+using System.Reflection;
+class Entry {
+    static int Main(string[] args) {
+        AppDomain.CurrentDomain.AssemblyResolve += delegate(object sender, ResolveEventArgs request) {
+            string file=Path.Combine(args[0],new AssemblyName(request.Name).Name+".dll");
+            return File.Exists(file)?Assembly.LoadFrom(file):null;
+        };
+        var dock=Assembly.Load(Convert.FromBase64String(Console.ReadLine()));
+        return (int)dock.EntryPoint.Invoke(null,new object[]{new[]{args[1]}});
+    }
+}
+'@
+$scratch = [IO.Directory]::CreateTempSubdirectory('dock-selection-').FullName
+$source = Join-Path $scratch 'Entry.cs'
+$exe = Join-Path $scratch 'Entry.exe'
+try {
+    [IO.File]::WriteAllText($source,$entry)
+    & (Join-Path $framework 'csc.exe') /nologo /langversion:5 "/out:$exe" $source
+    if ($LASTEXITCODE) { throw 'Dock entry compilation failed' }
     $failed = foreach ($order in 'drag-first','select-first') {
-        & $exe $order | Out-Host
+        $image | & $exe $CoreDir $order | Out-Host
         if ($LASTEXITCODE) { $order }
     }
     if ($failed) { throw "Dock selection failed: $failed" }
 } finally {
-    [IO.Directory]::Delete($scratch,$true)
+    [IO.File]::Delete($source)
+    [IO.File]::Delete($exe)
+    [IO.Directory]::Delete($scratch,$false)
 }
