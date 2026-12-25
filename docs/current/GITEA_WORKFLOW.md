@@ -43,6 +43,8 @@ python -I -B -X utf8 tools/gitea_sync.py push
 
 `check` 检查指定提交的完整文件树，`push` 对每个待推提交执行检查。`etg-test-lab` 是唯一允许的测试根，实验室源码、脚本、文档和目录数据仍须通过通用路径、内容和大小检查。新增顶层目录时同步审查清单，运行 `python -I -B -X utf8 etg-test-lab/offline/Diagnostics/test_gitea_sync.py` 和完整树检查。
 
+`check` 和 `push` 在内容去重前按路径读取候选 Git 对象的实际字节数。`docs/current/NEXT_GOAL.md` 上限 4096 B，`PROJECT_STATUS.md` 上限 8192 B，UTF-8 中文、换行及 BOM 均计入。超限时精简摘要并保留专题链接、旧失败与缺证；不要用工作区字符数代替暂存区或提交大小。
+
 JSON写操作用助手的 `--body-file`；改标签使用专用 `PUT /issues/N/labels`，Issue PATCH的labels字段不可靠。API仅本仓库、凭据来自用户级安全存储，禁止写进URL/文件/报告；当前HTTP仅可信局域网使用。
 
 ## 发行、历史与收尾

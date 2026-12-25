@@ -58,14 +58,9 @@
 
 ## 既有专题验收
 
-| Issue | 已合入与当前边界 | 下一步/按需证据 |
-|---|---|---|
-| #369 子动画与挂点 | **23/23 已关**。同seq 16,470对，clip/帧差达标；保留v7 FAIL/max12 | [配对](issue369-child-anim-strict-20261102.md) |
-| #370 死亡附属物 | **11/11 已关**。四色clip/帧差、碎片簇达标；保留旧败项 | [窗口](issue135-clean-window-20261102.md) |
-| #371 形态与材质 | **10/10，已关闭（用户确认）**。`native-371n`9项迁移15–109ms、0xD4配对39/39 max78ms；末项**#213**判据1成立 | 仅本票判据，不代各族战斗。[记录](issue213-no-form-controller-20261102.md)、[覆盖](issue371-named-coverage-20261102.md) |
-| #318 Boss剩余通道 | **6/6，已关闭**。原版黑化血条N/A；音频/骨屑/ambient、两族phantom部件与舱盖/pop/可见排气按原票收口 | 旧204条emission统计差、FAIL及像素/枪精灵边界保。[排气](issue318-exhaust-visible-recompute-20261106.md)、[黑化](issue318-jammed-replica-parts-20261103.md) |
-| #623 高级龙死亡材质 | **3/3，已关闭**。1A同sprite454/mat-633108/alpha0.036→0.259；3w3 RoarDummy 0→1 | 未进PR641 head、未部署；w4并main复验，跨端同刻/异地四人未验。[w4](evidence-623-w4-20261110/summary.json) |
-| #332 Boss表现总表 | **8/33（本轮+0）**；PR1380由PR1411整合、未部署。#613–#616/#620为2/3，#623/#612为3/3关 | #93四名震屏转发、18秒归属；离线32/0，未实机。[R3专题](enemy-animation-review-r3-20261120.md)；旧FAIL/缺证保留 |
+- [#369 子动画](issue369-child-anim-strict-20261102.md) 23/23、[#370 附属物](issue135-clean-window-20261102.md) 11/11 已关，v7 FAIL/max12 和旧败保留。[#371 形态材质](issue371-named-coverage-20261102.md) 10/10 确认关闭，仅本票；[#213 判据 1](issue213-no-form-controller-20261102.md)。
+- #318 6/6 已关；[排气](issue318-exhaust-visible-recompute-20261106.md)、[黑化](issue318-jammed-replica-parts-20261103.md)。原版黑化血条 N/A，旧 204 条统计差、FAIL 与像素/枪精灵边界保留。
+- [#332 Boss 表现](enemy-animation-review-r3-20261120.md) 8/33，#613–616/#620 各 2/3，#623/#612 各 3/3 关。#93 仅离线。[#623 高级龙 w4](evidence-623-w4-20261110/summary.json) 未进 PR641 head、未部署，跨端同刻/异地未验。详见 `091b56828` 本页，旧 FAIL/缺证保留。
 
 小怪/Boss：#21/#389暂缓。#368不含重开#182/#194；#194为1/2，#182已关2/2。客机粒子散布约主机2.7倍，80.6%未归因，未见画错。`707be705`（协议155未部署）：#643围巾2/4；#642/#646独核0/4。[候选](player-feedback-candidates-20261107.md)。
 
