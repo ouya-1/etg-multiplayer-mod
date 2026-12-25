@@ -4,6 +4,7 @@
 # are recording doubles; this does not load Harmony or Unity.
 $ErrorActionPreference = 'Stop'
 $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../../..'))
+. (Join-Path $PSScriptRoot '../../../support/steam-evidence/OfflineFixture.ps1')
 $routes = Join-Path $root 'src/Runtime/EtgDomainRoutes.cs'
 $core = Join-Path $root 'src/Gameplay/Combat/EtgMultiplayerCombatHitScopeCore.cs'
 $ackInputs = @('EnemyHitBatchAckWire','Protocol','ReliableStream' | ForEach-Object { Join-Path $root "src/Networking/EtgMultiplayer$_.cs" })
@@ -55,12 +56,12 @@ public partial class EtgMultiplayerPlugin : IEtgWorldPacketRoute {
     ROUTE_METHODS
     ORIGINAL_METHODS
     private const int MaxHitAckDepth=32, MaxHitAckRecords=EnemyHitBatchAckWire.MaxRecords;
+    private const int BatchSize=8+2*EnemyHitBatchAckWire.RecordSize;
     private const byte MsgEnemyHitAck=0x21, ProtocolRevision=WireProtocol.Revision;
     private const uint Magic=WireProtocol.Magic;
     internal struct HitTicket { internal uint Seq; }
     private readonly CombatHitScopeCore combatHitScope=new CombatHitScopeCore();
     private static HitTicket CaptureHitAck(uint seq) { return new HitTicket { Seq=seq }; }
-    private static bool IsFinite(float value) { return !float.IsNaN(value) && !float.IsInfinity(value); }
     private readonly byte[][] envelopeBorrowBuffers=new byte[WireProtocol.MaxInnerPayload+1][];
     private readonly List<byte[]> nestedHitReceive=new List<byte[]>(), nestedHitAckScratch=new List<byte[]>();
     private readonly List<HitTicket[]> hitAckOwners=new List<HitTicket[]>();
@@ -84,25 +85,44 @@ public partial class EtgMultiplayerPlugin : IEtgWorldPacketRoute {
         Check(envelopeBorrowBuffers[packet.Length]!=packet,"live alias");
         bool batch=packet[4]==WireProtocol.MsgEnemyHitBatchAck;
         uint seq=BitConverter.ToUInt32(packet,8);
-        Check(batch ? currentHitAckBatch==packet && hitAckOwners[hitAckScratchDepth-1][0].Seq==seq :
+        Check(batch ? currentHitAckBatch==packet && hitAckOwners[hitAckScratchDepth-1][0].Seq==seq &&
+            (packet[6]==1 || hitAckOwners[hitAckScratchDepth-1][1].Seq==seq+100) :
             combatHitScope.Ack.Seq==seq && currentHitAckBatch==null,"capture");
         if (seq==1) {
             byte[] child=BorrowEnvelopeInnerBuffer(packet.Length);
-            Fill(child,batch,2);
+            Fill(child,packet[6],2);
             ((IEtgWorldPacketRoute)this).HandleAdmittedDownstream(child,source);
             Check(packet[8]==1 && hitReceiveDepth==1,"outer bytes or depth");
-            Check(batch ? currentHitAckBatch==packet && hitAckScratchDepth==1 && hitAckOwners[0][0].Seq==1 :
+            Check(batch ? currentHitAckBatch==packet && hitAckScratchDepth==1 && hitAckOwners[0][0].Seq==1 &&
+                (packet[6]==1 || hitAckOwners[0][1].Seq==101) :
                 combatHitScope.Ack.Seq==1,"outer scope");
         } else if (fault) throw new ApplicationException("nested fault");
     }
-    private static void Fill(byte[] data,bool batch,byte sequence) {
+    private static void Fill(byte[] data,byte records,byte sequence) {
         Array.Clear(data,0,data.Length);
-        BitConverter.GetBytes(Magic).CopyTo(data,0); data[4]=batch ? WireProtocol.MsgEnemyHitBatchAck : MsgEnemyHitAck;
-        data[6]=1; data[7]=ProtocolRevision; data[8]=sequence;
+        BitConverter.GetBytes(Magic).CopyTo(data,0); data[4]=records>0 ? WireProtocol.MsgEnemyHitBatchAck : MsgEnemyHitAck;
+        data[8]=sequence;
+        data[6]=records;
+        if (records>0) data[7]=ProtocolRevision;
+        if (records==2) data[8+EnemyHitBatchAckWire.RecordSize]=(byte)(sequence+100);
     }
-    private void Nested(bool batch,bool throwing) {
-        int n=batch?22:24;
-        byte[] top=BorrowEnvelopeInnerBuffer(n); Fill(top,batch,1);
+    private void InvalidBatch() {
+        byte[] legacy=new byte[22]; Fill(legacy,1,3);
+        Check(!ValidateEnemyHitBatchAckPacket(legacy),"legacy record length");
+        byte[] packet=BorrowEnvelopeInnerBuffer(BatchSize);
+        Fill(packet,2,3);
+        Check(ValidateEnemyHitBatchAckPacket(packet),"valid batch");
+        BitConverter.GetBytes(-1f).CopyTo(packet,packet.Length-4);
+        Check(!ValidateEnemyHitBatchAckPacket(packet),"negative personal damage");
+        int before=ackCalls;
+        ((IEtgWorldPacketRoute)this).HandleAdmittedDownstream(packet,peer);
+        Check(ackCalls==before && hitReceiveDepth==0 && hitAckScratchDepth==0 && envelopeBorrowBuffers[BatchSize]==packet,"invalid batch dispatched");
+    }
+    private void Nested(byte records,bool throwing) {
+        bool batch=records>0;
+        int n=batch?8+records*EnemyHitBatchAckWire.RecordSize:EnemyHitBatchAckWire.SingleSize;
+        byte[] top=BorrowEnvelopeInnerBuffer(n); Fill(top,records,1);
+        Check(batch ? ValidateEnemyHitBatchAckPacket(top) : EnemyHitBatchAckWire.ValidSingle(top,0,n),"invalid nested fixture");
         combatHitScope.BeginAck(CaptureHitAck(91));
         int before=ackCalls; fault=throwing; bool caught=false;
         try { ((IEtgWorldPacketRoute)this).HandleAdmittedDownstream(top,peer); }
@@ -110,7 +130,8 @@ public partial class EtgMultiplayerPlugin : IEtgWorldPacketRoute {
         Check(caught==throwing && ackCalls-before==2,"nested calls or exception");
         Check(envelopeBorrowBuffers[n]==top,"pool not restored");
         Check(combatHitScope.Ack.Seq==91 && currentHitAckBatch==null && hitAckScratchDepth==0 && hitReceiveDepth==0,"unwind scope");
-        if (batch) Check(hitAckOwners[0][0].Seq==0 && hitAckOwners[1][0].Seq==0,"owner retained");
+        if (batch) for(int depth=0;depth<2;depth++)
+            Check(hitAckOwners[depth][0].Seq==0 && hitAckOwners[depth][1].Seq==0,"owner retained");
     }
     private void Cycle(IEtgWorldPacketRoute route) {
         route.SendWorldPacket(ordinary,peer);
@@ -121,9 +142,10 @@ public partial class EtgMultiplayerPlugin : IEtgWorldPacketRoute {
     private static void Run() {
         var a=new EtgMultiplayerPlugin(41,true); var b=new EtgMultiplayerPlugin(73,false);
         a.Cycle(a); Check(a.sends==1 && a.broadcasts==1 && a.upstream==1 && a.downstream==1 && b.sends==0,"directions");
-        b.Cycle(b); a.Nested(false,false); a.Nested(false,true); a.Nested(true,false); a.Nested(true,true);
-        b.Nested(true,true);
-        Check(a.envelopeBorrowBuffers[22]!=b.envelopeBorrowBuffers[22],"shared pool");
+        b.Cycle(b); a.InvalidBatch();
+        for(byte records=0;records<=2;records++) { a.Nested(records,false); a.Nested(records,true); }
+        b.Nested(2,true);
+        Check(a.envelopeBorrowBuffers[BatchSize]!=b.envelopeBorrowBuffers[BatchSize],"shared pool");
         for(int i=0;i<4096;++i) a.Cycle(a);
         long start=GC.GetAllocatedBytesForCurrentThread();
         for(int i=0;i<100000;++i) a.Cycle(a);
@@ -137,23 +159,17 @@ public partial class EtgMultiplayerPlugin : IEtgWorldPacketRoute {
 }
 '@
 $code = $fixture.Replace('PEER_DECL',$peer.ToString()).Replace('ROUTE_METHODS',($bridge -join [char]10)).Replace('ORIGINAL_METHODS',($real -join [char]10))
-$scratch = Join-Path $root ('.p3b04-' + [guid]::NewGuid().ToString('N'))
-for ($dir=Get-Item -LiteralPath $root;$null -ne $dir;$dir=$dir.Parent) {
-    if ($dir.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Reparse scratch path' }
-}
-if (Test-Path -LiteralPath $scratch) { throw 'Scratch collision' }
-$null = New-Item -ItemType Directory -Path $scratch
-$cs = Join-Path $scratch 'Fixture.cs'
-$exe = Join-Path $scratch 'Fixture.exe'
-$oldTemp = $env:TEMP; $oldTmp = $env:TMP
+$fixtureRun = New-OfflineFixture '' 'etgm-world-route-'
 try {
-    $env:TEMP=$scratch; $env:TMP=$scratch
+    $cs = Join-Path $fixtureRun.Scratch 'Fixture.cs'
+    $exe = Join-Path $fixtureRun.Scratch 'Fixture.exe'
     function Exercise($label,$source,$expected) {
         [IO.File]::WriteAllText($cs,$source)
-        & $csc /nologo /langversion:5 /optimize+ /warnaserror+ "/out:$exe" $routes $core @ackInputs $cs
-        if ($LASTEXITCODE) { throw "$label did not compile: $LASTEXITCODE" }
-        $output = (& $exe 2>&1 | Out-String).Trim()
-        $ec = $LASTEXITCODE
+        $compile = Invoke-OfflineFixtureProcess $fixtureRun $csc (@('/nologo','/langversion:5','/optimize+','/warnaserror+','/codepage:65001','/utf8output',"/out:$exe",$routes,$core,$cs) + $ackInputs) "$label-compile"
+        if ($compile.ExitCode) { throw "$label did not compile: $($compile.Text)" }
+        $test = Invoke-OfflineFixtureProcess $fixtureRun $exe @() $label
+        $output = $test.Text.Trim()
+        $ec = $test.ExitCode
         if ($expected) {
             if ($ec -ne 1 -or $output -cne $expected) { throw "$label did not reject as expected: exit=$ec $output" }
             "NEGATIVE $label rejected: $output"
@@ -168,8 +184,7 @@ try {
     Mutate bypass 'DispatchClientWorldPacket(packet, source);' 'HandleWorldPacket(packet, source);' 'missing lease'
     Mutate alias 'envelopeBorrowBuffers[n] = other != null && other.Length == n ? other : null;' 'envelopeBorrowBuffers[n] = other == null ? data : other;' 'live alias'
     Mutate return 'envelopeBorrowBuffers[n] = data;' 'envelopeBorrowBuffers[n] = null;' 'pool not restored'
+    Mutate validation 'batch && !ValidateEnemyHitBatchAckPacket(data)' 'batch && data.Length == 0' 'invalid batch dispatched'
 } finally {
-    $env:TEMP=$oldTemp; $env:TMP=$oldTmp
-    [IO.File]::Delete($cs); [IO.File]::Delete($exe)
-    [IO.Directory]::Delete($scratch,$false)
+    Remove-OfflineFixtureScratch $fixtureRun
 }
