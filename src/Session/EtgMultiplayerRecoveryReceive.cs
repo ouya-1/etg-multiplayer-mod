@@ -12,7 +12,7 @@ namespace EtgMultiplayer
             internal uint binding;
         }
 
-        private sealed class Ticket
+        private struct Ticket
         {
             internal Delivery delivery;
             internal TPeer peer;

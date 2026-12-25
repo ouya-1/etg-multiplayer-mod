@@ -122,6 +122,12 @@ namespace EtgMultiplayer
         private static readonly int[] Capacities = { 64, 128, 256, 512, 1024, WireProtocol.DatagramBudget };
         private readonly Stack<ReceivedPacket> packets = new Stack<ReceivedPacket>();
         private readonly Stack<byte[]>[] buffers = new Stack<byte[]>[Capacities.Length];
+        private struct Pressure
+        {
+            internal int leasedAndFree, peak;
+            internal long misses;
+        }
+        private readonly Pressure[] pressure = new Pressure[Capacities.Length];
         private bool closed;
         internal bool IsClosed { get { return closed; } }
 
@@ -130,11 +136,27 @@ namespace EtgMultiplayer
             ReceivedPacket packet = packets.Count > 0 ? packets.Pop() : new ReceivedPacket();
             packet.Owner = this;
             int index = BucketIndex(size);
+            packet.poolBucket = (sbyte)index;
             Stack<byte[]> bucket = index < 0 ? null : buffers[index];
-            packet.buffer = bucket != null && bucket.Count > 0 ? bucket.Pop()
-                : new byte[index < 0 ? size : Capacities[index]];
+            if (bucket != null && bucket.Count > 0) packet.buffer = bucket.Pop();
+            else if (index < 0) packet.buffer = new byte[size];
+            else
+            {
+                packet.buffer = new byte[Capacities[index]];
+                pressure[index].misses++;
+                int leased = ++pressure[index].leasedAndFree;
+                if (leased > pressure[index].peak) pressure[index].peak = leased;
+            }
             packet.count = size;
             return packet;
+        }
+
+        internal void AppendPressure(System.Text.StringBuilder output)
+        {
+            for (int index = 0; index < pressure.Length; index++)
+                if (pressure[index].misses > 0)
+                    output.Append(' ').Append(Capacities[index]).Append(':').Append(pressure[index].peak)
+                        .Append('/').Append(pressure[index].misses);
         }
 
         private static int BucketIndex(int size)
@@ -160,8 +182,8 @@ namespace EtgMultiplayer
             packet.receivePumpSerial = 0L;
             packet.lane = 0;
             if (closed) return;
-            int index = data == null ? -1 : BucketIndex(data.Length);
-            if (index >= 0 && data.Length == Capacities[index])
+            int index = packet.poolBucket;
+            if (index >= 0 && data != null && data.Length == Capacities[index])
             {
                 Stack<byte[]> bucket = buffers[index];
                 if (bucket == null)
@@ -170,6 +192,7 @@ namespace EtgMultiplayer
                     buffers[index] = bucket;
                 }
                 if (bucket.Count < MaxPooledBuffersPerBucket) bucket.Push(data);
+                else pressure[index].leasedAndFree--;
             }
             if (packets.Count < MaxPooledPackets) packets.Push(packet);
         }
@@ -199,6 +222,7 @@ namespace EtgMultiplayer
     public sealed class ReceivedPacket
     {
         internal ReceivedPacketPool Owner;
+        internal sbyte poolBucket;
         // `sender` 仅是 UDP adapter 的兼容诊断字段；业务身份必须使用 `peer`。
         public IPEndPoint sender;
         public PeerHandle peer;

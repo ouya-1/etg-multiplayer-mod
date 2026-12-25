@@ -28,6 +28,15 @@ namespace EtgMultiplayer
             public tk2dSpriteCollectionData collection;
             public int spriteId;
             public string name = "";
+            private string iconInitial;
+            internal string IconInitial
+            {
+                get
+                {
+                    if (iconInitial == null || iconInitial[0] != name[0]) iconInitial = name.Substring(0, 1);
+                    return iconInitial;
+                }
+            }
             public string quality = "";
             public string type = "";
             public Color qualityColor = Color.white;
@@ -107,6 +116,10 @@ namespace EtgMultiplayer
         private DropInfoRow dropInfoRow;
         private sealed class DropInfoPanelState
         {
+            internal string tagTitle, tag, scrollLabel, scrollCue, cycleHint, footer;
+            internal int tagCount, tagSelection;
+            internal KeyCode hideKey;
+            internal bool english;
             internal DropInfoVisualModel dropInfoVisual;
             internal DropInfoVisualLayout dropInfoVisualLayout, dropInfoPreviousLayout;
             internal readonly List<DropInfoHeaderBadgeRect> dropInfoHeaderBadges = new List<DropInfoHeaderBadgeRect>();
@@ -345,25 +358,41 @@ namespace EtgMultiplayer
                 UiTheme.Fill(cueRect, UiTheme.WithAlpha(UiTheme.Band, 0.85f));
                 float maxScroll = Mathf.Max(0f, bodyTotal - viewportHeight);
                 bool canScrollDown = dropInfoState.dropInfoScroll.y < maxScroll - 2f;
-                string cueText = canScrollDown
-                    ? "▼ " + DropInfoTextLabel(DropInfoLabel.Scroll)
-                    : MenuText("▲ End of Entry", "▲ 已到底部");
+                string cueText;
+                if (canScrollDown)
+                {
+                    string label = DropInfoTextLabel(DropInfoLabel.Scroll);
+                    if (dropInfoState.scrollCue == null || label != dropInfoState.scrollLabel)
+                    {
+                        dropInfoState.scrollLabel = label;
+                        dropInfoState.scrollCue = "▼ " + label;
+                    }
+                    cueText = dropInfoState.scrollCue;
+                }
+                else cueText = MenuText("▲ End of Entry", "▲ 已到底部");
                 dropInfoScrollCueStyle.normal.textColor = canScrollDown
                     ? (Color)UiTheme.Brass : (Color)UiTheme.Faint;
                 UiSkin.ShadowLabel(cueRect, cueText, dropInfoScrollCueStyle);
             }
 
             // 底部提示栏（多候选切换 + 快捷键隐藏提示）
-            string hideHint = DropInfoHideHintText();
             if (showCycleHint)
             {
                 UiTheme.Fill(new Rect(panel.x + pad, footerStart, fullWidth, unit), UiTheme.Line);
                 Rect cycleRect = new Rect(panel.x + pad, footerStart + 4f * scale, fullWidth, hintHeight);
                 dropInfoBodyStyles.Hint.normal.textColor = UiTheme.Muted;
-                string footerText = !string.IsNullOrEmpty(hideHint)
-                    ? DropInfoTextCycleHint() + " · " + hideHint
-                    : DropInfoTextCycleHint();
-                UiSkin.ShadowLabel(cycleRect, footerText, dropInfoBodyStyles.Hint);
+                string cycleHint = DropInfoTextCycleHint();
+                KeyCode hideKey = DropInfoToggleKey;
+                bool english = DropInfoIsEnglish();
+                if (cycleHint != dropInfoState.cycleHint || hideKey != dropInfoState.hideKey || english != dropInfoState.english)
+                {
+                    string hideHint = DropInfoHideHintText();
+                    dropInfoState.hideKey = hideKey;
+                    dropInfoState.english = english;
+                    dropInfoState.cycleHint = cycleHint;
+                    dropInfoState.footer = !string.IsNullOrEmpty(hideHint) ? cycleHint + " · " + hideHint : cycleHint;
+                }
+                UiSkin.ShadowLabel(cycleRect, dropInfoState.footer, dropInfoBodyStyles.Hint);
             }
 
             // 实时 F 共享浮框
@@ -414,11 +443,16 @@ namespace EtgMultiplayer
         private string DropInfoHeaderTag()
         {
             string customTitle = DropInfoTextTitle();
+            int count = pickupHighlightCandidates.Count;
+            if (dropInfoState.tag != null && count == dropInfoState.tagCount && pickupHighlightSelection == dropInfoState.tagSelection
+                && customTitle == dropInfoState.tagTitle) return dropInfoState.tag;
+            dropInfoState.tagTitle = customTitle;
+            dropInfoState.tagCount = count;
+            dropInfoState.tagSelection = pickupHighlightSelection;
             bool hasCustomTitle = !string.IsNullOrEmpty(customTitle) && customTitle != "掉落物" && customTitle != "Drop";
-            string selection = pickupHighlightCandidates.Count >= 2 ? DropInfoSelectionText() : "";
-            if (hasCustomTitle && selection.Length > 0) return customTitle + " · " + selection;
-            if (hasCustomTitle) return customTitle;
-            return selection;
+            string selection = count >= 2 ? DropInfoSelectionText() : "";
+            dropInfoState.tag = !hasCustomTitle ? selection : selection.Length == 0 ? customTitle : customTitle + " · " + selection;
+            return dropInfoState.tag;
         }
 
         private DropInfoVisualModel BuildDropInfoVisual(DropInfoRow row)
@@ -1355,7 +1389,7 @@ namespace EtgMultiplayer
                 GUIStyle style = dropInfoIconFallbackStyle;
                 Color ink = style.normal.textColor;
                 style.normal.textColor = row.qualityColor;
-                GUI.Label(cell, row.name.Substring(0, 1), style);
+                GUI.Label(cell, row.IconInitial, style);
                 style.normal.textColor = ink;
             }
         }

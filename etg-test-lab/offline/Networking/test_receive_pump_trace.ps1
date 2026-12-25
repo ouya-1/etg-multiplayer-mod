@@ -53,8 +53,7 @@ function Wire($name, $fields = 'Message', $file = $name) {
 function Dependencies {
     'using System; using System.Collections.Generic; using System.Diagnostics; using System.Net.Sockets;'
     # Keep PacketSlice's file-level using before the projected namespaces.
-    # The current MsgRocketEnd aliases the wire constant; Before owns its literal.
-    if (!$revision) {
+    if (!$revision -or ($oldPaths -clike '*/RocketPacketWire.cs')) {
         Unit PacketSlice
         Unit RocketPacketWire 'RocketPacketWire.cs'
     }

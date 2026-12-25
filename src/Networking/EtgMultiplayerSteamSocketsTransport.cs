@@ -913,6 +913,13 @@ namespace EtgMultiplayer
         // 计划 §8.3：物理读的额度由调用方（收包泵）每一轮给出，adapter 只负责不超过它。
         internal int StagingCapacity { get { return ReceiveBatchSlots; } }
         internal int StagedCount { get { return pendingPackets.Count; } }
+        internal void AppendReceivePressure(StringBuilder output)
+        {
+            output.Append(", staged=").Append(pendingPackets.Count);
+            if (pendingPackets.Count != 0)
+                output.Append(" headMs=").Append(Math.Max(0, (long)((clock() - pendingPackets.Peek().receivedAt) * 1000)));
+            packetPool.AppendPressure(output.Append(", socketsPeakMiss="));
+        }
         public bool HasPendingReceive { get { return StagedCount != 0; } }
         internal int ReceiveBatchLimit { get { return receiveBatchLimit; } }
 

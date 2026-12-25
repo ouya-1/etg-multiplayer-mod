@@ -680,7 +680,7 @@ namespace EtgMultiplayer
                 GUIStyle style = dropInfoIconFallbackStyle;
                 Color ink = style.normal.textColor;
                 style.normal.textColor = row.qualityColor;
-                GUI.Label(cell, row.name.Substring(0, 1), style);
+                GUI.Label(cell, row.IconInitial, style);
                 style.normal.textColor = ink;
             }
         }
