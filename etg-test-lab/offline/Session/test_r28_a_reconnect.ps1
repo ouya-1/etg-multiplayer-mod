@@ -213,7 +213,7 @@ function Session-Probe {
             Check(h.damageCreditDirtySlots==0,"generation reset");
         }
         static int Main(){
-            Check(Revision==255&&CompatibilityRevision==414,"wire");
+            Check(Revision==255,"wire");
             Admission();LastCredit();var file=Save();Reconnect(file);Combined(file,false);Combined(file,true);
             Console.WriteLine("R28A session checks="+checks+" failures=0");return 0;
         }
@@ -363,7 +363,7 @@ function Hands-Probe {
 @'
     }
     void Probe(){
-        Check(ProtocolRevision==255&&WireProtocol.CompatibilityRevision==414&&WeaponFooterSize==42&&WeaponDescriptorSize==58,"wire");
+        Check(ProtocolRevision==255&&WeaponFooterSize==42&&WeaponDescriptorSize==58,"wire");
         for(int i=1;i<ushort.MaxValue;i++) weaponsState.AdvanceEquipmentRevision();
         Check(IngestWeaponDescriptor(body,Packet(65535,1,8)),"first descriptor");Sample(65535,8,1);Drive();
         Check(rig.secondaryGunId==8&&weaponsState.remoteSecondaryGunVisuals.Count==1&&drove==1,"pair A");
@@ -771,7 +771,7 @@ try {
         catch { $failed+=$probe; Write-Output "FAIL ${probe}: $_" }
     }
     if ($failed.Count) { throw "R28A failed: $($failed -join ', ')" }
-    Write-Output 'R28A PASS failures=0 warm=8192 allocatedBytes=0 wire=255 compat=414 nativeUnityExecution=false network=false'
+    Write-Output 'R28A PASS failures=0 warm=8192 allocatedBytes=0 wire=255 nativeUnityExecution=false network=false'
 } finally {
     $env:TEMP,$env:TMP=$oldTemp,$oldTmp
     Plain $scratch

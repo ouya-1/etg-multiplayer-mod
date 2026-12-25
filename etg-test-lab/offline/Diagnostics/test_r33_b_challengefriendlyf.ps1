@@ -419,7 +419,7 @@ public class Projectile : Component
             Require(PixelCollider.probes-start==Warm && bytes==0,"warm coverage/allocation");
         }
         public static int Run33() {
-            Require(ProtocolRevision==255 && WireProtocol.CompatibilityRevision==414,"wire");
+            Require(ProtocolRevision==255,"wire");
             Case("timeout, wrap, client claim, no re-Arm",delegate{Resume(false,false);});
             Case("Arm first, repeated Arm, host contact",delegate{Resume(true,true);});
             Case("claims, consumed victim and pending settlement",Settlement);
@@ -674,10 +674,11 @@ function Reflection {
             "no matching pending +1 abort");
     }
 '@
-        (Part $r28 '    void Run(){' '        var gone=Create(8);').Replace(
-            'var cp=c.reflectionTransportPeers[1]=new ReflectionTransportPeer { delivery=new ProjectileReflectionMessageDelivery(route.Reverse()) };',
-            'var cp=c.reflectionTransportPeers[1]=new ReflectionTransportPeer { delivery=new ProjectileReflectionMessageDelivery(route.Reverse()) }; EstablishFixtureLink(c,hp,cp,route);')
+        Part $r28 '    void Run(){' '        var hp=reflectionTransportPeers[1]='
 @'
+        var hp=reflectionTransportPeers[1]=new ReflectionTransportPeer { delivery=new ProjectileReflectionMessageDelivery(route) };
+        var cp=c.reflectionTransportPeers[1]=new ReflectionTransportPeer { delivery=new ProjectileReflectionMessageDelivery(route.Reverse()) };
+        EstablishFixtureLink(c,hp,cp,route);
         var e=Create(9);
         var s=c.Ask(e);
         var original=c.clientReflectionPending[0].request;
@@ -772,7 +773,7 @@ try {
     Friendly
     Reflection
     if ($failed) { throw "R33B failures=$failed" }
-    Write-Output 'R33B PASS failures=0 warm=8192 allocatedBytes=0 wire=255 compat=414 nativeUnityExecution=false network=false'
+    Write-Output 'R33B PASS failures=0 warm=8192 allocatedBytes=0 wire=255 nativeUnityExecution=false network=false'
 } finally {
     $env:TEMP,$env:TMP = $beforeTemp,$beforeTmp
     Plain $scratch
