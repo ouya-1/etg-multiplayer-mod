@@ -561,7 +561,7 @@ namespace EtgMultiplayer
         // H2 (#252b): per-manager slice state for the budgeted manifest sweep.  The key list is
         // taken once per manager (read-only collect) and consumed remove-by-remove.
         private DeadlyDeadlyGoopManager goopBaselineManifestSweepManager;
-        private List<IntVector2> goopBaselineManifestSweepKeys;
+        private readonly List<IntVector2> goopBaselineManifestSweepKeys = new List<IntVector2>();
         private int goopBaselineManifestSweepKeyIndex;
         // H2 diag: per-claim manifest-sweep work (:msk keys scanned / :msr cells removed).
         private long goopBaselineManifestSweepKeysScanned;
@@ -611,10 +611,10 @@ namespace EtgMultiplayer
         private const byte GoopBaselineStageSweep = 6;
         private const int GoopBaselineSweepKeysPerStep = 512;
         private const int GoopBaselineSweepRemovesPerStep = 128;
-        private List<DeadlyDeadlyGoopManager> goopBaselineSweepManagers;
+        private readonly List<DeadlyDeadlyGoopManager> goopBaselineSweepManagers = new List<DeadlyDeadlyGoopManager>();
         private int goopBaselineSweepManagerIndex;
         private DeadlyDeadlyGoopManager goopBaselineSweepCurrent;
-        private List<IntVector2> goopBaselineSweepKeyList;
+        private readonly List<IntVector2> goopBaselineSweepKeyList = new List<IntVector2>();
         private int goopBaselineSweepKeyIndex;
         private long goopBaselineSweepKeys;
         private long goopBaselineSweepRemoves;
@@ -2893,7 +2893,7 @@ namespace EtgMultiplayer
             goopBaselineClaimManagers = null;
             goopBaselineManifestSweepIndex = 0;
             goopBaselineManifestSweepManager = null;
-            goopBaselineManifestSweepKeys = null;
+            goopBaselineManifestSweepKeys.Clear();
             goopBaselineManifestSweepKeyIndex = 0;
             goopBaselineInstallYield = false;
             goopBaselineInstallTickStarted = 0f;
@@ -2902,10 +2902,10 @@ namespace EtgMultiplayer
             goopBaselineCoverManagerIndex = 0;
             goopBaselineCoverCellIndex = 0;
             goopBaselineCoverReads = 0;
-            goopBaselineSweepManagers = null;
+            goopBaselineSweepManagers.Clear();
             goopBaselineSweepManagerIndex = 0;
             goopBaselineSweepCurrent = null;
-            goopBaselineSweepKeyList = null;
+            goopBaselineSweepKeyList.Clear();
             goopBaselineSweepKeyIndex = 0;
             goopInstallSampleCount = 0;
             for (int i = 0; i < GoopBaselineInstallBuckets; i++) goopInstallClaimBuckets[i] = 0;
@@ -3203,7 +3203,6 @@ namespace EtgMultiplayer
             var map = GoopNativeCells(manager);
             if (map == null || map.Count != 0) installation.Dropped++;
             goopBaselineManifestSweepManager = null;
-            goopBaselineManifestSweepKeys = null;
             goopBaselineManifestSweepKeyIndex = 0;
             if (goopBaselineInstallYield) return;
             if (!GoopBaselineManifestSweepNextManager()) goopBaselineInstallStage = GoopBaselineStageDrain;
@@ -3226,7 +3225,7 @@ namespace EtgMultiplayer
                 }
                 if (goopBaselineClaim != null && goopBaselineClaim.ContainsKey(manager)) continue;
                 goopBaselineManifestSweepManager = manager;
-                goopBaselineManifestSweepKeys = new List<IntVector2>();
+                goopBaselineManifestSweepKeys.Clear();
                 goopBaselineManifestSweepKeyIndex = 0;
                 GoopNativeCollectCells(manager, goopBaselineManifestSweepKeys);
                 return true;
@@ -3313,25 +3312,23 @@ namespace EtgMultiplayer
         // absent from the whole snapshot is removed, a cell any slice wrote is kept.
         private void GoopBaselineSweepStep()
         {
-            if (goopBaselineSweepManagers == null)
+            if (goopBaselineSweepManagers.Count == 0)
             {
-                goopBaselineSweepManagers = new List<DeadlyDeadlyGoopManager>();
                 if (goopBaselineClaim != null)
-                    foreach (DeadlyDeadlyGoopManager manager in goopBaselineClaim.Keys)
-                        goopBaselineSweepManagers.Add(manager);
+                    foreach (var claim in goopBaselineClaim)
+                        goopBaselineSweepManagers.Add(claim.Key);
                 goopBaselineSweepManagerIndex = 0;
-                goopBaselineSweepKeyList = null;
                 goopBaselineSweepCurrent = null;
             }
             int removed = 0;
             int examined = 0;
             while (removed < GoopBaselineSweepRemovesPerStep && examined < GoopBaselineSweepKeysPerStep)
             {
-                if (goopBaselineSweepKeyList == null)
+                if (goopBaselineSweepCurrent == null)
                 {
                     if (goopBaselineSweepManagerIndex >= goopBaselineSweepManagers.Count)
                     {
-                        goopBaselineSweepManagers = null;
+                        goopBaselineSweepManagers.Clear();
                         GoopBaselineSweepComplete();
                         return;
                     }
@@ -3339,19 +3336,17 @@ namespace EtgMultiplayer
                     goopBaselineSweepManagerIndex++;
                     if (manager == null || goopBaselineClaim == null
                         || !goopBaselineClaim.ContainsKey(manager)) continue;
+                    goopBaselineSweepKeyList.Clear();
+                    int count = GoopNativeCollectCells(manager, goopBaselineSweepKeyList);
                     goopBaselineSweepCurrent = manager;
-                    List<IntVector2> keys = new List<IntVector2>();
-                    GoopNativeCollectCells(manager, keys);
-                    goopBaselineSweepKeyList = keys;
                     goopBaselineSweepKeyIndex = 0;
-                    goopBaselineSweepKeys += keys.Count;
-                    if (keys.Count > goopBaselineSweepMapPeak) goopBaselineSweepMapPeak = keys.Count;
+                    goopBaselineSweepKeys += count;
+                    if (count > goopBaselineSweepMapPeak) goopBaselineSweepMapPeak = count;
                 }
                 Dictionary<IntVector2, float> claimed;
-                if (goopBaselineClaim == null || goopBaselineSweepCurrent == null
-                    || !goopBaselineClaim.TryGetValue(goopBaselineSweepCurrent, out claimed))
+                if (goopBaselineClaim == null || !goopBaselineClaim.TryGetValue(goopBaselineSweepCurrent, out claimed))
                 {
-                    goopBaselineSweepKeyList = null;
+                    goopBaselineSweepCurrent = null;
                     continue;
                 }
                 while (goopBaselineSweepKeyIndex < goopBaselineSweepKeyList.Count
@@ -3384,14 +3379,13 @@ namespace EtgMultiplayer
                     goopBaselineSweepKeyIndex = goopBaselineSweepKeyList.Count;
                 }
                 if (goopBaselineSweepKeyIndex >= goopBaselineSweepKeyList.Count)
-                    goopBaselineSweepKeyList = null;
+                    goopBaselineSweepCurrent = null;
             }
         }
 
         private void GoopBaselineSweepComplete()
         {
             goopBaselineSweepCurrent = null;
-            goopBaselineSweepKeyList = null;
             // Terminal read (R6-P12): after the sweep the map's occupancy is what the read-back
             // oracle has always reported; the legacy drain swept per batch, same end state.
             goopBaselineFinalCells = 0;
@@ -3421,8 +3415,8 @@ namespace EtgMultiplayer
             if (goopBaselineCoverManagers == null)
             {
                 goopBaselineCoverManagers = new List<DeadlyDeadlyGoopManager>();
-                foreach (DeadlyDeadlyGoopManager manager in goopBaselineClaim.Keys)
-                    goopBaselineCoverManagers.Add(manager);
+                foreach (var claim in goopBaselineClaim)
+                    goopBaselineCoverManagers.Add(claim.Key);
                 goopBaselineCoverManagerIndex = 0;
                 goopBaselineCoverCells = null;
                 goopBaselineCoverCellIndex = 0;
