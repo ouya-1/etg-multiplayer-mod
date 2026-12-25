@@ -2687,16 +2687,29 @@ namespace EtgMultiplayer
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), ""CompanionItemUpdatePrefix""));
             harmony.Patch(AccessTools.Method(typeof(OrbitalSynergyProcessor), ""Update""),
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), ""OrbitalSynergyProcessorUpdatePrefix""));
+            harmony.Patch(AccessTools.Method(typeof(CompanionItem), ""CreateCompanion""),
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), ""CompanionItemCreateCompanionPrefix""));
+            harmony.Patch(AccessTools.Method(typeof(CompanionItem), ""HandleNewFloor""),
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), ""CompanionItemHandleNewFloorPrefix""));
+            harmony.Patch(AccessTools.Method(typeof(CompanionSynergyProcessor), ""HandleNewFloor""),
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), ""CompanionSynergyHandleNewFloorPrefix""));
         }
 
-        public static bool CompanionSynergyProcessorUpdatePrefix() { return true; }
-        public static bool CompanionItemUpdatePrefix() { return true; }
+        public static bool CompanionItemCreateCompanionPrefix(CompanionItem __instance) { return true; }
+        public static bool CompanionItemHandleNewFloorPrefix(CompanionItem __instance, PlayerController __0) { return true; }
+        public static bool CompanionSynergyHandleNewFloorPrefix(CompanionSynergyProcessor __instance, PlayerController __0) { return true; }
+        public static bool CompanionSynergyProcessorUpdatePrefix(CompanionSynergyProcessor __instance) { return true; }
+        public static bool CompanionItemUpdatePrefix(CompanionItem __instance) { return true; }
         public static bool OrbitalSynergyProcessorUpdatePrefix() { return true; }
     }
 }");
         reference[activeHooks]=Parse(activeHooks,ReplaceOnce(reference[activeHooks].ToFullString(),
+            "MethodInfo decoyOnBreak =",
+            "harmony.Patch(AccessTools.Method(typeof(Decoy), \"HandlePreRigidbodyCollision\"), transpiler: new HarmonyMethod(hooks, \"DecoySynergyTranspiler\"));\n            MethodInfo decoyOnBreak =",
+            activeHooks+".decoy-collision"));
+        reference[activeHooks]=Parse(activeHooks,ReplaceOnce(reference[activeHooks].ToFullString(),
             "harmony.Patch(decoyOnBreak, prefix: new HarmonyMethod(hooks, \"ClientMineOrDecoyAuthorityPrefix\"));",
-            "harmony.Patch(decoyOnBreak,\n                    prefix: new HarmonyMethod(hooks, \"ClientMineOrDecoyAuthorityPrefix\"),\n                    postfix: new HarmonyMethod(hooks, \"HostDecoyOnBreakPostfix\"));\n            }\n            MethodInfo decoyOnDestroy = AccessTools.Method(typeof(Decoy), \"OnDestroy\", Type.EmptyTypes);\n            if (decoyOnDestroy != null)\n            {\n                harmony.Patch(decoyOnDestroy, prefix: new HarmonyMethod(hooks, \"HostDecoyOnDestroyPrefix\"));",
+            "harmony.Patch(decoyOnBreak,\n                    prefix: new HarmonyMethod(hooks, \"ClientMineOrDecoyAuthorityPrefix\"),\n                    postfix: new HarmonyMethod(hooks, \"HostDecoyOnBreakPostfix\"), transpiler: new HarmonyMethod(hooks, \"DecoySynergyTranspiler\"));\n            }\n            MethodInfo decoyOnDestroy = AccessTools.Method(typeof(Decoy), \"OnDestroy\", Type.EmptyTypes);\n            if (decoyOnDestroy != null)\n            {\n                harmony.Patch(decoyOnDestroy, prefix: new HarmonyMethod(hooks, \"HostDecoyOnDestroyPrefix\"));",
             activeHooks+".decoy-lifecycle"));
         reference[masteryTrap]=Parse(masteryTrap,ReplaceOnce(reference[masteryTrap].ToFullString(),
             "harmony.Patch(tryReplayEnv, prefix: new HarmonyMethod(hooks, \"TryReplayShopStealableTrapPrefix\"));",
@@ -2707,6 +2720,7 @@ namespace EtgMultiplayer
             "private static bool ApplyDecoySpawnTrapPrefix(EtgMultiplayerPlugin __instance, int id, int slot,\n            uint txn, PeerHandle source, Vector2 position, byte direction, byte[] packet)",
             sustained+".decoy-spawn-packet"));
         reference[decoySync]=Parse(decoySync,@"using System;
+using HarmonyLib;
 using System.Collections.Generic;
 using UnityEngine;
 
@@ -2714,6 +2728,7 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        private static IEnumerable<CodeInstruction> DecoySynergyTranspiler(IEnumerable<CodeInstruction> instructions) { return instructions; }
         private static void HostDecoyOnBreakPostfix(Decoy __instance) {}
         private static void HostDecoyOnDestroyPrefix(Decoy __instance) {}
         private static bool TryReplayDecoyEntityTrapPrefix(EtgMultiplayerPlugin __instance, byte[] packet, ref bool __result) { return true; }
@@ -2727,6 +2742,7 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        public struct RoomTilemapQueryState {}
         private void InstallRoomTilemapPhysicsHooks(Harmony harmony)
         {
             harmony.Patch(
@@ -2741,13 +2757,13 @@ namespace EtgMultiplayer
             int __0, int __1,
             ref tk2dTileMap __2, ref int __3,
             string __4, DungeonData __5,
-            out tk2dTileMap __state)
+            out RoomTilemapQueryState __state)
         {
-            __state = null;
+            __state = default(RoomTilemapQueryState);
         }
 
         public static Exception RoomTilemapPhysicsGetTileFinalizer(
-            PhysicsEngine __instance, Exception __exception, tk2dTileMap __state)
+            PhysicsEngine __instance, Exception __exception, RoomTilemapQueryState __state)
         {
             return __exception;
         }

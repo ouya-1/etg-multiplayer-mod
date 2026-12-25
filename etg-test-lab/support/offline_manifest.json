@@ -6793,7 +6793,7 @@
     {
       "path": "offline/World/test_drill_room_tilemap_physics.ps1",
       "capabilities": ["offline", "source", "compiler"],
-      "review": "Split-room Drill OverrideTilemap physics queries, consecutive runtime rooms, bouncing enemy containment, main-floor wall preservation, and cached zero-alloc hot path."
+      "review": "Split-room Drill OverrideTilemap physics queries, consecutive runtime rooms, bouncing enemy containment, main-floor wall preservation, and cached zero-alloc hot path. Requires ETGM_DECOMPILED_ROOT."
     },
     {
       "path": "offline/Gameplay/test_personal_coin_pitfall_respawn.ps1",
@@ -6802,18 +6802,18 @@
     },
     {
       "path": "offline/Gameplay/test_decoy_authoritative_entity_sync.ps1",
-      "capabilities": ["offline", "source", "compiler"],
-      "review": "Authoritative Decoy spawn/visibility/shootable break sync for host and client casts, repeated same-spot unique IDs, shop steal restoration, and single attract/explosion/other-steal controls."
+      "capabilities": ["offline", "source", "compiler", "scratch"],
+      "review": "Decoy request and authoritative spawn/break packets, target identity, shop and explosion controls. Managed Harmony projection of native collision and Goop checks for remote and local casts requires ETGM_BEPINEX_CORE and ETGM_DECOMPILED_ROOT."
     },
     {
       "path": "offline/World/test_normal_door_kickable_crossing.ps1",
       "capabilities": ["offline", "source", "compiler"],
-      "review": "Host normal door opening for living remote players, client kickable room-hierarchy detachment and missed-rolling deregistration, spare barrel fireplace transit, and locked/sealed/boss/one-way/pressure/pit/wall negative controls."
+      "review": "Host normal door opening for living remote players, client kickable room-hierarchy detachment and missed-rolling deregistration, spare barrel fireplace transit, and locked/sealed/boss/one-way/pressure/pit/wall negative controls. Requires ETGM_DECOMPILED_ROOT."
     },
     {
       "path": "offline/World/test_environment_identity_request_storm.ps1",
       "capabilities": ["offline", "source", "compiler"],
-      "review": "Forge environment identity mismatch convergence, idempotent break coalescing, host transient-vs-confirmed-missing classification, StaticReferenceManager discovery, decorative local break, and transient-recovery/adjacent-prop/multi-hit-major negative controls."
+      "review": "Forge frozen identity, delayed discovery, transaction-specific ACK, bounded timeout and Unknown backoff, authoritative state recovery, adjacent-prop and multi-hit controls without speculative local breaks."
     },
     {
       "path": "offline/Gameplay/test_continuation_companion_world_ready.ps1",

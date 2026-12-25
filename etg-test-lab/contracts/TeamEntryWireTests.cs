@@ -15,6 +15,7 @@ internal static class TeamEntryWireTests
     {
         byte revision = WireProtocol.Revision;
         byte[] assignment = new byte[TeamEntryWire.AssignmentSize + 16];
+        Check(assignment.Length == 68 && TeamEntryWire.CompatibilityOffset == 48, "TeamEntry compatibility layout");
         assignment[4] = 3;
         assignment[5] = 1;
         assignment[7] = revision;
@@ -58,6 +59,9 @@ internal static class TeamEntryWireTests
         {
             Array.Copy(BitConverter.GetBytes(foreign), 0, assignment, TeamEntryWire.CompatibilityOffset, 4);
             Check(!TeamEntryWire.Valid(assignment, revision), "foreign compatibility " + foreign);
+            assignment[44] = 1;
+            Check(!TeamEntryWire.Valid(assignment, revision), "foreign grant " + foreign);
+            assignment[44] = 0;
         }
         Array.Copy(BitConverter.GetBytes(WireProtocol.CompatibilityRevision), 0, assignment,
             TeamEntryWire.CompatibilityOffset, 4);

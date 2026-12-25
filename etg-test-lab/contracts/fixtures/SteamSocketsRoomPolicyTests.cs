@@ -158,9 +158,9 @@ namespace EtgMultiplayer
             sends.Add("birth"); birthPeer = default(PeerHandle); return true;
         }
         private static void Require(bool ok, string message) { if (!ok) throw new Exception(message); }
-        private static string Metadata(string backend, bool joinable = true)
+        private static string Metadata(string backend, bool joinable = true, int protocol = WireProtocol.CompatibilityRevision)
         {
-            return new SteamLobbyMetadata { Protocol = WireProtocol.CompatibilityRevision, Recovery = RecoveryFormat, ContentHash = "12345678",
+            return new SteamLobbyMetadata { Protocol = protocol, Recovery = RecoveryFormat, ContentHash = "12345678",
                 TransportCapability = backend, HostSteamId = SteamIdText(Host), SessionLabel = "room-policy", Joinable = joinable }.Serialize();
         }
 
@@ -270,6 +270,16 @@ namespace EtgMultiplayer
                         "reserved seat hidden from its owner: " + phase);
                 }
                 SteamMatchmaking.Data["etgm_phase"] = "in_run";
+                int current = WireProtocol.CompatibilityRevision;
+                foreach (int other in new[] { current - 1, current + 1 }) {
+                    SteamMatchmaking.Data[SteamLobbyMetadata.Key] = Metadata("sns2", false, other);
+                    SteamRoomListing foreign = client.ReadDirectoryRoom(SteamMatchmaking.Room);
+                    Require(foreign.Proto == other && !foreign.Compatible && !foreign.Joinable,
+                        "reserved guest must not join a different protocol: " + other);
+                }
+                SteamMatchmaking.Data[SteamLobbyMetadata.Key] = Metadata("sns2", false);
+                SteamRoomListing same = client.ReadDirectoryRoom(SteamMatchmaking.Room);
+                Require(same.Proto == current && same.Compatible && same.Joinable, "current room should reopen");
                 SteamMatchmaking.Members.Add(Host + 4);
                 Require(!client.ReadDirectoryRoom(SteamMatchmaking.Room).Joinable, "actual SDK lobby is full");
                 SteamMatchmaking.Members.Remove(Host + 4);

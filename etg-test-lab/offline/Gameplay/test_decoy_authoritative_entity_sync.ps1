@@ -40,6 +40,22 @@ $native = [IO.File]::ReadAllText($nativePath)
 $freeze = SliceText $native 'if (HasFreezeAttackersSynergy &&' ' && (bool)otherRigidbody'
 $octopus = SliceText $native '!HasDecoyOctopusSynergy' ' || !otherRigidbody'
 $goop = (SliceText $native 'if (HasGoopSynergy &&' '{').TrimEnd()
+# Compile the actual client sender and both packet writers. Only transport is simulated.
+. (Join-Path $repoRoot 'tools/test_input_index.ps1')
+$world = Join-Path $repoRoot 'src/World'
+$sender = SliceText ([IO.File]::ReadAllText((Join-Path $world 'EtgMultiplayerEnvActionSendSynergies.cs'))) 'private bool SendCustomEnvironmentTrapRequest(' 'private static int ResolveThrownGoopPickupId('
+$requestWriter = SliceText ([IO.File]::ReadAllText((Join-Path $world 'EtgMultiplayerEnvironmentRequests.cs'))) 'private byte[] BuildEnvironmentTrapRequestPacket(' 'private void SendEnvironmentFlipRequest('
+$stateWriter = SliceText ([IO.File]::ReadAllText((Join-Path $world 'EtgMultiplayerEnvironmentReplayViews.cs'))) 'private byte[] BuildEnvironmentStatePacket(' 'private void HandleEnvironmentState('
+$actionNames = [regex]::Matches($sender, '\b\w+TrapAction\b').Value | Sort-Object -Unique
+$constPattern = 'private const byte (' + ($actionNames -join '|') + ') = [^;]+;'
+$actions = foreach ($file in Get-EtgmSourceFile (Join-Path $repoRoot 'src')) {
+    $source = [IO.File]::ReadAllText($file.FullName)
+    if ($source.Contains('TrapAction')) {
+        [regex]::Matches($source, $constPattern).Value | Where-Object { $_ -and !$decoyTxnsSlice.Contains($_) }
+    }
+}
+$envSource = [IO.File]::ReadAllText((Join-Path $world 'EtgMultiplayerEnvironment.cs'))
+$constants = [regex]::Matches($envSource, 'private const (byte|int) (MsgEnvironmentState|EnvironmentPacketSize|EnvironmentMajor|EnvironmentTrap|EnvironmentAlive|EnvironmentBroken|EnvironmentTriggered|EnvironmentTrapRequest|EnvironmentFlipDirectionOffset|EnvironmentAckApplied|EnvironmentAckUnknown) = [^;]+;').Value
 $harness = @"
 using System;
 using System.Collections;
@@ -301,16 +317,18 @@ namespace EtgMultiplayer
     public partial class EtgMultiplayerPlugin
     {
         public static EtgMultiplayerPlugin Instance;
-        public const int EnvironmentPacketSize = 40;
-        public const byte EnvironmentMajor = 2;
-        public const byte EnvironmentTrap = 6;
-        public const byte EnvironmentAlive = 0;
-        public const byte EnvironmentBroken = 1;
-        public const byte EnvironmentTriggered = 5;
-        public const int EnvironmentFlipDirectionOffset = 26;
-        public const byte EnvironmentAckApplied = 1;
-        public const byte EnvironmentAckUnknown = 3;
-        public int mySlot;
+        $constants
+        $actions
+        const uint Magic = WireProtocol.Magic;
+        const byte ProtocolRevision = WireProtocol.Revision;
+        const int PendingEnvironmentSendsCapacity = 4;
+        const byte EnvironmentChest = 5, EnvironmentChestCarried = 7, EnvironmentChestFuseLit = 9;
+        const byte EnvironmentTableSpawn = 4, EnvironmentSpawned = 2, BossRewardChestPacketSize = 50;
+        const float ChestFuseDuration = 10f;
+        static class BraveTime { public static float ScaledTimeSinceStartup; }
+        static class Mathf { public static float Clamp(float v, float lo, float hi) { throw new NotSupportedException(); } }
+        internal class ShrineChestResult { public byte prefab, lootKind, chestType, identifier; public ushort flags; public float z; }
+        public byte mySlot;
 
         internal sealed class FrozenEnvironmentId { public byte kind; public int id; }
         internal sealed class EnvironmentState
@@ -324,9 +342,18 @@ namespace EtgMultiplayer
             public byte switchDirection;
             public uint moduleShotHash;
             public byte lastStatus;
+            public bool coopChest, chestRevival, truthChest;
+            public byte chestCarrySlot;
+            public uint chestCarryToken;
+            public float fuseEndsAt;
+            public Vector2? majorBreakDirection;
+            public int tableSourceWire;
+            public ShrineChestResult bossRewardChest;
         }
         internal sealed class EnvStateStore
         {
+            public readonly List<byte[]> pendingEnvironmentSends = new List<byte[]>();
+            public readonly Dictionary<uint, byte[]> pendingEnvironmentRequests = new Dictionary<uint, byte[]>();
             public readonly Dictionary<int, FrozenEnvironmentId> environmentFrozenIdByInstance = new Dictionary<int, FrozenEnvironmentId>();
             public readonly Dictionary<int, Component> environmentIndex = new Dictionary<int, Component>();
             public readonly Dictionary<int, float> environmentIndexMissingUntil = new Dictionary<int, float>();
@@ -347,11 +374,10 @@ namespace EtgMultiplayer
         internal readonly List<byte> sentAcks = new List<byte>();
         internal int clearedReplays;
         internal int clearedRequests;
-        internal int sentCustomRequests;
-        internal int lastSentCustomItemId;
-        internal Vector2 lastSentCustomPos;
-        internal byte lastSentCustomAction;
-        internal int lastSentCustomVariant;
+        internal byte[] sentRequest;
+        readonly bool HasManualPeer = true;
+        bool TransportReady { get { return !forceFailCustomSend; } }
+        uint ResolveEnvironmentTransaction() { return 99; }
         internal bool forceFailCustomSend;
 
         static bool IsFinite(float v) { return !float.IsNaN(v) && !float.IsInfinity(v); }
@@ -364,15 +390,13 @@ namespace EtgMultiplayer
             PickupObject p;
             return pickupDb.TryGetValue(wireId, out p) ? p : null;
         }
-        bool SendCustomEnvironmentTrapRequest(int itemId, Vector2 pos, byte action, int sourceWire = 0)
+        $sender
+        $requestWriter
+        $stateWriter
+        void DispatchEnvironmentRequest(byte[] packet, int id, uint txn)
         {
-            if (forceFailCustomSend) return false;
-            sentCustomRequests++;
-            lastSentCustomItemId = EnvironmentWirePickupId(itemId);
-            lastSentCustomPos = pos;
-            lastSentCustomAction = action;
-            lastSentCustomVariant = sourceWire;
-            return true;
+            sentRequest = packet;
+            environmentState.pendingEnvironmentRequests.Add(txn, packet);
         }
         void SendEnvironmentAck(PeerHandle source, byte ack, uint txn, int id, float val) { sentAcks.Add(ack); }
         void ClearPendingEnvironmentReplay(int id) { clearedReplays++; }
@@ -381,17 +405,7 @@ namespace EtgMultiplayer
         void PublishEnvironmentState(EnvironmentState state, byte status, byte direction = 0)
         {
             state.lastStatus = status;
-            byte[] packet = new byte[EnvironmentPacketSize];
-            BitConverter.GetBytes(state.id).CopyTo(packet, 8);
-            BitConverter.GetBytes(state.revision).CopyTo(packet, 12);
-            BitConverter.GetBytes(state.position.x).CopyTo(packet, 16);
-            BitConverter.GetBytes(state.position.y).CopyTo(packet, 20);
-            packet[24] = status;
-            packet[25] = state.kind;
-            packet[EnvironmentFlipDirectionOffset] = direction;
-            BitConverter.GetBytes(state.hitPoints).CopyTo(packet, 28);
-            BitConverter.GetBytes(state.moduleShotHash).CopyTo(packet, 36);
-            publishedPackets.Add(packet);
+            publishedPackets.Add(BuildEnvironmentStatePacket(state, status, direction));
         }
 
         $decoyTxnsSlice
@@ -468,6 +482,7 @@ namespace EtgMultiplayer
             // --- POSITIVE 1: Client casts Decoy -> Host creates & broadcasts -> Client sees & shoots & breaks -> Shop restores normal buying ---
             Instance = client;
             GameManager.Instance.PrimaryPlayer = clientPlayer;
+            client.mySlot = 1;
             GameObject localClientTemp = normalDecoyItem.objectToSpawn.CloneAt(new Vector3(12.25f, 8.5f, 0f));
             normalDecoyItem.spawnedPlayerObject = localClientTemp;
             // Verify Client native Decoy.Start is blocked (no double attract / no local steal).
@@ -475,20 +490,19 @@ namespace EtgMultiplayer
             bool allowClientStart = ClientMineOrDecoyStartPrefix(ref startRoutine);
             Check(!allowClientStart && clientEnemyAttracts == 0, "negative control: client Decoy.Start blocked (no double enemy attract)");
             ClientSpawnObjectMineOrDecoyPostfix(normalDecoyItem, clientPlayer);
-            Check(localClientTemp.destroyed && client.sentCustomRequests == 1
-                && client.lastSentCustomAction == DecoySpawnTrapAction
-                && client.lastSentCustomItemId == 1071
-                && client.lastSentCustomVariant == (DecoyEntitySyncCore.VariantFlagGoopSprite | DecoyEntitySyncCore.VariantFlagOctopus),
-                "client destroys non-authoritative spawn and sends decoy request with Goop and octopus variants");
+            byte[] reqPacket = client.sentRequest;
+            Check(localClientTemp.destroyed && reqPacket.Length == 40 && reqPacket[4] == 0x7D && reqPacket[7] == 255
+                && reqPacket[5] == 1 && reqPacket[24] == 6 && reqPacket[25] == 6 && reqPacket[26] == 0xDF
+                && BitConverter.ToInt32(reqPacket, 8) == 1071 && BitConverter.ToUInt32(reqPacket, 32) == 10,
+                "client sends the wire pickup ID and Goop/octopus flags in the 40-byte request");
+            var castPos = new Vector2(BitConverter.ToSingle(reqPacket, 16), BitConverter.ToSingle(reqPacket, 20));
 
             // Host handles client's DecoySpawnTrapAction request.
             Instance = host;
             GameManager.Instance.PrimaryPlayer = hostPlayer;
             GameManager.Instance.AllPlayers = new PlayerController[] { hostPlayer };
-            byte[] reqPacket = new byte[EnvironmentPacketSize];
-            BitConverter.GetBytes((uint)client.lastSentCustomVariant).CopyTo(reqPacket, 32);
-            bool fallThrough = ApplyDecoySpawnTrapPrefix(host, client.lastSentCustomItemId, 1, 99u, new PeerHandle { Value = 1 },
-                client.lastSentCustomPos, DecoySpawnTrapAction, reqPacket);
+            bool fallThrough = ApplyDecoySpawnTrapPrefix(host, BitConverter.ToInt32(reqPacket, 8), reqPacket[5],
+                BitConverter.ToUInt32(reqPacket, 12), new PeerHandle { Value = 1 }, castPos, reqPacket[26], reqPacket);
             Check(!fallThrough && host.sentAcks.Count == 1 && host.sentAcks[0] == EnvironmentAckApplied,
                 "host applies decoy spawn request and replies Applied");
             Check(host.publishedPackets.Count == 1, "host broadcasts DecoyEntitySpawnTrapAction");
@@ -497,6 +511,9 @@ namespace EtgMultiplayer
             byte[] spawnPacket = host.publishedPackets[0];
             int lifecycleId1 = BitConverter.ToInt32(spawnPacket, 8);
             int majorId1 = DecoyEntitySyncCore.MajorIdFromLifecycleId(lifecycleId1);
+            Check(spawnPacket.Length == 40 && spawnPacket[4] == 0x7D && spawnPacket[7] == 255 && spawnPacket[24] == 5
+                && spawnPacket[25] == 6 && spawnPacket[26] == 0xAF && BitConverter.ToUInt32(spawnPacket, 36) == 0x010A042Fu,
+                "host sends authoritative Decoy metadata at +36");
             Check(DecoyEntitySyncCore.IsDecoyLifecycleId(lifecycleId1)
                 && spawnPacket[EnvironmentFlipDirectionOffset] == DecoyEntitySyncCore.DecoyEntitySpawnTrapAction,
                 "spawn packet carries unique decoy lifecycle ID and Spawn action");
@@ -567,6 +584,8 @@ namespace EtgMultiplayer
                 && host.publishedPackets[1][EnvironmentFlipDirectionOffset] == DecoyEntitySyncCore.DecoyEntityBreakTrapAction,
                 "host publishes DecoyEntityBreakTrapAction once on break");
 
+            Check(host.publishedPackets[1].Length == 40 && host.publishedPackets[1][26] == 0xAE
+                && BitConverter.ToInt32(host.publishedPackets[1], 8) == lifecycleId1, "break targets the spawned Decoy");
             // Negative control: HostDecoyOnDestroyPrefix after OnBreak must NOT publish a second break!
             Instance = host;
             HostDecoyOnDestroyPrefix(hostMajor1.gameObject.decoy);
@@ -679,7 +698,7 @@ namespace EtgMultiplayer
             {
                 BitConverter.GetBytes((uint)flags).CopyTo(reqPacket, 32);
                 ApplyDecoySpawnTrapPrefix(host, 1071, 1, (uint)(120 + flags), new PeerHandle { Value = 1 },
-                    client.lastSentCustomPos, DecoySpawnTrapAction, reqPacket);
+                    castPos, DecoySpawnTrapAction, reqPacket);
                 int id = BitConverter.ToInt32(host.publishedPackets[host.publishedPackets.Count - 1], 8);
                 var noRig = host.environmentState.environmentIndex[DecoyEntitySyncCore.MajorIdFromLifecycleId(id)].gameObject.decoy;
                 Check(noRig.SpawningPlayer == null && noRig.HandlePreRigidbodyCollision() == (flags & 12)
@@ -737,7 +756,10 @@ $exe = Join-Path $scratch 'DecoyTest.exe'
 try {
     [IO.File]::WriteAllText($cs, $fullSource)
     $csc = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
-    & $csc /nologo /langversion:5 /optimize+ /codepage:65001 "/out:$exe" "/reference:$harmony" $cs
+    $wireFiles = foreach ($name in 'EnvironmentWire','EtgMultiplayerProjectileWire','EtgMultiplayerProtocol','EtgMultiplayerReliableStream') {
+        Join-Path $repoRoot "src/Networking/$name.cs"
+    }
+    & $csc /nologo /langversion:5 /optimize+ /codepage:65001 /nowarn:0649 "/out:$exe" "/reference:$harmony" $cs @wireFiles
     if ($LASTEXITCODE) { throw 'Decoy fixture compile failed' }
     & $exe $CoreDir
     if ($LASTEXITCODE) { throw 'Decoy fixture failed' }

@@ -249,6 +249,12 @@ public static class M6Admission {
         Check(!peer414.Assigned(host413.Assign(hello414)) && !peer414.Pinned,"413 cannot assign 414");
         Check(!new M413.Gate().Assigned(host414.Assign(hello413)),"414 cannot assign 413");
         Check(slot414[7]==255 && BitConverter.ToInt32(slot414,48)==414 && peer414.Assigned(slot414) && peer414.Pinned,"414 pin");
+        M415.Gate host415 = new M415.Gate(), peer415 = new M415.Gate();
+        byte[] hello415 = peer415.Hello(), slot415 = host415.Assign(hello415);
+        Check(hello415[6] == 255 && BitConverter.ToInt32(hello415, 60) == 415 && host415.Receive(hello415) == 0,
+            "415 Hello baseline");
+        Check(slot415[7] == 255 && BitConverter.ToInt32(slot415, 48) == 415 && peer415.Assigned(slot415) && peer415.Pinned,
+            "415 assignment baseline");
         MCurrent.Gate candidateHost=new MCurrent.Gate(), candidatePeer=new MCurrent.Gate();
         int current=MCurrent.WireProtocol.CompatibilityRevision;
         byte[] offer=candidatePeer.Hello(), assignment=candidateHost.Assign(offer);
@@ -256,6 +262,11 @@ public static class M6Admission {
         Check(candidateHost.Receive(hello414)==4 && host414.Receive(offer)==4,"414/current Hello rejected");
         Check(!candidatePeer.Assigned(host414.Assign(offer)) && !candidatePeer.Pinned,"414 cannot assign current");
         Check(!new M414.Gate().Assigned(candidateHost.Assign(hello414)),"current cannot assign 414");
+        Check(candidateHost.Receive(hello415) == 4 && host415.Receive(offer) == 4, "415/current Hello rejected both ways");
+        Check(!candidatePeer.Assigned(host415.Assign(offer)) && !candidatePeer.Pinned, "415 cannot assign current");
+        var legacy = new M415.Gate();
+        Check(!legacy.Assigned(candidateHost.Assign(legacy.Hello())) && !legacy.Pinned, "current cannot assign 415");
+        Check(offer.Length == 80 && assignment.Length == 68, "current Hello and TeamEntry lengths");
         byte[] previousHello=(byte[])offer.Clone(), previousSlot=(byte[])assignment.Clone();
         BitConverter.GetBytes(current-1).CopyTo(previousHello,60);
         BitConverter.GetBytes(current-1).CopyTo(previousSlot,48);
@@ -267,4 +278,4 @@ public static class M6Admission {
 '@
 Add-Type -TypeDefinition $code -CompilerOptions '/langversion:5','/optimize+','/warn:0'
 $checks = [M6Admission]::Run()
-"M6_ADMISSION PASS checks=$checks wire=255 historical 409..414 and current, previous generation rejected; same-generation admitted (Hello + SlotAssign); offline C#5, native=false network=false"
+"M6_ADMISSION PASS checks=$checks wire=255 historical 409..415 and current, previous generation rejected; same-generation admitted (Hello + SlotAssign); offline C#5, native=false network=false"
