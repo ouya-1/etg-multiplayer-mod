@@ -93,3 +93,10 @@ Dot 队列只有一项会退回，须同批并发提交至少两项真正独立�
 只记录清理范围、未清理项用途和阻断，不再统计回收字节。不触碰正式插件、游戏资源、存档配置或.codegraph；不跨shell拼删除，不绕已发生的保护拒绝。清理不能降低功能判定，删除后未运行的检查不能记通过。
 
 `local/` **只调用 `tools/prune_local.ps1`**，不自造删除脚本或直调其C#适配器；只读盘点/旧schema不可执行，未知来源、当前输入/回退/消费者不得删除，旧计划/中断不得自动续删。现役入口如仍要求已取消的哈希校验，记BLOCKED，不换方式。新生成物接入来源流程，不补录旧目录、搬移被拒文件或把手写输入当生成物；按需读 `docs/current/issue20-execution-20261012.md`。
+
+## 会话接力与 Orca 编排硬约束（Pinai 公益站）
+
+- 严禁使用 Codex 原生子代理（`spawn_agent`）；需要拆分或并行委派的子任务一律使用 Orca 编排 worker（`orca.exe orchestration worker-start`）。
+- 拉起任何新主控会话或编排 worker，首句消息只能发送「你好」，必须等回复并回到空闲后再发送具体任务或交接包（满足 ≥2 轮有效用户提问）。
+- 预计不足 15 轮的碎活不要单开 worker；每个独立 worker 应承载 15~65 轮完整工作包，验收后立即 `worker-release`。
+- 每完成一波 worker 验收或阶段收尾时，运行 `pwsh -NoProfile -File C:\workbase\tools\check_codex_budget.ps1` 检查真实预算；一旦达到 70~75 轮或 170K~180K tokens（返回 `SHOULD_HANDOFF`），立即加载并严格执行 `$pinai-orca-handoff` 技能完成平级接力（A→B→C）。
