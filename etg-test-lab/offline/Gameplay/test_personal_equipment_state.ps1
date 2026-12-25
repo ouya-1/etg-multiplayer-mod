@@ -70,7 +70,7 @@ public class EtgMultiplayerPlugin {
         bool m_pickedUpThisRun;
         public StatModifier[] passiveStatModifiers;
         public float CurrentTimeCooldown,CurrentDamageCooldown;
-        public int CurrentRoomCooldown,numberOfUses;
+        public int CurrentRoomCooldown,numberOfUses,m_cachedNumberOfUses;
     }
     class MetronomeItem:PassiveItem {}
     class EmptyBottleItem:PlayerItem {public enum EmptyBottleContents {NONE,KEY=8} public EmptyBottleContents Contents; public bool ForceAsExtant;}

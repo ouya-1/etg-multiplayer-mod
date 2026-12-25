@@ -245,9 +245,13 @@ class HellRage {
 }
 static class ArkController { public static bool IsResettingPlayers; }
 class PlayerItem : PickupObject {
+    public int m_cachedNumberOfUses;
     public PlayerController LastOwner;
     public void OnPreDrop(PlayerController player) { throw new Exception("unexpected active drop"); }
 }
+class EstusFlaskItem : PlayerItem { public int RemainingDrinks; }
+class RatPackItem : PlayerItem { public int ContainedBullets; }
+class FoldingTableItem : PlayerItem { }
 class HealthHaver : List<string> {}
 class Projectile : List<string> {}
 class ProjectileVolleyData : List<string> { public bool automatic; }

@@ -529,7 +529,17 @@ namespace EtgMultiplayer
                 {
                     if (item == null || item.PreventSaveSerialization) continue;
                     if (ReferenceEquals(item, player.CurrentItem)) result.selectedItem = result.actives.Count;
-                    result.actives.Add(CaptureRecoveryEquipment(item));
+                    RecoveryEquipment active = CaptureRecoveryEquipment(item);
+                    // These native items leave MidGameSerialize empty. Keep this state local to recovery.
+                    if (active.state.extra.Count == 0)
+                    {
+                        Type type = item.GetType();
+                        if (type == typeof(EstusFlaskItem)) active.Scalar = ((EstusFlaskItem)item).RemainingDrinks;
+                        else if (type == typeof(RatPackItem)) active.Scalar = ((RatPackItem)item).ContainedBullets;
+                        else if (type == typeof(FoldingTableItem) && item.m_cachedNumberOfUses > 0)
+                            active.Scalar = item.m_cachedNumberOfUses;
+                    }
+                    result.actives.Add(active);
                     if (excluded != null) ExcludeRecoveryActiveModifiers(item, player, excluded);
                 }
             }
@@ -754,6 +764,17 @@ namespace EtgMultiplayer
                     PickupObject source = PickupObjectDatabase.GetById(item.state.pickupId);
                     RequireRecovery(source != null && EquipmentKind(source) == item.state.kind,
                         "A saved equipment asset is unavailable.");
+                    if (source is PlayerItem && item.Scalar is int)
+                    {
+                        int value = (int)item.Scalar;
+                        if (source is EstusFlaskItem)
+                            RequireRecovery(value >= 0 && value <= ((EstusFlaskItem)source).numDrinksPerFloor, "Invalid flask charges.");
+                        else if (source is RatPackItem)
+                            RequireRecovery(value >= 0 && value <= ((RatPackItem)source).MaxContainedBullets, "Invalid sack count.");
+                        else if (source is FoldingTableItem)
+                            RequireRecovery(value >= item.state.uses && value > 0 && value <= ((FoldingTableItem)source).numberOfUses,
+                                "Invalid table capacity.");
+                    }
                     foreach (int id in item.mergedGuns)
                         RequireRecovery(PickupObjectDatabase.GetById(id) is Gun, "A saved merged gun is unavailable.");
                 }
@@ -1002,7 +1023,28 @@ namespace EtgMultiplayer
                 for (int i = 0; i < inventory.passives.Count; i++)
                     DeserializeRecoveryItem(createdPassives[i], inventory.passives[i]);
                 for (int i = 0; i < inventory.actives.Count; i++)
-                    DeserializeRecoveryItem(createdActives[i], inventory.actives[i]);
+                {
+                    PlayerItem active = (PlayerItem)createdActives[i];
+                    RecoveryEquipment saved = inventory.actives[i];
+                    DeserializeRecoveryItem(active, saved);
+                    Type type = active.GetType();
+                    if (type == typeof(EstusFlaskItem) && saved.Scalar is int)
+                    {
+                        EstusFlaskItem flask = (EstusFlaskItem)active;
+                        flask.m_remainingDrinksThisFloor = (int)saved.Scalar;
+                        flask.sprite.SetSprite(flask.RemainingDrinks > 0 ? flask.HasDrinkSprite : flask.NoDrinkSprite);
+                    }
+                    else if (type == typeof(RatPackItem) && saved.Scalar is int)
+                        ((RatPackItem)active).m_containedBullets = (int)saved.Scalar;
+                    else if (type == typeof(FoldingTableItem) && active.UsesNumberOfUsesBeforeCooldown)
+                    {
+                        // Older snapshots have only the remaining uses. Start caches that value on the clone.
+                        int capacity = saved.Scalar is int ? (int)saved.Scalar
+                            : ((PlayerItem)PickupObjectDatabase.GetById(active.PickupObjectId)).numberOfUses;
+                        if (capacity > active.numberOfUses)
+                            active.StartCoroutine(RestoreChargeCapacityAfterStart(active, capacity));
+                    }
+                }
                 RequireRecovery(player.inventory.AllGuns.Count == inventory.guns.Count
                     && player.passiveItems.Count == inventory.passives.Count
                     && player.activeItems.Count == inventory.actives.Count,

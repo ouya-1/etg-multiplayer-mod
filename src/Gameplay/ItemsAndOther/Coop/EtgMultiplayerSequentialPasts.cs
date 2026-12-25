@@ -345,12 +345,6 @@ namespace EtgMultiplayer
                 + " keys=" + snap.keys + " shells=" + snap.currency);
         }
 
-        private static IEnumerator RestorePastChargeCapacity(PlayerItem active, int capacity)
-        {
-            yield return null;
-            active.m_cachedNumberOfUses = capacity;
-        }
-
         private void RestorePreArkLoadoutSnapshot(PlayerController player)
         {
             if (player == null || preArkLoadoutSnapshot == null || !pastTransition.NeedsLoadoutRestore) return;
@@ -414,7 +408,7 @@ namespace EtgMultiplayer
                     ApplyPickupState(active, state, false);
                     active.Pickup(player);
                     if (active.UsesNumberOfUsesBeforeCooldown && entry.chargeCapacity > state.uses)
-                        active.StartCoroutine(RestorePastChargeCapacity(active, entry.chargeCapacity));
+                        active.StartCoroutine(RestoreChargeCapacityAfterStart(active, entry.chargeCapacity));
                 }
                 if (player.stats != null)
                     player.stats.RecalculateStats(player, true, false);
