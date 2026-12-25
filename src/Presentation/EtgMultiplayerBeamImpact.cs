@@ -16,14 +16,95 @@ namespace EtgMultiplayer
 
         private struct ImpactReceipt
         {
-            public ulong group;
-            public uint body, sequence;
-            public ushort operation;
-            public byte hand, module;
+            public ulong key, route;
+            public uint body, sequence, drawnSequence;
             public Renderer drawable;
+            public Mesh mesh;
+
+            public static ulong Route(ulong group, byte hand, ushort operation, byte module)
+            {
+                return (group << 25) | ((ulong)hand << 24) | ((ulong)operation << 8) | module;
+            }
+
+            public sealed class Entry
+            {
+                public ImpactReceipt value;
+                public Entry next;
+            }
+
+            public sealed class Registry
+            {
+                private readonly Dictionary<ulong, Entry> receipts = new Dictionary<ulong, Entry>();
+                private readonly Dictionary<ulong, Entry> routes = new Dictionary<ulong, Entry>();
+                private Entry spare;
+
+                public int Count { get { return receipts.Count; } }
+                public Dictionary<ulong, Entry>.KeyCollection Keys { get { return receipts.Keys; } }
+
+                public Entry Find(ulong key)
+                {
+                    Entry entry;
+                    receipts.TryGetValue(key, out entry);
+                    return entry;
+                }
+
+                public Entry First(ulong route)
+                {
+                    Entry entry;
+                    routes.TryGetValue(route, out entry);
+                    return entry;
+                }
+
+                public void Receive(ImpactReceipt receipt)
+                {
+                    Entry entry = Find(receipt.key);
+                    if (entry != null && entry.value.route == receipt.route)
+                    {
+                        if (entry.value.body == receipt.body) entry.value.sequence = receipt.sequence;
+                        else entry.value = receipt;
+                        return;
+                    }
+                    if (entry != null) Remove(receipt.key);
+                    entry = spare ?? new Entry();
+                    spare = entry.next;
+                    entry.value = receipt;
+                    entry.next = First(receipt.route);
+                    routes[receipt.route] = entry;
+                    receipts.Add(receipt.key, entry);
+                }
+
+                public void Remove(ulong key)
+                {
+                    Entry entry = Find(key);
+                    if (entry == null) return;
+                    ulong route = entry.value.route;
+                    Entry head = routes[route];
+                    if (head == entry)
+                    {
+                        if (entry.next == null) routes.Remove(route);
+                        else routes[route] = entry.next;
+                    }
+                    else
+                    {
+                        while (head.next != entry) head = head.next;
+                        head.next = entry.next;
+                    }
+                    receipts.Remove(key);
+                    entry.value = default(ImpactReceipt);
+                    entry.next = spare;
+                    spare = entry;
+                }
+
+                public void Clear()
+                {
+                    receipts.Clear();
+                    routes.Clear();
+                    spare = null;
+                }
+            }
         }
 
-        private readonly Dictionary<ulong, ImpactReceipt> beamImpacts = new Dictionary<ulong, ImpactReceipt>();
+        private readonly ImpactReceipt.Registry beamImpacts = new ImpactReceipt.Registry();
         private readonly List<ulong> expiredImpacts = new List<ulong>();
 
         private static tk2dBaseSprite BeamImpactSprite(BeamController beam)
@@ -100,18 +181,14 @@ namespace EtgMultiplayer
                 canonical[20] = packet[offset];
                 if (!HandlePlayerMesh(canonical, out lease)) return false;
                 if (lease == null) return true;
-                ImpactReceipt next = new ImpactReceipt {
-                    group = PrimaryBeamKey(slot, gun, packet[offset + 1]),
+                ulong group = PrimaryBeamKey(slot, gun, packet[offset + 1]);
+                beamImpacts.Receive(new ImpactReceipt {
+                    key = key,
+                    route = ImpactReceipt.Route(group, packet[offset + 2],
+                        BitConverter.ToUInt16(packet, offset + 8), packet[offset + 3]),
                     body = BitConverter.ToUInt32(packet, offset + 4),
-                    sequence = BitConverter.ToUInt32(packet, 12),
-                    operation = BitConverter.ToUInt16(packet, offset + 8),
-                    hand = packet[offset + 2], module = packet[offset + 3]
-                };
-                ImpactReceipt prior;
-                if (beamImpacts.TryGetValue(key, out prior) && prior.group == next.group && prior.body == next.body
-                    && prior.operation == next.operation && prior.hand == next.hand && prior.module == next.module)
-                    next.drawable = prior.drawable;
-                beamImpacts[key] = next;
+                    sequence = BitConverter.ToUInt32(packet, 12)
+                });
                 return true;
             }
             finally { ReturnPacketBuffer(canonical); }
@@ -132,13 +209,14 @@ namespace EtgMultiplayer
 
         private void BindImpactRenderer(ulong key, uint sequence, Renderer renderer, Mesh mesh)
         {
-            ImpactReceipt impact;
-            if (!beamImpacts.TryGetValue(key, out impact)) return;
-            if (impact.sequence != sequence) { beamImpacts.Remove(key); return; }
-            bool newlyDrawable = impact.drawable == null;
-            impact.drawable = renderer != null && renderer.enabled && PlayerShotHasIndexedMesh(mesh) ? renderer : null;
-            beamImpacts[key] = impact;
-            if (newlyDrawable && impact.drawable != null) SyncShadowPrimaryBeams((int)(key >> 32));
+            ImpactReceipt.Entry entry = beamImpacts.Find(key);
+            if (entry == null) return;
+            if (entry.value.sequence != sequence) { beamImpacts.Remove(key); return; }
+            bool newlyDrawable = entry.value.drawable == null;
+            entry.value.drawnSequence = sequence;
+            entry.value.mesh = mesh;
+            entry.value.drawable = renderer != null && renderer.enabled && PlayerShotHasIndexedMesh(mesh) ? renderer : null;
+            if (newlyDrawable && entry.value.drawable != null) SyncShadowPrimaryBeams((int)(key >> 32));
         }
 
         private ulong ImpactFor(ulong group, Gun gun, BeamController beam, byte hand, ushort operation)
@@ -147,16 +225,17 @@ namespace EtgMultiplayer
             if (operation == 0 || beamImpacts.Count == 0 || !primaryBeamMeshes.TryGetValue(group, out bodies)) return 0;
             int module = ActiveBeamModule(gun, beam);
             if (module < 0) return 0;
+            ulong route = ImpactReceipt.Route(group, hand, operation, (byte)module);
             ulong found = 0;
-            foreach (var pair in beamImpacts)
+            for (ImpactReceipt.Entry entry = beamImpacts.First(route); entry != null; entry = entry.next)
             {
-                ImpactReceipt impact = pair.Value;
-                if (impact.group != group || impact.operation != operation || impact.hand != hand || impact.module != module
-                    || !bodies.Contains(impact.body)) continue;
+                ImpactReceipt impact = entry.value;
+                if (impact.sequence != impact.drawnSequence || !bodies.Contains(impact.body)) continue;
                 Renderer renderer = impact.drawable;
-                if (renderer == null || !renderer.enabled || renderer.sharedMaterial == null || !renderer.gameObject.activeInHierarchy) continue;
+                if (renderer == null || !renderer.enabled || renderer.sharedMaterial == null
+                    || !renderer.gameObject.activeInHierarchy || !PlayerShotHasIndexedMesh(impact.mesh)) continue;
                 if (found != 0) return 0;
-                found = pair.Key;
+                found = impact.key;
             }
             return found;
         }
