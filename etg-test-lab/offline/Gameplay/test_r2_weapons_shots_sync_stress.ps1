@@ -8,18 +8,19 @@ $run = New-OfflineFixture '' 'etgm-r2-shots-'
 try {
     $members = @{
         'EtgMultiplayerPlayerShots.cs' = @(
-            'PlayerShotKey','UncapPlayerShotRange','playerShotRangeOverrides','PlayerShotCreated','playerShotRangeUncapped',
+            'PlayerShotKey','UncapPlayerShotRange','ApplyPlayerShotRange','ShortPlayerShotRange',
+            'playerShotRangeOverrides','PlayerShotCreated','playerShotRangeUncapped',
             'CasingHands','RemoteCasingVolleyWindow','RemoteCasingVolleyRadiusSqr','lastCasingTime','lastCasingPosition',
             'RemoteCasingTrigger','casingTriggers','CaptureCasingTrigger','CasingTriggerCurrent','SpawnRemoteFireCasing',
             'RemoteCasingRoutine','RemoteCasingWorldPosition','TakeRemoteCasingLog','RemoteCasingLogLimit','RemoteCasingLogSeconds',
             'remoteCasingLogs','remoteCasingLogAt','remoteCasingVolleys','remoteCasingMountFallbacks','remoteCasingsSpawned',
             'TakeShotDropLog','shotDropLogAt','shotDropLogSuppressed')
-        'EtgMultiplayerProjectiles.cs' = @('ReplicaRangeOverride','replicaRangeOverrides','ExtendReplicaRange',
+        'EtgMultiplayerProjectiles.cs' = @('ReplicaRangeOverride','projectilesState','ExtendReplicaRange',
             'RestoreProjectileRange','NetworkProjectilePoolBoundary')
-        'EtgMultiplayerWeapons.cs' = @('WeaponOwnerForSlot','RemoteSecondarySample','RemoteWeaponDescriptor',
-            'WeaponDescriptorKindGun','FlagFireCaptured','FlagFinalPool','FlagCriticalPool',
-            'remoteGunDescriptors','WeaponDescriptorOriginCurrent','DescriptorFor')
-        'EtgMultiplayerPlayerShotLease.cs' = @('PlayerShotOwnerLease','playerShotOwners','playerShotLifetime',
+        'EtgMultiplayerWeapons.cs' = @('weaponsState','WeaponDescriptorKindGun','FlagFireCaptured','FlagFinalPool','FlagCriticalPool')
+        'EtgMultiplayerPlayerMeshes.cs' = @('WeaponOwnerForSlot','RemoteSecondarySample','RemoteWeaponDescriptor',
+            'WeaponDescriptorOriginCurrent','DescriptorFor')
+        'EtgMultiplayerBigShotgun.cs' = @('PlayerShotOwnerLease','playerShotOwners','playerShotLifetime','ShotLeasePort',
             'PlayerShotOwnerContextCurrent','PlayerShotOwnerCurrent')
         'EtgMultiplayerBigShotgunPresentation.cs' = @(
             'RemoteBigShotgunVisual','remoteBigShotgunCopies','retiredRemoteBigShotgunVisuals','bigShotgunInvalidSpriteId',
@@ -29,7 +30,7 @@ try {
             'ClearBigShotgunPresentation')
     }
     $slice = Join-Path $run.Scratch 'PluginMembers.cs'
-    & (Join-Path $project 'tools/extract_product_members.ps1') -Source $src -Out $slice -Members $members -Usings @('System.Collections','System.Reflection')
+    $null = & (Join-Path $project 'tools/extract_product_members.ps1') -Source $src -Out $slice -Members $members -Usings @('System.Collections','System.Reflection')
     function Read-Types([string]$File, [string[]]$Names) {
         $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText((Join-Path $src $File)))
         foreach ($name in $Names) {
@@ -38,10 +39,36 @@ try {
             $types[0].ToFullString()
         }
     }
+    function Project-Type([string]$file, [string]$type, [string[]]$names) {
+        $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText((Join-Path $src $file)))
+        $owner = @($tree.GetRoot().DescendantNodes() | Where-Object {
+            $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.TypeDeclarationSyntax] -and $_.Identifier.ValueText -ceq $type
+        })
+        if ($owner.Count -ne 1) { throw "Expected one type: $type" }
+        [Microsoft.CodeAnalysis.CSharp.Syntax.MemberDeclarationSyntax[]]$selected = foreach ($name in $names) {
+            $hits = @($owner[0].Members | Where-Object {
+                $_.Identifier.ValueText -ceq $name -or $_.Declaration.Variables.Identifier.ValueText -ccontains $name
+            })
+            if ($hits.Count -ne 1) { throw "Expected one member: $type.$name" }
+            $hits[0]
+        }
+        $owner[0].WithMembers([Microsoft.CodeAnalysis.SyntaxList[Microsoft.CodeAnalysis.CSharp.Syntax.MemberDeclarationSyntax]]::new($selected)).ToString()
+    }
+    $weapons = 'Gameplay/ItemsAndOther/Weapons/'
     $types = @(
         'using System; using System.Collections.Generic; using System.Runtime.InteropServices; namespace EtgMultiplayer {'
-        Read-Types 'EtgMultiplayerBigShotgunWire.cs' @('BigShotgunFrame')
-        Read-Types 'EtgMultiplayerCompatProjectileImpactVfx.cs' @('CompatProjectileImpactVfxKind',
+        'using Lease = EtgMultiplayerPlugin.PlayerShotOwnerLease; using Peer = EtgMultiplayerPlugin.Peer; using Port = EtgMultiplayerPlugin.PlayerShotLeasePort;'
+        'using Projectile = EtgMultiplayerPlugin.Projectile;'
+        Project-Type ($weapons+'EtgMultiplayerWeaponsState.cs') EtgMultiplayerWeaponsState @('remoteGunVisuals',
+            'remoteSecondaryGunVisuals','remoteGunDescriptors','remoteSecondarySamples')
+        Project-Type 'Gameplay/Combat/EtgMultiplayerProjectilesState.cs' EtgMultiplayerProjectilesState @('replicaRangeOverrides')
+        Project-Type ($weapons+'EtgMultiplayerPlayerShotLease.cs') PlayerShotLeasePolicy @('PlayerShotOwnerContextCurrent','PlayerShotOwnerCurrent')
+        'public partial class EtgMultiplayerPlugin {'
+        Project-Type ($weapons+'EtgMultiplayerBigShotgun.cs') PlayerShotLeasePort @('p','PlayerShotLeasePort','Started',
+            'Session','Epoch','Lifetime','Client','Host','Floor','Slot','Blocked','PeerAt','Find')
+        '}'
+        Read-Types 'Networking/EtgMultiplayerBigShotgunWire.cs' @('BigShotgunFrame')
+        Read-Types 'Presentation/EtgMultiplayerCompatProjectileImpactVfx.cs' @('CompatProjectileImpactVfxKind',
             'CompatProjectileImpactVfxEvent','CompatProjectileImpactVfxRules','CompatProjectileImpactVfxWire',
             'CompatProjectileImpactVfxSenderState','CompatProjectileImpactVfxReceiverState')
         '}'
@@ -116,10 +143,10 @@ namespace EtgMultiplayer
         bool sessionStarted = true, IsClient, ClientRecoveryBlocked, verboseLogs;
         uint sessionEpoch = 1;
         Guid wireSessionId = Guid.NewGuid();
-        struct PeerHandle { }
+        internal struct PeerHandle { }
         PeerHandle manualPeer;
         int mySlot, myFloor, hostFloorCounter = 1, spawningRemoteProjectileReplica;
-        class Peer
+        internal class Peer
         {
             public int assignedSlot = 1;
             public uint originBinding = 3;
@@ -137,9 +164,17 @@ namespace EtgMultiplayer
         }
         public class GameActor { }
         class PlayerController : GameActor { }
-        public class ProjectileData { public float range; }
+        public class Curve { public float Evaluate(float time) { return 1f; } }
+        public class ProjectileData { public float range, damping; public bool UsesCustomAccelerationCurve; public Curve AccelerationCurve; }
+        class RobotechProjectile : Projectile { }
+        class BeamController { }
         public class Projectile
         {
+            public enum ProjectileDestroyMode { Destroy }
+            public ProjectileDestroyMode DestroyMode;
+            public bool enabled = true, ManualControl, IsBulletScript;
+            public object OverrideMotionModule, PreMoveModifiers, ModifyVelocity;
+            public T GetComponent<T>() where T : class { return null; }
             public GameActor Owner = new PlayerController();
             public bool SkipDistanceElapsedCheck;
             public ProjectileData baseData = new ProjectileData();
@@ -149,6 +184,7 @@ namespace EtgMultiplayer
         static bool IsShadowProjectile(Projectile shot) { return false; }
         static bool IsShadowPlayer(GameActor owner) { return false; }
         static void NetworkProjectileReused(Projectile shot) { }
+        void ConfirmDirectShadowShot(Projectile shot) { }
         void CaptureLocalPlayerShot(Projectile shot) { }
         void LogBoth(string message) { }
 
@@ -165,6 +201,7 @@ namespace EtgMultiplayer
                 p.baseData.range = nativeRange;
                 NetworkProjectilePoolBoundary(p, spawn);
                 PlayerShotCreated(p);
+                Check(p.SkipDistanceElapsedCheck == (nativeSkip || nativeRange > 8.4375f), "native short range");
                 UncapPlayerShotRange(p);
                 Check(p.SkipDistanceElapsedCheck && p.baseData.range == nativeRange, "flag only");
                 NetworkProjectilePoolBoundary(p, despawn);
@@ -180,7 +217,7 @@ namespace EtgMultiplayer
                 if (i%2 == 0) RestoreProjectileRange(p);
                 NetworkProjectilePoolBoundary(p, despawn);
                 Check(p.baseData.range == nativeRange && p.SkipDistanceElapsedCheck == nativeSkip, "replica return");
-                Check(playerShotRangeOverrides.Count == 0 && replicaRangeOverrides.Count == 0, "pool drain");
+                Check(playerShotRangeOverrides.Count == 0 && projectilesState.replicaRangeOverrides.Count == 0, "pool drain");
             }
             var data = p.baseData;
             ExtendReplicaRange(p);
@@ -326,7 +363,7 @@ namespace EtgMultiplayer
             Console.WriteLine("PASS impact iterations=2000 sender+receiver cap=512 orphans=0");
         }
 
-        struct RemoteGunVisual { public GameObject go; public ushort gunId; }
+        internal struct RemoteGunVisual { public GameObject go; public ushort gunId; }
         class PlayerShot { public PlayerShotOwnerLease ownerLease; public Frame frame = new Frame(); }
         class Frame { public int owner=1; public ushort template; public Vector3 position; public float angle; }
         class Gun
@@ -341,9 +378,6 @@ namespace EtgMultiplayer
         Map pickupWireMap = new Map();
         ushort FromWireGunId(ushort gun) { return gun; }
         float RemoteGunClipFps(Gun gun, string clip, out bool fallback) { fallback=false; return 15f; }
-        Dictionary<int,RemoteGunVisual> remoteGunVisuals = new Dictionary<int,RemoteGunVisual>();
-        Dictionary<int,RemoteGunVisual> remoteSecondaryGunVisuals = new Dictionary<int,RemoteGunVisual>();
-        Dictionary<int,RemoteSecondarySample> remoteSecondarySamples = new Dictionary<int,RemoteSecondarySample>();
         Dictionary<int,GameObject> ghosts = new Dictionary<int,GameObject>();
         Queue<IEnumerator> waiting = new Queue<IEnumerator>();
         float lastMount;
@@ -371,15 +405,15 @@ namespace EtgMultiplayer
             var second = new GameObject("second");
             primary.transform.position = new Vector3(1,0,0);
             second.transform.position = new Vector3(2,0,0);
-            remoteGunVisuals[1] = new RemoteGunVisual { gunId=7, go=primary };
-            remoteSecondaryGunVisuals[1] = new RemoteGunVisual { gunId=8, go=second };
-            remotePlayers[1] = peer;
-            var descriptor = remoteGunDescriptors[1] = new RemoteWeaponDescriptor {
-                present=true, kind=WeaponDescriptorKindGun, owner=peer, originBinding=peer.originBinding,
+            weaponsState.remoteGunVisuals[1] = new RemoteGunVisual { gunId=7, go=primary };
+            weaponsState.remoteSecondaryGunVisuals[1] = new RemoteGunVisual { gunId=8, go=second };
+            var body = remotePlayers[1] = new Peer { originBinding=peer.originBinding };
+            var descriptor = weaponsState.remoteGunDescriptors[1] = new RemoteWeaponDescriptor {
+                present=true, kind=WeaponDescriptorKindGun, owner=body, originBinding=body.originBinding,
                 wireSession=wireSessionId, epoch=sessionEpoch, floor=hostFloorCounter,
                 equipmentRevision=1, gunId=7, secondaryFlags=1, secondaryGunId=8 };
-            remoteSecondarySamples[1] = new RemoteSecondarySample {
-                present=true, operationId=4, owner=peer, binding=peer.originBinding, wire=wireSessionId,
+            weaponsState.remoteSecondarySamples[1] = new RemoteSecondarySample {
+                present=true, operationId=4, owner=body, binding=body.originBinding, wire=wireSessionId,
                 epoch=sessionEpoch, floor=hostFloorCounter, versioned=true, equipmentRevision=1, gunId=8 };
             shot.frame.template = 7;
             SpawnRemoteFireCasing(shot);
@@ -395,26 +429,28 @@ namespace EtgMultiplayer
             Check(lastMount == 2f, "independent second hand");
             Resume(true);
             Check(lastMount == 1f, "newest primary");
-            for (int i=0; i<6; i++)
+            for (int i=0; i<7; i++)
             {
                 Time.unscaledTime += 0.1f;
                 shot.ownerLease = NewLease();
-                peer.remoteGunId=7;
+                body.remoteGunId=7;
                 SpawnRemoteFireCasing(shot);
                 switch (i)
                 {
-                    case 0: peer.remoteOperationId++; break;
-                    case 1: peer.remoteGunId=9; break;
+                    case 0: body.remoteOperationId++; break;
+                    case 1: body.remoteGunId=9; break;
                     case 2: descriptor.equipmentRevision++; break;
-                    case 3: remoteGunVisuals[1] = new RemoteGunVisual { gunId=7, go=new GameObject("replacement") }; break;
+                    case 3: weaponsState.remoteGunVisuals[1] = new RemoteGunVisual { gunId=7, go=new GameObject("replacement") }; break;
                     case 4: NewLease(); break;
-                    case 5: hostFloorCounter++; break;
+                    case 5: remotePlayers[1]=new Peer {remoteOperationId=body.remoteOperationId}; break;
+                    case 6: hostFloorCounter++; break;
                 }
                 Resume(false);
+                remotePlayers[1]=body;
             }
             Time.unscaledTime += 0.1f;
             shot.ownerLease = NewLease();
-            remoteGunVisuals.Remove(1);
+            weaponsState.remoteGunVisuals.Remove(1);
             ghosts[1] = new GameObject("fallback");
             SpawnRemoteFireCasing(shot);
             ghosts[1] = new GameObject("new body");

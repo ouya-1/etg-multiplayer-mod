@@ -1,81 +1,60 @@
 #requires -Version 7.0
 # Offline C# 5 regression. The only instrumentation is on the fixture's transport;
 # the request, answer, retry, admission and retirement members are product spans.
+param([switch]$EmitFixture)
 $ErrorActionPreference = 'Stop'
-$src = Join-Path (([IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..')))) 'src'
-Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.dll')
-Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.CSharp.dll')
-$cs5 = [Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default.WithLanguageVersion(
-    [Microsoft.CodeAnalysis.CSharp.LanguageVersion]::CSharp5)
-$wire = Get-Content -Raw -LiteralPath (Join-Path $src 'Networking/EtgMultiplayerProtocol.cs')
-if ($wire -notmatch 'const byte Revision = 255;' -or $wire -notmatch 'const int CompatibilityRevision = 403;') {
-    throw 'Wire or compatibility changed'
-}
-
-# Read only the existing authority manifest, not the script's build or janitor.
-$tokens = $errors = $null
-$ast = [Management.Automation.Language.Parser]::ParseFile(
-    (Join-Path $PSScriptRoot '../Gameplay/test_active_item_authority.ps1'), [ref]$tokens, [ref]$errors)
-$manifest = @($ast.FindAll({param($n)
-    $n -is [Management.Automation.Language.HashtableAst] -and
-        $n.KeyValuePairs.Item1.Value -contains 'EtgMultiplayerActiveEffects.cs'
-}, $true))
-if ($errors -or $manifest.Count -ne 1) { throw 'Missing authority manifest' }
-$spans = foreach ($pair in $manifest[0].KeyValuePairs) {
-    $name = $pair.Item1.Value
-    if ($name -notmatch '^EtgMultiplayer\w+\.cs$') { throw "Unexpected source $name" }
-    $raw = Get-Content -Raw -LiteralPath (Join-Path $src $name)
-    $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($raw, $cs5)
-    $plugin = @($tree.GetRoot().DescendantNodes() | Where-Object {
-        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and
-            $_.Identifier.ValueText -eq 'EtgMultiplayerPlugin'
+if (!$EmitFixture) {
+    $src = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../../src'))
+    $wire = Get-Content -Raw -LiteralPath (Join-Path $src 'Networking/EtgMultiplayerProtocol.cs')
+    $mod = Get-Content -Raw -LiteralPath (Join-Path $src 'Runtime/EtgMultiplayerMod.cs')
+    if ($wire -cnotmatch 'const byte Revision = 255;' -or $wire -cnotmatch 'const int CompatibilityRevision = (\d+);') {
+        throw 'Wire or compatibility changed'
+    }
+    $compat = $Matches[1]
+    if ($mod -cnotmatch "const string PluginVersion = `"0\.$compat\.\d+`";") { throw 'Inconsistent plugin compatibility' }
+    Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.CSharp.dll')
+    $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($mod)
+    $calls = @($tree.GetRoot().DescendantNodes() | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax]
     })
-    if ($name -eq 'EtgMultiplayerMod.cs') {
-        $update = ($plugin.Members | Where-Object { $_.Identifier.ValueText -eq 'Update' }).ToString()
-        $begin = 'activeItemResendsLeft.BeginFrame();'
-        if ($update.IndexOf($begin) -lt 0 -or $update.IndexOf($begin) -ne $update.LastIndexOf($begin) -or
-            $update.IndexOf($begin) -gt $update.IndexOf('PumpReceive();') -or
-            $update.IndexOf('PumpReceive();') -gt $update.IndexOf('TickActiveItemRequests(dt);')) {
-            throw 'Expected one frame start before receive and the scheduled sweep'
+    $previous = ''
+    foreach ($phase in 'activeItemResendsLeft.BeginFrame','PumpReceive','TickActiveItemRequests') {
+        $name = $phase
+        $path = ''
+        while ($name -cne 'Update') {
+            $matchesCall = @($calls | Where-Object {
+                $expression = $_.Expression.ToString()
+                $expression -ceq $name -or $expression.EndsWith(".$name", [StringComparison]::Ordinal)
+            })
+            if ($matchesCall.Count -ne 1) { throw "Expected one call to $name on the Update path" }
+            $path = $matchesCall[0].SpanStart.ToString('D8') + '/' + $path
+            $method = $matchesCall[0].Ancestors() | Where-Object {
+                $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax]
+            } | Select-Object -First 1
+            $name = $method.Identifier.ValueText
         }
+        if ($path -cle $previous) { throw 'Expected one frame start before receive and the scheduled sweep' }
+        $previous = $path
     }
-    $seen = @{}
-    foreach ($key in $pair.Item2.FindAll({param($n)
-        $n -is [Management.Automation.Language.StringConstantExpressionAst]
-    }, $true).Value) {
-        if ($key -in '?ActiveItemWireId', '?ReadActiveItem') { continue }
-        $id = $key.TrimStart('?')
-        $nodes = @($plugin.Members | Where-Object {
-            $_.Identifier.ValueText -ceq $id -or ($_.Declaration -and $_.Declaration.Variables.Identifier.ValueText -ccontains $id)
-        })
-        if (!$nodes.Count -and !$key.StartsWith('?')) { throw "Missing $name $key" }
-        foreach ($node in $nodes) {
-            if (!$seen[$node.SpanStart]) { $seen[$node.SpanStart] = $true; $node.ToString() }
-        }
+    $authority = Join-Path $PSScriptRoot '../Gameplay/test_active_item_authority.ps1'
+    $completed = $false
+    & $authority -SyncStress -NoMutation -Label 'quota-window' 6>&1 | ForEach-Object {
+        Write-Host $_
+        if ($_ -match '^SUMMARY quota-window checks=[1-9]\d* failures=0 ') { $completed = $true }
     }
+    if ($LASTEXITCODE -ne 0 -or !$completed) {
+        throw 'Missing successful quota-window run'
+    }
+    Write-Host "wire=255 compat=$compat"
+    exit 0
 }
-$stub = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '../Gameplay/ActiveItemAuthorityTests.cs')
-$stub = $stub.Substring(0, $stub.IndexOf('public static class ActiveItemAuthorityTest'))
-$stub = $stub.Replace('/*REVISION*/137', '255').Replace('public enum EscapeSealedRoomStyle',
-    'public bool IsGhost; public enum EscapeSealedRoomStyle')
-$stub = $stub.Replace('SendActiveItemUsed(slot, itemId, ordinal, profile,',
-    'SendActiveItemUsed(new Peer { assignedSlot = slot }, itemId, ordinal, profile,')
-$stub = $stub -replace '#if INSTALLED_PICKUP_FIXTURE\s+TeleporterPrototypeItem item,\s+#endif','TeleporterPrototypeItem item,'
-$stub = $stub.Replace('if (peers.TryGetValue(target, out peer) && peer != null',
-    'tried.Add(packet[25]+":"+BitConverter.ToUInt32(packet,12)+":"+target.id); if (peers.TryGetValue(target, out peer) && peer != null')
 
-$cases = @'
-namespace EtgMultiplayer {
-public partial class EtgMultiplayerPlugin {
-    // Identity catalog, as in the other in-memory fixtures.
-    private int ActiveItemWireId(int id) { return id; }
-    private PlayerItem ReadActiveItem(int id) { return PickupObjectDatabase.GetById(id) as PlayerItem; }
-    private readonly List<string> tried = new List<string>();
+@'
     private static readonly HealPlayerItem heal = new HealPlayerItem { PickupObjectId=447, healingAmount=2f };
     private static int checks;
     private static void Require(bool ok, string label)
     {
-        if (!ok) throw new Exception("FAIL " + label);
+        if (!ok) throw new Exception(label);
         checks++;
     }
     private static EtgMultiplayerPlugin Host()
@@ -104,34 +83,44 @@ public partial class EtgMultiplayerPlugin {
             c.Submit();
             Require(h.TestHostRequest(c.TestSentRequestPacket(n)) == 2, "initial fanout");
         }
-        h.tried.Clear();
+        h.triedPeers.Clear();
+        h.TestClearTransports();
         Time.frameCount++;
         Time.unscaledTime = 10f;
         h.activeItemResendsLeft.BeginFrame();
         h.TestWouldBlockSlotOnce(1);
-        h.TestHostRequest(c.TestSentRequestPacket(0));
-        h.TestHostRequest(c.TestSentRequestPacket(0));
-        h.TestHostRequest(c.TestSentRequestPacket(1));
-        Require(h.tried.Count == 2 && h.TestAnswerWouldBlock == 1, "receive coalesces even on refusal");
+        Require(h.TestHostRequest(c.TestSentRequestPacket(0)) == 0 && h.triedPeers.Count == 1
+            && h.triedPeers[0] == 7 && h.TestAnswerWouldBlock == 1, "owner refused");
+        Require(h.TestHostRequest(c.TestSentRequestPacket(0)) == 0 && h.triedPeers.Count == 1, "receive coalesces even on refusal");
+        Require(h.TestHostRequest(c.TestSentRequestPacket(1)) == 1 && h.triedPeers.Count == 2
+            && h.triedPeers[1] == 7 && Ord(h.TestAnswerAt(0)) == 2, "next owner served");
         h.TestHostTick();
-        Require(h.tried.Count == 8 && new HashSet<string>(h.tried).Count == 8, "one shared budget");
-        Require(h.tried.Contains("1:1:8") && h.tried.Contains("1:2:8"), "other consumers still served");
+        Require(h.triedPeers.Count == 8 && h.TestBroadcastAnswers == 7 && h.TestAnswerWouldBlock == 1, "one shared budget");
+        var delivered = new HashSet<string>();
+        for (int index=0; index<h.TestBroadcastAnswers; index++)
+        {
+            byte[] packet = h.TestAnswerAt(index);
+            Require(delivered.Add(packet[25]+":"+Ord(packet)+":"+h.triedPeers[index+1]), "no duplicate delivery");
+        }
+        Require(!delivered.Contains("1:1:7") && delivered.Contains("1:1:8") && delivered.Contains("1:2:8"), "other consumers still served");
         Time.unscaledTime += 2f;
         h.activeItemResendsLeft.BeginFrame();
         h.TestHostRequest(c.TestSentRequestPacket(9));
         h.TestHostTick();
-        Require(h.tried.Count == 8, "no second refill in same frame");
+        Require(h.triedPeers.Count == 8, "no second refill in same frame");
         Time.frameCount++;
         h.activeItemResendsLeft.BeginFrame();
         for (int n=0; n<10; n++) h.TestHostRequest(c.TestSentRequestPacket(n));
+        Require(h.triedPeers.Count == 15 && h.triedPeers[8] == 7 && h.TestAnswerAt(7)[25] == 1
+            && Ord(h.TestAnswerAt(7)) == 1, "new frame reserves one sweep turn");
         h.TestHostTick();
-        Require(h.tried.Count == 16 && h.tried[8] == "1:1:7", "new frame, receive spends all eight");
+        Require(h.triedPeers.Count == 16 && h.triedPeers[15] == 8, "sweep serves another consumer under receive pressure");
         h.TestClearAnswerRecord();
         h.TestHostRequest(c.TestSentRequestPacket(0));
-        int initial = h.tried.Count;
+        int initial = h.triedPeers.Count;
         h.TestHostRequest(c.TestSentRequestPacket(0));
-        Require(initial == 18 && h.tried.Count == initial, "world reset cannot replenish the budget");
-        Console.WriteLine("PASS frame: 2 receive + 6 sweep, 8 receive + 0 sweep, refusal and reset");
+        Require(initial == 18 && h.triedPeers.Count == initial, "world reset cannot replenish the budget");
+        Console.WriteLine("PASS frame: 2 receive + 6 sweep, 7 receive + 1 sweep, refusal and reset");
     }
 
     private static void DeferredWindow()
@@ -215,18 +204,23 @@ public partial class EtgMultiplayerPlugin {
         Console.WriteLine("PASS unresolved: durable release, fast-budget exhaustion, missing response and FIFO");
     }
 
-    public static void RunR4()
+    public static int Main()
     {
         PickupObjectDatabase.Items[447] = heal;
         GameManager.Instance = new GameManager { PrimaryPlayer = new PlayerController() };
-        Resends();
-        DeferredWindow();
-        UnresolvedWindow();
-        Console.WriteLine("SUMMARY checks="+checks+" failures=0 wire=255 compat=403 nativeUnityExecution=false");
+        try
+        {
+            Resends();
+            DeferredWindow();
+            UnresolvedWindow();
+            Console.WriteLine("SUMMARY quota-window checks="+checks+" failures=0 nativeUnityExecution=false");
+            return 0;
+        }
+        catch (Exception failure)
+        {
+            Console.WriteLine("FAIL quota-window: " + failure.Message);
+            return 1;
+        }
     }
+} }
 '@
-$code = 'using System.Runtime.InteropServices;' + [Environment]::NewLine + $stub +
-    [Environment]::NewLine + $cases + [Environment]::NewLine + ($spans -join [Environment]::NewLine) +
-    [Environment]::NewLine + '}}'
-Add-Type -TypeDefinition $code -CompilerOptions @('/langversion:5','/define:ACTIVE_ITEM_AUTHORITY_BOUNDARY;ACTIVE_ITEM_RETIREMENT_WINDOW','/nowarn:0649,0169,0414')
-[EtgMultiplayer.EtgMultiplayerPlugin]::RunR4()
