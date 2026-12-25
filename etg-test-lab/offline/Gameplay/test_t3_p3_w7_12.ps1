@@ -90,5 +90,5 @@ $code = @(
 ) -join [Environment]::NewLine
 Add-Type -TypeDefinition $code -CompilerOptions '/langversion:5','/warn:0'
 $n=[EtgMultiplayer.EtgMultiplayerPlugin]::new().Run()
-"W7-12 PASS C#5 checks=$n wire=255 compat=415 C3=8+30n native=false"
+"W7-12 PASS C#5 checks=$n wire=255 C3=8+30n native=false"
 

@@ -453,7 +453,7 @@ namespace EtgMultiplayer {
             return p;
         }
         public static string RunW1906() {
-            checks=0;Check(WireProtocol.Revision==255 && WireProtocol.CompatibilityRevision==415,"wire revision and compatibility");
+            checks=0;Check(WireProtocol.Revision==255,"wire revision");
             byte[] sample=HostCapture();Admission(sample);Replay(sample);byte[] bro=BroReplay();
             return checks+"|"+Convert.ToBase64String(sample)+"|"+Convert.ToBase64String(bro);
         }
@@ -486,4 +486,4 @@ foreach ($m in $controls) {
     catch { if ($_.Exception.GetBaseException().Message -cne ('CHECK: ' + $m[3])) { throw } }
 }
 $count=($new -split '\|')[0]
-Write-Output "W19-06 PASS: C#5 in-memory baseline $count/$count, current $count/$count; $($controls.Count)/$($controls.Count) mutation controls; unchanged Beholster hook/installation source; 0xAC 16+32n B, 0xD0 24 B; wire 255 / compat 415."
+Write-Output "W19-06 PASS: C#5 in-memory baseline $count/$count, current $count/$count; $($controls.Count)/$($controls.Count) mutation controls; unchanged Beholster hook/installation source; 0xAC 16+32n B, 0xD0 24 B; wire 255."

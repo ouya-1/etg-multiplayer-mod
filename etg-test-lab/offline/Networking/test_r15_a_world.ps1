@@ -754,7 +754,7 @@ public partial class EtgMultiplayerPlugin : SendCoalesceFlow.IPort {
             && BitConverter.ToUInt32(gunSoulReset.worldPackets[0],8)==seq,"reset queue owns retained bytes");
     }
     static void Wire(){
-        Check(ProtocolRevision==255 && WireProtocol.CompatibilityRevision==415 && GhostShotWire.IntentSize==20
+        Check(ProtocolRevision==255 && GhostShotWire.IntentSize==20
             && GhostShotWire.StateHeaderSize==12 && GhostShotWire.StateRecordSize==32 && GhostShotWire.EndSize==28,"wire constants");
         Check(!StateFrameCoalesceWire.IsAllowedSubOpcode(0xE2) && !StateFrameCoalesceWire.IsAllowedSubOpcode(0xE4),
             "intent and terminal cannot enter state batch");

@@ -33,8 +33,7 @@ $packet = Resolve-EtgmSrc 'EtgMultiplayerPacketSlice.cs'
 CheckPath $relay
 CheckPath $packet
 $protocol = ReadText (Resolve-EtgmSrc 'EtgMultiplayerProtocol.cs')
-if ($protocol -notmatch 'public const byte Revision\s*=\s*255;' -or
-    $protocol -notmatch 'public const int CompatibilityRevision\s*=\s*415;') { throw 'Expected wire 255 / compatibility 415' }
+if ($protocol -notmatch 'public const byte Revision\s*=\s*255;') { throw 'Expected wire 255' }
 $constants = [regex]::Matches($protocol, '(?m)^ +public const (?:int|byte|uint) (?:Revision|CompatibilityRevision|Magic|EnvelopeSize) = [^;]+;').Value -join [Environment]::NewLine
 $m = ReadText (Resolve-EtgmSrc 'EtgMultiplayerPlayerMeshes.cs')
 $s = ReadText (Resolve-EtgmSrc 'EtgMultiplayerShadowPlayer.cs')

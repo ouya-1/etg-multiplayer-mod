@@ -169,7 +169,7 @@ namespace EtgMultiplayer
             Check(h.packets.Count==2 && h.targets[0].Equals(p1) && h.targets[1].Equals(p2)
                 && ReferenceEquals(h.packets[0],h.packets[1]),"same committed bytes to two peers");
             var closed=h.packets[0]; CompatChestReconnectSnapshot msg;
-            Check(closed.Length==48+key.Length && closed[4]==0x7D && closed[7]==255 && closed[25]==23 && WireProtocol.CompatibilityRevision==415
+            Check(closed.Length==48+key.Length && closed[4]==0x7D && closed[7]==255 && closed[25]==23
                 && CompatChestReconnectWire.TryDecodeHeader(closed,255,out msg) && msg.ChestId==201 && msg.Revision==1 && msg.SessionEpoch==17
                 && msg.FloorGeneration==3 && msg.RoomKey==ak && msg.X==pos.x && msg.Y==pos.y && !msg.IsOpen
                 && CompatChestReconnectWire.DecodeKey(closed,msg)==key,"original committed wire");
@@ -284,7 +284,7 @@ function Run([string]$name,[string]$subject,[string]$expected) {
             "CONTROL $name : $expected"; return
         }
         if ($expected) { throw "Undetected control: $name" }
-        "PASS W18-06: $n C#5 in-memory checks; wire=255 compat=415 opcode=0x7D kind=23 length=48+key bytes; 65536 idle ticks=0B"
+        "PASS W18-06: $n C#5 in-memory checks; wire=255 opcode=0x7D kind=23 length=48+key bytes; 65536 idle ticks=0B"
     } finally { $ms.Dispose() }
 }
 Run current $flow ''

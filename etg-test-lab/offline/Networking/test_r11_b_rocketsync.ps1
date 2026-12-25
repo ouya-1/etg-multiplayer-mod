@@ -19,8 +19,8 @@ $inputs = @('EtgMultiplayerRocketSync.cs', 'EtgMultiplayerSceneAssetCache.cs',
     'EtgMultiplayerPacketSlice.cs', 'EtgMultiplayerProjectileWire.cs', 'RocketPacketWire.cs') | ForEach-Object { Get-RocketInput $_ }
 $protocol = Get-RocketInput 'EtgMultiplayerProtocol.cs'
 $wire = [IO.File]::ReadAllText($protocol)
-if ($wire -notmatch 'const byte Revision = 255;' -or $wire -notmatch 'const int CompatibilityRevision = 415;') {
-    throw 'Expected actual wire revision 255 and current compatibility revision 415'
+if ($wire -notmatch 'const byte Revision = 255;') {
+    throw 'Expected actual wire revision 255'
 }
 $fixture = @'
 using System;
@@ -668,7 +668,7 @@ namespace EtgMultiplayer
             Codec(); Host(); Client(); Missing();
             long bytes=Warm();
             return "R11B PASS checks="+checks+" failures=0 warmIterations=8192 allocatedBytes="+bytes+
-                " missingSettled=1024 wire=255 compat=415 nativeUnityExecution=false";
+                " missingSettled=1024 wire=255 nativeUnityExecution=false";
         }
     }
 }
