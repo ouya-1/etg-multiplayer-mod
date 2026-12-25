@@ -45,7 +45,7 @@ function Probe($name,$code,$units=@()) {
         $env:TEMP=$env:TMP=$dir
         [IO.File]::WriteAllText($cs,$code)
         foreach ($file in $units) { Plain $file }
-        & "$fw\csc.exe" /nologo /noconfig /target:exe /langversion:5 /optimize+ /codepage:65001 /nowarn:0649,0414,0169,0162,0660,0661 '/define:ACTIVE_ITEM_AUTHORITY_BOUNDARY;ACTIVE_ITEM_RETIREMENT_WINDOW' "/r:$fw\System.dll" "/r:$fw\System.Core.dll" "/out:$exe" $cs @units
+        & "$fw\csc.exe" /nologo /noconfig /target:exe /langversion:5 /optimize+ /codepage:65001 /nowarn:0649,0414,0169,0162,0660,0661 "/define:$($defines -join ';')" "/r:$fw\System.dll" "/r:$fw\System.Core.dll" "/out:$exe" $cs @units
         if ($LASTEXITCODE) { throw "$name C# 5 compile failed: $LASTEXITCODE" }
         Plain $exe
         & $exe
@@ -63,6 +63,7 @@ function Probe($name,$code,$units=@()) {
 Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.dll')
 Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.CSharp.dll')
 $cs5 = [Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default.WithLanguageVersion([Microsoft.CodeAnalysis.CSharp.LanguageVersion]::CSharp5)
+$defines = [string[]]@('ACTIVE_ITEM_AUTHORITY_BOUNDARY','ACTIVE_ITEM_RETIREMENT_WINDOW','RADIAL_SLOW_COMPOSITION_HELPER','INSTALLED_PICKUP_FIXTURE')
 
 # A whole product unit, exactly once. Checking the declaration explicitly matters:
 # C# would happily prefer a nested type if both layouts were present.
@@ -130,9 +131,13 @@ $world = @(
     Slice $a 'static byte[] Hole(' 'void Holes(bool client)'
     Slice (Source Blanks) 'private readonly WorldReplayOriginContextCore' '// ---- diagnostics'
     foreach ($member in 'IdentityAnnouncementSize','identityAdmission','identityAnnouncements','identityRosterCore',
+        'retiredIdentityBindings','retiredProjectileOrigins','retiredProjectileOrder','retiredProjectileWire','retiredProjectileEpoch',
         'EnsureIdentityAnnouncementNamespace','RemoteIdentityAdmitted','RetireRemoteIdentity','HandleIdentityAnnouncement','IdentityAnnouncementAccess') {
         R18Member SessionAuthorityAccess EtgMultiplayerPlugin $member
     }
+    'internal static class AuthoredAudioDeliverySender {'
+    R18Member AuthoredAudioDelivery AuthoredAudioDeliverySender Capacity
+    '}'
     R18Member SessionAuthorityAccess EtgMultiplayerPlugin ReadParticipantId
     Method Session 'private void ApplyRoster('
     Method BigShotgun 'private Peer PlayerShotPeer('
@@ -150,6 +155,7 @@ $world = @(
     Method World 'private bool AdmitWorldEnvelope('
     Method World 'private void DeliverWorldInner('
     Method World 'private void DispatchWorldEnvelope('
+    ReadText "$PSScriptRoot/../Networking/fixtures/WorldUnrelatedDelivery.cs.inc"
 @'
     const byte MsgIdentity=6,MsgRoster=7,MaxLobbyCharacterIdentity=254;
     const float PeerTimeout=8;
@@ -196,11 +202,12 @@ $world = @(
         return cursor.player;
     }
     void Run(){
-        Check(ProtocolRevision==255 && WireProtocol.CompatibilityRevision==410 && IdentityAnnouncementSize==56,"protocol");
+        Check(ProtocolRevision==255 && WireProtocol.CompatibilityRevision==415 && IdentityAnnouncementSize==56,"protocol");
         Instance=this; IsClient=true; hosting=false; peers.Add(manualPeer,new Peer{handle=manualPeer});
         InstallBlackHoleAuthorityHooks(new Harmony()); PhysicsEngine.Instance.AllRigidbodies.Add(new GameObject().AddComponent<SpeculativeRigidbody>());
         var end=Hole(42,2,true); var start=Hole(42,1);
         Roster();var p=remotePlayers[1];Check(!p.hasIdentity && p.originBinding==0,"roster placeholder");
+        Check(identityRosterCore.Contains(1) && !new Mod().identityRosterCore.Contains(1),"roster belongs to this session");
         Deliver(end,71,true);Deliver(end,0);Deliver(start,71);
         Check(pendingBlackHoleEnds.Count==0 && blackHoleActive.Count==0,"wrong source, zero binding or non-End");
         Deliver(end,71);Deliver(end,71);TickBlackHolePresentation();
@@ -232,7 +239,7 @@ $world = @(
         });
         Check(blackHoleActive.Count==0 && BlackHoleDoer.calls==1 && blackHoleNativeFields.Count==0
             && blackHoleTerminals[1].Closed(76,1000+N+255),"no visuals or physics");
-        Console.WriteLine("R18A identity checks={0} failures=0",checks);
+        Console.WriteLine("R18A identity checks={0} failures=0 wire={1} compat={2}",checks,ProtocolRevision,WireProtocol.CompatibilityRevision);
     }
     public static int Main(){
         try{new Mod().Run();return 0;}catch(Exception e){Console.Error.WriteLine(e);return 1;}
@@ -242,7 +249,8 @@ $world = @(
 ) -join [Environment]::NewLine
 $units = foreach ($n in 'EtgMultiplayerBlackHolePresentation','EtgMultiplayerBlackHoleAuthority','BlackHolePresentationWire',
     'BlackHolePresentationVisual','EtgMultiplayerProjectileWire','EtgMultiplayerPacketSlice','PoseBufferSlot',
-    'EtgMultiplayerConnectionStateCore','EtgMultiplayerEffectAttributionState','EtgMultiplayerIdentityAnnouncements') { $byLeaf.get_Item("$n.cs") }
+    'EtgMultiplayerConnectionStateCore','EtgMultiplayerEffectAttributionState','EtgMultiplayerIdentityAnnouncements',
+    'IdentityAnnouncementWire') { $byLeaf.get_Item("$n.cs") }
 $units += $byLeaf.get_Item('EtgMultiplayerRosterAnnouncementLedgerCore.cs')
 $units += Get-R18CoreUnit IdentityRosterCore
 if (!$OwnerMatrix) { Probe Identity $world $units }
@@ -257,7 +265,7 @@ $members = @{}
 foreach ($pair in $manifest[0].KeyValuePairs) {
     if ($pair.Item1.Value -notmatch '^EtgMultiplayer(\w+)\.cs$') { throw 'Unexpected source' }
     $members[$Matches[1]] = @($pair.Item2.FindAll({param($v) $v -is [Management.Automation.Language.StringConstantExpressionAst]},$true) |
-        ForEach-Object { $_.Value } | Where-Object { $_ -notin '?ActiveItemWireId','?ReadActiveItem' })
+        ForEach-Object { $_.Value })
 }
 $members.ActiveEffects += 'damageCreditDirtySlots','ClearLocalActiveItemBinding','activeItemLocalBoundSlot','IsManagedActiveProfile',
     'LocalOwnerForActiveItem','ActiveItemEscapePrefix','ActiveItemHealPrefix','HostHealHasRoom'
@@ -311,30 +319,31 @@ if ($byLeaf.ContainsKey('EtgMultiplayerModLoggingShutdown.cs')) {
     $members.Mod = 'Magic','MaxPeers'
     $members.ModLoggingShutdown = 'verboseLogs'
 }
-$spans = foreach ($name in $members.Keys) {
-    $parts = @($name)
-    if ($name -eq 'ActiveEffects' -and $byLeaf.ContainsKey('EtgMultiplayerActiveEffectAuthority.cs')) {
-        $parts += 'ActiveEffectAuthority','ActiveEffectProtocol','ActiveEffectNativeHooks','ActiveEffectWorld','ActiveEffectFeedback'
+$members.Remove('RadialSlowComposition')
+$members.Combat += 'combatHitScope','HitTicket','PendingEnemyHit'
+foreach ($name in 'RadialSlowComposition','ActiveEffectAuthority','ActiveEffectProtocol','ActiveEffectWorld',
+    'CompatWireMap','CompatCatalogHello','CompatPickups') {
+    $activeUnits += $byLeaf.get_Item("EtgMultiplayer$name.cs")
+}
+$activeUnits += Join-Path $PSScriptRoot '../../support/CompatConsumableTypes.cs'
+$projection = Join-Path $PSScriptRoot '../Gameplay/test_r2_active_items_sync_stress.ps1'
+$selection = @{}
+foreach ($name in $members.Keys) { $selection["EtgMultiplayer$name.cs"] = $members[$name] }
+$scratch = Join-Path $env:TEMP ('etgm-issue6-active-authority-'+[guid]::NewGuid().ToString('N'))
+$build = Join-Path $scratch 'build'
+$product = Join-Path $build 'active-item.ProductMembers.cs'
+$null = New-Item -ItemType Directory -Path $build
+try {
+    Plain $build
+    $null = & $projection -Source (Join-Path $repo 'src') -Out $product -Members $selection
+    $spans = ReadText $product
+} finally {
+    Plain $build
+    foreach ($file in $product,"$product.identity.json") {
+        if (Test-Path -LiteralPath $file) { Plain $file; [IO.File]::Delete($file) }
     }
-    $type = foreach ($part in $parts) {
-        $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText((Source $part),$cs5)
-        $tree.GetRoot().DescendantNodes() | Where-Object {
-        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin'
-        }
-    }
-    $needed = @{}
-    foreach ($key in $members[$name]) { $needed[$key.TrimStart('?')]=$key }
-    foreach ($node in $type.Members) {
-        $ids = if ($node.Declaration) { $node.Declaration.Variables.Identifier.ValueText } else { $node.Identifier.ValueText }
-        foreach ($id in $ids) {
-            if ($id -and $needed.ContainsKey($id)) {
-                $node.ToString()
-                $needed[$id]='?'
-                break
-            }
-        }
-    }
-    foreach ($key in $needed.Values) { if (!$key.StartsWith('?')) { throw "Missing $name $key" } }
+    [IO.Directory]::Delete($build,$false)
+    [IO.Directory]::Delete($scratch,$false)
 }
 # Replace only stub boundaries. Real life, host answer ledger, owner settlement,
 # movement coroutine, profile table and both packet handlers are compiled above.
@@ -346,35 +355,47 @@ $stub = $stub -creplace 'pendingEscapeFrom = null;\s*pendingEscapeTo = null;', '
 $stub = $stub.Replace((Slice $stub 'private bool IsManagedActiveProfile(' 'private string RopeRefusalReason('),'')
 $stub = $stub.Replace((Slice $stub 'private bool TryCoopPosition(' '// The world half of an escape'),'')
 $stub = $stub.Replace('/*REVISION*/137','255').Replace('SendActiveItemUsed(slot, itemId','SendActiveItemUsed(new Peer{assignedSlot=slot}, itemId')
-$stub = $stub -replace '#if INSTALLED_PICKUP_FIXTURE\s+TeleporterPrototypeItem item,\s+#endif','TeleporterPrototypeItem item,'
+$stub = $stub.Replace('private sealed class Peer','internal sealed class Peer').Replace('private const string EnvironmentTableSpawn = "env-table";','')
+$stub = $stub.Replace('private string TableId(FlippableCover cover) { return "table-" + cover.name; }','private static int TableId(FlippableCover cover) { return 1; }')
+$stub = $stub.Replace('private void RunWithFriendlyGoopAuthor(', 'internal void RunWithFriendlyGoopAuthor(').Replace('private void StartCoroutine(', 'internal void StartCoroutine(')
+$stub = $stub.Replace('public class SpawnObjectPlayerItem : PlayerItem','public class SpawnObjectPlayerItem : FixtureSummon')
+$stub = $stub.Replace('public class CorpseExplodeActiveItem : PlayerItem {','public class CorpseExplodeActiveItem : PlayerItem { public GameObject ShieldForCrisisStoneSynergy; public T GetComponent<T>() where T : class { return gameObject.GetComponent<T>(); }')
+$stub = $stub.Replace('EscapeSealedRoomStyle { TELEPORTER }','EscapeSealedRoomStyle { TELEPORTER, ESCAPE_SPIN }').Replace('HELLGEON, CATHEDRALGEON','HELLGEON, CATHEDRALGEON, RATGEON')
+$stub = $stub.Replace('RoomCategory { NORMAL, REWARD }','RoomCategory { NORMAL, REWARD, BOSS }').Replace('public bool IsShop;', 'public bool IsShop, IsWildWestEntrance; public Transform hierarchyParent; public AIActor GetNearestEnemy(Vector2 at, out float distance) { distance = -1f; return null; }')
+$stub = $stub.Replace('public class DungeonData','public class DungeonData : FixtureDungeonEntrance').Replace('public class PlayerController','public class PlayerController : FixturePlayerWorld')
+$stub = $stub.Replace('public Transform parent;', 'public Transform parent; public T[] GetComponentsInChildren<T>(bool includeInactive) { return new T[0]; }')
+$stub = $stub.Replace('public static int RoundToInt(float value)', 'public static int Clamp(int value, int minimum, int maximum) { return Math.Max(minimum, Math.Min(maximum, value)); } public static int RoundToInt(float value)')
+$stub = $stub.Replace('public int assignedSlot;', 'public int assignedSlot; public uint originBinding; public FixtureEnvironmentLedger environmentLedger;').Replace('Vector2 ignore)', 'Vector2 ignore, Action onComplete = null, bool ignoreQueues = false)')
+$stub = $stub.Replace('private int applyingEffectSlot;', '').Replace('private string applyingEffectCause = "none";', '')
 $stub = $stub.Replace('public bool consumable;', 'public bool consumable; public PlayerController LastOwner;')
 $stub = $stub.Replace('public bool IsOrange;', 'public bool IsOrange,HealsBothPlayers,HasHealingSynergy,DoesRevive,ProvidesTemporaryDamageBuff;')
-$stub = $stub.Replace('public bool RequireEnemiesInRoom;', 'public bool RequireEnemiesInRoom,IsCigarettes,IsKageBunshinItem,SpawnRadialCopies,HasOverrideSynergyItem;')
 $stub = $stub.Replace('public float EffectRadius = 5f', 'public float EffectTime, EffectRadius = 5f')
 $stub = $stub.Replace('public RoomHandler Room;', 'public RoomHandler Room; public bool hasPos,recoveryRequired; public float lastRx,lastPacketTime; public int floor; public Vector2 netPos;')
-$stub = $stub.Replace('public enum EscapeSealedRoomStyle', 'public bool IsGhost,IsInCombat; public bool HasActiveBonusSynergy(CustomSynergyType t){return false;} public Body specRigidbody=new Body(); public enum EscapeSealedRoomStyle')
+$stub = $stub.Replace('public enum EscapeSealedRoomStyle', 'public bool IsGhost,IsInCombat; public bool HasActiveBonusSynergy(CustomSynergyType t){return false;} public enum EscapeSealedRoomStyle')
 $stub = $stub.Replace('public void FadeToColor(float duration, Color color, bool reverse) { }','public int flashes; public void FadeToColor(float duration, Color color, bool reverse) { flashes++; }')
+$support = Slice (& $projection -EmitFixture) 'namespace HarmonyLib' '        private PlayerController LocalOwnerForActiveItem('
+$support = $support.Replace('public EtgMultiplayer.SpeculativeRigidbody specRigidbody;', 'public EtgMultiplayer.SpeculativeRigidbody specRigidbody = new EtgMultiplayer.SpeculativeRigidbody();')
+$support = $support.Replace('public bool CollideWithTileMap;', 'public bool CollideWithTileMap,fail; public Vector2 GetUnitCenter(ColliderType t){if(fail)throw new InvalidOperationException("read");return Vector2.zero;}')
 $active = @(
     'using System.Runtime.InteropServices; using Mod=EtgMultiplayer.EtgMultiplayerPlugin;'
     $stub
+    $support
+    '} }'
 @'
 public enum CustomSynergyType { DOUBLE_TELEPORTERS }
 public enum ColliderType { HitBox }
-public class Body { public bool fail; public Vector2 GetUnitCenter(ColliderType t){if(fail)throw new InvalidOperationException("read");return Vector2.zero;} }
-public class EscapeRopeItem : PlayerItem {}
-public class EmptyBottleItem : PlayerItem {}
-public class WandOfWonderItem : PlayerItem {}
+public sealed class PunchoutGunController {}
+internal sealed class KillSynergyCollision {}
 namespace EtgMultiplayer {
 '@
     Slice (Source HeroSacrifice) 'internal enum CoopRevivalKind' 'public partial class EtgMultiplayerPlugin'
     'public partial class EtgMultiplayerPlugin {'
+    R18Member RecoveryCompletion EtgMultiplayerPlugin coopRecoveryInteraction
     Slice (Source Lifecycle) 'private const byte LifePhaseAlive' 'private sealed class RescueChannel'
     & (Join-Path $PSScriptRoot 'test_v8_r3_client_recovery_gate.ps1') -ProjectionOnly
     # Keep the product members outside the fixture-only qualification pass.
     $meter
 @'
-    int ActiveItemWireId(int id){return id;}
-    PlayerItem ReadActiveItem(int id){return PickupObjectDatabase.GetById(id) as PlayerItem;}
     const int PacketSize=24,PeerTimeout=10;
     int myFloor=1;bool localDowned,settlementPending,settlementFinalized;
     PlayerController cookieRevivingPlayer,heroSacrificePlayer,bossRevivingPlayer;
@@ -383,8 +404,6 @@ namespace EtgMultiplayer {
     readonly Dictionary<int,CoopLife> coopLives=new Dictionary<int,CoopLife>();
     class PlayerRunStats {public int revives,revision;}
     readonly PlayerRunStats[] stats={new PlayerRunStats(),new PlayerRunStats(),new PlayerRunStats(),new PlayerRunStats()};
-    internal struct HitTicket {} internal sealed class PendingEnemyHit {}
-    readonly CombatHitScopeCore combatHitScope=new CombatHitScopeCore();
     readonly CombatReplicationProgressCore combatProgress=new CombatReplicationProgressCore();
     int broadcasts;
     PlayerRunStats GetRunStats(int slot){return stats[slot];}
@@ -500,7 +519,9 @@ namespace EtgMultiplayer {
         Instance=this;var p=new PlayerController();GameManager.Instance=new GameManager{PrimaryPlayer=p};
         GameManager.Instance.Dungeon.data.rooms.Add(new RoomHandler());
         var item=new TeleporterPrototypeItem{PickupObjectId=45,LastOwner=p};PickupObjectDatabase.Items[45]=item;
-        var rope=new EscapeRopeItem{PickupObjectId=46};PickupObjectDatabase.Items[46]=rope;
+        PickupObjectDatabase.Items[46]=new EscapeRopeItem{PickupObjectId=46};
+        Check(TestBuildAnswer(1,46,2,ActiveProfileEscapeRope,Vector2.zero,1,0)==null,"unmapped pickup cannot produce an answer");
+        var rope=new EscapeRopeItem{PickupObjectId=453};PickupObjectDatabase.Items[rope.PickupObjectId]=rope;
         byte[] room=null,flash=null;
         for(int n=0;n<2;n++){
             uint move=(uint)(2*n+1);
@@ -513,7 +534,8 @@ namespace EtgMultiplayer {
             int receipts=sentReceipts.Count;
             room=TestBuildAnswer(1,45,move,ActiveProfileEscape,Vector2.zero,1,0);
             flash=(byte[])room.Clone();flash[27]=TeleporterFlash;
-            var pull=TestBuildAnswer(1,46,move+1,ActiveProfileEscapeRope,Vector2.zero,1,0);
+            var pull=TestBuildAnswer(1,rope.PickupObjectId,move+1,ActiveProfileEscapeRope,Vector2.zero,1,0);
+            Check(pull!=null && BitConverter.ToInt32(pull,8)==rope.PickupObjectId,"mapped rope answer");
             Check(activeItemUseOrdinal==move-1 && teleporterUses.Count==0,"same-wire rebind preserves ordinal");
             Check(!ActiveItemEscapePrefix(item,p) && activeItemUseOrdinal==move,"teleporter request ordinal");
             ActiveItemUsePostfix(item,false);
@@ -542,6 +564,13 @@ namespace EtgMultiplayer {
     }
     static void SlotChange(){
         var c=Client(1);ulong first=ActiveItemHealKey(1,1);ulong other=ActiveItemHealKey(3,1);
+        var chest=new Chest();var drill=new PaydayDrillItem();var second=new Mod();
+        c.drillRequest.SelectChest(chest);c.drillRequest.BeginRemoteInvoke(drill);
+        second.drillRequest.Clear();
+        Check(c.drillRequest.RequestChest==chest && c.drillRequest.MatchesRemote(drill)
+            && second.drillRequest.RequestChest==null && !second.drillRequest.MatchesRemote(drill),"drill request belongs to this session");
+        c.drillRequest.Clear();
+        Check(c.drillRequest.RequestChest==null && !c.drillRequest.MatchesRemote(drill),"drill request retired");
         c.activeItemHealAppliedKeys.Add(other);c.activeItemEscapeAppliedKeys.Add(first);
         c.activeItemRopeAppliedKeys.Add(first);c.teleporterFlashApplied.Add(first);
         c.ClearActiveItemSlotReceipts(3);
@@ -582,7 +611,7 @@ namespace EtgMultiplayer {
 '@
 ) -join [Environment]::NewLine
 if ($stateFields.Count) {
-    $opts = $cs5.WithPreprocessorSymbols([string[]]@('ACTIVE_ITEM_AUTHORITY_BOUNDARY','ACTIVE_ITEM_RETIREMENT_WINDOW'))
+    $opts = $cs5.WithPreprocessorSymbols($defines)
     $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($active,$opts)
     if ($tree.GetRoot().ContainsDiagnostics) { throw "R18A fixture syntax: $($tree.GetDiagnostics())" }
     $copy = [Text.StringBuilder]::new($active)
@@ -601,14 +630,13 @@ if ($stateFields.Count) {
     for ($i=$positions.Count-1; $i -ge 0; $i--) { [void]$copy.Insert($positions[$i],'activeEffectsState.') }
     $active = $copy.ToString()
 }
-$active += [Environment]::NewLine + 'namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {' +
-    [Environment]::NewLine + ($spans -join [Environment]::NewLine) + [Environment]::NewLine + '}}'
+$active += [Environment]::NewLine + $spans.Substring($spans.IndexOf('namespace EtgMultiplayer'))
 if (!$OwnerMatrix) {
     Probe Active $active $activeUnits
 } else {
     # Reuse the full fixtures, with their normal defines and Framework references.
     # Only the enclosing declaration and accessibility change in the alternate tree.
-    $opts = $cs5.WithPreprocessorSymbols([string[]]@('ACTIVE_ITEM_AUTHORITY_BOUNDARY','ACTIVE_ITEM_RETIREMENT_WINDOW'))
+    $opts = $cs5.WithPreprocessorSymbols($defines)
     $refs = [Microsoft.CodeAnalysis.MetadataReference[]]@(foreach ($dll in 'mscorlib.dll','System.dll','System.Core.dll') {
         [Microsoft.CodeAnalysis.MetadataReference]::CreateFromFile("$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\$dll")
     })
@@ -653,6 +681,17 @@ if (!$OwnerMatrix) {
             $stream = [IO.MemoryStream]::new()
             try {
                 $result = $assembly.Emit($stream)
+                if ($name -ceq 'IdentityRosterCore' -and !$nested -and $i -eq 0) {
+                    $errors = @($result.Diagnostics | Where-Object Severity -eq 'Error')
+                    if (!$errors) { throw 'Private plugin roster unexpectedly visible to identity admission' }
+                    foreach ($errorItem in $errors) {
+                        $location = $errorItem.Location
+                        if ($errorItem.Id -cne 'CS0246' -or $location.SourceTree.FilePath -ne $byLeaf.get_Item('EtgMultiplayerIdentityAnnouncements.cs') -or
+                            $location.SourceTree.GetText([Threading.CancellationToken]::None).ToString($location.SourceSpan) -cne $name) { throw $errorItem.ToString() }
+                    }
+                    Write-Host 'R18A negative: private plugin roster unavailable to identity admission (CS0246)'
+                    continue
+                }
                 if (!$result.Success) { throw (($result.Diagnostics | Where-Object Severity -eq 'Error') -join [Environment]::NewLine) }
                 $images[$i] = $stream.ToArray()
             } finally { $stream.Dispose() }
@@ -662,12 +701,12 @@ if (!$OwnerMatrix) {
     $identity = Get-R18Images IdentityRosterCore $world $units
     $drill = Get-R18Images DrillRequestCore $active $activeUnits
     $label = 'nested','namespace'
-    foreach ($i in 0,1) { foreach ($d in 0,1) {
+    foreach ($i in $identity.Keys) { foreach ($d in $drill.Keys) {
         # Fresh assemblies isolate static fixture state for every pair.
         if ([Reflection.Assembly]::Load($identity[$i]).EntryPoint.Invoke($null,$null) -ne 0 -or
             [Reflection.Assembly]::Load($drill[$d]).EntryPoint.Invoke($null,$null) -ne 0) { throw "R18 pair $i/$d failed" }
         "R18A owner pair PASS identity=$($label[$i]) drill=$($label[$d])"
     } }
-    'R18A owner matrix PASS pairs=4 negativeControls=10 memoryOnly=true'
+    "R18A owner matrix PASS pairs=$($identity.Count*$drill.Count) declarationNegatives=10"
 }
-Write-Output 'R18A PASS failures=0 iterations=8192 allocatedBytes=0 wire=255 compat=410 nativeUnityExecution=false network=false'
+Write-Output 'R18A PASS failures=0 iterations=8192 allocatedBytes=0 nativeUnityExecution=false network=false'

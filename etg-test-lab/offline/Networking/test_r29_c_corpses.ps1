@@ -24,12 +24,18 @@ function Member($src,$prefix) {
     if ($matchesFound.Count -ne 1) {throw "Missing or ambiguous: $prefix"}
     $matchesFound[0].Value
 }
-$units=@(foreach($name in 'Corpses','ProjectileWire','Transport','TransportPolicy','Protocol','ReliableStream'){Unit $name})
+. (Join-Path $PSScriptRoot '../../../tools/test_input_index.ps1')
+$units=@(foreach($name in 'Corpses','ProjectileWire','Transport','TransportPolicy','Protocol','ReliableStream','EnemyReplicaRecoveryCore'){Unit $name})
 $world=[IO.File]::ReadAllText((Unit World)).Replace([string][char]13,'')
-$death=[IO.File]::ReadAllText((Unit DeathFx)).Replace([string][char]13,'')
+$deathPath=Unit DeathFx
+$death=[IO.File]::ReadAllText($deathPath).Replace([string][char]13,'')
+$native=[IO.File]::ReadAllText((Unit NativeCorpseCapture)).Replace([string][char]13,'')
+$hostPath=Unit CompatProjectileImpactVfx
+$deathHost=[IO.File]::ReadAllText($hostPath).Replace([string][char]13,'')
+$index=New-TestInputIndex -SourceFiles @($hostPath,$deathPath)
+$port=(Get-TestMember -Index $index -TypeName EtgMultiplayer.EtgMultiplayerPlugin -Kind NestedType -Name DeathFxPort).Node
 $vfx=[IO.File]::ReadAllText((Unit EnemyVfx)).Replace([string][char]13,'')
-$code=@(
-@'
+$stubs=@'
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -184,21 +190,25 @@ public partial class EtgMultiplayerPlugin {
         public static float AngleOf(int angle){return angle;}
     }
     struct EnemyDeathDescriptor {public int tintFlags,flags,angle;public Color deathTint;}
-    class EnemyState {public AIActor actor;public ushort wireId;public string guid;public Replica replica;}
+    class EnemyState {public AIActor actor;public ushort wireId;public string guid;public Replica replica;public bool displacerImage;}
     class Replica {public Replica rootPlayback;public void Restore(){}}
-    enum RetiringVisualReason {MissingEntry}
-    class Ledger {public bool Begin(int token,float t){return true;} public void Dispose(int n,RetiringVisualReason r,float t){}}
-    Ledger retiringVisuals=new Ledger();
+    internal enum RetiringVisualReason {MissingEntry}
+    internal class RetiringVisualLedger {public bool Begin(int token,float t){return true;} public void Dispose(int n,RetiringVisualReason r,float t){}}
+    RetiringVisualLedger retiringVisuals=new RetiringVisualLedger();
     readonly Dictionary<int,EnemyDeathPlayback> activeEnemyDeaths=new Dictionary<int,EnemyDeathPlayback>();
     readonly List<GameObject> corpseObjects=new List<GameObject>();
     int deathFxReplays,deathDescriptorsApplied,deathFxNativeCorpses,deathFxCorpsesBuilt,deathFxCorpseNoPrefab;
     int deathCorpseTintApplied,deathCorpseTintMissing;
-    bool IsDisplacerImage(EnemyState st,AIActor actor){return false;}
     Vector3 particlesAt;
-    void PresentDeathParticles(AIActor actor,EnemyDeathDescriptor? desc){particlesAt=actor.transform.position;}
-    IEnumerator PlayDeathAnimationThenCorpse(AIActor a,string g,int token,EnemyDeathDescriptor? d,ushort id,bool image){return null;}
     void StartCoroutine(IEnumerator routine){}
 '@
+$code=@(
+    $stubs.Replace('public class AIActor {','public class AIActor { public T GetComponent<T>() where T:class {return gameObject.GetComponent<T>();}').Replace(
+        'const int MaxPeers=', 'internal const int MaxPeers=').Replace(
+        'class Peer {', 'internal sealed class Peer {').Replace(
+        'long worldPacketsDroppedNoSession;', 'readonly EnemyReplicaRecoveryCore enemyReplicaRecovery = new EnemyReplicaRecoveryCore();')
+    $start=$native.IndexOf('        internal const byte MsgCorpseState =',[StringComparison]::Ordinal)
+    $native.Substring($start,$native.LastIndexOf('    }',[StringComparison]::Ordinal)-$start)
     Member $world 'private byte[] WrapWithScope('
     Member $world 'private byte[] WrapWorldPacket('
     Member $world 'private bool IsWorldSessionEnvelopeReady('
@@ -206,10 +216,29 @@ public partial class EtgMultiplayerPlugin {
     Member $world 'private SendResult TrySendWorldPacketToPeer('
     Member $vfx 'private sealed class EnemyVfxDyingBody'
     Member $vfx 'private AIActor EnemyVfxDyingBodyFor('
-    Member $death 'private sealed class EnemyDeathPlayback'
-    Member $death 'private void ReplayEnemyDeathVisuals('
-    Member $death 'private bool BuildNativeCorpse('
-    Member $death 'private static void TransferNativeCorpseShadow('
+    Member $deathHost 'private sealed class EnemyDeathPlayback'
+    Member $deathHost 'private struct DeathFxEnemy'
+    Member $deathHost 'private void ReplayEnemyDeathVisuals('
+    Member $deathHost 'private bool BuildNativeCorpse('
+    'internal struct DeathFxPort {'
+    foreach($node in $port.Members){
+        if($node.Declaration.Variables.Identifier.ValueText -ceq 'owner' -or $node.Identifier.ValueText -cin
+            'DeathFxPort','Ledger','Corpses','EffectTint','ZeroDirection','BeginPlayback','RemovePlayback',
+            'RegisterCorpseFollower','ReplayPendingDyingPosition','LogBoth','CountDeathFxReplays','CountDeathDescriptorsApplied',
+            'CountDeathFxCorpsesBuilt','CountDeathFxCorpseNoPrefab','CountDeathCorpseTintApplied','CountDeathCorpseTintMissing',
+            'CountDeathFxNativeCorpses'){$node.ToString()}
+    }
+    'internal void Particles(Vector3 at){owner.particlesAt=at;} }'
+    'class DisplacedImageController {}'
+    'static class EnemyDeathFxFlow {'
+    Member $death 'internal interface IEnemy'
+    Member $death 'internal static void ReplayEnemyDeathVisuals<T>('
+    Member $death 'internal static bool IsDisplacerImage<T>('
+    (Get-TestMember -Index $index -TypeName EtgMultiplayer.EnemyDeathFxFlow -Kind Method -Name HasCorpsePrefab).Source
+    Member $death 'internal static bool BuildNativeCorpse('
+    Member $death 'internal static void TransferNativeCorpseShadow('
+    'static void PresentDeathParticles(DeathFxPort port,AIActor actor,EnemyDeathDescriptor? desc){port.Particles(actor.transform.position);}'
+    'static IEnumerator PlayDeathAnimationThenCorpse(DeathFxPort port,AIActor actor,string guid,int token,EnemyDeathDescriptor? desc,ushort id,bool image){return null;} }'
 @'
     // Synchronous adapter: "lost" is an accepted packet lost after the send,
     // "result"/"refuse" are local failures. Reuse receive buffers by exact length.
@@ -334,7 +363,7 @@ public partial class EtgMultiplayerPlugin {
         two.result=SendResult.Sent;h.Tick(6);
         Check(two.accepted==6&&one.accepted==6,"exactly two accepted repeats per final position");
         body.transform.position=new Vector3(2.049f,0,1);h.sessionEpoch=0;h.Tick(4);
-        Check(one.attempts==6&&h.worldPacketsDroppedNoSession==8,"session gate leaves state dirty");
+        Check(one.attempts==6&&h.enemyReplicaRecovery.NoSessionDrops==8,"session gate leaves state dirty");
         h.sessionEpoch=9;h.Tick(4);
         body.transform.position=new Vector3(2.051f,0,1);h.Tick(1);
         Check(Near(fa.transform.position.x,2.1f),"quantization boundary below motion threshold");
@@ -542,7 +571,7 @@ public partial class EtgMultiplayerPlugin {
     }
     public static int Main(){
         TransportOpcodePolicy p;
-        Check(WireProtocol.Revision==255&&WireProtocol.CompatibilityRevision==403&&CorpseStateSendLimit==60,"wire constants");
+        Check(WireProtocol.Revision==255&&WireProtocol.CompatibilityRevision==415&&CorpseStateSendLimit==60,"wire constants");
         Check(EtgMultiplayerTransportPolicy.TryGet(0x87,out p)&&p.Channel==ChannelId.State
             &&p.Delivery==DeliveryKind.UnreliableNoDelay,"replaceable state policy");
         Check(EtgMultiplayerTransportPolicy.TryGet(0x89,out p)&&p.Channel==ChannelId.Event
