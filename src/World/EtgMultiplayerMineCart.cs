@@ -402,6 +402,8 @@ namespace EtgMultiplayer
 
         private void InstallMineCartHooks(Harmony harmony)
         {
+            harmony.Patch(AccessTools.Method(typeof(MineCartController), "HandlePlayerRiderInput"),
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("MineCartRiderInputPrefix")));
             MethodInfo interact = AccessTools.Method(typeof(MineCartController), "Interact",
                 new Type[] { typeof(PlayerController) });
             if (interact != null)
@@ -756,6 +758,19 @@ namespace EtgMultiplayer
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
             if (gm == null || gm.PrimaryPlayer != interactor) return true;  // 复制体（幽灵）不归这里管
             return plugin.TryLocalCartInteract(__instance, interactor);
+        }
+
+        public static bool MineCartRiderInputPrefix(MineCartController __instance, GameActor targetRider,
+            float targetElapsed, PathMover ___m_pathMover)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.personalPauseActive || targetRider == null || targetRider != plugin.personalPausePlayer)
+                return true;
+            plugin.personalPausePlayer.ZeroVelocityThisFrame = true;
+            if (targetElapsed > BraveTime.DeltaTime && (__instance.CurrentInhabitant == targetRider || __instance.CurrentInhabitant == null)
+                && ___m_pathMover.AbsPathSpeed / __instance.MaxSpeedPlayer < 0.3f)
+                ___m_pathMover.PathSpeed = Mathf.MoveTowards(___m_pathMover.PathSpeed, 0f, 4f * BraveTime.DeltaTime);
+            return false;
         }
 
         private bool TryLocalCartInteract(MineCartController cart, PlayerController player)
@@ -1509,7 +1524,6 @@ namespace EtgMultiplayer
                 if (!cartRiders.ContainsKey(key)) continue;   // 校验把最后一位也清掉了
                 SendCartState(key, false);
             }
-            TickHostEmptyCartBursts();
         }
 
         // ------------------------------------------------------------------
@@ -2057,7 +2071,21 @@ namespace EtgMultiplayer
                 ReleaseLocalCartRole(player);
             if (wanted == MineCartRolePassenger)
             {
+                if (mineCartState.cartPendingLeaveKey == key && Time.unscaledTime < mineCartState.cartPendingLeaveUntil) return;
                 if (mineCartState.cartLocalRole != MineCartRolePassenger) EnterLocalCartPin(player, handle.cart, slot);
+                else
+                {
+                    BraveInput input;
+                    if (!personalPauseActive && !GameManager.Instance.IsPaused && !player.WasPausedThisFrame
+                        && player.CurrentInputState == PlayerInputState.NoMovement && !(Minimap.HasInstance && Minimap.Instance.IsFullscreen)
+                        && TryGetBraveInput(player, out input) && input.ActiveActions != null && input.ActiveActions.InteractAction.WasPressed)
+                    {
+                        input.ActiveActions.InteractAction.Suppress();
+                        SendOrApplyCartLeave(key, handle.cart);
+                        ReleaseLocalCartRole(player);
+                        return;
+                    }
+                }
                 PinLocalPlayerToCart(player, handle, slot);
                 return;
             }
@@ -2166,8 +2194,6 @@ namespace EtgMultiplayer
         // 并且沿用原生的 1/16 单位死区，避免每帧抖动。
         private void PinLocalPlayerToCart(PlayerController player, MineCartHandle handle, int slot)
         {
-            if (handle != null && mineCartState.cartPendingLeaveKey == handle.key && Time.unscaledTime < mineCartState.cartPendingLeaveUntil)
-                return;
             Transform seat = handle.seat;
             if (seat == null || player.specRigidbody == null) { mineCartState.cartUnresolved++; return; }
             Vector2 anchor = (Vector2)seat.position + MineCartPassengerOffset(slot);
@@ -2238,17 +2264,17 @@ namespace EtgMultiplayer
             if (IsClient && mySlot <= 0) return;   // 槽位还没发下来：不知道自己是几号，什么都不做
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
             PlayerController player = gm != null ? gm.PrimaryPlayer : null;
-            if (player == null || player.IsGhost)
-            {
-                ReleaseLocalCartRole(player);
-                return;
-            }
-            if (settlementPending || settlementFinalized)
+            if (player == null || settlementPending || settlementFinalized)
             {
                 // 结算已经把本端身体冻结了（`FreezeLocalRunControls`）：不再跟它抢输入与位置，
                 // 也不再当权威（这一局到此为止，下一个楼层/新一局会 `ClearMineCartState`）。
                 ReleaseLocalCartRole(player);
                 return;
+            }
+            if (player.IsGhost)
+            {
+                ReleaseLocalCartRole(player);
+                if (IsClient) return;
             }
             if (IsClient)
             {
@@ -2258,12 +2284,13 @@ namespace EtgMultiplayer
             else
             {
                 TickHostMineCartAuthority();
+                TickHostEmptyCartBursts();
             }
             // "一人一辆"：席位补车 / 车-车例外 / 无主车归位（`MineCartSeats.cs`）。必须在镜像之前，
             // 否则这一帧才补出来的车要等到下一帧才认得出；单人时整条链在入口返回（原生行为零变化）。
             TickMineCartSeats();
             TickMineCartMirrors(dt);
-            TickLocalMineCartRole(player);
+            if (!player.IsGhost) TickLocalMineCartRole(player);
             LogCartAppearance();
         }
 

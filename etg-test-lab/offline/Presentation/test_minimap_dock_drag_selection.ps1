@@ -1,8 +1,13 @@
 #requires -Version 7.0
-param([string]$CoreDir = $env:ETGM_BEPINEX_CORE)
+param([string]$CoreDir = $env:ETGM_BEPINEX_CORE, [string]$NativeSource = $env:ETGM_DECOMPILED_ROOT)
 $ErrorActionPreference = 'Stop'
 $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
 $ui = Join-Path $root 'src/Gameplay/ItemsAndOther/UI'
+if (!$NativeSource) { $NativeSource = Join-Path $root 'decompiled' }
+$native = [IO.File]::ReadAllText((Join-Path $NativeSource 'MinimapUIController.cs'))
+$start = $native.IndexOf('Vector2 vector3 = BraveUtility.GetMinimapViewportPosition(vector2);')
+$release = $native.Substring($start, $native.IndexOf('m_isPanning = false;', $start) - $start)
+$mapFixture = & (Join-Path $PSScriptRoot '../World/test_plan_2359_f3_map_teleport.ps1') -DockFixture
 . (Join-Path $root 'tools/test_input_index.ps1')
 $index = New-TestInputIndex -SourceFiles (Join-Path $ui 'EtgMultiplayerMinimapDockDrop.cs')
 $methods = $index.Compilation.SyntaxTrees[0].GetRoot().DescendantNodes() | Where-Object {
@@ -10,18 +15,14 @@ $methods = $index.Compilation.SyntaxTrees[0].GetRoot().DescendantNodes() | Where
     $_.Identifier.ValueText -in 'MinimapUpdateDockDragPrefix','MinimapSelectDockItemPostfix','ClearMinimapDockDragState','ContainDockItem'
 } | ForEach-Object ToString
 $fixture = @"
-using System;
-using System.Collections.Generic;
-using System.Reflection;
 using System.Runtime.CompilerServices;
-using HarmonyLib;
-namespace EtgMultiplayer {
-struct Vector2 {
+$mapFixture
+public struct Vector2 {
     public float x,y;
     public static implicit operator Vector2(Vector3 point) { return new Vector2 { x=point.x,y=point.y }; }
-    public static float Distance(Vector2 left,Vector2 right) { return Math.Abs(left.x-right.x); }
+    public static float Distance(Vector2 left,Vector2 right) { return (float)Math.Sqrt(Math.Pow(left.x-right.x,2)+Math.Pow(left.y-right.y,2)); }
 }
-struct Vector3 {
+public struct Vector3 {
     public float x,y,z;
     public Vector3(float horizontal,float vertical,float depth) { x=horizontal;y=vertical;z=depth; }
     public Vector2 XY() { return this; }
@@ -33,36 +34,32 @@ static class Input {
     public static bool GetMouseButton(int button) { return phase==1; }
     public static bool GetMouseButtonUp(int button) { return phase==2; }
 }
-class View {
+public class View {
     public bool IsEnabled;
     public Vector3 ScreenToWorldPoint(Vector3 point) { return point; }
     public float PixelsToUnits() { return 1; }
 }
-class tk2dSprite {
+public class tk2dSprite {
     public Vector3 localPosition,position;
     public tk2dSprite transform { get { return this; } }
     public Vector2 WorldCenter { get { return position; } }
 }
-class PassiveItem {
+public class PassiveItem {
     public PlayerController Owner;
     public bool allowed=true;
     public bool CanActuallyBeDropped(PlayerController player) { return allowed && Owner==player; }
 }
-class PlayerController {
+public partial class PlayerController {
     public bool IsGhost,IsInputOverridden;
     public List<PassiveItem> passiveItems=new List<PassiveItem>();
     public PassiveItem dropped;
     public void DropPassiveItem(PassiveItem item) { dropped=item; passiveItems.Remove(item); }
 }
-class GameManager {
-    public static bool HasInstance=true;
-    public static GameManager Instance=new GameManager();
+public partial class GameManager {
     public bool IsPaused;
-    public PlayerController PrimaryPlayer;
 }
-class Minimap {
+public partial class Minimap {
     public static bool HasInstance=true;
-    public static Minimap Instance=new Minimap();
     public bool IsFullscreen=true,HeldOpen=true;
 }
 class Pixelator {
@@ -75,30 +72,32 @@ class BraveInput {
     public bool IsPressed;
     public bool IsKeyboardAndMouse() { return true; }
 }
-static class Screen { public static float height=1000; }
-class Tuple<TFirst,TSecond> { public TFirst First; public TSecond Second; }
-class MinimapUIController {
+static class Screen { public static int width=1000,height=1000; }
+static class BraveUtility {
+    public static Vector2 GetMinimapViewportPosition(Vector2 point) { return new Vector2 { x=point.x/Screen.width,y=point.y/Screen.height }; }
+}
+public class dfSprite {}
+public class Tuple<TFirst,TSecond> { public TFirst First; public TSecond Second; }
+public partial class MinimapUIController {
     public View minimapCamera=new View(),DockPanel=new View(),DropItemButton,DropItemButtonForeign;
     public bool m_active=true;
     public int m_targetDockIndex,m_selectedDockItemIndex=-1;
     public List<Tuple<tk2dSprite,PassiveItem>> dockItems=new List<Tuple<tk2dSprite,PassiveItem>>();
     [MethodImpl(MethodImplOptions.NoInlining)]
     public void SelectDockItem(int index,int panel) { m_selectedDockItemIndex=index; m_targetDockIndex=panel; }
+    public float m_panPixelDistTravelled;
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public void Update() {
+        if (Input.GetMouseButtonUp(0)) {
+            Vector2 vector2=Input.mousePosition;
+            $release
+        }
+    }
 }
-class EtgMultiplayerPlugin {
-    static EtgMultiplayerPlugin Instance;
-    bool localDowned,personalPauseActive;
-    static FieldInfo minimapUiActiveField=typeof(MinimapUIController).GetField("m_active"),
-        minimapUiDockItemsField=typeof(MinimapUIController).GetField("dockItems"),
-        minimapUiSelectedIndexField=typeof(MinimapUIController).GetField("m_selectedDockItemIndex"), minimapUiIsPanningField;
-    static MethodInfo minimapUiDeselectMethod;
-    static bool minimapDockDragging,minimapDockDragMoved,minimapDockSuppressTeleport;
-    static PassiveItem minimapDockDraggedItem;
-    static tk2dSprite minimapDockDraggedSprite;
-    static Vector2 minimapDockDragStartMouse;
-    static Vector3 minimapDockDragOriginLocal;
-    static float minimapDockDragWorldZ;
-    static MinimapUIController minimapDockDragController;
+namespace EtgMultiplayer {
+public partial class EtgMultiplayerPlugin {
+    bool personalPauseActive;
+    static void MinimapUpdateDockHoverPostfix() {}
     static void TryGetBraveInput(int slot,out BraveInput input) { input=new BraveInput(); }
     static bool IsMinimapDockTooltipBlocked() { return false; }
     static void ClearMinimapDockHoverState() {}
@@ -107,6 +106,7 @@ class EtgMultiplayerPlugin {
     static float DockTopScreenY(MinimapUIController map) { return 0; }
     $($methods -join "`n")
     static bool nearest,skip;
+    static int releaseErrors;
     public static bool SelectPrefix(ref int index) {
         if (nearest && Input.mousePosition.x>9) index=1;
         return !skip;
@@ -115,7 +115,7 @@ class EtgMultiplayerPlugin {
         ClearMinimapDockDragState(false);
         nearest=rewrite; skip=veto;
         var map=new MinimapUIController { m_selectedDockItemIndex=0 };
-        var player=GameManager.Instance.PrimaryPlayer=new PlayerController();
+        var player=GameManager.Instance.AllPlayers[0]=new PlayerController();
         for(int slot=0;slot<2;slot++) {
             var item=new PassiveItem { Owner=player,allowed=!blocked };
             player.passiveItems.Add(item);
@@ -123,17 +123,41 @@ class EtgMultiplayerPlugin {
         }
         PassiveItem intended=expected<0 ? null : player.passiveItems[expected];
         Input.phase=0; Input.mousePosition=new Vector3(cursor,0,0);
-        MinimapUpdateDockDragPrefix(map);
+        map.Update();
         map.SelectDockItem(0,panel);
         if (minimapDockDragging!=(expected>=0)) throw new Exception(label+": wrong drag state");
         if (expected>=0 && (minimapDockDraggedItem!=intended || minimapDockDraggedSprite!=map.dockItems[expected].First || minimapDockDragWorldZ!=expected))
             throw new Exception(label+": drag disagrees with selection");
         map.dockItems.Reverse();
         Input.phase=1; Input.mousePosition=new Vector3(cursor,click ? 0 : 90,0);
-        MinimapUpdateDockDragPrefix(map);
+        map.Update();
         Input.phase=2;
-        MinimapUpdateDockDragPrefix(map);
+        map.Update();
         if (player.dropped!=(blocked || click ? null : intended) || minimapDockDragging) throw new Exception(label+": wrong release");
+    }
+    static void Release(bool client,string gesture) {
+        var plugin=New();
+        plugin.Receive(16);
+        plugin.HasManualPeer=client;
+        var map=plugin.controller;
+        var player=plugin.one;
+        var item=new PassiveItem { Owner=player,allowed=gesture!="blocked" };
+        player.passiveItems.Add(item);
+        map.dockItems.Add(new Tuple<tk2dSprite,PassiveItem> { First=new tk2dSprite { position=new Vector3(400,50,0) }, Second=item });
+        bool normal=gesture=="map";
+        var start=new Vector3(400,normal ? 350 : 50,0);
+        var end=new Vector3(400,gesture=="click" ? 50 : 350,0);
+        Input.phase=0; Input.mousePosition=start; map.Update();
+        if (!normal) map.SelectDockItem(0,0);
+        if (gesture=="still" || gesture=="drag") {
+            Input.phase=1; Input.mousePosition=gesture=="still" ? start : end; map.Update();
+        }
+        Input.phase=2; Input.mousePosition=end; map.Update();
+        string result=(client ? "client " : "host ")+gesture+" dropped="+(player.dropped==item)+" requests="+plugin.sent.Count+" native="+map.nativeEntries;
+        Console.WriteLine(result);
+        bool drop=!normal && gesture!="click" && gesture!="blocked";
+        if ((player.dropped==item)!=drop || minimapDockDragging || plugin.sent.Count!=(normal && client ? 1 : 0)
+            || (plugin.sent.Count!=0 && !plugin.SentRequest(0,1)) || map.nativeEntries!=(normal && !client ? 1 : 0)) releaseErrors++;
     }
     static int Main(string[] args) {
         try { Run(args); return 0; }
@@ -141,12 +165,10 @@ class EtgMultiplayerPlugin {
     }
     static void Run(string[] args) {
         var method=typeof(MinimapUIController).GetMethod("SelectDockItem");
-        var ours=new Harmony("fixture.dock.drag");
         var peer=new Harmony("fixture.dock.select");
-        Action observe=()=>ours.Patch(method,postfix:new HarmonyMethod(typeof(EtgMultiplayerPlugin),"MinimapSelectDockItemPostfix"));
-        if(args[0]=="drag-first") observe();
+        if(args[0]=="drag-first") New();
         peer.Patch(method,prefix:new HarmonyMethod(typeof(EtgMultiplayerPlugin),"SelectPrefix"));
-        if(args[0]=="select-first") observe();
+        if(args[0]=="select-first") New();
         Check("vanilla first",9.5f,false,0);
         Check("nearest",9.5f,true,1);
         Check("tie",9,true,0);
@@ -155,6 +177,10 @@ class EtgMultiplayerPlugin {
         Check("veto",9.5f,true,-1,0,true);
         Check("not droppable",9.5f,true,1,blocked:true);
         Check("click only",9.5f,true,1,click:true);
+        nearest=skip=false;
+        foreach (bool client in new[] { false,true })
+            foreach (string gesture in new[] { "map","click","drag","fast","still","blocked","map" }) Release(client,gesture);
+        Check(releaseErrors==0,"wrong releases: "+releaseErrors);
         Console.WriteLine("PASS dock selection: "+args[0]);
     }
 }

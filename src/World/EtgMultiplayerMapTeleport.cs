@@ -100,9 +100,8 @@ namespace EtgMultiplayer
             if (target == null) return false;
 
             EtgMultiplayerPlugin plugin = Instance;
-            // 无会话 / 主机：本地语义与原生一致（主机是权威，自己传自己；单机零变化）。
             if (plugin == null || !plugin.sessionStarted) return true;
-            if (!plugin.IsClient) return true;
+            if (!plugin.IsClient) return plugin.LocalCartKey() == 0;
             plugin.RequestMapTeleport(target);
             return false;
         }
@@ -120,6 +119,7 @@ namespace EtgMultiplayer
         {
             PlayerController[] players;
             if (mapTeleportArrival != null) return;
+            if (mapTeleportPendingRoom == target && mapTeleportRequest.IsPendingOn(myFloor)) return;
             if (!CanDispatchMapTeleport(target, out players))
             {
                 if (target != null && (!target.RevealedOnMap || !target.TeleportersActive))
