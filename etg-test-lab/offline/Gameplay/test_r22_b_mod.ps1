@@ -12,7 +12,7 @@ $byLeaf = Get-H2UnitIndex (Join-Path $root 'src')
 function Source($file, $name = 'EtgMultiplayerPlugin', $old = $false) {
     $path = "src/EtgMultiplayer$file.cs"
     if ($old) {
-        $raw = (git --no-pager --no-optional-locks -C $root show "023f45f6:$path") -join [Environment]::NewLine
+        $raw = (git --no-pager --no-optional-locks --no-replace-objects --no-lazy-fetch -C $root show --no-textconv --no-ext-diff "023f45f6:$path") -join [Environment]::NewLine
         if ($LASTEXITCODE) { throw "Missing mixed-version baseline: $path" }
     } else { $raw = [IO.File]::ReadAllText($byLeaf.get_Item("EtgMultiplayer$file.cs")) }
     $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($raw)
@@ -71,28 +71,27 @@ function Nested($type,$name) {
     if ($nodes.Count -ne 1) { throw "Expected one ${name} in $($type.Identifier.ValueText)" }
     $nodes[0]
 }
-$ownership = Source GunSoulResetOwnershipCore
-$owner = Nested $ownership GunSoulResetOwnershipCore
+$owner = Source GunSoulResetOwnershipCore GunSoulResetOwnershipService
 $bonfire = Nested $reset GunSoulBonfireRecoveryCore
 $recovery = Source GunSoulWorld
 $recoveryFlow = Source GunSoulWorldRecovery GunSoulWorldRecoveryFlow
 $identityHost = Source SessionAuthorityAccess
 $admission = Source IdentityAnnouncements IdentityAnnouncementAdmission
-$members = @(
-    Pick $mod MaxPeers
-    Pick $reset @('GunSoulResetBytes','GunSoulRoomReward','localGunSoulWaiting','localGunSoulCursedMaximum','bonfireRecovery',
-        'gunSoulSequence','gunSoulSendAt','gunSoulVisitedRooms','TryBeginGunSoulReset','TickGunSoulReset','HandleGunSoulReset','SendGunSoulAck','HandleGunSoulAck')
-    Pick $ownership @('gunSoulResetOwnership','gunSoulReset','gunSoulCompletedSequence','GunSoulResetReadView','GunSoulResetFrameView')
-    'private sealed class GunSoulResetOwnershipCore {'
-    Pick $owner @('gunSoulCompletedSequence','gunSoulReset','gunSoulRoutine','CompletedSequence','View','GunSoulResetPlan',
-        'TryBeginGunSoulReset','RunGunSoulWorld','TickGunSoulReset','HandleGunSoulReset','HandleGunSoulResetFrame','HandleGunSoulAck','CaptureGunSoulTopology','GunSoulRoomShouldReset')
+$service = @(
+    (Source GunSoulResetOwnershipCore GunSoulResetReadView).ToString()
+    (Source GunSoulResetOwnershipCore GunSoulResetFrameView).ToString()
+    'internal sealed class GunSoulResetOwnershipService {'
+    Pick $owner @('gunSoulSequence','gunSoulSendAt','gunSoulReset','gunSoulRoutine','Sequence','CompletedSequence','View','GunSoulResetPlan',
+        'TryBeginGunSoulReset','RunGunSoulWorld','TickGunSoulReset','HandleGunSoulReset','HandleGunSoulAck','CaptureGunSoulTopology',
+        'RunningPlan','GunSoulRoomShouldReset')
+    $owner.Members | Where-Object { $_.Identifier.ValueText -ceq 'HandleGunSoulResetFrame' } | ForEach-Object ToString
     # The same native preparation/finish and journal seams as before. Observers only read the actual, now-private plan.
 @'
-    void PrepareGunSoulPlayer(EtgMultiplayerPlugin plugin) { gunSoulReset.localReady=true; gunSoulReset.receipts[plugin.mySlot]=1; }
-    void RememberGunSoulWorldPlan(EtgMultiplayerPlugin plugin,GunSoulResetPlan plan) {}
-    bool FinishGunSoulReset(EtgMultiplayerPlugin plugin) { return true; }
-    void BeginGunSoulWorldRecovery(EtgMultiplayerPlugin plugin) { plugin.BeginGunSoulWorldRecovery(); }
-    void HandleGunSoulWorldRequest(EtgMultiplayerPlugin plugin,byte[] packet,int slot) { plugin.HandleGunSoulWorldRequest(packet,slot); }
+    void PrepareGunSoulPlayer(GunSoulResetHost host) { gunSoulReset.localReady=true; gunSoulReset.receipts[host.LocalSlot]=1; }
+    void RememberGunSoulWorldPlan(GunSoulResetHost host,GunSoulResetPlan plan) {}
+    bool FinishGunSoulReset(GunSoulResetHost host) { return true; }
+    void BeginGunSoulWorldRecovery(GunSoulResetHost host) { throw new Exception("unexpected recovery"); }
+    void HandleGunSoulWorldRequest(GunSoulResetHost host,byte[] packet,int slot) { throw new Exception("unexpected recovery"); }
     internal int ObservedStepCount {get{return gunSoulReset.steps.Count;}}
     internal int ObservedStepX {get{return gunSoulReset.steps[gunSoulReset.stepCursor].x;}}
     internal byte ObservedMembers {get{return gunSoulReset.frame.members;}}
@@ -103,6 +102,24 @@ $members = @(
     internal byte[] EncodeObservedFrame(byte revision) {return GunSoulResetWire.Encode(gunSoulReset.frame,revision);}
 }
 '@
+)
+$members = @(
+    Pick $mod @('MaxPeers','PluginVersion')
+    Pick $reset @('GunSoulResetBytes','GunSoulRoomReward','localGunSoulWaiting','localGunSoulCursedMaximum','bonfireRecovery',
+        'gunSoulResetOwnership','gunSoulReset','gunSoulCompletedSequence','gunSoulSequence','gunSoulVisitedRooms',
+        'TryBeginGunSoulReset','TickGunSoulReset','HandleGunSoulReset','SendGunSoulAck','HandleGunSoulAck')
+    'private static class GunSoulResetOwnershipCore {'
+    Pick (Nested $reset GunSoulResetOwnershipCore) @('Current','GunSoulRoomShouldReset')
+    '} internal struct GunSoulResetHost {'
+    Pick (Nested $reset GunSoulResetHost) @('owner','GunSoulResetHost','ResetView','World','IsClient','Slot','LocalSlot','BonfirePending',
+        'CursedMaximum','ClientRecoveryRequired','HostResumeRequired','Recovering','OnlineResultApplied','TopologyCount','TopologyAt',
+        'TryGetMember','IsDown','WaitingForReset','ParticipantForSlot','Deaths','ResetMapTeleportPending','CommitSelectedRevival',
+        'TickRecoveryAndBonfire','AcceptRecoveryReceipt','MarkPlanApplied','CaptureRetirements','ReceiveWorldFrame','LivePlayerReady',
+        'AcknowledgeBonfire','Ack','Broadcast','BroadcastCoopLife','Visited','RoomReward','SetReward','RetireRoomEnemies')
+    '} internal struct GunSoulWorldRecoveryPort {'
+    Pick (Nested $recovery GunSoulWorldRecoveryPort) @('owner','GunSoulWorldRecoveryPort','State','Revision','AppliedTopology',
+        'HistoryApplied','WorldReady','StartRoutine')
+    '}'
     'private sealed class GunSoulBonfireRecoveryCore {'
     Pick $bonfire @('localGunSoulCursedMaximum','localBonfireSequence','pendingGunSoulBonfire','gunSoulBonfireSendAt','CursedMaximum','HasPending','ResendIfDue','Acknowledge')
     '} private sealed class LocalRecoveryVitalsCore {'
@@ -110,9 +127,10 @@ $members = @(
     '}'
     Pick (Source Vitals) localRecoveryVitals
     'private sealed class GunSoulWorldRecoveryState {'
-    Pick (Nested $recovery GunSoulWorldRecoveryState) @('progress','gunSoulWorldPendingLive','HistoryApplied','ResumePendingLive')
+    Pick (Nested $recovery GunSoulWorldRecoveryState) @('progress','gunSoulWorldPendingLive','HistoryApplied','Recovering','Ready','ResumePendingLive')
     '}'
-    Pick $recovery @('gunSoulWorldState','gunSoulWorldProgress','gunSoulOnlineReceipt','GunSoulOnlineWorldReceiptCore')
+    Pick $recovery @('gunSoulWorldState','gunSoulWorldProgress','gunSoulOnlineReceipt','GunSoulOnlineWorldReceiptCore',
+        'gunSoulWorldAppliedPlans','gunSoulWorldRecovering','gunSoulWorldRecoveryReady')
     'private sealed class ClientRecoveryProgressCore {'
     Pick (Source ClientRecoveryProgressCore ClientRecoveryProgressCore) @('clientRecoveryTimer','RequestPersistence')
     '}'
@@ -140,6 +158,7 @@ $members = @(
     'TickNetworkRooms(dt); }'
 )
 $types = @(
+    $service
     (Source IdentityAnnouncements IdentityAnnouncementCursor).ToString()
     'internal static class IdentityAnnouncementAdmission {'
     Pick $admission @('State','IdentityAnnouncementSequenceCore','ContextCurrent','Current','Admitted')
@@ -153,7 +172,7 @@ $types = @(
     (Source CoordinatedRestartFlagsCore CoordinatedRestartFlagsCore).ToString()
     (Source DrillRooms DrillRoomSentSequenceCore).ToString()
     'public static class WireProtocol {'
-    Pick (Source Protocol WireProtocol) @('Magic','Revision','CompatibilityRevision')
+    Pick (Source Protocol WireProtocol) @('Magic','Revision','CompatibilityRevision','MaxPeers')
     '}'
     (Source IdentityRosterCore IdentityRosterCore).ToString()
     (Source Protocol WireSessionKey).ToString()
@@ -177,6 +196,7 @@ using System.Runtime.InteropServices;
 using UnityEngine;
 using Access = EtgMultiplayer.EtgMultiplayerPlugin.IdentityAnnouncementAccess;
 using Peer = EtgMultiplayer.EtgMultiplayerPlugin.Peer;
+using GunSoulResetHost = EtgMultiplayer.EtgMultiplayerPlugin.GunSoulResetHost;
 namespace UnityEngine {
     public static class Time { public static float unscaledTime, realtimeSinceStartup; }
     public class Coroutine {}
@@ -350,14 +370,8 @@ $fixture = @'
         readonly Dictionary<int,PlayerVitals> playerVitals=new Dictionary<int,PlayerVitals>();
         readonly Dictionary<int,EnemyState> enemyStates=new Dictionary<int,EnemyState>();
         readonly HashSet<int> silentRetiredEnemyIds=new HashSet<int>();
-        readonly HashSet<uint> gunSoulWorldAppliedPlans=new HashSet<uint>();
-        GunSoulWorldTransfer gunSoulWorldPendingLive;
-        bool clientRecoveryRequired,clientHostResumeRequired,CheckpointLocalBlocked,gunSoulWorldRecovering;
+        bool clientRecoveryRequired,clientHostResumeRequired,CheckpointLocalBlocked;
         object clientCheckpointBarrier;
-        bool gunSoulWorldOnlineResultApplied,gunSoulWorldRecoveryReady;
-        uint gunSoulWorldHistoryApplied;
-        float clientRecoveryTimer;
-        void HandleGunSoulWorldRequest(byte[] p,int slot){throw new Exception("unexpected recovery");}
         void CompleteGunSoulWorldRecovery(){}
         void MarkClientRecoveryDirty(){}
         void ResetMapTeleportPending(){}
@@ -496,12 +510,18 @@ $fixture = @'
                 && BitConverter.ToUInt32(h.output[0],52)==7,"native visits all rooms incl. late creation, two fragments");
             c.inbox.Enqueue(h.output[1]);c.Frame(.66f);
             Check(c.worldRuns==0 && c.gunSoulResetOwnership.ObservedParts==0 && c.gunSoulReset.frame.topologyCut==7,"early fragment records cut but not progress");
+            c.inbox.Enqueue(h.output[0]);c.Frame(.67f);
+            Check(c.drillRoomAppliedSequence==6 && c.gunSoulResetOwnership.ObservedParts==0,"even locally resolvable steps wait for topology");
             h.Frame(.68f);h.Pass(c);c.Frame(.69f);
             Check(c.drillRoomAppliedSequence==7 && h.drillTicks>0 && h.normalRooms==0,"paused phase 2 retry and install");
             c.Pass(h);h.Frame(.85f);
             Check(h.output.Count==2 && h.worldRuns==1,"phase 2 reissue, no native rerun");
+            GunSoulResetWire.Frame foreign;
+            Check(GunSoulResetWire.TryRead(h.output[0],ProtocolRevision,out foreign),"decode first fragment");
+            foreign.participant=c.playerId;
+            c.inbox.Enqueue(GunSoulResetWire.Encode(foreign,ProtocolRevision));
             c.inbox.Enqueue(h.output[1]);c.inbox.Enqueue(h.output[1]);c.Frame(.86f);
-            Check(c.worldRuns==0 && c.gunSoulResetOwnership.ObservedParts==1,"duplicate last part is not completion");
+            Check(c.worldRuns==0 && c.gunSoulResetOwnership.ObservedParts==1,"foreign first part and duplicate last part are not completion");
             c.inbox.Enqueue(h.output[0]);c.Frame(.87f);
             Check(c.worldRuns==1 && c.replays==35 && c.gunSoulResetOwnership.ObservedLocalDone,"out of order replay once");
             c.Pass(h);h.Frame(.90f);h.Pass(c);c.Frame(.92f);c.Pass(h);h.Frame(.94f);
@@ -654,7 +674,8 @@ $tests = @'
             return bytes;
         }
         public static string Run(){
-            Check(Wire403.Revision==255 && Wire403.CompatibilityRevision==403 && WireProtocol.Revision==255 && WireProtocol.CompatibilityRevision==410,"wire revision");
+            Check(Wire403.Revision==255 && Wire403.CompatibilityRevision==403 && WireProtocol.Revision==255
+                && WireProtocol.CompatibilityRevision>=410 && WireProtocol.CompatibilityRevision==new Version(PluginVersion).Minor,"wire revision");
             Live();Mixed();Carry();DelayedCharacter();long bytes=Warm();
             return "R22B PASS checks="+checks+" failures=0 warm="+N+" allocatedBytes="+bytes
                 +" legacy=023f45f6 wire="+WireProtocol.Revision+" compat="+WireProtocol.CompatibilityRevision
