@@ -2,6 +2,21 @@
   "schemaVersion": 1,
   "tests": [
     {
+      "path": "offline/Gameplay/test_player_damage_routing.ps1",
+      "capabilities": ["offline", "source", "compiler"],
+      "review": "Exercises sword and instant damage routing, veto, attribution and nearby targets with in-memory actors."
+    },
+    {
+      "path": "offline/Gameplay/test_gunsoul_pile.ps1",
+      "capabilities": ["offline", "source", "compiler"],
+      "review": "Exercises owner pickup, drop retirement, persistence and exception cleanup without save files."
+    },
+    {
+      "path": "offline/World/test_daisuke_payment.ps1",
+      "capabilities": ["offline", "source", "compiler"],
+      "review": "Checks the real foyer payment prefix against client, host and unrelated FSM states."
+    },
+    {
       "path": "offline/Session/test_roster_loading.ps1",
       "capabilities": ["offline", "source", "compiler"],
       "review": "Checks roster publication, binding retirement and pose admission across loading deadlines."
@@ -1122,7 +1137,7 @@
         "source",
         "compiler"
       ],
-      "review": "Checks Rat chest ownership, rollback and reward retry."
+      "review": "Checks Rat chest ownership, directed pickup publication, retries, late join, pending rejection and pickup commit."
     },
     {
       "path": "offline/Gameplay/test_plan_2364_bracket_key.ps1",
@@ -5018,7 +5033,7 @@
         "compiler",
         "scratch"
       ],
-      "review": "Checks admitted-slot traces and publication of clean recovery links."
+      "review": "Checks decoded slot admission, recovery barrier binding and suspension, reassignment and replay."
     },
     {
       "path": "offline/Session/test_session_authority_core.ps1",
