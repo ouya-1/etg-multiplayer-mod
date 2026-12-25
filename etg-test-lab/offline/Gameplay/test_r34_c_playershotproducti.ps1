@@ -3,70 +3,9 @@
 param([switch]$Baseline)
 $ErrorActionPreference = 'Stop'
 
-function Resolve-EtgmSrc([string]$Root, [string]$FileName) {
-    $hits = @(Get-ChildItem -LiteralPath (Join-Path $Root 'src') -Recurse -File -Force -Filter $FileName |
-        Where-Object Name -eq $FileName)
-    if ($hits.Count -ne 1) { throw "Expected one $FileName under src, found $($hits.Count)" }
-    $hits[0].FullName
-}
-
-function Resolve-EtgmGitSrc([string]$Root, [string]$Revision, [string]$FileName) {
-    $hits = @(git --no-pager --no-optional-locks --no-lazy-fetch -c core.quotePath=false -C $Root ls-tree -r --name-only --end-of-options $Revision -- src |
-        Where-Object { [IO.Path]::GetFileName($_) -ceq $FileName })
-    if ($LASTEXITCODE -or $hits.Count -ne 1) { throw "Expected one $FileName under src at $Revision, found $($hits.Count)" }
-    "${Revision}:$($hits[0])"
-}
-
-$root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
-function Safe($path) {
-    if ((Get-Item -LiteralPath $path -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
-        throw "Unexpected link: $path"
-    }
-}
-for ($p = $PSScriptRoot; $p; $p = Split-Path -Parent $p) { Safe $p }
-Safe (Join-Path $root 'src')
-function Read($name) {
-    $file = if ([IO.Path]::GetDirectoryName($name)) { Join-Path $root $name } else { Resolve-EtgmSrc $root $name }
-    Safe $file
-    [IO.File]::ReadAllText($file).Replace([string][char]13,'')
-}
-function Slice($s,$a,$b) {
-    $i = $s.IndexOf($a,[StringComparison]::Ordinal)
-    if ($i -lt 0) { throw "Missing $a" }
-    $j = $s.IndexOf($b,$i+$a.Length,[StringComparison]::Ordinal)
-    if ($j -lt 0) { throw "Missing $b" }
-    $s.Substring($i,$j-$i)
-}
-$producer = Read 'EtgMultiplayerPlayerShotProduction.cs'
-if ($Baseline) {
-    $env:GIT_NO_LAZY_FETCH = '1'
-    $before = git --no-pager --no-optional-locks -c core.fsmonitor=false -C $root show --no-ext-diff --no-textconv (Resolve-EtgmGitSrc $root 'HEAD' 'EtgMultiplayerPlayerShotProduction.cs')
-    if ($LASTEXITCODE) { throw 'Missing HEAD producer' }
-    $producer = $before -join [char]10
-    Write-Host 'NEGATIVE CONTROL: HEAD producer'
-}
-$stub = Read 'etg-test-lab/offline/Gameplay/PlayerShotModelTests.cs'
-$prior = Read 'etg-test-lab/offline/Gameplay/test_r31_b_playershots.ps1'
-$coalesce = @(Get-ChildItem -LiteralPath (Join-Path $root 'src') -Recurse -File -Force -Filter 'EtgMultiplayerModSendCoalesce.cs')
-if ($coalesce.Count -ne 1) { throw "Expected one EtgMultiplayerModSendCoalesce.cs, found $($coalesce.Count)" }
-$mod = Read ([IO.Path]::GetRelativePath($root, $coalesce[0].FullName))
-$net = Read 'EtgMultiplayerProjectileNativeCapture.cs'
-$shots = Read 'EtgMultiplayerPlayerShots.cs'
-$wire = Read 'EtgMultiplayerProtocol.cs'
-# Reuse C# setup text only, not earlier PowerShell runners or their assertions.
-$cs = 'using System.Text;' + [char]10 + (Slice $stub 'using System;' 'internal static class CompatShotShell')
-$cs = $cs.Replace('public class Collection {','public class Collection { public int GetInstanceID() { return GetHashCode(); }')
-$cs += Slice $stub 'public enum ChannelId' 'private static bool ProjectileMatches('
-$cs += Slice $net 'private static bool ProjectileMatches(' 'private void RegisterHostProjectile('
-$cs += Slice $stub 'private static tk2dSprite CreateRocketSprite(' 'private SendResult TrySendTo('
-$cs += Slice $stub 'private void LogBoth(' 'private void Step('
-$cs += (Slice $mod 'private readonly Dictionary<PeerHandle, Peer> pendingTransportRecovery' ';') + ';'
-$cs += Slice $shots 'private const byte MsgPlayerShots' 'private void InstallPlayerShotHooks('
-$cs += Slice $shots 'private static ulong PlayerShotKey(' 'private struct RemoteCasingTrigger'
-$cs += $shots.Substring($shots.IndexOf('private void RelayPlayerShotPacket('))
-$cs += Slice $wire 'namespace EtgMultiplayer' 'public struct WireSessionKey'
-$cs += (Slice $wire 'public struct WireEnvelope' 'public sealed class RemotePoseGate') + '}' + [char]10
-$cs += $producer.Substring($producer.IndexOf('namespace EtgMultiplayer')) + [char]10
+. (Join-Path $PSScriptRoot 'PlayerShotModelFixture.ps1')
+$prior = Read (Join-Path $PSScriptRoot 'test_r31_b_playershots.ps1')
+$cs = New-ShotModelFixture (Read (Unit PlayerShots)) (Candidate PlayerShotProduction)
 $cs += 'namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {'
 $cs += Slice $prior 'const int Warm = 8192;' 'SendResult TrySendTo('
 $cs += Slice $prior 'static byte[] Pose(' 'void Expire('
@@ -144,6 +83,18 @@ $cs += @'
             Require(poses==expectedPoses && playerShotProductionSendFailures==0 && pendingTransportRecovery.Count==0,
                 "pose starvation, invalid output or unnecessary recovery");
         }
+        static void WrongBinding() {
+            var sender=Host();
+            var owner=sender.remotePlayers[1];
+            sender.currentEnvelopeBinding=sender.remotePlayers[2].originBinding;
+            sender.RelayPlayerShotPacket(Pose(7,1),owner.handle,false);
+            sender.RelayPlayerShotPacket(Pose(7,2,1,true),owner.handle,true);
+            sender.Tick(0);
+            Require(sender.packets==0 && sender.teammateShots.Count==0 && !sender.IsTeammateShotEnded(1,7)
+                && owner.highestPlayerShotId==0,"foreign envelope accepted");
+            sender.Enqueue(7); sender.Tick(0);
+            Require(sender.copies[2,7]==1 && sender.copies[3,7]==1,"valid owner lost after foreign envelope");
+        }
         static void Continuous() {
             var p=ActiveHost();
             p.receiver=Client(2);
@@ -211,8 +162,9 @@ $cs += @'
                 "warm allocation or retry coverage");
         }
         public static int Run() {
-            Require(ProtocolRevision==255 && WireProtocol.CompatibilityRevision==403 && PlayerShotSendBudget==12
+            Require(ProtocolRevision==255 && WireProtocol.CompatibilityRevision==ShotCompatibility && PlayerShotSendBudget==12
                 && MaxPeers==3 && PlayerShotEndRepeatWindow==1f && Warm>=5000,"contract");
+            Case("reject wrong envelope binding before relay",WrongBinding);
             Case("unique sequences plus lost first copy",Continuous);
             Case("single spare rotates across targets",OneSpare);
             Case("WouldBlock is isolated by target",Backpressure);
@@ -225,31 +177,4 @@ $cs += @'
     }
 }
 '@
-$files = foreach ($name in 'PlayerShotLease','ProjectileMotion','ProjectileWire','CompatShotShellWire','AllocA1Pilot') {
-    $path = Resolve-EtgmSrc $root "EtgMultiplayer$name.cs"
-    Safe $path
-    $path
-}
-$csc = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
-$dir = Join-Path ([IO.Path]::GetTempPath()) ('.r34c-' + [guid]::NewGuid().ToString('N'))
-$source = Join-Path $dir 'Fixture.cs'
-$dll = Join-Path $dir 'Fixture.dll'
-$oldTemp, $oldTmp = $env:TEMP, $env:TMP
-New-Item -ItemType Directory -Path $dir -ErrorAction Stop | Out-Null
-try {
-    Safe $dir
-    $env:TEMP = $env:TMP = $dir
-    [IO.File]::WriteAllText($source,$cs,[Text.UTF8Encoding]::new($true))
-    & $csc /nologo /langversion:5 /utf8output /target:library /optimize+ '/nowarn:0649,0414,0169' "/out:$dll" $source @files
-    if ($LASTEXITCODE) { throw "csc exit $LASTEXITCODE" }
-    $assembly = [Reflection.Assembly]::Load([IO.File]::ReadAllBytes($dll))
-    $plugin = $assembly.GetType('EtgMultiplayer.EtgMultiplayerPlugin',$true)
-    if ($plugin::Run()) { throw 'R34C failed' }
-} finally {
-    $env:TEMP, $env:TMP = $oldTemp, $oldTmp
-    Safe $dir
-    foreach ($item in @($source,$dll)) {
-        if ([IO.File]::Exists($item)) { Safe $item; [IO.File]::Delete($item) }
-    }
-    [IO.Directory]::Delete($dir)
-}
+Invoke-ShotModelFixture $cs

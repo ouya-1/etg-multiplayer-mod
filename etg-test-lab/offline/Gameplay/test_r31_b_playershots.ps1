@@ -4,67 +4,8 @@
 param([switch]$Baseline)
 $ErrorActionPreference = 'Stop'
 
-function Resolve-EtgmSrc([string]$Root, [string]$FileName) {
-    $hits = @(Get-ChildItem -LiteralPath (Join-Path $Root 'src') -Recurse -File -Force -Filter $FileName |
-        Where-Object Name -eq $FileName)
-    if ($hits.Count -ne 1) { throw "Expected one $FileName under src, found $($hits.Count)" }
-    $hits[0].FullName
-}
-
-function Resolve-EtgmGitSrc([string]$Root, [string]$Revision, [string]$FileName) {
-    $hits = @(git --no-pager --no-optional-locks --no-lazy-fetch -c core.quotePath=false -C $Root ls-tree -r --name-only --end-of-options $Revision -- src |
-        Where-Object { [IO.Path]::GetFileName($_) -ceq $FileName })
-    if ($LASTEXITCODE -or $hits.Count -ne 1) { throw "Expected one $FileName under src at $Revision, found $($hits.Count)" }
-    "${Revision}:$($hits[0])"
-}
-
-$root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
-function Safe([string]$path) {
-    if ((Get-Item -LiteralPath $path -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
-        throw "Link: $path"
-    }
-}
-foreach ($path in @($root,$PSScriptRoot,(Join-Path $root 'src'))) { Safe $path }
-function Read([string]$name) {
-    $path = if ([IO.Path]::GetDirectoryName($name)) { Join-Path $root $name } else { Resolve-EtgmSrc $root $name }
-    Safe $path
-    [IO.File]::ReadAllText($path).Replace([string][char]13,'')
-}
-function Slice($s,$a,$b) {
-    $i = $s.IndexOf($a,[StringComparison]::Ordinal)
-    if ($i -lt 0) { throw "Missing $a" }
-    $j = $s.IndexOf($b,$i+$a.Length,[StringComparison]::Ordinal)
-    if ($j -lt 0) { throw "Missing $b" }
-    $s.Substring($i,$j-$i)
-}
-$shots = Read 'EtgMultiplayerPlayerShots.cs'
-$coalesce = @(Get-ChildItem -LiteralPath (Join-Path $root 'src') -Recurse -File -Force -Filter 'EtgMultiplayerModSendCoalesce.cs')
-if ($coalesce.Count -ne 1) { throw "Expected one EtgMultiplayerModSendCoalesce.cs, found $($coalesce.Count)" }
-$mod = Read ([IO.Path]::GetRelativePath($root, $coalesce[0].FullName))
-if ($Baseline) {
-    $env:GIT_NO_LAZY_FETCH = '1'
-    $before = git --no-pager --no-optional-locks -c core.fsmonitor=false -C $root show --no-ext-diff --no-textconv (Resolve-EtgmGitSrc $root 'HEAD' 'EtgMultiplayerPlayerShots.cs')
-    if ($LASTEXITCODE) { throw "Cannot read HEAD" }
-    $shots = $before -join [char]10
-    Write-Host 'NEGATIVE CONTROL: HEAD'
-}
-$stub = Read 'etg-test-lab/offline/Gameplay/PlayerShotModelTests.cs'
-$net = Read 'EtgMultiplayerProjectileNativeCapture.cs'
-$wire = Read 'EtgMultiplayerProtocol.cs'
-$cs = 'using System.Text;' + [char]10 + (Slice $stub 'using System;' 'internal static class CompatShotShell')
-$cs = $cs.Replace('public class Collection {','public class Collection { public int GetInstanceID() { return GetHashCode(); }')
-$cs += Slice $stub 'public enum ChannelId' 'private static bool ProjectileMatches('
-$cs += Slice $net 'private static bool ProjectileMatches(' 'private void RegisterHostProjectile('
-$cs += Slice $stub 'private static tk2dSprite CreateRocketSprite(' 'private SendResult TrySendTo('
-$cs += Slice $stub 'private void LogBoth(' 'private Projectile Capture('
-$cs = $cs.Replace('private void NoteTeammateAuthoritativeShot(int slot, PlayerShot shot) { }',
-    'private void NoteTeammateAuthoritativeShot(int slot, PlayerShot shot) { notes++; }')
-$cs += Slice $shots 'private const byte MsgPlayerShots' 'private void InstallPlayerShotHooks('
-$cs += (Slice $mod 'private readonly Dictionary<PeerHandle, Peer> pendingTransportRecovery' ';') + ';' + [char]10
-$cs += Slice $shots 'private static ulong PlayerShotKey(' 'private struct RemoteCasingTrigger'
-$cs += $shots.Substring($shots.IndexOf('private void RelayPlayerShotPacket('))
-$cs += Slice $wire 'namespace EtgMultiplayer' 'public struct WireSessionKey'
-$cs += (Slice $wire 'public struct WireEnvelope' 'public sealed class RemotePoseGate') + '}' + [char]10
+. (Join-Path $PSScriptRoot 'PlayerShotModelFixture.ps1')
+$cs = New-ShotModelFixture (Candidate PlayerShots) (Read (Unit PlayerShotProduction))
 $cs += @'
 namespace EtgMultiplayer {
     public partial class EtgMultiplayerPlugin {
@@ -72,7 +13,7 @@ namespace EtgMultiplayer {
         static readonly Func<long> Alloc = (Func<long>)Delegate.CreateDelegate(typeof(Func<long>),
             typeof(GC).GetMethod("GetAllocatedBytesForCurrentThread", Type.EmptyTypes));
         struct RemoteCasingTrigger {}
-        int latches, notes, casings, sends, toTwo, toThree;
+        int latches, casings, sends, toTwo, toThree;
         void LatchRemoteGunShot(PlayerShot shot) { latches++; }
         void SpawnRemoteFireCasing(PlayerShot shot) { casings++; }
         void TrackCoopPastDuelShadowProjectile(Projectile p) {}
@@ -135,6 +76,31 @@ namespace EtgMultiplayer {
             live.beam = true; p.CaptureLocalPlayerShot(live);
             Require(p.playerShotBeamSkipped == 1 && p.localPlayerShots.Count == 0, "beam double-captured");
         }
+        static void Envelopes() {
+            var receiver = Client(2);
+            foreach (bool ending in new bool[] {false, true}) {
+                var inner = Pose(8,ending ? 2u : 1u,1,ending);
+                var packet = EnvelopeCodec.Write(inner,WireProtocol.ScopeFloor,4,receiver.sessionEpoch,receiver.wireSessionId,11);
+                WireEnvelope envelope; string error;
+                Require(EnvelopeCodec.TryRead(packet,packet.Length,out envelope,out error)
+                    && packet[envelope.InnerOffset+4] == (ending ? 0x78 : 0x77)
+                    && envelope.OriginBindingId == 11 && envelope.InnerLength == inner.Length,"shot envelope");
+                packet[WireProtocol.OffsetScope] = WireProtocol.ScopeRun;
+                Require(!EnvelopeCodec.TryRead(packet,packet.Length,out envelope,out error) && error=="scope-mismatch","run-scoped shot");
+                packet[WireProtocol.OffsetScope] = WireProtocol.ScopeFloor;
+                Require(!EnvelopeCodec.TryRead(packet,packet.Length-1,out envelope,out error) && error=="inner-length-mismatch","truncated shot");
+                packet[WireProtocol.OffsetReserved] = 1;
+                Require(!EnvelopeCodec.TryRead(packet,packet.Length,out envelope,out error) && error=="reserved-nonzero","reserved bits");
+            }
+        }
+        static void Derived() {
+            var receiver = Client(2); receiver.currentEnvelopeBinding=11;
+            var data = Pose(8,1,2);
+            data[PlayerShotHeaderSize+9] |= 0x40;
+            Require(receiver.HandlePlayerShots(data) && receiver.teammateShots.Count==2
+                && receiver.teammateShots[PlayerShotKey(1,8)].derivedVisual && receiver.latches==1 && receiver.casings==1,
+                "derived visual counted as a discharge");
+        }
         static void Names() {
             var p = Client(2);
             var q = Shot(0); q.PossibleSourceGun = null;
@@ -181,7 +147,7 @@ namespace EtgMultiplayer {
             Require(p.teammateShots.Count == 0 && p.shotDescriptionDrops == 5, "identity drift");
             p.HandlePlayerShots(Pose(9,1));
             Require(p.teammateShots[key].frame.sequence == 1 && p.teammateShots[key].firstSeen == first
-                && p.notes == 1 && p.casings == 1 && p.latches == 1, "wrap resume replayed trigger");
+                && p.casings == 1 && p.latches == 1, "wrap resume replayed trigger");
             p.Expire(); p.HandlePlayerShotEnds(Pose(9,2,1,true)); p.HandlePlayerShots(Pose(9,3));
             Require(p.teammateShots.Count == 0 && p.IsTeammateShotEnded(1,9), "end must dominate timeout");
         }
@@ -206,11 +172,11 @@ namespace EtgMultiplayer {
             p.HandlePlayerShots(Pose(8,90)); p.Expire();
             p.remotePlayers[1].originBinding = p.currentEnvelopeBinding = 31;
             var v = Pose(8,1); ProjectileWire.WriteUInt32(v,16,31);
-            Require(p.HandlePlayerShots(v) && p.notes == 2 && !p.HandlePlayerShots(Pose(8,99)), "origin reset");
+            Require(p.HandlePlayerShots(v) && p.latches == 2 && p.casings == 2 && !p.HandlePlayerShots(Pose(8,99)), "origin reset");
             p.Expire(); p.ClearPlayerShotState(true); p.myFloor++;
             Require(!p.HandlePlayerShots(v), "old floor");
             ProjectileWire.WriteUInt32(v,12,5);
-            Require(p.HandlePlayerShots(v) && p.notes == 3, "floor reset");
+            Require(p.HandlePlayerShots(v) && p.latches == 3 && p.casings == 3, "floor reset");
             var duplicate = Pose(1,2,2); ProjectileWire.WriteUInt32(duplicate,16,31);
             ProjectileWire.WriteUInt32(duplicate,12,5);
             ProjectileWire.WriteUInt32(duplicate,PlayerShotHeaderSize+PlayerShotRecordSize,1);
@@ -229,7 +195,7 @@ namespace EtgMultiplayer {
             p.Expire();
             p.HandlePlayerShots(v);
             Require(p.teammateShots.Count == 0, "old eviction erased newer timeout");
-            int notes = p.notes;
+            int triggers = p.latches;
             long bytes = 0;
             for (int i=0; i<Warm+128; i++) {
                 if (i==128) bytes=Alloc();
@@ -241,7 +207,7 @@ namespace EtgMultiplayer {
             }
             bytes = Alloc()-bytes;
             Console.WriteLine("TIMEOUT n={0} allocatedBytes={1}",Warm,bytes);
-            Require(p.notes == notes && bytes == 0, "duplicate trigger or timeout allocation");
+            Require(p.latches == triggers && p.casings == triggers && bytes == 0, "duplicate trigger or timeout allocation");
         }
         static void Terminal() {
             var p = Client(2); p.currentEnvelopeBinding=11;
@@ -282,15 +248,17 @@ namespace EtgMultiplayer {
             }
             bytes = Alloc()-bytes;
             Console.WriteLine("WARM host={0} n={1} rows=20 sends={2} allocatedBytes={3}",host,Warm,p.sends,bytes);
-            Require(bytes == 0 && p.notes == 20 && p.teammateShots.Count == 20
+            Require(bytes == 0 && p.latches == 20 && p.casings == 20 && p.teammateShots.Count == 20
                 && p.teammateShots[PlayerShotKey(1,20)].frame.sequence == Warm+128
                 && p.playerShotProductionSendFailures == 0 && (!host || p.toTwo == Warm && p.toThree == Warm),
                 "warm delivery or allocation");
         }
         public static int Run() {
-            Require(ProtocolRevision == 255 && WireProtocol.CompatibilityRevision == 403 && PlayerShotRecordSize == 52
+            Require(ProtocolRevision == 255 && WireProtocol.CompatibilityRevision == ShotCompatibility && PlayerShotRecordSize == 52
                 && PlayerShotHeaderSize == 24 && !SourceClock.Legacy && !PlayerShotModel.Legacy, "contract");
             Case("sparse charge / final / beam",Sparse);
+            Case("0x77/78 envelope errors",Envelopes);
+            Case("derived visual vs discharge",Derived);
             Case("pooled names",Names);
             Case("timeout / wrap / resume / end",TimeoutOrder);
             Case("host mixed rows",HostOrder);
@@ -306,31 +274,4 @@ namespace EtgMultiplayer {
     }
 }
 '@
-$files = foreach ($name in 'PlayerShotProduction','PlayerShotLease','ProjectileMotion','ProjectileWire','CompatShotShellWire','AllocA1Pilot') {
-    $file = Resolve-EtgmSrc $root "EtgMultiplayer$name.cs"
-    Safe $file
-    $file
-}
-$csc = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
-$dir = Join-Path ([IO.Path]::GetTempPath()) ('.r31b-' + [guid]::NewGuid().ToString('N'))
-$source = Join-Path $dir 'Fixture.cs'
-$dll = Join-Path $dir 'Fixture.dll'
-$oldTemp, $oldTmp = $env:TEMP, $env:TMP
-New-Item -ItemType Directory -Path $dir -ErrorAction Stop | Out-Null
-try {
-    Safe $dir
-    $env:TEMP = $env:TMP = $dir
-    [IO.File]::WriteAllText($source,$cs,[Text.UTF8Encoding]::new($true))
-    & $csc /nologo /langversion:5 /utf8output /target:library /optimize+ '/nowarn:0649,0414,0169' "/out:$dll" $source @files
-    if ($LASTEXITCODE) { throw "csc exit $LASTEXITCODE" }
-    $assembly = [Reflection.Assembly]::Load([IO.File]::ReadAllBytes($dll))
-    $plugin = $assembly.GetType('EtgMultiplayer.EtgMultiplayerPlugin',$true)
-    if ($plugin::Run()) { throw 'R31B failed' }
-} finally {
-    $env:TEMP, $env:TMP = $oldTemp, $oldTmp
-    Safe $dir
-    foreach ($item in @($source,$dll)) {
-        if ([IO.File]::Exists($item)) { Safe $item; [IO.File]::Delete($item) }
-    }
-    [IO.Directory]::Delete($dir)
-}
+Invoke-ShotModelFixture $cs
