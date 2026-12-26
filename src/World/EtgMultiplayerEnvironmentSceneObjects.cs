@@ -687,6 +687,9 @@ namespace EtgMultiplayer
                 environmentState.environmentStates[id] = state;
             }
             if (state.lastStatus == status) return;
+            // RoomEntered starts one fuse per chest. Water can end it before TriggerCountdownTimer returns.
+            if (status == EnvironmentChestFuseLit && state.lastStatus == EnvironmentChestFuseKilled
+                && state.fuseChest == chest) return;
             if (!ShouldApplyChestFuseTransition(chest.IsBroken && status != EnvironmentChestFuseExploded,
                 chest.IsOpen, state.lastStatus, status)) return;
             state.kind = EnvironmentChest;
