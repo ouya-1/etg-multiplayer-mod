@@ -146,6 +146,15 @@ public class W1701Probe {
         try { foreach (var row in rows) yield return row; } finally { countAtEnd=Count(); }
     } }
     bool IsCoopDown(int slot) { return slot == 99; }
+    bool TryCoopPosition(int slot, out Vector2 position) {
+        foreach (var row in rows) {
+            if (row.Key != slot) continue;
+            position=row.Value.netPos;
+            return true;
+        }
+        position=default(Vector2);
+        return false;
+    }
     void Add(int floor, int slot, float x) {
         rows.Add(new KeyValuePair<int,Peer>(slot,new Peer { floor=floor,assignedSlot=slot,netPos=new Vector2 { x=x } }));
     }

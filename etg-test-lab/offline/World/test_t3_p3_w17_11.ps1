@@ -399,7 +399,7 @@ function Run-Fixture([string]$world) {
 }
 $checked = Run-Fixture $leafText
 $mutants = @(
-    @('currencyState.coinIdByObject.ContainsKey(coin.GetInstanceID())','false','duplicate observation'),
+    @('currencyState.coinIdByObject.ContainsKey(coinInstanceId)','false','duplicate observation'),
     @('&& !coin.IsMetaCurrency;',';','meta never personal'),
     @('worldCoins.Count >= 4096','worldCoins.Count > 4096','4097 rejected at world bound'),
     @('currencyState.coinIdByObject[coin.instanceId] = coin.coinId;',';','register before trigger'),
