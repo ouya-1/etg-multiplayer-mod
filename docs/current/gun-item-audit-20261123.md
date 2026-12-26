@@ -11,3 +11,9 @@
 | [#1396](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/1396) | [PR #1397](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/1397)（`572bece3`） | `DecodePickupState` 允许合法的 `mergedId == 0`（Magic Lamp `magic_lamp`）胶带融合枪并校验 `mergedCount <= 16 && (state.kind == 1 || mergedCount == 0)`；`DestroyGroundPickup` 增加 `LocalGameReclaimed(pickup)` 守卫防误毁已收回玩家手中的投枪；`EtgMultiplayerDropInfoPanel` 4 处右内边距扣减乘 `scale` 对齐预排版 `layoutWidth`；移除 `EtgMultiplayerWorld.cs:906` 重复 `MsgBlankUsed` 死分支 | 551 源 0 错误；`test_dropinfo_details.ps1` 54/54、`test_v04_retransmit.ps1` 48/48、`test_pickup_session_reset.ps1` 8/8；当前 PASS、基线 `72daddfb` 负控通过（3/4 勾选） |
 
 以上五票已随 v0.336.0 测试版（#1408/Release15/tag`v0.336.0`）发布，但实机验收仍缺，发行不等于全量武器/道具同步完成。
+
+## [#3528 客机布雷与投弹落点](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/3528)（2026-12-26）
+
+基线 `ff79cc82a`。原版 `DoSpawn` 已对齐精灵，客机 0xE1 请求发送物体原点。主机再按中心对齐，导致感应雷的触发原点从 (9.5625, 19.5625) 变为 (9.125, 19.125)。原版按原点测距、按精灵中心爆炸。主机现直接在请求原点生成。
+
+[定向回归](../../etg-test-lab/offline/Gameplay/test_decoy_authoritative_entity_sync.ps1) 在旧基线复现上述偏移。用原版初始精灵中心偏移检查感应雷、炸弹、冰冻炸弹、集束地雷，覆盖直接放置和投掷后取位，另验诱饵按中心对齐。修复后 75/75，BuildOnly 和单并发 Core 11/11 通过。仅离线，未验实机命中，未用 WINDOW。

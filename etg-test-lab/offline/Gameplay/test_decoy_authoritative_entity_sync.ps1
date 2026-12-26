@@ -1,5 +1,5 @@
 #requires -Version 7
-# Offline test for P1-1: authoritative Decoy entity sync (host/client spawn, visibility,
+# Offline test for mine placement and authoritative Decoy entity sync (host/client spawn, visibility,
 # client-shootable MajorBreakable damage, single break/explosion, shop steal recovery,
 # same-spot repeated decoys, and preservation of other shop steal sources).
 # Compiles actual production src/Gameplay/ItemsAndOther/Items/EtgMultiplayerDecoySync.cs in C# 5.
@@ -23,8 +23,9 @@ function SliceText([string]$text, [string]$start, [string]$end) {
     return $text.Substring($a, $b - $a)
 }
 $decoyTxnsSlice = SliceText $sustainedRaw 'private const byte ProximityMineSpawnTrapAction' 'private static bool ClientRemoteMineDetonatePrefix('
-# Slice only Decoy methods from MasteryHiddenFloorRules
+# Compile the spawn rules used by the shared mine/decoy hook.
 $rulesRaw = [IO.File]::ReadAllText($rulesPath)
+$mineRulesSlice = SliceText $rulesRaw 'public static bool ShouldSendClientProximityMineSpawnRequest(' 'public static bool ShouldSendClientRemoteMineDetonateRequest('
 $decoyRulesSlice = SliceText $rulesRaw 'public static bool ShouldSendClientDecoySpawnRequest(' 'public static bool ShouldSendClientGrappleHitEnemyRequest('
 
 if (!$NativeSource) { $NativeSource = Join-Path $repoRoot 'decompiled' }
@@ -98,7 +99,8 @@ namespace UnityEngine
         public override int GetHashCode() { return instanceId; }
         public static GameObject Instantiate(GameObject prefab, Vector3 pos, Quaternion rot)
         {
-            return prefab.CloneAt(pos);
+            prefab.lastInstance = prefab.CloneAt(pos);
+            return prefab.lastInstance;
         }
         public static void Destroy(Object o)
         {
@@ -130,6 +132,7 @@ namespace UnityEngine
         public tk2dSpriteAnimator spriteAnimator;
         public SpeculativeRigidbody specRigidbody;
         public ProximityMine proximityMine;
+        public GameObject lastInstance;
         public ThrownGoopItem thrownGoop;
         public ClientBeeJar beeJar;
         public void SetActive(bool v) { activeSelf = v; }
@@ -155,7 +158,11 @@ namespace UnityEngine
         {
             GameObject g = new GameObject { name = name };
             g.transform.position = pos;
-            if (sprite != null) g.sprite = new tk2dBaseSprite { gameObject = g, currentSprite = sprite.currentSprite };
+            if (sprite != null) g.sprite = new tk2dBaseSprite
+            {
+                gameObject = g, currentSprite = sprite.currentSprite, centerOffset = sprite.centerOffset
+            };
+            if (proximityMine != null) g.proximityMine = new ProximityMine { gameObject = g };
             if (spriteAnimator != null) g.spriteAnimator = new tk2dSpriteAnimator { gameObject = g };
             if (specRigidbody != null) g.specRigidbody = new SpeculativeRigidbody { gameObject = g };
             if (major != null) g.major = new MajorBreakable { gameObject = g, HitPoints = major.HitPoints };
@@ -190,8 +197,15 @@ public class tk2dBaseSprite : Component
 {
     public enum Anchor { MiddleCenter }
     public string currentSprite = "default";
-    public Vector2 WorldCenter { get { return transform.position.XY(); } }
-    public void PlaceAtPositionByAnchor(Vector3 pos, Anchor anchor) { transform.position = pos; }
+    public Vector2 centerOffset;
+    public Vector2 WorldCenter
+    {
+        get { return new Vector2(transform.position.x + centerOffset.x, transform.position.y + centerOffset.y); }
+    }
+    public void PlaceAtPositionByAnchor(Vector3 pos, Anchor anchor)
+    {
+        transform.position = (pos.XY() - centerOffset).ToVector3ZUp(pos.z);
+    }
     public void SetSprite(string name) { currentSprite = name; }
 }
 public class tk2dSpriteAnimator : Component
@@ -309,8 +323,7 @@ namespace EtgMultiplayer
     public static class OnlineItemTimeSlow { public static IEnumerator EmptyItemRoutine() { yield break; } }
     public static class MasteryHiddenFloorRules
     {
-        public static bool ShouldSendClientProximityMineSpawnRequest(bool a, bool b, bool c, bool d, int e) { return false; }
-        public static bool IsProximityMineSpawnTrapRequest(bool a, bool b, byte c, byte d, int e) { return false; }
+        $mineRulesSlice
         $decoyRulesSlice
     }
 
@@ -383,7 +396,8 @@ namespace EtgMultiplayer
         static bool IsFinite(float v) { return !float.IsNaN(v) && !float.IsInfinity(v); }
         bool IsCoopDown(int slot) { return false; }
         void LogBoth(string msg) {}
-        void StartCoroutine(IEnumerator e) {}
+        IEnumerator pendingRoutine;
+        void StartCoroutine(IEnumerator e) { pendingRoutine = e; }
         int EnvironmentWirePickupId(int localId) { return localId > 0 ? localId + 1000 : 0; }
         PickupObject EnvironmentPickupPrefab(int wireId)
         {
@@ -411,7 +425,13 @@ namespace EtgMultiplayer
         $decoyTxnsSlice
 
         static int checks;
-        static void Check(bool ok, string label) { checks++; if (!ok) throw new Exception("FAIL: " + label); }
+        static void Check(bool ok, string label)
+        {
+            checks++;
+            if (ok) return;
+            Console.Error.WriteLine("FAIL: " + label);
+            Environment.Exit(1);
+        }
 
         static GameObject MakeDecoyPrefab(string name, bool explodes, float hp)
         {
@@ -437,6 +457,49 @@ namespace EtgMultiplayer
             return p;
         }
 
+        static void CheckMinePlacement(int pickupId, float tossForce, float offsetX, float offsetY)
+        {
+            var client = new EtgMultiplayerPlugin { IsClient = true, mySlot = 1 };
+            var host = new EtgMultiplayerPlugin { hosting = true };
+            var prefab = new GameObject();
+            prefab.proximityMine = new ProximityMine { gameObject = prefab };
+            prefab.sprite = new tk2dBaseSprite { gameObject = prefab, centerOffset = new Vector2(offsetX, offsetY) };
+            var item = new SpawnObjectPlayerItem { PickupObjectId = pickupId, objectToSpawn = prefab, tossForce = tossForce };
+            host.pickupDb[client.EnvironmentWirePickupId(pickupId)] = item;
+            host.remotePlayers[1] = new Peer { hasPos = true, netPos = new Vector3(10f, 20f, 0f), floor = host.hostFloorCounter };
+
+            Instance = client;
+            var local = prefab.CloneAt(new Vector3());
+            item.spawnedPlayerObject = local;
+            local.sprite.PlaceAtPositionByAnchor(new Vector3(10f, 20f, 0f), tk2dBaseSprite.Anchor.MiddleCenter);
+            Vector2 expectedOrigin = local.transform.position.XY();
+            Vector2 expectedCenter = local.sprite.WorldCenter;
+            ClientSpawnObjectMineOrDecoyPostfix(item, GameManager.Instance.PrimaryPlayer);
+            if (tossForce > 0f)
+            {
+                Check(client.pendingRoutine.MoveNext() && client.sentRequest == null, "throw waits before sampling position");
+                local.transform.position = new Vector3(13.125f, 19.75f, 0f);
+                expectedOrigin = local.transform.position.XY();
+                expectedCenter = local.sprite.WorldCenter;
+                Check(!client.pendingRoutine.MoveNext(), "throw completes after the delay");
+            }
+            byte[] request = client.sentRequest;
+            Check(local.destroyed && request != null && request[26] == 0xE1, "client forwards mine " + pickupId);
+            var position = new Vector2(BitConverter.ToSingle(request, 16), BitConverter.ToSingle(request, 20));
+            Check(position.Equals(expectedOrigin), "mine request carries transform origin " + pickupId);
+
+            Instance = host;
+            bool fallThrough = ApplyProximityMineSpawnTrapPrefix(host, BitConverter.ToInt32(request, 8), request[5],
+                BitConverter.ToUInt32(request, 12), new PeerHandle { Value = 1 }, position, request[26]);
+            var mine = prefab.lastInstance;
+            Check(!fallThrough && mine != null && host.sentAcks.Count == 1 && host.sentAcks[0] == EnvironmentAckApplied,
+                "host spawns and acknowledges mine " + pickupId);
+            Vector2 origin = mine.transform.position.XY();
+            Check(origin.Equals(position), "mine " + pickupId + " trigger origin expected (" + position.x + ", " + position.y
+                + "), got (" + origin.x + ", " + origin.y + ")");
+            Check(mine.sprite.WorldCenter.Equals(expectedCenter), "same-frame blast center " + pickupId);
+        }
+
         public static int RunAll()
         {
             checks = 0;
@@ -449,6 +512,12 @@ namespace EtgMultiplayer
             clientPlayer.synergies.Add(CustomSynergyType.GOOP_DECOY);
             clientPlayer.synergies.Add(CustomSynergyType.DECOY_OCTOPUS);
             GameManager.Instance = new GameManager { PrimaryPlayer = clientPlayer, AllPlayers = new PlayerController[] { clientPlayer } };
+
+            // Native toss forces and initial sprite bounds centers at unit scale.
+            CheckMinePlacement(66, 0f, 0.4375f, 0.4375f);
+            CheckMinePlacement(108, 6f, 0.6875f, 0.75f);
+            CheckMinePlacement(109, 8f, 0.6875f, 0.75f);
+            CheckMinePlacement(308, 7f, 0.375f, 0.4375f);
 
             SpawnObjectPlayerItem normalDecoyItem = new SpawnObjectPlayerItem
             {
@@ -483,6 +552,7 @@ namespace EtgMultiplayer
             Instance = client;
             GameManager.Instance.PrimaryPlayer = clientPlayer;
             client.mySlot = 1;
+            normalDecoyItem.objectToSpawn.sprite.centerOffset = new Vector2(0.25f, 0.5f);
             GameObject localClientTemp = normalDecoyItem.objectToSpawn.CloneAt(new Vector3(12.25f, 8.5f, 0f));
             normalDecoyItem.spawnedPlayerObject = localClientTemp;
             // Verify Client native Decoy.Start is blocked (no double attract / no local steal).
@@ -529,6 +599,8 @@ namespace EtgMultiplayer
                 && ReferenceEquals(hostMajor1.gameObject.decoy.SpawningPlayer, shadow),
                 "host decoy MajorBreakable indexed under paired majorId with variant sprite and remote SpawningPlayer");
             Decoy cast = hostMajor1.gameObject.decoy;
+            Check(castPos.Equals(new Vector2(12.5f, 9f)) && cast.sprite.WorldCenter.Equals(castPos),
+                "decoy requests carry sprite center and require host anchor placement");
             Check(cast.HandlePreRigidbodyCollision() == 8 && cast.OnBreak(), "empty shadow uses octopus and Goop cast flags");
             shadow.synergies.Add(CustomSynergyType.FREEZE_DECOY);
             Check(cast.HandlePreRigidbodyCollision() == 8, "later shadow changes cannot add freeze");
