@@ -993,7 +993,8 @@ namespace EtgMultiplayer
 
         public static void InvisibleBridgeRegeneratePostfix(UnityEngine.Random.State __state)
         {
-            UnityEngine.Random.state = __state;
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin != null && plugin.sessionStarted) UnityEngine.Random.state = __state;
         }
 
         public static bool InvisibleBridgeDamagedPrefix(InvisibleBridgeMaker __instance, PlayerController __0)
