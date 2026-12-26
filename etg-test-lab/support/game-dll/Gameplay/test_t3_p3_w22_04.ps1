@@ -19,8 +19,24 @@ foreach ($line in $rsp) {
 if ($trees.Count -lt 2) { throw 'Missing production source list.' }
 $options = [Microsoft.CodeAnalysis.CSharp.CSharpCompilationOptions]::new([Microsoft.CodeAnalysis.OutputKind]::DynamicallyLinkedLibrary).WithAllowUnsafe($true)
 $compilation = [Microsoft.CodeAnalysis.CSharp.CSharpCompilation]::Create('SteamBoardGate', $trees, $references, $options)
-$errors = @($compilation.GetDiagnostics() | Where-Object Severity -eq 'Error')
-if ($errors.Count) { throw ($errors -join [Environment]::NewLine) }
+$core = Split-Path ($references.FilePath | Where-Object { [IO.Path]::GetFileName($_) -eq '0Harmony.dll' })
+$managed = Split-Path ($references.FilePath | Where-Object { [IO.Path]::GetFileName($_) -eq 'UnityEngine.dll' })
+$base = Join-Path ([IO.Path]::GetTempPath()) ('etgm-lobby-' + [guid]::NewGuid().ToString('N'))
+$dll = "$base.dll"
+$probe = "$base.exe"
+try {
+    $stream = [IO.File]::Create($dll)
+    try { $result = $compilation.Emit($stream) } finally { $stream.Dispose() }
+    if (!$result.Success) { throw (($result.Diagnostics | Where-Object Severity -eq 'Error') -join [Environment]::NewLine) }
+    $csc = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
+    & $csc /nologo /utf8output /langversion:5 /optimize+ "/out:$probe" "/r:$core/0Harmony.dll" "/r:$core/Mono.Cecil.dll" (Join-Path $PSScriptRoot 'LobbyChallengeLayoutTests.cs')
+    if ($LASTEXITCODE) { throw 'Challenge layout probe compilation failed.' }
+    & $probe $core $managed $dll
+    if ($LASTEXITCODE) { throw 'Challenge layout dispatch failed.' }
+} finally {
+    [IO.File]::Delete($probe)
+    [IO.File]::Delete($dll)
+}
 
 $exit = Get-Content -Raw -LiteralPath 'src/Session/EtgMultiplayerLobbyPanel.cs'
 $hostSource = Get-Content -Raw -LiteralPath 'src/Gameplay/ItemsAndOther/UI/EtgMultiplayerMenu.cs'
