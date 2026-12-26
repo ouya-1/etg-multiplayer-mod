@@ -4,7 +4,7 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot '../../support/t3/Life/Sources.ps1')
 $authority = Get-LifeAuthority
 $files = 'Lifecycle BossRevival HeroSacrifice Session Mod ModNetworkHeartbeat ModSendCoalesce ModProtocolIngress Transport Identity Combat Pickups FoyerLobby HostContinuation DifficultyRewards SessionAuthorityAccess NativeEnemyObstacles ChallengeRoomTransport CoopLifeReplicationCore CoopProtectionManager CoopRecoveryInteractionCore RosterAnnouncementLedgerCore FoyerLobbyMembershipCore LobbyReadinessCore PickupOutcomeCapacityGateCore SessionAdmissionTransitionsCore GhostEquipment GhostForm GhostDamage GhostShots Clone Vitals CoinAttract MidRunJoin RecoveryCompletion'
-$files += ' IngressAdapter World Profiler WorkScheduler'
+$files += ' IngressAdapter World Profiler WorkScheduler LordOfTheJammed'
 $index = New-TestInputIndex -SourceFiles @(foreach ($file in $files.Split(' ')) {
     Get-LifePath $file
 })
@@ -18,6 +18,7 @@ $fields = @(
     'bossRevivalInvocation bossNativeRevival bossRevivalAborted'
     'bossMetaRewardDedup MaxPeers PeerTimeout FloorLoadPeerTimeout peers participants remotePlayers sendFlow'
     'peerSeatsReleased peerLeaveRequests heartbeatIdentity coinAttractSnapshot sessionAdmission'
+    'curseBySlot curseRevision curseSlotsScratch lotjState'
     'catalogSendCursor workGovernor'
     'hitHistories deferredHostHitQueues deferredHostHitCount deferredHostHitCursor rosterAnnouncements'
     'DropReceiptWindowSize dropReceiptWindows pickupOutcomes pickupOutcomeCapacityGate LobbyReconnectHoldSeconds'
@@ -29,12 +30,14 @@ $methods = @(
     'SetLocalDowned SetLocalLifePhase SetLocalRecoveryStart SetLocalAliveAndClearRecoveryStart CancelRescueChannel PublishRescueCancellation'
     'TickPeerMaintenance EffectivePeerTimeout RemovePeerAndRetire DiscardConnectionWork DiscardHostHitQueue RetireCatalogTransfer RemoveRemotePlayer'
     'DropConnection CloseHostPeer HandlePeerLeaveRequest ReleaseDepartedSeat ParticipantSlotReserved ParticipantForSlot'
+    'CoopSlotConnected NotePlayerCurse AverageCurse LordOfTheJammedMeanCurse'
     'TryHoldLobbySeat UpdateLobbyHolds ReleaseLobbyHold ClearLobbyHoldAndResend PublishLobbyHoldChange RemoveLobbyMember FindAbsentHostSeat ReleaseAbsentHostSeat'
     'NoteLobbyEvent ResetLobbyReadiness SendLobbyState SendLobbyStateTo CopyFoyerLobbyWire'
 ) -split ' '
 $product = New-TestProjection -Index $index -MemberIds @(
     foreach ($p in 'localRescueSequence','localDownAnchor','coopProtectedPlayer','coopProtectedPlayerId','victorySettlementRequested','bossRevival','pendingTransportRecovery','lobbyMembers','lobbyEpoch','lobbyRevision','lobbyReady','lobbyFoyerMask','lobbyStage','localMidRunGhostWaiting','localCloneWaiting','clonePreparationPending','teamCloneSlot','localGhostSpeed') { "P:$owner.$p" }
     "M:$owner.WriteFoyerLobbyWire(System.Byte[],System.Int32,System.UInt32)"
+    "T:$owner.LordOfTheJammedState", "T:$owner.PendingLotJPulse"
     foreach ($nested in 'FoyerLobbyWireBits','CoopLife','RescueChannel','HitHistory','DeferredHostHitQueue','PickupOutcome','DropReceiptWindow','SharedKeyChimeClaim','BossRevivalInvocationCore','VictorySettlementRequestGateCore','CloneFloorPreparationCore','TeamCloneWaitSlotCore','CoinAttractSnapshotFrameCore') {
         "T:$owner.$nested"
     }
@@ -43,7 +46,7 @@ $product = New-TestProjection -Index $index -MemberIds @(
     foreach ($method in $methods) { (Get-TestMember -Index $index -TypeName $owner -Kind Method -Name $method).Id }
 )
 $peerFields = @(
-    'handle participantId incarnationId admissionAttempt assignedSlot contentVerified hasIdentity charIdentity lastRx originBinding'
+    'handle participantId incarnationId admissionAttempt assignedSlot contentVerified hasIdentity charIdentity lastRx originBinding recoveryRequired'
     'lastSentStamp lastPeerStamp rttMs lastRttSampleAt nextPingAt rttEchoMisses loadedFloor floorReplayedFloor hostResumeRequired'
     'drillRoomReplayCursor drillRoomAcknowledgedCursor drillRoomRetryAt drillRoomReplayCut drillRoomReplayStarted'
     'layoutFloor layoutHash layoutJudgedFloor genAuthoritySend transportRecoveryPending blankLedger environmentLedger environmentInFlight lastDropOperation'
@@ -271,6 +274,7 @@ public sealed class EtgMultiplayerPlugin
     static class DifficultyRulesWire { public static void Write(byte[] p, int offset, object rules) {} }
     struct Vector3 { public static Vector3 zero; }
     static class Mathf {
+        public static float Round(float x) { return (float)Math.Round(x); }
         public static int CeilToInt(float x) { return (int)Math.Ceiling(x); }
         public static int Clamp(int x, int min, int max) { return Math.Min(max, Math.Max(min, x)); }
     }
@@ -284,7 +288,7 @@ public sealed class EtgMultiplayerPlugin
     Wait reconnectWait = new Wait();
 
     HashSet<int> playerVitals = new HashSet<int>(), statsSlotOwners = new HashSet<int>(), statsTable = new HashSet<int>();
-    HashSet<int> curseBySlot = new HashSet<int>(), finalReadyVitals = new HashSet<int>(), runStats = new HashSet<int>();
+    HashSet<int> finalReadyVitals = new HashSet<int>(), runStats = new HashSet<int>();
     HashSet<Guid> statsLastSentRevision = new HashSet<Guid>();
     HashSet<int> cartRiders = new HashSet<int>(), cartDrivers = new HashSet<int>(), pendingDrillRoomEvents = new HashSet<int>();
     HashSet<int> goopPeerSentDefFingerprints = new HashSet<int>(), challengeOwnerProfiles = new HashSet<int>();
@@ -435,7 +439,7 @@ public sealed class EtgMultiplayerPlugin
         var q = new DeferredHostHitQueue { connection=p }; q.hits.Enqueue(new DeferredHostHit());
         deferredHostHitQueues.Add(q); deferredHostHitCount++;
         statsSlotOwners.Add(slot); statsTable.Add(slot); statsLastSentRevision.Add(id); runStats.Add(slot);
-        curseBySlot.Add(slot); playerVitals.Add(slot); finalReadyVitals.Add(slot); rescueSequences[slot] = 22;
+        NotePlayerCurse(slot, 10); playerVitals.Add(slot); finalReadyVitals.Add(slot); rescueSequences[slot] = 22;
         dropReceiptWindows[id] = new DropReceiptWindow(); dropReceiptWindows[id].Record(7, 44);
         pickupOutcomes[1].beneficiaries.Add(id); pickupOutcomes[1].acknowledged.Add(id);
         GetCoopLife(slot).lifeRevision = 32;
@@ -460,7 +464,7 @@ public sealed class EtgMultiplayerPlugin
             && statsSlotOwners.Contains(s) && statsTable.Contains(s) && statsLastSentRevision.Contains(id), "retained owner");
         Check(dropReceiptWindows[id].TryGet(7,out value) && value == 44 && p.lastDropOperation == 7
             && pickupOutcomes[1].beneficiaries.Contains(id) && pickupOutcomes[1].acknowledged.Contains(id), "retained receipts");
-        Check(coopLives[s].lifeRevision == 32 && rescueSequences[s] == 22 && curseBySlot.Contains(s)
+        Check(coopLives[s].lifeRevision == 32 && rescueSequences[s] == 22 && curseBySlot.ContainsKey(s)
             && finalReadyVitals.Contains(s) && runStats.Contains(s), "retained slot");
     }
     void Released(Peer p) {
@@ -470,9 +474,37 @@ public sealed class EtgMultiplayerPlugin
         Check(!dropReceiptWindows.ContainsKey(id) && p.lastDropOperation == 0 && !pickupOutcomeCapacityGate.IsBlocked
             && !pickupOutcomes[1].beneficiaries.Contains(id) && !pickupOutcomes[1].acknowledged.Contains(id), "forget receipts");
         Check(!playerVitals.Contains(s) && !statsSlotOwners.Contains(s) && !statsTable.Contains(s)
-            && !statsLastSentRevision.Contains(id) && !curseBySlot.Contains(s) && !finalReadyVitals.Contains(s)
+            && !statsLastSentRevision.Contains(id) && !curseBySlot.ContainsKey(s) && !finalReadyVitals.Contains(s)
             && !rescueSequences.ContainsKey(s) && runStats.Contains(s), "forget slot, not history");
         Check(coopLives[s].lifeRevision == 33 && coopLives[s].identity == Guid.Empty, "revision fence");
+    }
+    static void RetainedCurse() {
+        GameManager.Instance = new GameManager { PrimaryPlayer = new PlayerController() };
+        // Exercise each transition with a warm cache even if the other transition fails.
+        foreach (bool primeBeforeTimeout in new[] { true, false }) {
+            var h = new Stage556();
+            var peer = h.Seat(1);
+            h.Seat(2);
+            h.NotePlayerCurse(0, 10);
+            h.NotePlayerCurse(1, 4);
+            if (primeBeforeTimeout)
+                Check(h.LordOfTheJammedMeanCurse() == 8, "three active seats before timeout");
+            peer.lastRx = 7.75f;
+            h.TickPeerMaintenance(.25f);
+            h.Retained(peer);
+            h.NotePlayerCurse(0, 10);
+            Check(h.AverageCurse() == 10 && h.LordOfTheJammedMeanCurse() == 10,
+                "timed-out retained seat still lowers cached curse");
+
+            // Same-process reattachment at the host slot cleanup boundary, after hello binds the peer.
+            peer.lastRx = 0f;
+            h.peers[peer.handle] = peer;
+            h.RemoveRemotePlayer(peer.assignedSlot);
+            h.NotePlayerCurse(1, 4);
+            Check(h.AverageCurse() == 8 && h.LordOfTheJammedMeanCurse() == 8,
+                "reattached retained seat missing from cached curse");
+        }
+        GameManager.Instance = null;
     }
     static void Timeout() {
         var h = new Stage556();
@@ -503,10 +535,18 @@ public sealed class EtgMultiplayerPlugin
     static void Leave() {
         var h = new Stage556();
         var a = h.Seat(1); var b = h.Seat(2);
+        GameManager.Instance = new GameManager { PrimaryPlayer = new PlayerController() };
+        h.NotePlayerCurse(0, 10);
+        h.NotePlayerCurse(1, 4);
+        Check(h.LordOfTheJammedMeanCurse() == 8, "cached curse before leave");
         h.catalogSendCursor[a.handle] = 16;
         h.workGovernor.NoteStreamWaiting(FrameWorkGovernor.WorkClassBulk, a.assignedSlot, 100);
         h.HandlePeerLeaveRequest(a.handle); h.HandlePeerLeaveRequest(a.handle);
         h.Retired(a, a.handle); h.Released(a); h.Retained(b);
+        h.NotePlayerCurse(0, 10);
+        Check(h.AverageCurse() == 10 && h.LordOfTheJammedMeanCurse() == 10,
+            "departed player still lowers cached curse below summon threshold");
+        GameManager.Instance = null;
         Check(h.activeTransport.closed == 1 && h.activeTransport.reason == DisconnectReason.LocalClose
             && h.deferredHostHitCount == 1 && h.deferredHostHitQueues[0].connection == b, "explicit leave");
         var next = h.Seat(1);
@@ -642,6 +682,7 @@ public sealed class EtgMultiplayerPlugin
     }
     public static void Run() {
         Group("floor", Floor); Group("session", Session); Group("timeout", Timeout); Group("leave", Leave);
+        Group("retained curse", RetainedCurse);
         Group("session StopCoroutine/Dispose", SessionFailure);
         Group("empty-slot isolation", EmptySlotFailure);
         Group("lobby", Lobby); Group("lobby reclaim", LobbyReclaim); Group("lobby multiple expiry", LobbyMultipleExpiry);

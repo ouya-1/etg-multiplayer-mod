@@ -23,6 +23,17 @@ function Between([string]$s, [string]$first, [string]$last) {
     $s.Substring($i, $j - $i)
 }
 $beam = Source 'MimicBeam'
+foreach ($dll in 'Microsoft.CodeAnalysis', 'Microsoft.CodeAnalysis.CSharp') {
+    Add-Type -Path (Join-Path $PSHOME "$dll.dll")
+}
+$lifecycle = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText((Source 'ModEnemyLifecycle'))
+$ghost = $lifecycle.GetRoot().DescendantNodes() | Where-Object {
+    $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'TickEnemyGhosts'
+}
+$retire = @($ghost.Body.Statements | Where-Object {
+    $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ForStatementSyntax] -and $_.ToString().Contains('RemoveEnemyState(')
+})
+if ($retire.Count -ne 1) { throw 'Expected the enemy timeout retirement loop' }
 $wire = Source 'MimicBeamWire'
 $wire = $wire -creplace 'static bool TryReadFragment\(byte\[\] data, int offset,[^)]*\)\s*\{', '$& Probe.Envelopes++;'
 $projectile = Source 'ProjectileWire'
@@ -345,6 +356,42 @@ public sealed class Probe {
         Check(mimicBeamReplay.Count==512 && mimicBeamState.mimicBeamRejected==1,"replay cap");
     }
 
+    void DropEnemyFlash(int id, AIActor actor) {}
+    void DropEnemyStatusVfx(int id) {}
+    void DropEnemyLaser(int id) {}
+    void DropMeduziRoot(int id) {}
+    void DropBossActorVisual(int id) {}
+    void RestoreLichCosmic(int id) {}
+    void DropDaggerReticles(int id) {}
+    void DropTreadnaughtPresentation(int id) {}
+    void DropBeholsterCharge(int id) {}
+    void DropBossChildren(int id, bool dropFrame) {}
+    void RemoveSpectreView(int id) {}
+    void DropReplicaBodyParts(int id) {}
+    void DropClientSpecialEnemyReplica(int id) {}
+    void RemoveEnemyState(int id) { enemyStates.Remove(id); }
+
+    void TimeoutRetirement() {
+        Feed(Pack(48,69,1,0,"First"));
+        Feed(Pack(48,69,1,1,"Second"));
+        HandleMimicBeam(Pack(48,69,2,0,"First")[0]);
+        var stop = Pack(0,0,1,0,null)[0];
+        for (int id = 20; id < 20 + Wire.MaxTracked - 2; id++) {
+            ProjectileWire.WriteUInt16(stop,12,(ushort)id);
+            HandleMimicBeam(stop);
+        }
+        Check(mimicBeamReplay.Count == Wire.MaxTracked && mimicBeamPending.Count == 1,"retirement setup");
+        var gone = new List<int> { 7 };
+        RETIRE_LOOP
+        var next = Pack(48,69,1,0,"Next");
+        foreach (var packet in next) ProjectileWire.WriteUInt16(packet,12,8);
+        Feed(next);
+        Check(!mimicBeamReplay.CanAcceptSequence(8,1) && mimicBeamReplay.CanAcceptSequence(8,2),
+            "new beam rejected after timeout: replay=" + mimicBeamReplay.Count + " pending=" + mimicBeamPending.Count);
+        Check(mimicBeamReplay.Count == Wire.MaxTracked - 1 && !mimicBeamReplay.CanAcceptSequence(20,1),"other owner lost");
+        Check(mimicBeamPending.Count == 0 && mimicBeamState.mimicBeamPendingBytes == 0,"old fragments retained");
+    }
+
     static long Measure(Action<int> work) {
         for(int i=0;i<80;i++) work(i);
         long start=GC.GetAllocatedBytesForCurrentThread();
@@ -489,6 +536,7 @@ public sealed class Probe {
         new Probe(true).Generations();
         new Probe(true).CompleteAtCapacity();
         new Probe(true).Capacity();
+        new Probe(true).TimeoutRetirement();
         new Probe(true).Diagnostics();
         new Probe(true).HotPaths(rounds,candidate);
         long host=new Probe(false).WarmHost();
@@ -501,6 +549,7 @@ public sealed class Probe {
 MEMBERS
 '@
 $fixture = $fixture.Replace('CONSTANTS',$constants).Replace('INPUTS',$inputs).Replace('MEMBERS',$members)
+$fixture = $fixture.Replace('RETIRE_LOOP',$retire[0].ToString())
 $fixture = $fixture.Replace('SHOULD_LOG',(Between $logging 'internal static bool ShouldLog(' 'internal void WriteFileLog('))
 $source = "namespace R19A { $projectile } namespace R19A { $wire } " + $fixture
 $csc = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'

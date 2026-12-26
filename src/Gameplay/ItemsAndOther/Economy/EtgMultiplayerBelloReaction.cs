@@ -129,7 +129,9 @@ namespace EtgMultiplayer
             if (plugin == null || !plugin.sessionStarted) return true;
             BelloBinding binding = plugin.BindBello(__instance);
             if (binding == null) return true;
-            if (!plugin.IsClient && ReadBelloState(__instance) == BelloShopState.TeleportAway)
+            // Native Update checks sealed rooms only after the button animation ends.
+            if (!plugin.IsClient && ReadBelloState(__instance) == BelloShopState.TeleportAway
+                && !binding.Keeper.aiAnimator.IsPlaying("button"))
                 foreach (Peer peer in plugin.remotePlayers.Values)
                 {
                     RoomHandler room = plugin.ResolveRemoteRoom(peer);

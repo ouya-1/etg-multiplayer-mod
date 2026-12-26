@@ -1,6 +1,7 @@
 #requires -Version 7.0
 # Compile the complete remote-visual, bridge and presentation sources in memory, with
 # recording stand-ins for Unity, the native asset catalogue and unrelated plugin ports.
+param([string]$Scenario)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName Microsoft.CodeAnalysis.CSharp
 $c5 = [Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default.WithLanguageVersion([Microsoft.CodeAnalysis.CSharp.LanguageVersion]::CSharp5)
@@ -250,7 +251,7 @@ namespace EtgMultiplayer {
 }
 '@
 
-$cases = @'
+$caseHeader = @'
 using System;
 using UnityEngine;
 namespace EtgMultiplayer {
@@ -268,6 +269,11 @@ namespace EtgMultiplayer {
             gun.sprite.Collection=new tk2dSpriteCollectionData {spriteCollectionName=name,spriteDefinitions=defs}; PickupObjectDatabase.guns[id]=gun; return gun;
         }
         public static string Run() {
+'@
+$label = 'Remote visual'
+if (!$Scenario) {
+    $label = 'W21-09'
+    $Scenario = @'
             var main=Register(21,"charged"); var off=Register(72,"offhand"); var beam=Register(43,"beam");
             main.DefaultModule.shootStyle=ProjectileModule.ShootStyle.Charged;
             var template=Pool(); var upper=Pool();
@@ -339,11 +345,16 @@ namespace EtgMultiplayer {
             N(!lastA.sprite.renderer.enabled && !lastOff.sprite.renderer.enabled && lastA.go.destroyCalls==1 && lastOff.go.destroyCalls==1,"close hides each remaining renderer once");
             N(template.destroyCalls==0 && upper.destroyCalls==0 && beam.muzzleFlashEffects.destroyCalls==0 && other.live==1,"closing A does not release B or any native pool");
             b.Close(); N(other.released==1 && b.State.remoteChargePools.Count==0,"B releases its own lease on its own close");
+'@
+}
+$cases = @"
+$caseHeader
+$Scenario
             return "positive="+positive+" negative="+negative+" total="+(positive+negative);
         }
     }
 }
-'@
+"@
 
 $trees = [Collections.Generic.List[Microsoft.CodeAnalysis.SyntaxTree]]::new()
 foreach ($tree in @($runtime, $hostTree, (ReadUnit 'Presentation/EtgMultiplayerGunPresentation.cs'), (ReadUnit "$weapons/EtgMultiplayerWeaponsState.cs"), (ReadUnit "$weapons/EtgMultiplayerWeaponOperationReplayCore.cs"))) { $trees.Add($tree) }
@@ -360,5 +371,5 @@ try {
     if (!$result.Success) { throw (($result.Diagnostics | Where-Object Severity -eq Error) -join [Environment]::NewLine) }
     $asm = [Reflection.Assembly]::Load($image.ToArray())
     $counts = $asm.GetType('EtgMultiplayer.RemoteVisualCases',$true).GetMethod('Run').Invoke($null,$null)
-    Write-Output "W21-09 PASS C#5 offline, two plugin instances; $counts"
+    Write-Output "$label PASS C#5 offline; $counts"
 } finally { $image.Dispose() }

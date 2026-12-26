@@ -106,7 +106,8 @@ $actual = @(
     Double ($W+'EtgMultiplayerChestPreview.cs') HandleChestPreviewRequest
     Pick $proj 'projectilesState'
     Pick ($T+'EtgMultiplayerDrillParticipants.cs') 'drillRequest'
-    Pick 'src/Runtime/EtgMultiplayerMod.cs' 'Magic MaxPeers'
+    Pick 'src/Runtime/EtgMultiplayerMod.cs' 'Magic MaxPeers Instance'
+    Pick ($I+'EtgMultiplayerActiveEffectNativeHooks.cs') 'ActiveItemRoomObjectPrefix RoomObjectPlacementPoint'
     Pick ($S+'EtgMultiplayerSessionAuthorityAccess.cs') 'ProtocolRevision'
     Double 'src/Diagnostics/EtgMultiplayerPerfSwitches.cs' LogBoth 'logs.Add(msg);'
     Double $protocolHost SendActiveItemRequest 'sentRequests++;'
@@ -240,11 +241,17 @@ namespace UnityEngine {
   public T GetComponent<T>() where T:class { object o; return parts.TryGetValue(typeof(T),out o) ? (T)o : null; }
   public T GetComponentInChildren<T>(bool include) where T:class {return GetComponent<T>();}
  }
- public class Transform { public Vector3 position; public Transform parent; public T[] GetComponentsInChildren<T>(bool include) {return new T[0];} }
+ public class Transform {
+  public Vector3 position;
+  public Transform parent;
+  public object children;
+  public T[] GetComponentsInChildren<T>(bool include) { return children as T[] ?? new T[0]; }
+ }
  public struct Quaternion {public static Quaternion identity;}
  public struct Vector2 {
   public float x,y; public Vector2(float x,float y){this.x=x;this.y=y;} public static Vector2 zero;
   public float sqrMagnitude {get{return x*x+y*y;}} public float magnitude {get{return (float)Math.Sqrt(sqrMagnitude);}}
+  public Vector2 normalized { get { return this / magnitude; } }
   public static Vector2 operator +(Vector2 a,Vector2 b){return new Vector2(a.x+b.x,a.y+b.y);}
   public static Vector2 operator -(Vector2 a,Vector2 b){return new Vector2(a.x-b.x,a.y-b.y);}
   public static Vector2 operator *(Vector2 a,float b){return new Vector2(a.x*b,a.y*b);}
@@ -256,8 +263,10 @@ namespace UnityEngine {
   public IntVector2 ToIntVector2(){return new IntVector2((int)x,(int)y);}
  }
  public struct Vector3 {
+  public static Vector3 zero { get { return new Vector3(); } }
   public float x,y,z; public Vector3(float x,float y,float z){this.x=x;this.y=y;this.z=z;}
   public static implicit operator Vector2(Vector3 v){return new Vector2(v.x,v.y);}
+  public Vector2 XY() { return new Vector2(x,y); }
   public IntVector2 IntXY(){return new IntVector2((int)x,(int)y);}
   public RoomHandler GetAbsoluteRoom(){return GameManager.Instance.Dungeon.data.GetAbsoluteRoomFromPosition(IntXY());}
  }
@@ -279,7 +288,9 @@ namespace Dungeonator {
   public enum ActiveEnemyType {RoomClear} public Area area=new Area(); public bool CompletelyPreventLeaving,IsSecretRoom,IsWildWestEntrance,EverHadEnemies,hasEnemies;
   public int resets,sweeps; public Action afterReset; public List<Projectile> projectiles=new List<Projectile>();
   public Transform hierarchyParent; public SecretManager secretRoomManager;
-  public bool HasActiveEnemies(ActiveEnemyType t){return hasEnemies;} public void EnsureUpstreamLocksUnlocked(){}
+  public bool HasActiveEnemies(ActiveEnemyType t){return hasEnemies;}
+  public int upstreamUnlocks;
+  public void EnsureUpstreamLocksUnlocked(){upstreamUnlocks++;}
   public AIActor GetNearestEnemy(Vector2 c,out float d){d=0;return null;} public IntVector2 GetCenteredVisibleClearSpot(int x,int y){return area.basePosition;}
  }
  public class SecretManager {public List<SecretDoor> doorObjects=new List<SecretDoor>();} public class SecretDoor {public void BreakOpen(){}}
@@ -289,9 +300,24 @@ public class GlobalDungeonData {public enum ValidTilesets {NORMAL,RATGEON,HELLGE
 public class GameManager {public static GameManager Instance; public static bool HasInstance {get{return Instance!=null;}} public Dungeon Dungeon=new Dungeon(); public PlayerController PrimaryPlayer;}
 public class PunchoutGunController : Component {}
 public class PlayerController : Component {
+ public Vector2 CenterPosition;
+ public Vector3 unadjustedAimPoint;
+ public int effectCount;
+ public GameObject lastEffect;
+ public Vector3 effectOffset;
+ public GameObject PlayEffectOnActor(GameObject effect, Vector3 offset) {
+  effectCount++;
+  lastEffect = effect;
+  effectOffset = offset;
+  return effect;
+ }
+ public RoomHandler previousRoom;
+ private RoomHandler GetPreviousRoom(RoomHandler current) { return previousRoom; }
  public enum EscapeSealedRoomStyle {TELEPORTER,ESCAPE_SPIN}
  public string ActorName; public RoomHandler CurrentRoom; public bool IsGhost; public HealthHaver healthHaver=new HealthHaver(); public PlayerStats stats=new PlayerStats();
- public List<StatModifier> ownerlessStatModifiers=new List<StatModifier>(); public SpeculativeRigidbody specRigidbody;
+ public List<StatModifier> ownerlessStatModifiers=new List<StatModifier>();
+ public SpeculativeRigidbody specRigidbody=new SpeculativeRigidbody();
+ public KnockbackDoer knockbackDoer=new KnockbackDoer();
  public int teleports; public void TeleportToPoint(Vector2 p,bool fx){teleports++;} public void EscapeRoom(EscapeSealedRoomStyle s,bool fx,RoomHandler r){teleports++;}
 }
 public class PlayerStats {public enum StatType {Health} public void RecalculateStats(PlayerController p){}}
@@ -299,7 +325,7 @@ public class StatModifier {public enum ModifyMethod {ADDITIVE} public float amou
 public class HealthHaver {public bool IsAlive=true,IsDead,IsVulnerable=true,IsBoss,IsSubboss; public float healed; public void ApplyHealing(float amount){healed+=amount;}}
 public class PlayerItem : Component {public PlayerController LastOwner; public int PickupObjectId,numberOfUses,CurrentRoomCooldown; public float CurrentTimeCooldown,CurrentDamageCooldown; public bool consumable; public void DidDamage(PlayerController p,float f){}}
 public class EmptyBottleItem:PlayerItem {} public class WandOfWonderItem:PlayerItem {} public class PaydayDrillItem:PlayerItem {} public class TeleporterPrototypeItem:PlayerItem {} public class EscapeRopeItem:PlayerItem {}
-public class HealPlayerItem:PlayerItem {public float healingAmount; public bool HealsBothPlayers,HasHealingSynergy,DoesRevive,ProvidesTemporaryDamageBuff,IsOrange;}
+public class HealPlayerItem:PlayerItem {public GameObject healVFX; public float healingAmount; public bool HealsBothPlayers,HasHealingSynergy,DoesRevive,ProvidesTemporaryDamageBuff,IsOrange;}
 public class TargetedAttackPlayerItem:PlayerItem {public ExplosionData strikeExplosionData; public object goopDefinition; public float goopRadius; public bool doesGoop;}
 public class DirectionalAttackActiveItem:PlayerItem {public bool doesGoop; public object goopDefinition; public float startDistance,attackLength,barrageRadius;}
 public class AffectEnemiesInRadiusItem:PlayerItem {} public class RadialSlowItem:AffectEnemiesInRadiusItem {public float EffectRadius,EffectTime;}
@@ -320,7 +346,12 @@ public class tk2dBaseSprite:Component {public Vector2 WorldCenter;}
 public class Projectile:Component {public bool collidesWithPlayer,collidesWithEnemies; public int deaths; public SpeculativeRigidbody specRigidbody;
  public void SetOwnerSafe(PlayerController p,string n){} public void SetNewShooter(SpeculativeRigidbody b){} public void DieInAir(){deaths++;}
 }
-public class SpeculativeRigidbody { public bool CollideWithTileMap; public void AddCollisionLayerIgnoreOverride(int n){} }
+public class SpeculativeRigidbody { public Vector2 Velocity; public bool CollideWithTileMap; public void AddCollisionLayerIgnoreOverride(int n){} }
+public class KnockbackDoer {
+ public int calls;
+ public float seconds;
+ public void TriggerTemporaryKnockbackInvulnerability(float duration) { calls++; seconds=duration; }
+}
 public enum CollisionLayer {EnemyBulletBlocker} public static class CollisionMask { public static int LayerToMask(CollisionLayer l){return 0;} }
 public class AIBulletBank {public GameObject CreateProjectileFromBank(Vector3 pos,float dir,string name){return null;}}
 public static class BraveMathCollege {public static float Atan2Degrees(Vector2 dir){return 0;}}
@@ -333,7 +364,16 @@ public class DeadlyDeadlyGoopManager {public static DeadlyDeadlyGoopManager GetG
 }
 public class PortableTurretController {public float maxDuration;} public class FlippableCover:Component {} public class BaseShopController:Component {}
 public enum GungeonFlags {ITEMSPECIFIC_YELLOW_CHAMBER,BOSSKILLED_DEMONWALL} public class GameStatsManager {public static GameStatsManager Instance=new GameStatsManager(); public void SetFlag(GungeonFlags g,bool b){}}
-public static class AkSoundEngine {public static void PostEvent(string s,GameObject go){}}
+public static class AkSoundEngine {
+ public static int calls;
+ public static string lastEvent;
+ public static GameObject lastTarget;
+ public static void PostEvent(string name, GameObject target) {
+  calls++;
+  lastEvent = name;
+  lastTarget = target;
+ }
+}
 public class RadialSlowInterface {} public class InstantlyDamageAllProjectile {} public class LifeOrbGunModifier {} public class Chest {}
 '@
 $checks = @'
@@ -365,19 +405,44 @@ namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {
   GameManager.Instance=new GameManager{PrimaryPlayer=new PlayerController()}; PlayerController local=GameManager.Instance.PrimaryPlayer;
   EtgMultiplayerPlugin a=Fixture(false,5), b=Fixture(true,5), other=Fixture(false,6);
   Check(!ReferenceEquals(a.activeEffectsState,other.activeEffectsState),"distinct owners");
+  FoldingTableItem table = new FoldingTableItem { LastOwner = local, TableToSpawn = new GameObject() };
+  Instance = a;
+  Check(ActiveItemRoomObjectPrefix(table,local),"host keeps native table use");
+  Instance = Fixture(true,5);
+  Check(ActiveItemRoomObjectPrefix(table,new PlayerController()),"other user keeps native table use");
+  Check(ActiveItemRoomObjectPrefix(new FoldingTableItem { LastOwner = local },local),"missing table prefab keeps native use");
+  Check(a.sentRequests == 0 && Instance.sentRequests == 0 && AkSoundEngine.calls == 0,
+      "native table paths have no extra request or sound");
+  local.unadjustedAimPoint = new Vector3(3,0,0);
+  Check(!ActiveItemRoomObjectPrefix(table,local),"client replaces native table use");
+  Check(Instance.sentRequests == 1 && Instance.activeEffectsState.activeItemPending.Count == 1
+      && Instance.activeEffectsState.activeItemPending[0].profile == ActiveProfileRoomObject
+      && Instance.activeEffectsState.activeItemPending[0].point == new Vector2(1,0),"single aimed table request");
+  Check(AkSoundEngine.calls == 1 && AkSoundEngine.lastEvent == "Play_ITM_Folding_Table_Use_01"
+      && AkSoundEngine.lastTarget == table.gameObject,"client plays folding table use once on the item");
+  Instance = null;
   HealPlayerItem heal=new HealPlayerItem{healingAmount=2f,HealsBothPlayers=true,IsOrange=true,PickupObjectId=12,LastOwner=local};
   Check(a.LocalOwnerForActiveItem(heal)==null && b.LocalOwnerForActiveItem(heal)==local,"only local client intercepts use");
   heal.LastOwner=new PlayerController(); Check(b.LocalOwnerForActiveItem(heal)==null,"reject non-primary owner"); heal.LastOwner=local;
   Check(b.IsManagedActiveProfile(heal,ActiveProfileHeal),"plain managed heal"); heal.HasHealingSynergy=true;
   Check(!b.IsManagedActiveProfile(heal,ActiveProfileHeal),"synergy heal not managed"); heal.HasHealingSynergy=false;
+  heal.healVFX = new GameObject();
   Check(b.ApplyHealOnThisProcess(heal,1,8) && b.ApplyHealOnThisProcess(heal,1,8),"duplicate heal acknowledged");
+  Check(local.effectCount == 1 && local.lastEffect == heal.healVFX && local.effectOffset.x == 0f
+      && local.effectOffset.y == 0f && local.effectOffset.z == 0f, "shared heal plays item effect exactly once on local body");
   Check(local.healthHaver.healed==2 && local.ownerlessStatModifiers.Count==1 && b.activeEffectsState.activeItemHealApplied==1,"ordinary heal and orange once");
   Check(a.ApplyHealOnThisProcess(heal,1,8) && local.healthHaver.healed==4 && local.ownerlessStatModifiers.Count==1,"separate process, initiator-only orange");
+  Check(local.effectCount == 2, "other process plays its own heal effect");
   HealthHaver live=local.healthHaver; local.healthHaver=null;
   Check(!b.ApplyHealOnThisProcess(heal,1,9),"unloaded body retryable"); local.healthHaver=live;
-  Check(b.ApplyHealOnThisProcess(heal,1,9) && live.healed==6,"ready retry");
+  Check(local.effectCount == 2, "unloaded body waits for retry");
+  Check(b.ApplyHealOnThisProcess(heal,1,9) && live.healed==6 && local.effectCount == 3,"ready retry");
   local.IsGhost=true; Check(b.ApplyHealOnThisProcess(heal,1,10),"ghost terminal"); local.IsGhost=false;
   Check(b.ApplyHealOnThisProcess(heal,1,10) && live.healed==6,"ghost not paid later");
+  Check(local.effectCount == 3, "ghost never plays the skipped heal effect");
+  heal.healVFX = null;
+  Check(b.ApplyHealOnThisProcess(heal,1,11) && live.healed == 8 && local.effectCount == 3,
+      "heal without a prefab still restores health");
   RoomHandler entrance=Room(1,1), from=Room(3,4), to=Room(7,8);
   GameManager.Instance.Dungeon.data.Entrance=entrance;
   Vector2 origin=new Vector2(3,4), dest=new Vector2(7,8), missing=new Vector2(99,99);
@@ -391,9 +456,33 @@ namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {
   from.area.PrototypeRoomCategory=PrototypeDungeonRoom.RoomCategory.NORMAL; GameManager.Instance.Dungeon.tileIndices.tilesetId=GlobalDungeonData.ValidTilesets.NORMAL;
   from.IsWildWestEntrance=true;Check(a.RopeRefusalReason(from)!=null,"west entrance refused");from.IsWildWestEntrance=false;
   Check(a.RopeRefusalReason(from)==null && a.ResolveRopeDestination(GameManager.Instance,from)==entrance,"open route, entrance fallback");
+  a.activeEffectsState.activeUseLedger.PrepareRope(from,entrance);
+  Check(a.Execute(rope,ActiveProfileEscapeRope,2,origin) && entrance.upstreamUnlocks==0,"rope entrance fallback keeps locks");
+  local.previousRoom=to;
+  RoomHandler previous=a.ResolveRopeDestination(GameManager.Instance,from);
+  a.activeEffectsState.activeUseLedger.PrepareRope(from,previous);
+  Check(previous==to && a.Execute(rope,ActiveProfileEscapeRope,3,origin) && to.upstreamUnlocks==0,"rope previous room keeps locks");
+  BaseShopController shop=new BaseShopController();
+  shop.transform.position=dest;
+  entrance.hierarchyParent=new Transform{parent=new Transform{children=new[]{shop}}};
+  RoomHandler selected=a.ResolveRopeDestination(GameManager.Instance,from);
+  Check(selected==to && to.upstreamUnlocks==0,"resolving a shop alone does not unlock it");
+  a.activeEffectsState.activeUseLedger.PrepareRope(from,selected);
+  Check(a.Execute(rope,ActiveProfileEscapeRope,4,origin) && to.upstreamUnlocks==1 && from.upstreamUnlocks==0,
+      "accepted rope unlocks only the explicit shop destination");
+  Check(!a.Execute(rope,ActiveProfileEscapeRope,5,origin) && to.upstreamUnlocks==1,"missing route cannot reuse a shop unlock");
+  local.specRigidbody.Velocity=new Vector2(3f,-2f);
   Check(!b.ApplyEscapeRopeOnThisProcess(missing,1,7) && b.activeEffectsState.activeItemRopeAppliedKeys.Count==0,"no receipt for invalid room");
   Check(a.ApplyEscapeRopeOnThisProcess(dest,1,7) && local.teleports==0,"host never moves client body");
-  Check(b.ApplyEscapeRopeOnThisProcess(dest,1,7) && b.ApplyEscapeRopeOnThisProcess(dest,1,7) && local.teleports==1,"owner teleports once");
+  Check(b.ApplyEscapeRopeOnThisProcess(dest,2,7) && local.teleports==0,"another client's rope never moves this body");
+  Check(local.specRigidbody.Velocity.x==3f && local.specRigidbody.Velocity.y==-2f && local.knockbackDoer.calls==0,
+      "invalid and non-owner rope results leave motion and knockback alone");
+  Check(b.ApplyEscapeRopeOnThisProcess(dest,1,7) && local.teleports==1,"owner teleports once on retry");
+  Check(local.specRigidbody.Velocity.sqrMagnitude==0f,"rope clears owner velocity");
+  Check(local.knockbackDoer.calls==1 && local.knockbackDoer.seconds==1f,"rope protects owner from knockback for one second");
+  local.specRigidbody.Velocity=new Vector2(-1f,4f);
+  Check(b.ApplyEscapeRopeOnThisProcess(dest,1,7) && local.teleports==1 && local.knockbackDoer.calls==1
+      && local.specRigidbody.Velocity.x==-1f && local.specRigidbody.Velocity.y==4f,"replay preserves new movement and does not renew protection");
   Guid id=Guid.NewGuid(); Peer owner=a.Seat(id,11); Time.unscaledTime=10; a.seatPosition=origin;
   IEnumerator stale=a.HostRopeWorldHalf(from,to,1,11); Check(stale.MoveNext(),"waiting on departure");
   owner.originBinding=12; a.seatPosition=dest; Check(!stale.MoveNext() && from.resets==0 && from.sweeps==0,"old binding after wait");

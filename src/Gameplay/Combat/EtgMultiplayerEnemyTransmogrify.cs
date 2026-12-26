@@ -323,6 +323,8 @@ namespace EtgMultiplayer
             BindEnemyState(newEntityId, st);
             missingEnemyIds.Remove(newEntityId);
             ApplyPendingEnemyStatus(newEntityId, st.actor);
+            EnemyFormWire.Record pendingForm;
+            if (enemyFormState.Pending.TryTake(newEntityId, out pendingForm)) ApplyEnemyForm(st, pendingForm);
             ApplyPendingEnemyHealth(newEntityId, st.actor);
             ApplyPendingEnemyChildAnim(newEntityId, st.actor);
             ApplyPendingEnemyChildAnimation(newEntityId, st.actor);
@@ -350,9 +352,7 @@ namespace EtgMultiplayer
             RememberDeadEnemyGuid(oldId, spawnGuid);
             pendingEnemySpawns.Remove(oldId);
             NoteClientRoomClearTerminal(oldId, true);
-            pendingToadieEvents.Remove(oldId);
-            pendingEnemySpawnAt.Remove(oldId);
-            pendingEnemyPoses.Remove(oldId);
+            DiscardPendingEnemyUpdates(oldId);
             missingEnemyIds.Remove(oldId);
             BuryEnemyId(oldId);
             DropEnemyFlash(oldId, hadState && st != null ? st.actor : null);

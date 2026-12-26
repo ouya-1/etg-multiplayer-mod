@@ -26,6 +26,7 @@ function Get-Members([string]$path, [string[]]$names, [string]$owner = 'EtgMulti
 }
 
 $members = @(
+    Get-Members "${environment}SceneObjects.cs" 'PublishFlamePipeBurst'
     Get-Members (Join-Path $world 'EtgMultiplayerChestPreview.cs') 'EnvironmentChestPreview'
     Get-Members ($environment + '.cs') @(
         'ResetEnvironmentIdentityStorm', 'MsgEnvironmentState', 'MsgEnvironmentAck', 'EnvironmentPacketSize',
@@ -49,6 +50,7 @@ $members = @(
         'SuppressBreakableHit', 'BreakableInBackoff', 'TryStartBreakableSend', 'IsBreakableEnvironmentKind',
         'UnknownBreakableKey', 'BuildEnvironmentTrapRequestPacket',
         'ClassifyEnvironmentRequest', 'TickEnvironmentRequests', 'ClearPendingEnvironmentRequestsForObject',
+        'TryDecodeMineCartSwitchDirection', 'TryDecodeInvisibleBridgeGeneration',
         'EnvironmentRequestAnswersWithoutWork', 'BuildEnvironmentRequestPacket', 'EnvironmentChestFuseLit',
         'EnvironmentChestFuseKilled', 'EnvironmentChestFuseExploded', 'EnvironmentChestMimicTransformed', 'IsChestFuseStatus'
     )
@@ -204,6 +206,7 @@ public sealed class BreakableObject : Component
 }
 public sealed class FlippableCover : Component { }
 public sealed class BasicTrapController : Component { }
+public sealed class ForgeFlamePipeController : Component { public float TimeToSpew; }
 public sealed class HangingObjectController : Component { }
 
 $($domain -join "`n")
@@ -329,7 +332,6 @@ namespace EtgMultiplayer
         byte OpenChestForClient(int id, Vector2 pos, bool paid, int slot, uint txn, PeerHandle source, out int resolvedId,
             out ChestRejectReason reason) { throw new NotSupportedException(); }
         bool HasChestKeyEscrow(uint txn) { return false; }
-        bool TryDecodeMineCartSwitchDirection(byte action, out bool alternate) { alternate = false; return false; }
         bool BossRewardChestSpawning(Chest chest) { return false; }
         ChestEnd CurrentChestEnd(Chest chest, int id) { throw new NotSupportedException(); }
         bool TryReplayBossRewardChestBirth(int id) { throw new NotSupportedException(); }
@@ -344,9 +346,15 @@ namespace EtgMultiplayer
         void EnvironmentReplayEpisodeClear(int id) { }
         void ClearPendingEnvironmentReplay(int id) { }
         void ConfirmEnvironmentApplied(byte[] packet) { }
-        void DeferEnvironmentReplay(int id, byte[] packet, bool readyForUpdate = false) { throw new Exception("unexpected deferral"); }
+        int missingPipeId;
+        void DeferEnvironmentReplay(int id, byte[] packet, bool readyForUpdate = false)
+        {
+            if (id != missingPipeId || missingPipeId == 0) throw new Exception("unexpected deferral");
+            environmentState.pendingEnvironmentReplays[id] = packet;
+        }
         bool TryReplayEnvironmentState(byte[] packet, Component target = null, bool indexedOnly = false)
         {
+            if (missingPipeId != 0 && BitConverter.ToInt32(packet, 8) == missingPipeId) return false;
             if (packet[24] != EnvironmentBroken) throw new Exception("unexpected terminal state");
             if (packet[25] == EnvironmentMinor) ((MinorBreakable)target).Break();
             else if (packet[25] == EnvironmentObject) ((BreakableObject)target).Break();
@@ -727,6 +735,43 @@ namespace EtgMultiplayer
                 UnknownBreakableKey(EnvironmentObject, id)), "floor reset clears tracking and first-failure diagnostics");
         }
 
+        static void FlamePipeSnapshots()
+        {
+            var host = new EtgMultiplayerPlugin();
+            var pipe = Prop<ForgeFlamePipeController>(36f);
+            pipe.TimeToSpew = 7.5f;
+            BraveTime.ScaledTimeSinceStartup = 40f;
+            host.PublishFlamePipeBurst(pipe);
+            var initial = host.broadcasts[0];
+            int id = BitConverter.ToInt32(initial, 8);
+            var source = host.environmentState.environmentStates[id];
+            Check(initial[27] == 1 && BitConverter.ToSingle(initial, 32) == 7.5f, "host publishes actual pipe duration");
+            BraveTime.ScaledTimeSinceStartup = 46f;
+            host.PublishFlamePipeBurst(pipe);
+            var active = host.BuildEnvironmentStatePacket(source, EnvironmentTriggered);
+            Check(host.broadcasts.Count == 1 && BitConverter.ToSingle(active, 32) == 1.5f, "republication cannot extend burst");
+            BraveTime.ScaledTimeSinceStartup = 48f;
+            var spent = host.BuildEnvironmentStatePacket(source, EnvironmentTriggered);
+            Check(spent[27] == 1 && BitConverter.ToSingle(spent, 32) == 0f, "spent pipe advertises zero");
+            var client = new EtgMultiplayerPlugin { IsClient = true, missingPipeId = id };
+            BraveTime.ScaledTimeSinceStartup = 900f;
+            client.Receive(active);
+            var received = client.environmentState.environmentStates[id];
+            Check(received.flamePipeEndsAt == 901.5f && !received.coopChest && client.environmentState.pendingEnvironmentReplays.ContainsKey(id),
+                "missing pipe uses remaining time on client clock");
+            BraveTime.ScaledTimeSinceStartup = 900.25f;
+            client.Receive(spent);
+            client.Receive(initial);
+            Check(received.flamePipeEndsAt == 900.25f, "same revision shortens and reordered packets cannot extend");
+            var late = new EtgMultiplayerPlugin { IsClient = true, missingPipeId = id };
+            late.Receive(spent);
+            Check(late.environmentState.environmentStates[id].flamePipeEndsAt == 900.25f, "first packet after expiry");
+            var module = new EnvironmentState { kind = EnvironmentTrap, moduleShotHash = 123456u };
+            var normal = host.BuildEnvironmentStatePacket(module, EnvironmentTriggered);
+            Check(normal[27] == 0 && BitConverter.ToUInt32(normal, 32) == 0 && BitConverter.ToUInt32(normal, 36) == 123456u,
+                "module trap layout unchanged");
+        }
+
         public static string RunAll()
         {
             MissingAndLateDiscovery();
@@ -736,6 +781,7 @@ namespace EtgMultiplayer
             MissingMajorUnderContinuousDamage();
             DeferredMajorHits();
             QueuedObjectAndStart();
+            FlamePipeSnapshots();
             return "ENV_IDENTITY_STORM_PASS checks=" + checks;
         }
     }

@@ -26,13 +26,49 @@ namespace UnityEngine {
  public class GameObject{public object component;public T GetComponent<T>() where T:class{return component as T;}}
  public static class Time{public static float unscaledTime;}
 }
-public class tk2dBaseSprite{public Renderer renderer=new Renderer();}
-public class PlayerController{public bool IsTemporaryEeveeForUnlock; public tk2dBaseSprite sprite=new tk2dBaseSprite(); public Texture2D portalEeveeTex;}
+public class tk2dBaseSprite{public Renderer renderer=new Renderer(); public bool usesOverrideMaterial;}
+public enum PlayableCharacters { Pilot, Eevee }
+public class CharacterAnimationRandomizer {
+ public Texture2D CosmicTex=new Texture2D();
+ public List<tk2dSpriteAnimation> AnimationLibraries=new List<tk2dSpriteAnimation>();
+}
+public class tk2dSpriteAnimationClip { public string name="run"; public int[] frames=new int[4]; }
+public class tk2dSpriteAnimation {
+ public tk2dSpriteAnimationClip clip=new tk2dSpriteAnimationClip();
+ public tk2dSpriteAnimationClip GetClipByName(string name){ return clip.name==name ? clip : null; }
+}
+public class tk2dSpriteAnimator {
+ public tk2dSpriteAnimation Library;
+ public tk2dSpriteAnimationClip currentClip;
+ public tk2dSpriteAnimationClip CurrentClip { get { return currentClip; } }
+ public int CurrentFrame=2, previousFrame=2, events, draws;
+ public void SetFrame(int frame, bool triggerEvent) {
+    if(triggerEvent) events++;
+    if(previousFrame!=frame) draws++;
+    previousFrame=CurrentFrame=frame;
+ }
+}
+public class PlayerController {
+ public bool IsTemporaryEeveeForUnlock, PlayerIsRatTransformed;
+ public tk2dBaseSprite sprite=new tk2dBaseSprite(); public Texture2D portalEeveeTex;
+ public PlayableCharacters characterIdentity;
+ public tk2dSpriteAnimator spriteAnimator=new tk2dSpriteAnimator();
+ public tk2dSpriteAnimation OverrideAnimationLibrary;
+ public CharacterAnimationRandomizer randomizer=new CharacterAnimationRandomizer();
+ public string LocalShaderName { get {return GameOptions.SupportsStencil ? "Brave/PlayerShaderEevee" : "Brave/PlayerShaderNoStencil";} }
+ public T GetComponent<T>() where T:class {return randomizer as T;}
+}
 public class ParadoxPortalController{public Texture2D CosmicTex;}
 public static class BraveResources{public static GameObject prefab;public static int loads;public static GameObject Load(string s){if(s!="Global Prefabs/VFX_ParadoxPortal")throw new Exception(s);loads++;return prefab;}}
 public class GameManager{public static GameManager Instance=new GameManager();public PlayerController PrimaryPlayer;}
 public static class GameOptions{public static bool SupportsStencil=true;}
-public static class ShaderCache{public static Shader Acquire(string s){return new Shader{name=s};}}
+public static class ShaderCache {
+ static readonly Dictionary<string,Shader> cache = new Dictionary<string,Shader>();
+ public static Shader Acquire(string s) {
+    if(!cache.ContainsKey(s)) cache.Add(s,new Shader{name=s});
+    return cache[s];
+ }
+}
 namespace EtgMultiplayer{
 internal static class WireProtocol{internal const int Magic=123;}
 public partial class EtgMultiplayerPlugin{
@@ -55,7 +91,42 @@ namespace EtgMultiplayer{public partial class EtgMultiplayerPlugin{
  static int checks;
  static void Check(bool v,string why){checks++;if(!v)throw new Exception(why);}
  static byte[] Frame(byte slot,uint seq){return PlayerCosmicWire.Encode(new PlayerCosmicWire.Frame{Slot=slot,Sequence=seq,Flags=3,Shader=PlayerCosmicWire.EeveeShader},ProtocolRevision);}
+ static void NativeEevee(bool client) {
+    var plugin=new EtgMultiplayerPlugin{IsClient=client};
+    var player=new PlayerController{characterIdentity=PlayableCharacters.Eevee};
+    GameManager.Instance.PrimaryPlayer=player;
+    var normal=new tk2dSpriteAnimation(); var rat=new tk2dSpriteAnimation();
+    player.randomizer.AnimationLibraries.Add(normal);
+    var anim=player.spriteAnimator; anim.Library=normal; anim.currentClip=normal.clip;
+    var mat=player.sprite.renderer.material; mat.shader=ShaderCache.Acquire(player.LocalShaderName);
+    plugin.TickPlayerCosmicSource();
+    bool bound=mat.held==player.randomizer.CosmicTex && player.sprite.usesOverrideMaterial;
+    player.OverrideAnimationLibrary=rat; player.PlayerIsRatTransformed=true;
+    plugin.TickPlayerCosmicSource();
+    Check(bound && anim.Library==rat && anim.CurrentClip==rat.clip,
+        "native Eevee binding="+bound+", rat costume="+(anim.Library==rat));
+    anim.Library=normal; // Native completion randomizes the library after every clip.
+    plugin.TickPlayerCosmicSource();
+    Check(anim.Library==rat && anim.CurrentFrame==2 && anim.draws==1 && anim.events==0,"hold rat without replay");
+    var metal=mat.shader=ShaderCache.Acquire("Brave/ItemSpecific/MetalSkinShader");
+    anim.Library=normal; // A final random draw can precede the item removal.
+    player.OverrideAnimationLibrary=null; player.PlayerIsRatTransformed=false;
+    plugin.TickPlayerCosmicSource();
+    Check(anim.Library==normal && anim.CurrentClip==normal.clip && anim.draws==2 && anim.events==0,"restore original costume");
+    Check(mat.shader==metal && mat.writes==1 && plugin.sends==0,"metal skin and temporary unlock traffic");
+    mat.held=null; mat.shader=ShaderCache.Acquire(player.LocalShaderName); plugin.TickPlayerCosmicSource();
+    Check(mat.held==player.randomizer.CosmicTex,"rebind after material reset");
+    var ghost=new tk2dBaseSprite();
+    PlayerCosmicReplication.BindEeveeBody(ghost,player,player.randomizer,true);
+    Check(ghost.usesOverrideMaterial && ghost.renderer.material.held==player.randomizer.CosmicTex
+        && ghost.renderer.material.shader.name==PlayerCosmicWire.EeveeShader,"replica body shader and native texture");
+    GameOptions.SupportsStencil=false;
+    PlayerCosmicReplication.BindEeveeBody(ghost,player,player.randomizer,true);
+    Check(ghost.renderer.material.shader.name==PlayerCosmicWire.NoStencilShader,"replica no stencil");
+    GameOptions.SupportsStencil=true;
+ }
  public static int Run(){
+ NativeEevee(false); NativeEevee(true);
  var p=new EtgMultiplayerPlugin();var q=new EtgMultiplayerPlugin();
  var canonical=new Texture2D();var foreign=new Texture2D(); BraveResources.prefab=new GameObject{component=new ParadoxPortalController{CosmicTex=canonical}};
  var player=new PlayerController{IsTemporaryEeveeForUnlock=true};GameManager.Instance.PrimaryPlayer=player;

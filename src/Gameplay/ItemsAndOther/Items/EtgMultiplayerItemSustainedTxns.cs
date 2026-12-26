@@ -457,10 +457,8 @@ namespace EtgMultiplayer
             }
             if (objPrefab != null)
             {
-                GameObject obj = UnityEngine.Object.Instantiate(objPrefab, position.ToVector3ZUp(), Quaternion.identity);
-                tk2dBaseSprite sprite = obj != null ? obj.GetComponent<tk2dBaseSprite>() : null;
-                if (sprite != null) sprite.PlaceAtPositionByAnchor(position.ToVector3ZUp(sprite.transform.position.z),
-                    tk2dBaseSprite.Anchor.MiddleCenter);
+                // Both mine send paths report the transform origin after native sprite placement.
+                UnityEngine.Object.Instantiate(objPrefab, position.ToVector3ZUp(), Quaternion.identity);
             }
             __instance.SendEnvironmentAck(source, EnvironmentAckApplied, txn, id, 0f);
             return false;

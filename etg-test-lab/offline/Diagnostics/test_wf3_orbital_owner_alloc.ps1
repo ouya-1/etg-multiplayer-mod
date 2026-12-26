@@ -69,7 +69,7 @@ public class OrbitalProbe {
     $($constants -join [Environment]::NewLine)
     const byte ProtocolRevision = Revision;
     class GameObject { public bool activeInHierarchy = true; }
-    class PlayerOrbitalFollower : UnityEngine.Object { public GameObject gameObject; }
+    class PlayerOrbitalFollower : UnityEngine.Object { public GameObject gameObject = new GameObject(); }
     class CloneBody { public object Collection; public int spriteId; public bool FlipX; public CloneTransform transform; public CloneRenderer renderer; public GameObject gameObject; }
     class CloneTransform { public Vector2 position; }
     class CloneRenderer { public bool enabled; }
@@ -80,7 +80,8 @@ public class OrbitalProbe {
     }
     class OrbitalSynergyProcessor {
         public PlayerOrbital OrbitalPrefab;
-        public object OrbitalFollowerPrefab;
+        public PlayerOrbitalFollower OrbitalFollowerPrefab;
+        public void BindFollower(PlayerOrbitalFollower instance) { m_extantOrbital = instance.gameObject; }
         protected GameObject m_extantOrbital;
         public OrbitalSynergyProcessor(PlayerOrbital prefab, PlayerOrbital live) {
             OrbitalPrefab = prefab;
@@ -106,6 +107,7 @@ public class OrbitalProbe {
         public PlayerOrbitalFollower OrbitalFollowerPrefab;
         public GameObject UpgradeOrbitalPrefab, UpgradeOrbitalFollowerPrefab;
         GameObject m_extantOrbital;
+        public void BindFollower(PlayerOrbitalFollower instance) { m_extantOrbital = instance.gameObject; }
         bool m_synergyUpgradeActive;
         public bool HasUpgradeSynergy;
     }
@@ -256,7 +258,7 @@ public class OrbitalProbe {
         for (int i = 0; i < expected.Length; i++) {
             int id; string tag;
             Expected e = expected[i];
-            bool ok = probe.TryResolveSourceLessOrbitalOwner(p, (PlayerOrbital)p.orbitals[i], out id, out tag);
+            bool ok = probe.TryResolveSourceLessOrbitalOwner(p, ((PlayerOrbital)p.orbitals[i]).gameObject, false, out id, out tag);
             Check(ok == (e.tag != null) && id == e.id && tag == (e.tag ?? ""), name + " identity " + i);
             probe.EmptyBuffers();
             if (e.tag != null) sent.Add(e);
@@ -325,6 +327,81 @@ public class OrbitalProbe {
         Check(bytes == 0, "warmed owner resolution allocated " + bytes + " B");
         return bytes;
     }
+    static void VerifyFollowers(byte slot) {
+        companionExtendedVariantWireEnabled = true;
+        var probe = new OrbitalProbe { mySlot = slot, IsClient = slot != 0 };
+        var player = new PlayerController();
+        GameManager.Instance.PrimaryPlayer = player;
+        var spacePrefab = new PlayerOrbitalFollower();
+        var original = new PlayerOrbitalFollower();
+        var copy = new PlayerOrbitalFollower();
+        var item = new PlayerOrbitalItem { PickupObjectId = 232, OrbitalFollowerPrefab = spacePrefab };
+        item.BindFollower(original);
+        PickupObjectDatabase.items[232] = new PlayerOrbitalItem { OrbitalFollowerPrefab = spacePrefab };
+        var mimic = new CompanionItem { PickupObjectId = 664, BabyGoodMimicOrbitalOverridden = true,
+            OverridePlayerOrbitalItem = item, ExtantCompanion = copy.gameObject };
+        player.passiveItems.Add(item);
+        player.passiveItems.Add(mimic);
+        player.trailOrbitals.Add(original);
+        player.trailOrbitals.Add(copy);
+
+        var gunPrefab = new PlayerOrbitalFollower();
+        var gunFollower = new PlayerOrbitalFollower();
+        var gun = new Gun { PickupObjectId = 563 };
+        var template = new Gun();
+        // A second slot on the client exercises a non-zero index next to an ordinary orbital.
+        if (slot != 0) Pair(gun, template, new PlayerOrbital(), null);
+        string gunTag = slot == 0 ? "p0" : "p1";
+        var creator = new OrbitalSynergyProcessor(null, null) { OrbitalFollowerPrefab = gunPrefab };
+        creator.BindFollower(gunFollower);
+        gun.slots.Add(creator);
+        template.slots.Add(new OrbitalSynergyProcessor(null, null) { OrbitalFollowerPrefab = gunPrefab });
+        PickupObjectDatabase.items[563] = template;
+        player.inventory.AllGuns.Add(gun);
+        player.trailOrbitals.Add(gunFollower);
+        player.trailOrbitals.Add(new PlayerOrbitalFollower());
+        probe.TickCompanions(0);
+        Check(probe.companionLocalLive.Count == 3, "expected original, mimic and gun follower, got " + probe.companionLocalLive.Count);
+        byte[] packet = probe.page;
+        Check(CompanionsWire.IsStateShape(packet, Revision) && packet[5] == slot && packet[6] == 3, "follower state");
+        int at = CompanionsWire.StateHeader;
+        var receiver = new OrbitalProbe();
+        for (int i = 0; i < 3; i++) {
+            int key, clip, frame, angle, offset, length, next, wireId;
+            byte flags, kind;
+            string tag;
+            Check(CompanionsWire.TryReadRecord(packet, at, out key, out flags, out kind, out clip, out frame,
+                out angle, out offset, out length, out next), "follower record");
+            Check(CompanionsWire.OrbitalDefinition(packet, offset, length, out wireId, out tag), "follower definition");
+            int id = wireId - 0x01020300;
+            Check(id == (i == 2 ? 563 : 232) && tag == (i == 2 ? gunTag : ""), "creator identity");
+            GameObject prefab;
+            Check(receiver.TryResolveCompanionPrefab(kind, tag, id, tag, out prefab) &&
+                prefab == (i == 2 ? gunPrefab : spacePrefab).gameObject, "receiver follower prefab");
+            at = next;
+        }
+        uint firstKey = probe.companionLocalLive[0].key;
+        uint copyKey = probe.companionLocalLive[1].key;
+        Check(firstKey != copyKey, "mimic and original have distinct keys");
+        player.trailOrbitals.Remove(copy);
+        player.passiveItems.Remove(mimic);
+        probe.RefreshLocalCompanions();
+        Check(probe.companionLocalLive.Count == 2 && probe.companionLocalLive[0].key == firstKey &&
+            probe.companionRemovedKeys.Contains(copyKey), "retire only the copy");
+        creator.OrbitalFollowerPrefab = new PlayerOrbitalFollower();
+        probe.TickCompanions(0);
+        Check(probe.companionLocalLive.Count == 1, "reject mismatched follower template");
+        creator.OrbitalFollowerPrefab = gunPrefab;
+        var replacement = new PlayerOrbitalFollower();
+        creator.BindFollower(replacement);
+        player.trailOrbitals[1] = replacement;
+        probe.myFloor++;
+        probe.hostFloorCounter++;
+        probe.TickCompanions(0);
+        Check(probe.companionLocalLive.Count == 2 && probe.companionLocalLive[1].target == replacement,
+            "new floor uses the recreated gun follower");
+        probe.EmptyBuffers();
+    }
     public static string Run() {
         PlayerOrbital a = new PlayerOrbital(), b = new PlayerOrbital(), c = new PlayerOrbital();
         PlayerOrbitalItem upgrade = new PlayerOrbitalItem { UpgradeOrbitalPrefab = a.gameObject, UpgradeOrbitalFollowerPrefab = b.gameObject };
@@ -353,13 +430,13 @@ public class OrbitalProbe {
 
         OrbitalProbe probe = new OrbitalProbe();
         int id; string tag;
-        Check(probe.TryResolveSourceLessOrbitalOwner(p, y, out id, out tag) && template.fills == 1 &&
+        Check(probe.TryResolveSourceLessOrbitalOwner(p, y.gameObject, false, out id, out tag) && template.fills == 1 &&
             PickupObjectDatabase.reads == 1 && live.fills == 1, "duplicate template lookup");
         probe.EmptyBuffers();
         live.fail = true;
-        Throws(delegate { probe.TryResolveSourceLessOrbitalOwner(p, y, out id, out tag); }, probe);
+        Throws(delegate { probe.TryResolveSourceLessOrbitalOwner(p, y.gameObject, false, out id, out tag); }, probe);
         live.fail = false; template.fail = true;
-        Throws(delegate { probe.TryResolveSourceLessOrbitalOwner(p, y, out id, out tag); }, probe);
+        Throws(delegate { probe.TryResolveSourceLessOrbitalOwner(p, y.gameObject, false, out id, out tag); }, probe);
         Throws(delegate { probe.CompanionLegacyTemplatePrefab(11, 2); }, probe);
         template.fail = false;
         GameObject resolved;
@@ -390,7 +467,7 @@ public class OrbitalProbe {
         live.slots.Reverse();
         Verify("reordered", 0, p, true, new Expected(11), new Expected(11));
         live.slots.Reverse();
-        live.slots[0].OrbitalFollowerPrefab = new object();
+        live.slots[0].OrbitalFollowerPrefab = new PlayerOrbitalFollower();
         Verify("follower mismatch", 0, p, true, new Expected(11), new Expected(11));
         live.slots[0].OrbitalFollowerPrefab = null;
         template.slots.RemoveAt(3);
@@ -414,6 +491,8 @@ public class OrbitalProbe {
         ((PlayerOrbitalItem)PickupObjectDatabase.items[12]).OrbitalPrefab = null;
         Verify("empty direct legacy", 0, emptyDirect, false, new Expected(12));
         Verify("empty direct exact", 0, emptyDirect, true, new Expected(12, "p0", b));
+        VerifyFollowers(0);
+        VerifyFollowers(1);
         return "PASS WF-3 cases=" + cases + " checks=" + checks + " goldenPages=" + pages +
             " warmedReadyTicks=2x10000 allocated=" + bytes + " B (managed fixture)";
     }

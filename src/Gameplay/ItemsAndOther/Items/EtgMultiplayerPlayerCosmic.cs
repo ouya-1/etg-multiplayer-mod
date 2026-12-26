@@ -45,10 +45,63 @@ namespace EtgMultiplayer
             return frame;
         }
 
+        internal static void BindEeveeBody(tk2dBaseSprite body, PlayerController player,
+            CharacterAnimationRandomizer randomizer, bool replica)
+        {
+            if (body == null || body.renderer == null || randomizer == null || randomizer.CosmicTex == null) return;
+            Material material = body.renderer.material;
+            Shader shader = ShaderCache.Acquire(player.LocalShaderName);
+            // The live player can temporarily own another shader (e.g. Metal Skin).
+            if (!replica && material.shader != shader && material.shader != ShaderCache.Acquire("Brave/PlayerShader")) return;
+            body.usesOverrideMaterial = true;
+            if (material.shader != shader) material.shader = shader;
+            if (material.HasProperty("_EeveeTex") && material.GetTexture("_EeveeTex") != randomizer.CosmicTex)
+                material.SetTexture("_EeveeTex", randomizer.CosmicTex);
+        }
+
+        private static void UpdateEevee(Port port, PlayerController player)
+        {
+            var state = port.State;
+            if (state.eevee != player)
+            {
+                state.eevee = player;
+                state.randomizer = player.GetComponent<CharacterAnimationRandomizer>();
+                state.beforeRat = null;
+            }
+            BindEeveeBody(player.sprite, player, state.randomizer, false);
+            tk2dSpriteAnimator anim = player.spriteAnimator;
+            if (anim == null || state.randomizer == null) return;
+            tk2dSpriteAnimation target;
+            if (player.PlayerIsRatTransformed && player.OverrideAnimationLibrary != null)
+            {
+                target = player.OverrideAnimationLibrary;
+                if (state.beforeRat != null && anim.Library == target) return;
+                if (state.beforeRat == null)
+                    state.beforeRat = anim.Library == target ? state.randomizer.AnimationLibraries[0] : anim.Library;
+            }
+            else
+            {
+                target = state.beforeRat;
+                state.beforeRat = null;
+            }
+            if (target == null) return;
+            anim.Library = target;
+            // Randomizer can change Library alone. Remap the current pose without
+            // restarting a dodge, replaying frame events or resetting its clock.
+            if (anim.CurrentClip == null) return;
+            tk2dSpriteAnimationClip clip = target.GetClipByName(anim.CurrentClip.name);
+            if (clip == null || clip == anim.CurrentClip || clip.frames == null || clip.frames.Length == 0) return;
+            int frame = System.Math.Min(anim.CurrentFrame, clip.frames.Length - 1);
+            anim.currentClip = clip;
+            anim.previousFrame = -1;
+            anim.SetFrame(frame, false);
+        }
+
         internal static void TickPlayerCosmicSource(Port port)
         {
             if (!port.Ready) return;
             PlayerController player = GameManager.Instance.PrimaryPlayer;
+            if (player.characterIdentity == PlayableCharacters.Eevee) UpdateEevee(port, player);
             if (port.State.playerCosmicLast == null && !player.IsTemporaryEeveeForUnlock) return;
             PlayerCosmicWire.Frame frame = CapturePlayerCosmic(port, player);
             if (port.State.playerCosmicLast != null && frame.Flags == port.State.playerCosmicLast.Flags
@@ -117,6 +170,9 @@ namespace EtgMultiplayer
             port.State.playerCosmicViews.Clear();
             port.State.playerCosmicLast = null;
             port.State.playerCosmicNextSend = 0f;
+            port.State.eevee = null;
+            port.State.randomizer = null;
+            port.State.beforeRat = null;
         }
     }
 }

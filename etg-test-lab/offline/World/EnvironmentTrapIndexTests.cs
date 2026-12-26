@@ -30,10 +30,11 @@ namespace EtgMultiplayer
         public static float Max(float first, float second) { return Math.Max(first, second); }
         public static float Pow(float value, float exponent) { return (float)Math.Pow(value, exponent); }
     }
-    public class SimpleSecretRoomTrigger : Component { public SecretRoom referencedSecretRoom; }
+    public class SimpleSecretRoomTrigger : BraveBehaviour { public SecretRoom referencedSecretRoom; }
     public class SecretRoom { public bool IsOpen; }
-    public class InteractableDoorController : Component { }
-    public class InvisibleBridgeMaker : Component { }
+    public class InteractableDoorController : BraveBehaviour { }
+    public class ComplexSecretRoomTrigger : BraveBehaviour { }
+    public class InvisibleBridgeMaker : BraveBehaviour { }
 
 #endif
 
@@ -62,13 +63,31 @@ namespace EtgMultiplayer
         private const uint Magic = WireProtocol.Magic;
         private const byte ProtocolRevision = WireProtocol.Revision, MsgEnvironmentAck = 0x85;
         private const byte EnvironmentAckApplied = 1, EnvironmentAckTerminal = 2, EnvironmentAckUnknown = 3,
-            EnvironmentAckBusy = 4, BrazierActionBreak = 1;
+            EnvironmentAckBusy = 4, BrazierActionBreak = TrapAndFuseRules.BrazierActionBreak;
         private bool IsClient, hosting = true, sessionStarted = true;
         private int replies, lastAck, environmentAcksSent;
         private readonly EnvironmentAttributionCore environmentAttribution = new EnvironmentAttributionCore();
-        private static SimpleSecretRoomTrigger FindSimpleSecretSwitch(int id, Vector2 position) { return null; }
-        private static InteractableDoorController FindInteractableDoor(int id, Vector2 position) { return null; }
-        private static InvisibleBridgeMaker FindInvisibleBridge(int id, Vector2 position) { return null; }
+        private static SimpleSecretRoomTrigger routedSimple;
+        private static InteractableDoorController routedDoor;
+        private static InvisibleBridgeMaker routedBridge;
+        private static ComplexSecretRoomTrigger routedComplex;
+        private static int routedSimpleApplications, routedDoorApplications, routedBridgeApplications;
+        private static bool EnsureExtraTrapLookupCache() { return true; }
+        private static readonly Func<Component, int> extraTrapNetworkId = item => EnvironmentId(EnvironmentTrap, item);
+        private static class ExtraTrapLookupCache
+        {
+            internal static SimpleSecretRoomTrigger SimpleSecretSwitches { get { return routedSimple; } }
+            internal static InteractableDoorController InteractableDoors { get { return routedDoor; } }
+            internal static InvisibleBridgeMaker InvisibleBridges { get { return routedBridge; } }
+            internal static T Find<T>(T candidate, int id, Vector2 position,
+                float maxSq, bool includeSleeping, Func<Component, int> networkId) { return candidate; }
+        }
+        private static ComplexSecretRoomTrigger FindComplexSecretTrigger(int id, Vector2 position)
+        {
+            if (!Instance.IsClient) throw new Exception("Host requests must not look up a complex trigger");
+            return routedComplex;
+        }
+        private static InvisibleBridgeMaker FindInvisibleBridge(int id, Vector2 position) { return routedBridge; }
         private byte ReplyEnvironmentTerminalState(int id, uint txn, PeerHandle source)
         {
             byte answer = environmentStates.ContainsKey(id) ? EnvironmentAckTerminal : EnvironmentAckBusy;
@@ -137,19 +156,40 @@ namespace EtgMultiplayer
         }
         private static bool TryBurstFlamePipe(ForgeFlamePipeController target) { throw new NotSupportedException(); }
         private void PublishFlamePipeBurst(ForgeFlamePipeController target) { throw new NotSupportedException(); }
-        private static bool TryDecodeBrazierAction(byte action, out bool broken, out float dx, out float dy) { throw new NotSupportedException(); }
-        private static bool ApplyBrazierBreak(BrazierController target) { throw new NotSupportedException(); }
-        private static bool ApplyBrazierFlip(BrazierController target, Vector2 direction, bool native) { throw new NotSupportedException(); }
-        private static byte EncodeBrazierFlipVector(float dx, float dy) { throw new NotSupportedException(); }
-        private void PublishBrazierState(BrazierController target, byte action, bool terminal) { throw new NotSupportedException(); }
+        private static bool TryDecodeBrazierAction(byte action, out bool broken, out float dx, out float dy)
+        { return TrapAndFuseRules.TryDecodeBrazierAction(action, out broken, out dx, out dy); }
+        private static bool ApplyBrazierBreak(BrazierController target)
+        {
+            target.specRigidbody.enabled = false;
+            return true;
+        }
+        private static bool ApplyBrazierFlip(BrazierController target, Vector2 direction, bool native)
+        {
+            target.m_cachedFlipVector = direction;
+            target.m_flipped = true;
+            return true;
+        }
+        private static byte EncodeBrazierFlipVector(float dx, float dy)
+        { return TrapAndFuseRules.EncodeBrazierFlipVector(dx, dy); }
+        private BrazierController publishedBrazier;
+        private byte publishedBrazierAction;
+        private bool publishedBrazierTerminal;
+        private void PublishBrazierState(BrazierController target, byte action, bool terminal)
+        {
+            publishedBrazier = target;
+            publishedBrazierAction = action;
+            publishedBrazierTerminal = terminal;
+        }
         private static void TryStartHostAlarmMushroom(AlarmMushroom target) { throw new NotSupportedException(); }
-        private static bool ApplySimpleSecretSwitch(SimpleSecretRoomTrigger target) { throw new NotSupportedException(); }
-        private void PublishSimpleSecretSwitch(SimpleSecretRoomTrigger target) { throw new NotSupportedException(); }
-        private static bool InteractableDoorIsOpen(InteractableDoorController target) { throw new NotSupportedException(); }
-        private static bool InteractableDoorCanOpen(InteractableDoorController target) { throw new NotSupportedException(); }
-        private static bool ApplyInteractableDoor(InteractableDoorController target) { throw new NotSupportedException(); }
-        private void PublishInteractableDoor(InteractableDoorController target) { throw new NotSupportedException(); }
-        private void AdvanceHostInvisibleBridge(InvisibleBridgeMaker target) { throw new NotSupportedException(); }
+        private static bool ApplySimpleSecretSwitch(SimpleSecretRoomTrigger target)
+        { routedSimpleApplications++; return true; }
+        private void PublishSimpleSecretSwitch(SimpleSecretRoomTrigger target) { }
+        private static bool InteractableDoorIsOpen(InteractableDoorController target) { return false; }
+        private static bool InteractableDoorCanOpen(InteractableDoorController target) { return true; }
+        private static bool ApplyInteractableDoor(InteractableDoorController target)
+        { routedDoorApplications++; return true; }
+        private void PublishInteractableDoor(InteractableDoorController target) { }
+        private void AdvanceHostInvisibleBridge(InvisibleBridgeMaker target) { routedBridgeApplications++; }
 
         private static PendingEnvironmentRequest TrapRequest(int id, float x)
         {
@@ -291,6 +331,173 @@ namespace EtgMultiplayer
             client.ReceiveState(501, EnvironmentTrap, EnvironmentTriggered, state);
             Check(client.pendingEnvironmentRequests.Count == 0, "ordinary trigger still clears the object");
             Instance = saved;
+        }
+
+        private static void TestHostCrossTypeRouting()
+        {
+            Scene scene = NewTrapFloor();
+            var root = new GameObject { scene = scene };
+            scene.Roots.Add(root);
+            var neighbor = SpawnTrap<MineCartSwitch>(root, 42, 39f);
+            var mover = new PathMover();
+            neighbor.room = new RoomHandler { components = new List<PathMover> { mover } };
+            routedSimple = new SimpleSecretRoomTrigger { EnvId = 31, transform = new Transform { position = new Vector3(41f, 0f, 0f) } };
+            routedDoor = new InteractableDoorController { EnvId = 40, transform = new Transform { position = new Vector3(40f, 0f, 0f) } };
+            routedBridge = new InvisibleBridgeMaker { EnvId = 81, transform = new Transform { position = new Vector3(40f, 0f, 0f) } };
+            var host = new EtgMultiplayerPlugin();
+            host.remotePlayers[2] = new Peer { hasPos = true, netPos = new Vector3(40f, 0f, 0f) };
+            foreach (int id in new[] { 40, 31, 81 })
+            {
+                Time.unscaledTime = trapIndexRefreshAt;
+                bool active = id != 31;
+                neighbor.gameObject.activeInHierarchy = active;
+                mover.IsUsingAlternateTargets = false;
+                host.publishedMineSwitch = null;
+                routedDoorApplications = routedSimpleApplications = routedBridgeApplications = 0;
+                bool applied = host.ApplyAdmittedTrapRequest(TrapRequest(id, 40f));
+                Check(applied && host.lastAck == EnvironmentAckApplied
+                    && routedDoorApplications == (id == 40 ? 1 : 0) && routedSimpleApplications == (id == 31 ? 1 : 0)
+                    && routedBridgeApplications == (id == 81 ? 1 : 0) && neighbor.gameObject.activeInHierarchy == active
+                    && !mover.IsUsingAlternateTargets && host.publishedMineSwitch == null,
+                    String.Format("target {0}: door={1}, simple={2}, bridge={3}, mine 42 active={4}, toggled={5}, published={6}",
+                        id, routedDoorApplications, routedSimpleApplications, routedBridgeApplications,
+                        neighbor.gameObject.activeInHierarchy, mover.IsUsingAlternateTargets, host.publishedMineSwitch == neighbor));
+            }
+            mover.IsUsingAlternateTargets = false;
+            host.publishedMineSwitch = null;
+            Check(host.ApplyAdmittedTrapRequest(TrapRequest(99, 40f)) && routedSimpleApplications == 1
+                && routedDoorApplications == 0, "warm host falls back to the nearby simple switch");
+            Check(host.ApplyAdmittedTrapRequest(TrapRequest(42, 40f)) && mover.IsUsingAlternateTargets
+                && host.publishedMineSwitch == neighbor, "exact floor switch still wins");
+            Time.unscaledTime = trapIndexRefreshAt;
+            host.publishedMineSwitch = null;
+            Check(host.ApplyAdmittedTrapRequest(TrapRequest(98, 40f)) && !mover.IsUsingAlternateTargets
+                && host.publishedMineSwitch == neighbor, "fresh floor proximity wins when no ID matches");
+            routedSimple = null;
+            routedDoor = null;
+            routedBridge = null;
+        }
+
+        private static void TestHostBrazierRouting()
+        {
+            foreach (byte action in new[] { TrapAndFuseRules.BrazierActionFlipEast, BrazierActionBreak })
+            {
+                Scene scene = NewTrapFloor();
+                var root = new GameObject { scene = scene };
+                scene.Roots.Add(root);
+                var neighbor = SpawnTrap<MineCartSwitch>(root, 42, 39.5f);
+                var mover = new PathMover();
+                neighbor.room = new RoomHandler { components = new List<PathMover> { mover } };
+                var host = new EtgMultiplayerPlugin();
+                host.remotePlayers[2] = new Peer { hasPos = true, netPos = new Vector3(40f, 0f, 0f) };
+                Time.unscaledTime = trapIndexRefreshAt;
+                bool breaking = action == BrazierActionBreak;
+                neighbor.gameObject.activeInHierarchy = !breaking;
+                var missing = TrapRequest(100 + action, 40f);
+                missing.packet = host.BuildEnvironmentTrapRequestPacket(100 + action, new Vector2(40f, 0f), missing.txn, action);
+                bool done = host.ApplyAdmittedTrapRequest(missing);
+                Check(!done && missing.trapAck == EnvironmentAckBusy && host.testLedger.StatusOf(missing.txn) == EnvironmentAckBusy
+                    && missing.trapRetryAt > Time.unscaledTime && neighbor.gameObject.activeInHierarchy == !breaking
+                    && !mover.IsUsingAlternateTargets && host.publishedMineSwitch == null,
+                    String.Format("missing brazier action {0}: ack={1}, mine 42 active={2}, toggled={3}, published={4}",
+                        action, missing.trapAck, neighbor.gameObject.activeInHierarchy, mover.IsUsingAlternateTargets,
+                        host.publishedMineSwitch == neighbor));
+                var brazier = SpawnTrap<BrazierController>(root, breaking ? 100 + action : 55, 41f);
+                brazier.gameObject.activeInHierarchy = !breaking;
+                brazier.specRigidbody = new GameObjectBody { enabled = true };
+                if (!done)
+                {
+                    Time.unscaledTime = missing.trapRetryAt;
+                    Check(host.ApplyAdmittedTrapRequest(missing) && host.lastAck == EnvironmentAckApplied
+                        && host.testLedger.StatusOf(missing.txn) == EnvironmentAckApplied && brazier.gameObject.activeInHierarchy
+                        && host.publishedBrazier == brazier && host.publishedBrazierAction == action
+                        && host.publishedBrazierTerminal == breaking && brazier.m_flipped == !breaking
+                        && brazier.specRigidbody.enabled == !breaking && neighbor.gameObject.activeInHierarchy == !breaking
+                        && !mover.IsUsingAlternateTargets && host.publishedMineSwitch == null,
+                        breaking ? "retry wakes and breaks the exact brazier" : "retry flips a nearby brazier despite a nearer switch");
+                }
+
+                Time.unscaledTime = trapIndexRefreshAt;
+                brazier.gameObject.activeInHierarchy = false;
+                var ordinary = TrapRequest(200 + action, 42f);
+                Check(!host.ApplyAdmittedTrapRequest(ordinary) && ordinary.trapAck == EnvironmentAckBusy
+                    && !brazier.gameObject.activeInHierarchy, "ordinary request skips a sleeping brazier");
+            }
+        }
+
+        private static void TestClientCrossTypeRouting()
+        {
+            var saved = Instance;
+            Instance = new EtgMultiplayerPlugin { IsClient = true, hosting = false };
+            Scene scene = NewTrapFloor();
+            var root = new GameObject { scene = scene };
+            scene.Roots.Add(root);
+            var crush = SpawnTrap<ForgeCrushDoorController>(root, 42, 39f);
+            SpawnTrap<ForgeFlamePipeController>(root, 43, 39f);
+            SpawnTrap<AlarmMushroom>(root, 44, 39f);
+            var mine = SpawnTrap<MineCartSwitch>(root, 45, 39f);
+            var brazier = SpawnTrap<BrazierController>(root, 46, 39f);
+            var point = new Vector2(40f, 0f);
+            routedDoor = new InteractableDoorController { EnvId = 40 };
+            routedSimple = new SimpleSecretRoomTrigger { EnvId = 31 };
+            routedComplex = new ComplexSecretRoomTrigger { EnvId = 65 };
+            foreach (int id in new[] { 40, 31, 65, 42, 43, 44, 99 })
+            {
+                // Ordinary client actions share the refresh stamp captured before the first lookup.
+                Time.unscaledTime = trapIndexRefreshAt;
+                float refresh = trapIndexRefreshAt;
+                Component target = (Component)FindTrap(id, point) ?? (Component)FindHanging(id, point)
+                    ?? (Component)FindCrushDoor(id, point, refresh) ?? (Component)FindFlamePipe(id, point, refresh)
+                    ?? (Component)FindAlarmMushroom(id, point, refresh) ?? (Component)FindSimpleSecretSwitch(id, point)
+                    ?? (Component)FindInteractableDoor(id, point) ?? FindComplexSecretTrigger(id, point);
+                int actual = target == null ? 0 : extraTrapNetworkId(target);
+                Check(id == 99 ? target == crush : actual == id,
+                    String.Format("client ordinary trap {0} selected {1} after index refresh", id, actual));
+                if (id == 40)
+                {
+                    Check(FindMineCartSwitch(id, point, refresh) == mine, "dedicated mine switch keeps proximity fallback");
+                    Check(FindBrazier(id, point, refresh) == brazier, "dedicated brazier keeps proximity fallback");
+                }
+            }
+            routedSimple = null;
+            routedDoor = null;
+            routedComplex = null;
+            Instance = saved;
+        }
+
+        private static void TestInvisibleBridgeRetry()
+        {
+            var host = new EtgMultiplayerPlugin();
+            var client = new EtgMultiplayerPlugin { IsClient = true, hosting = false };
+            var state = new byte[EnvironmentPacketSize];
+            foreach (byte action in new byte[] { 30, 31, 59 })
+            {
+                uint txn = client.ResolveEnvironmentTransaction();
+                byte[] request = client.BuildEnvironmentTrapRequestPacket(501, new Vector2(), txn);
+                int first = client.dispatched.Count;
+                client.DispatchEnvironmentRequest(request, 501, txn);
+                if (host.ack != null) client.HandleEnvironmentAck(host.ack); // Duplicate receipt for the previous generation.
+                // Drop the first uplink. Another player's damage regenerates the same bridge.
+                state[EnvironmentFlipDirectionOffset] = action;
+                client.ReceiveState(501, EnvironmentTrap, EnvironmentTriggered, state);
+                Time.unscaledTime += EnvironmentRequestRetryInterval;
+                client.TickEnvironmentRequests();
+                Check(client.dispatched.Count == first + 2 && client.dispatched[first + 1].txn == txn,
+                    "bridge action " + action + " must allow the lost damage request to retry with its original transaction");
+
+                host.SendEnvironmentAck(client.dispatched[first].source, EnvironmentAckApplied, txn, 501, 0f);
+                client.HandleEnvironmentAck(host.ack);
+                int afterAck = client.dispatched.Count;
+                Time.unscaledTime += 1f;
+                client.TickEnvironmentRequests();
+                Check(client.pendingEnvironmentRequests.Count == 0 && client.dispatched.Count == afterAck,
+                    "bridge damage stops retrying after its receipt");
+            }
+            uint hatch = client.ResolveEnvironmentTransaction();
+            client.DispatchEnvironmentRequest(client.BuildEnvironmentTrapRequestPacket(501, new Vector2(), hatch), 501, hatch);
+            state[EnvironmentFlipDirectionOffset] = TrapAndFuseRules.GungeonEggActionHatch;
+            client.ReceiveState(501, EnvironmentTrap, EnvironmentTriggered, state);
+            Check(client.pendingEnvironmentRequests.Count == 0, "egg hatching still completes the object request");
         }
 
         private static void TestNewMineCartSwitchNearCachedSwitch()
@@ -463,6 +670,10 @@ namespace EtgMultiplayer
             TestHostTrapRefresh();
             TestNewMineCartSwitchNearCachedSwitch();
             TestMineCartVolley();
+            TestInvisibleBridgeRetry();
+            TestHostCrossTypeRouting();
+            TestHostBrazierRouting();
+            TestClientCrossTypeRouting();
 #endif
         }
 

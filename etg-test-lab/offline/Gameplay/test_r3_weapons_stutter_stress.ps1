@@ -178,8 +178,8 @@ $fixture = @'
         ushort FromWireGunId(int id){return (ushort)id;}
         bool verboseLogs;
         internal class Peer {public int assignedSlot;public uint originBinding;public byte remotePhase,remoteOperationFlags; public ushort remoteGunId,remoteOperationId,remoteGunAngle;}
-        class RemoteGunVisual {public int spriteId;public GameObject go;}
-        class RemoteWeaponDescriptor {public Vector2 muzzleAnchor,handAnchor;}
+        class RemoteGunVisual {public int spriteId;public GameObject go;public ushort gunId,lastOperationId;public byte lastPhase;}
+        class RemoteWeaponDescriptor {public Vector2 muzzleAnchor,handAnchor,secondaryMuzzleAnchor,secondaryHandAnchor;}
         class GunVisualResource {public Gun nativeGun=new Gun();}
         GunVisualResource resource=new GunVisualResource();
         GunVisualResource ResolveGunVisual(ushort gunId){return resource;}
@@ -249,23 +249,23 @@ $fixture = @'
         void Charge() {
             var port=new Port{State=weaponsState,Presentation=new IHost(this)};
             var remoteChargeStates=weaponsState.remoteChargeStates;
-            var peer=new Peer{remoteGunId=2,remotePhase=PhaseCharge};
             var root=new GameObject("root");
+            var visual=new RemoteGunVisual{go=root,gunId=2,lastPhase=PhaseCharge};
             var d=new RemoteWeaponDescriptor{muzzleAnchor=new Vector2(1,2)};
-            UpdateRemoteChargeVisual(port,1,peer,root,resource,d,0,false);
+            UpdateRemoteChargeVisual(port,1,ref visual,resource,d,0,0,false);
             var state=remoteChargeStates[1]; var anchor=state.anchor;
             Check(anchor!=null && anchor.transform.parent==root.transform,"anchor");
             int created=GameObject.created;
             long baseline=0;
             for(int i=1;i<=10064;i++){
                 if(i==65) baseline=GC.GetAllocatedBytesForCurrentThread();
-                peer.remoteOperationId=(ushort)i;
+                visual.lastOperationId=(ushort)i;
                 if((i&1)==0) RetireRemoteCharge(port,1,"release");
                 d.muzzleAnchor=new Vector2(i,2);
-                UpdateRemoteChargeVisual(port,1,peer,root,resource,d,0,false);
+                UpdateRemoteChargeVisual(port,1,ref visual,resource,d,0,0,false);
                 Check(state==remoteChargeStates[1] && state.anchor==anchor && anchor.activeSelf && state.elapsed==0 && state.levels.Count==1,"reuse");
                 Check(anchor.transform.localPosition.x==i && ownPool.ends==i,"context");
-                UpdateRemoteChargeVisual(port,1,peer,root,resource,d,0,true);
+                UpdateRemoteChargeVisual(port,1,ref visual,resource,d,0,0,true);
                 Check(anchor.transform.localPosition.y==-2,"mirror");
             }
             long bytes=GC.GetAllocatedBytesForCurrentThread()-baseline;

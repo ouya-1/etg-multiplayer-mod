@@ -12,8 +12,18 @@ $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../../..'))
 $wireFile = Resolve-EtgmSrc $root 'EtgMultiplayerRatTheftWire.cs'
 $rulesFile = Resolve-EtgmSrc $root 'EtgMultiplayerMasteryHiddenFloorRules.cs'
 
+. (Join-Path $root 'tools/test_input_index.ps1')
+$index = New-TestInputIndex -SourceDirectory (Join-Path $root 'src')
+$plugin = $index.Compilation.GetTypeByMetadataName('EtgMultiplayer.EtgMultiplayerPlugin')
+$members = [Microsoft.CodeAnalysis.INamespaceOrTypeSymbol].GetMethod('GetMembers',[type[]]@()).Invoke($plugin,[object[]]@())
+$hostCode = foreach ($name in 'HostRatTheftEntry','RatTheftTailState','TickRatTheft','BroadcastRatTheftVisual') {
+    $member = $members | Where-Object Name -CEQ $name
+    $member.DeclaringSyntaxReferences[0].GetSyntax([Threading.CancellationToken]::None).ToString()
+}
+
 $testCode = @'
 using System;
+using System.Collections.Generic;
 using System.Text;
 using EtgMultiplayer;
 
@@ -26,8 +36,71 @@ namespace EtgMultiplayer
     }
 }
 
-public static class RatTheftWireSelfTest
+public class RatTheftWireSelfTest
 {
+    // Exercise the host completion path through the real wire writer and reader.
+    // The independent hidden-drop sweep stays on cooldown.
+    /* HOST_MEMBERS */
+    struct Vector2 {
+        public float x, y;
+        public Vector2(float x, float y) { this.x = x; this.y = y; }
+    }
+    class GameObject {
+        public GameObject transform { get { return this; } }
+        public Vector2 position;
+        public bool activeInHierarchy = true;
+    }
+    class PickupObject {
+        public static bool ItemIsBeingTakenByRat = false;
+        public GameObject gameObject = new GameObject();
+        public bool enabled = true;
+    }
+    class NetPickup {
+        public int netId;
+        public PickupObject pickup;
+        public bool claimed, pendingGroundAlignment;
+    }
+    class GameManager {
+        public static bool HasInstance = false;
+        public static GameManager Instance = null;
+        public bool IsLoadingLevel = false;
+        public GameManager Dungeon = null, data = null;
+    }
+    static class Dungeon { public static bool IsGenerating = false; }
+    static class Time { public static float unscaledDeltaTime = 0.01f; }
+    static System.Reflection.FieldInfo PickupBeingEyedByRatField = null;
+    const byte ProtocolRevision = WireProtocol.Revision;
+    bool IsClient = false, sessionStarted = true, hosting = true;
+    readonly RatTheftTailState ratTheftTailState = new RatTheftTailState { hostRatTheftSweepTimer = 1f };
+    readonly Dictionary<int, HostRatTheftEntry> activeHostRatThefts = new Dictionary<int, HostRatTheftEntry>();
+    readonly Dictionary<int, NetPickup> netPickupsById = new Dictionary<int, NetPickup>();
+    void EnsureRatRingFloorLedger() {}
+    void LogBoth(string message) {}
+    bool ShouldAllowHostRatTheft(NetPickup entry) { throw new Exception(); }
+    bool EvaluateHostRatTheftForHiddenDrop(GameManager gm, NetPickup entry) { throw new Exception(); }
+    object HostDriveHiddenDropRatTheft(NetPickup entry) { throw new Exception(); }
+    void StartCoroutine(object routine) { throw new Exception(); }
+    byte[] packet;
+    void BroadcastWorldPacket(byte[] data) { packet = data; }
+    void CommitHostPickup(NetPickup entry, byte slot) {
+        Require(slot == 255 && !entry.claimed, "single rat claim");
+        entry.claimed = true;
+    }
+    void CheckNoteCell(GameObject rat, int x, int y) {
+        var entry = netPickupsById[42] = new NetPickup { netId = 42 };
+        activeHostRatThefts[42] = new HostRatTheftEntry {
+            netId = 42, entry = entry, ratInstance = rat, position = new Vector2(12.25f, 5.75f),
+            targetName = "AK-47", usedRing = true
+        };
+        TickRatTheft();
+        RatTheftVisualWire.Frame frame;
+        Require(RatTheftVisualWire.TryRead(packet, ProtocolRevision, out frame), "host completion wire");
+        Require(frame.Kind == RatTheftVisualWire.KindComplete && frame.NetId == 42 && entry.claimed &&
+            frame.Flags == RatTheftVisualWire.FlagUsedRing && frame.TargetItemName == "AK-47", "completion fields");
+        Require(Math.Floor(frame.X) == x && Math.Floor(frame.Y) == y,
+            "taunt note expected cell " + x + "," + y + " but received " + frame.X + "," + frame.Y);
+    }
+
     private static void Require(bool cond, string msg)
     {
         if (!cond) throw new Exception("ASSERT FAILED: " + msg);
@@ -35,6 +108,10 @@ public static class RatTheftWireSelfTest
 
     public static void Run()
     {
+        new RatTheftWireSelfTest().CheckNoteCell(new GameObject { position = new Vector2(11.75f, 5.75f) }, 11, 5);
+        new RatTheftWireSelfTest().CheckNoteCell(new GameObject { position = new Vector2(12.25f, 6.75f) }, 12, 6);
+        new RatTheftWireSelfTest().CheckNoteCell(null, 12, 5);
+
         // 1. TrackPickup host allowance rules
         Require(RatTheftRules.ShouldAllowHostRatTheftOnTrackedPickup(
             true, true, 0, false, false, false, false, false, false, false),
@@ -98,6 +175,13 @@ public static class RatTheftWireSelfTest
             "Truncated packet within max size");
         Require(RatTheftVisualWire.TryRead(truncPkt, rev, out frame) && frame.TargetItemName.Length == 42,
             "Truncated UTF-8 preserves valid Chinese characters (42*3=126 <= 128)");
+        Require(!frame.TargetItemName.Contains("�"), "Truncated UTF-8 contains no replacement character");
+
+        string boundaryName = new string('A', 127) + "鼠";
+        byte[] boundaryPkt = RatTheftVisualWire.Write(rev, RatTheftVisualWire.KindComplete, 0, 8, 1f, 2f, boundaryName);
+        Require(boundaryPkt != null && RatTheftVisualWire.TryRead(boundaryPkt, rev, out frame)
+            && frame.TargetItemName == new string('A', 127),
+            "Truncation drops the incomplete multibyte character at the 128-byte boundary");
 
         // Malformed packets rejected
         Require(RatTheftVisualWire.Write(rev, 0, 0, 1, 0f, 0f, "") == null, "Kind 0 rejected");
@@ -111,6 +195,11 @@ public static class RatTheftWireSelfTest
         byte[] badLen = new byte[startPkt.Length - 1];
         Array.Copy(startPkt, badLen, badLen.Length);
         Require(!RatTheftVisualWire.IsCompletePacket(badLen, rev), "Truncated wire packet rejected");
+        byte[] badUtf8 = (byte[])startPkt.Clone();
+        badUtf8[20] = 1;
+        badUtf8[21] = 0;
+        badUtf8[22] = 0x80;
+        Require(!RatTheftVisualWire.IsCompletePacket(badUtf8, rev), "Invalid UTF-8 payload rejected");
 
         // 4. Remote peer rat-block rule
         Require(MasteryHiddenFloorRules.ShouldBlockRatTheftForRemotePeer(true, true, true, 50f, false, false, 0, false),
@@ -129,8 +218,8 @@ $tmpDir = Join-Path $env:TEMP ("etgm-rat-theft-test-" + [Guid]::NewGuid().ToStri
 New-Item -ItemType Directory -Path $tmpDir -Force | Out-Null
 try {
     $testFile = Join-Path $tmpDir 'RatTheftWireSelfTest.cs'
-    Set-Content -Path $testFile -Value $testCode -Encoding UTF8
-    Add-Type -Path @($wireFile, $rulesFile, $testFile)
+    Set-Content -Path $testFile -Value ($testCode.Replace('/* HOST_MEMBERS */', ($hostCode -join [char]10))) -Encoding UTF8
+    Add-Type -Path @($wireFile, $rulesFile, $testFile) -CompilerOptions '/langversion:5','/nowarn:0649'
     [RatTheftWireSelfTest]::Run()
     Write-Host "RAT_THEFT_WIRE_TESTS_PASSED"
 } finally {

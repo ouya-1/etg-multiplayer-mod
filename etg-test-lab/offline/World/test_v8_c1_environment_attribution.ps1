@@ -18,6 +18,7 @@ function Add-C1FloorTrapInputs([string[]]$Texts, [string]$SourceRoot) {
     }
     $requests = [IO.File]::ReadAllText((Get-C1Source $SourceRoot 'EtgMultiplayerEnvironmentRequests.cs'))
     $hooks = [IO.File]::ReadAllText((Get-C1Source $SourceRoot 'EtgMultiplayerEnvironmentNativeHooks.cs'))
+    $scene = [IO.File]::ReadAllText((Get-C1Source $SourceRoot 'EtgMultiplayerEnvironmentSceneObjects.cs'))
     $environment = [IO.File]::ReadAllText((Get-C1Source $SourceRoot 'EtgMultiplayerEnvironment.cs'))
     $views = [IO.File]::ReadAllText((Get-C1Source $SourceRoot 'EtgMultiplayerEnvironmentReplayViews.cs'))
     $receive = Get-C1Members $views 'HandleEnvironmentState'
@@ -28,8 +29,10 @@ function Add-C1FloorTrapInputs([string[]]$Texts, [string]$SourceRoot) {
         Get-C1Members ([IO.File]::ReadAllText((Get-C1Source $SourceRoot 'EtgMultiplayerChestPreview.cs'))) 'EnvironmentChestPreview'
         Get-C1Members $requests @('ModuleBlankInRange','ModuleRequestIsCurrent','SendEnvironmentTrapRequest','BuildEnvironmentTrapRequestPacket',
             'DispatchEnvironmentRequest','RefillEnvironmentSendTokens','RegisterEnvironmentRequest','ClearPendingEnvironmentRequestsForObject',
-            'TickEnvironmentRequests','TickEnvironmentSends','ClassifyEnvironmentRequest','HandleEnvironmentAck','TryDecodeMineCartSwitchDirection')
+            'TickEnvironmentRequests','TickEnvironmentSends','ClassifyEnvironmentRequest','HandleEnvironmentAck',
+            'TryDecodeMineCartSwitchDirection','TryDecodeInvisibleBridgeGeneration')
         Get-C1Members $hooks 'MineCartSwitchCollisionPrefix'
+        Get-C1Members $scene @('FindSimpleSecretSwitch','FindInteractableDoor','HasExactComplexTriggerOrBridge','HasExactSceneTrap')
         Get-C1Members $environment @('MsgEnvironmentState','EnvironmentTrapRequest','ResolveEnvironmentTransaction','EnvironmentAlive',
             'EnvironmentChest','EnvironmentTriggered','ClientEnvironmentRequest','EnvironmentSendBurst','EnvironmentSendRatePerSecond',
             'PendingEnvironmentSendsCapacity','EnvironmentRequestRetryInterval','EnvironmentRequestWait','EnvironmentRequestResend',

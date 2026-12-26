@@ -28,6 +28,7 @@ namespace EtgMultiplayer
             state.terminalTrigger = true;
             state.kind = EnvironmentTrap;
             state.position = pipe.transform.position;
+            state.flamePipeEndsAt = BraveTime.ScaledTimeSinceStartup + pipe.TimeToSpew;
             state.revision++;
             if (state.revision == 0) state.revision = 1;
             if (verboseLogs) LogBoth("Environment publish id=" + id + " kind=" + EnvironmentTrap + " flamePipeBurst revision=" + state.revision);
@@ -279,7 +280,9 @@ namespace EtgMultiplayer
         private static BabyDragunJailController FindBabyDragunJail(int id, Vector2 position)
         {
             if (!EnsureExtraTrapLookupCache()) return null;
-            return ExtraTrapLookupCache.Find(ExtraTrapLookupCache.BabyDragunJails, id, position, 4f, false, extraTrapNetworkId);
+            BabyDragunJailController jail = ExtraTrapLookupCache.Find(
+                ExtraTrapLookupCache.BabyDragunJails, id, position, 4f, false, extraTrapNetworkId);
+            return jail != null && extraTrapNetworkId(jail) == id ? jail : null;
         }
 
         private static bool ApplyBabyDragunJailState(BabyDragunJailController jail, int itemsEaten, bool released)
@@ -301,10 +304,32 @@ namespace EtgMultiplayer
             return true;
         }
 
+        private static bool HasExactSceneTrap(int id, Vector2 position)
+        {
+            if (!EnsureExtraTrapLookupCache()) return false;
+            // Probe the cache directly: the host finders can wake a nearby object's room.
+            SimpleSecretRoomTrigger sw = ExtraTrapLookupCache.Find(
+                ExtraTrapLookupCache.SimpleSecretSwitches, id, position, 4f, true, extraTrapNetworkId);
+            if (sw != null && extraTrapNetworkId(sw) == id) return true;
+            InteractableDoorController door = ExtraTrapLookupCache.Find(
+                ExtraTrapLookupCache.InteractableDoors, id, position, 4f, true, extraTrapNetworkId);
+            if (door != null && extraTrapNetworkId(door) == id) return true;
+            return HasExactComplexTriggerOrBridge(id, position);
+        }
+
         private static SimpleSecretRoomTrigger FindSimpleSecretSwitch(int id, Vector2 position)
         {
             if (!EnsureExtraTrapLookupCache()) return null;
-            return ExtraTrapLookupCache.Find(ExtraTrapLookupCache.SimpleSecretSwitches, id, position, 4f, false, extraTrapNetworkId);
+            EtgMultiplayerPlugin plugin = Instance;
+            bool includeSleeping = plugin != null && plugin.sessionStarted && (plugin.IsClient || plugin.hosting);
+            SimpleSecretRoomTrigger candidate = ExtraTrapLookupCache.Find(ExtraTrapLookupCache.SimpleSecretSwitches,
+                id, position, 4f, includeSleeping, extraTrapNetworkId);
+            if (candidate == null || extraTrapNetworkId(candidate) == id) return candidate;
+
+            // Reject a neighboring switch before the Harmony postfix wakes its room on the host.
+            if (HasExactComplexTriggerOrBridge(id, position)) return null;
+            InteractableDoorController door = FindInteractableDoor(id, position);
+            return door != null && extraTrapNetworkId(door) == id ? null : candidate;
         }
 
         private static bool ApplySimpleSecretSwitch(SimpleSecretRoomTrigger sw)
@@ -343,7 +368,26 @@ namespace EtgMultiplayer
         private static InteractableDoorController FindInteractableDoor(int id, Vector2 position)
         {
             if (!EnsureExtraTrapLookupCache()) return null;
-            return ExtraTrapLookupCache.Find(ExtraTrapLookupCache.InteractableDoors, id, position, 4f, true, extraTrapNetworkId);
+            InteractableDoorController door = ExtraTrapLookupCache.Find(ExtraTrapLookupCache.InteractableDoors,
+                id, position, 4f, true, extraTrapNetworkId);
+            if (door == null || extraTrapNetworkId(door) == id) return door;
+            return HasExactComplexTriggerOrBridge(id, position) ? null : door;
+        }
+
+        private static bool HasExactComplexTriggerOrBridge(int id, Vector2 position)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null) return false;
+            if (plugin.IsClient)
+            {
+                ComplexSecretRoomTrigger trigger = FindComplexSecretTrigger(id, position);
+                return trigger != null && extraTrapNetworkId(trigger) == id;
+            }
+            // Probe without waking a bridge that might only be a distance fallback.
+            if (!plugin.hosting || !plugin.sessionStarted) return false;
+            InvisibleBridgeMaker bridge = ExtraTrapLookupCache.Find(
+                ExtraTrapLookupCache.InvisibleBridges, id, position, 4f, true, extraTrapNetworkId);
+            return bridge != null && extraTrapNetworkId(bridge) == id;
         }
 
         private bool ApplyInteractableDoor(InteractableDoorController door)
@@ -470,12 +514,22 @@ namespace EtgMultiplayer
         private static InvisibleBridgeMaker FindInvisibleBridge(int id, Vector2 position)
         {
             if (!EnsureExtraTrapLookupCache()) return null;
-            return ExtraTrapLookupCache.Find(ExtraTrapLookupCache.InvisibleBridges, id, position, 4f, false, extraTrapNetworkId);
+            EtgMultiplayerPlugin plugin = Instance;
+            bool includeSleeping = plugin != null && !plugin.IsClient && plugin.hosting && plugin.sessionStarted;
+            InvisibleBridgeMaker bridge = ExtraTrapLookupCache.Find(
+                ExtraTrapLookupCache.InvisibleBridges, id, position, 4f, includeSleeping, extraTrapNetworkId);
+            if (includeSleeping && bridge != null && !bridge.gameObject.activeInHierarchy)
+            {
+                GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+                if (gm != null && gm.Dungeon != null && gm.Dungeon.data != null)
+                    plugin.WakeHiddenFloorRoom(ResolveHiddenFloorRoom(bridge, gm.Dungeon), bridge.transform);
+            }
+            return bridge;
         }
 
         private bool ApplyClientInvisibleBridge(InvisibleBridgeMaker bridge, int id, int gen)
         {
-            if (bridge == null) return false;
+            if (bridge == null || extraTrapNetworkId(bridge) != id) return false;
             int curGen = 0;
             if (environmentState.invisibleBridgeGeneration.TryGetValue(id, out curGen) && curGen == gen) return true;
             environmentState.invisibleBridgeGeneration[id] = gen;
@@ -486,18 +540,13 @@ namespace EtgMultiplayer
         private static GungeonEggItem FindGungeonEgg(int id, Vector2 position)
         {
             if (!EnsureExtraTrapLookupCache()) return null;
-            GungeonEggItem nearest = null;
-            float best = 9f;
             for (int i = 0; i < ExtraTrapLookupCache.GungeonEggs.Count; i++)
             {
                 GungeonEggItem egg = ExtraTrapLookupCache.GungeonEggs[i];
                 if (egg == null || egg.transform == null || !egg.gameObject.activeInHierarchy) continue;
                 if (EnvironmentId(EnvironmentTrap, egg) == id) return egg;
-                if (egg.m_isBroken) continue;
-                float sq = ((Vector2)egg.transform.position - position).sqrMagnitude;
-                if (sq <= best) { best = sq; nearest = egg; }
             }
-            return nearest;
+            return null;
         }
 
         private bool TryReplayGungeonEggHatch(GungeonEggItem egg)
@@ -518,18 +567,26 @@ namespace EtgMultiplayer
             return FindFloorTrap(cachedFlamePipes, id, position, false, lookupRefreshAt);
         }
 
-        private static bool TryBurstFlamePipe(ForgeFlamePipeController pipe)
+        private static bool TryBurstFlamePipe(ForgeFlamePipeController pipe, float? remaining = null)
         {
             if (pipe == null) return false;
             if (pipe.m_hasBurst) return true;
             pipe.m_hasBurst = true;
+            if (remaining <= 0f)
+            {
+                if (!string.IsNullOrEmpty(pipe.EndSpriteName)) pipe.sprite.SetSprite(pipe.EndSpriteName);
+                foreach (var animator in pipe.vfxAnimators)
+                    if (animator.renderer.enabled) animator.PlayAndDisableRenderer(pipe.OutAnimationName);
+                return true;
+            }
+            if (remaining.HasValue) pipe.TimeToSpew = remaining.Value;
             pipe.StartCoroutine(pipe.HandleBurst());
             return true;
         }
 
         private static BrazierController FindBrazier(int id, Vector2 position, float lookupRefreshAt = float.NaN)
         {
-            return FindFloorTrap(cachedBraziers, id, position, false, lookupRefreshAt);
+            return FindFloorTrap(cachedBraziers, id, position, false, lookupRefreshAt, dedicatedAction: true);
         }
 
         private static bool ApplyBrazierFlip(BrazierController brazier, Vector2 dir, bool spawnGoop)
@@ -595,7 +652,7 @@ namespace EtgMultiplayer
 
         private static MineCartSwitch FindMineCartSwitch(int id, Vector2 position, float lookupRefreshAt = float.NaN)
         {
-            return FindFloorTrap(cachedMineCartSwitches, id, position, false, lookupRefreshAt);
+            return FindFloorTrap(cachedMineCartSwitches, id, position, false, lookupRefreshAt, dedicatedAction: true);
         }
 
         private static bool ApplyMineCartSwitchRoomState(MineCartSwitch sw, bool useAlternate)

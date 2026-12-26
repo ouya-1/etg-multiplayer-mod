@@ -28,8 +28,7 @@ foreach ($name in 'TickBossFlawlessTracking','ClearMasteryTemplates','Materializ
 foreach ($name in 'ResolveHiddenFloorRoom','TickHiddenFloorForLivingRemotes','WakeOccupiedHiddenFloorRooms','WakeHiddenFloorRoom','TickRemoteHiddenFloorEntries','DemonFaceCoopEntryPrefix') {
     $null = Member $entries $name
 }
-$tick = Member $main TickMasteryAndHiddenFloor
-$null = One $tick '(?s)if \(!hosting \|\| !sessionStarted \|\| IsClient\) return;.*?TickBossFlawlessTracking\(gm.Dungeon\);\s*TickHiddenFloorForLivingRemotes\(gm\);'
+# Host/session gates and dispatch order are exercised in test_stage4_15_to_20_mastery_domains.ps1.
 $null = One ($main+$achievement+$entries) '(?m)^        private void InstallMasteryAndHiddenFloorHooks\('
 if (($achievement + $entries).Contains('harmony.Patch(')) { throw 'Patch registration must remain in the original dispatcher' }
 

@@ -1,8 +1,9 @@
 #requires -Version 7.3
-# Compile the live cache, scene walker and the two plugin entry points in memory with C# 5.
+# Compile the live caches, scene walker and lookup entries in memory with C# 5.
 $ErrorActionPreference = 'Stop'
 $world = Join-Path $PSScriptRoot '../../../src/World'
 $cacheFile = Join-Path $world 'EtgMultiplayerHiddenFloorSceneCache.cs'
+$trapFile = Join-Path $world 'EtgMultiplayerEnvironmentExtraTrapCache.cs'
 $scenesFile = Join-Path $world 'EtgMultiplayerFloorScenes.cs'
 $entriesFile = Join-Path $world 'EtgMultiplayerHiddenFloorEntries.cs'
 Add-Type -AssemblyName Microsoft.CodeAnalysis.CSharp
@@ -31,6 +32,16 @@ $bridges = foreach ($name in 'EnsureHiddenFloorSceneCache','HiddenFloorCandidate
     if ($member.Count -ne 1 -or $member[0].Modifiers.ToString() -cne 'private static') { throw "Expected one private static $name" }
     $member[0].ToString()
 }
+$sceneObjects = Classes (Join-Path $world 'EtgMultiplayerEnvironmentSceneObjects.cs')
+$bridges += $sceneObjects.Members | Where-Object {
+    $_.Identifier.ValueText -cin 'EnsureExtraTrapLookupCache','FindInteractableDoor','FindComplexSecretTrigger',
+        'FindSimpleSecretSwitch','ApplySimpleSecretSwitch','HasExactComplexTriggerOrBridge',
+        'FindInvisibleBridge','ApplyClientInvisibleBridge','FindBabyDragunJail','ApplyBabyDragunJailState'
+} | ForEach-Object { $_.ToString() }
+$sleeping = Classes (Join-Path $world 'EtgMultiplayerSleepingEnvFinders.cs')
+$bridges += $sleeping.Members | Where-Object {
+    $_.Identifier.ValueText -ceq 'FindSleepingSimpleSecretSwitchPostfix'
+} | ForEach-Object { $_.ToString() }
 $fixture = @'
 using System;
 using System.Collections.Generic;
@@ -47,9 +58,24 @@ namespace UnityEngine.SceneManagement {
     }
 }
 namespace UnityEngine {
-    public class Component {}
+    public struct Vector2 {
+        public float x, y;
+        public float sqrMagnitude { get { return x*x + y*y; } }
+        public static Vector2 operator -(Vector2 a, Vector2 b) { return new Vector2 { x = a.x-b.x, y = a.y-b.y }; }
+    }
+    public class Transform { public Vector2 position; }
+    public class Component {
+        public int Id;
+        public GameObject gameObject;
+        public Transform transform = new Transform();
+    }
     public class MonoBehaviour : Component {}
+    public static class Object {
+        public static void Destroy(GameObject target) { target.Destroyed = true; }
+    }
     public class GameObject {
+        public bool Destroyed;
+        public bool activeInHierarchy = true;
         public Scene scene;
         public MonoBehaviour[] Children;
         public int Scans;
@@ -80,15 +106,59 @@ class FireplaceController : MonoBehaviour {}
 class SellCellController : MonoBehaviour {}
 class HellDragZoneController : MonoBehaviour {}
 class ResourcefulRatMinesHiddenTrapdoor : MonoBehaviour {}
-class SimpleSecretRoomTrigger : MonoBehaviour {}
-class BabyDragunJailController : MonoBehaviour {}
+class SecretRoom {
+    public bool IsOpen;
+    public void OpenDoor() { IsOpen = true; }
+    public void DeregisterInteractable(SimpleSecretRoomTrigger item) {}
+}
+class SwitchAnimator { public void Play() {} }
+class SimpleSecretRoomTrigger : MonoBehaviour {
+    public SecretRoom referencedSecretRoom = new SecretRoom();
+    public SecretRoom parentRoom;
+    public SwitchAnimator spriteAnimator;
+}
+class InteractableDoorController : MonoBehaviour {}
+class ComplexSecretRoomTrigger : MonoBehaviour {}
+class InvisibleBridgeMaker : MonoBehaviour {
+    public int Regenerations;
+    public void RegenerateBridge() { Regenerations++; }
+}
+class GungeonEggItem : MonoBehaviour {}
+class BabyDragunJailController : MonoBehaviour {
+    public int m_itemsEaten;
+    public BabyDragun CagedBabyDragun = new BabyDragun();
+}
+class BabyDragun {
+    public Vector2 WorldCenter;
+    public FeedAnimator spriteAnimator = new FeedAnimator();
+}
+class FeedAnimator {
+    public int Plays;
+    public void PlayForDuration(string clip, float duration, string idle) { Plays++; }
+}
+static class AkSoundEngine {
+    public static int Munches;
+    public static void PostEvent(string name, GameObject target) { Munches++; }
+}
+static class LootEngine {
+    public static int Poofs;
+    public static void DoDefaultPurplePoof(Vector2 center) { Poofs++; }
+}
 class DemonFaceController : MonoBehaviour {}
 class AppliesGoopDoerModifier : MonoBehaviour {}
 
 namespace EtgMultiplayer {
     class EtgMultiplayerPlugin {
+        static readonly Func<Component, int> extraTrapNetworkId = item => item.Id;
         static EtgMultiplayerPlugin Instance;
-        bool IsClient;
+        class ReplayState {
+            public readonly Dictionary<int, int> invisibleBridgeGeneration = new Dictionary<int, int>();
+        }
+        readonly ReplayState environmentState = new ReplayState();
+        bool IsClient, hosting, sessionStarted;
+        static Transform woken;
+        static Component ResolveHiddenFloorRoom(Component item, Dungeon dungeon) { return item; }
+        void WakeHiddenFloorRoom(Component room, Transform target) { woken = target; }
         int myFloor, hostFloorCounter;
 '@ + [char]10 + ($bridges -join [char]10) + [char]10 + @'
         static int checks;
@@ -97,6 +167,162 @@ namespace EtgMultiplayer {
             GameObject root = new GameObject { scene = new Scene(), Children = children };
             root.scene.Roots.Add(root);
             return root;
+        }
+        static SimpleSecretRoomTrigger LookupSwitch(int id, Vector2 at) {
+            woken = null;
+            var found = FindSimpleSecretSwitch(id, at);
+            FindSleepingSimpleSecretSwitchPostfix(id, at, ref found);
+            return found;
+        }
+        static void CheckSimpleSwitch(bool client) {
+            Instance = new EtgMultiplayerPlugin { IsClient = client, hosting = !client, sessionStarted = true };
+            var root = Root();
+            var sleeping = new GameObject { scene = root.scene, activeInHierarchy = false };
+            var target = new SimpleSecretRoomTrigger { Id = 30, gameObject = sleeping };
+            var neighbor = new SimpleSecretRoomTrigger { Id = 31, gameObject = root };
+            neighbor.transform.position.x = 1;
+            var door = new InteractableDoorController { Id = 40, gameObject = root };
+            root.Children = new MonoBehaviour[] { neighbor, target, door };
+            GameManager.Instance.Dungeon = new Dungeon { gameObject = root };
+            var at = target.transform.position;
+            var found = LookupSwitch(target.Id, at);
+            Check(ApplySimpleSecretSwitch(found) && target.referencedSecretRoom.IsOpen && !neighbor.referencedSecretRoom.IsOpen,
+                String.Format("{0} switch 30: target open={1}, neighbor open={2}", client ? "client" : "host",
+                    target.referencedSecretRoom.IsOpen, neighbor.referencedSecretRoom.IsOpen));
+            Check(woken == (client ? null : target.transform), "only host wakes the sleeping switch");
+            Check(LookupSwitch(neighbor.Id, at) == neighbor && woken == null, "active exact switch needs no wake");
+            neighbor.transform.position.x = 2;
+            Check(LookupSwitch(99, at) == neighbor && woken == null, "missing ID prefers an active neighbor");
+            Instance.sessionStarted = false;
+            Check(LookupSwitch(target.Id, at) == neighbor && woken == null, "inactive session only uses active switches");
+            Instance.sessionStarted = true;
+            neighbor.transform.position.x = 3;
+            Check(LookupSwitch(door.Id, at) == null && woken == null, "exact door excludes a sleeping switch before wake");
+            Check(LookupSwitch(99, at) == target && woken == (client ? null : target.transform), "sleeping fallback");
+            sleeping.scene = new Scene { Valid = false };
+            Check(LookupSwitch(target.Id, at) == null && woken == null, "invalid scene and distant switch excluded");
+            Check(root.Scans == 1, "switch lookups reuse the floor scan");
+        }
+        static bool ReplayBridge(int id, Vector2 at, int generation) {
+            var found = FindInvisibleBridge(id, at);
+            return found != null && Instance.ApplyClientInvisibleBridge(found, id, generation);
+        }
+        static void CheckBridgeReplay() {
+            Instance = new EtgMultiplayerPlugin { sessionStarted = true, hosting = true };
+            var root = Root();
+            var sleeping = new GameObject { scene = root.scene, activeInHierarchy = false };
+            var target = new InvisibleBridgeMaker { Id = 81, gameObject = sleeping };
+            var neighbor = new InvisibleBridgeMaker { Id = 82, gameObject = root };
+            neighbor.transform.position.x = 1;
+            var nearbySwitch = new SimpleSecretRoomTrigger { Id = 31, gameObject = sleeping };
+            nearbySwitch.transform.position.x = 1;
+            var nearbyDoor = new InteractableDoorController { Id = 40, gameObject = root };
+            nearbyDoor.transform.position.x = -1;
+            root.Children = new MonoBehaviour[] { neighbor, target, nearbySwitch, nearbyDoor };
+            GameManager.Instance.Dungeon = new Dungeon { gameObject = root };
+            var at = target.transform.position;
+            foreach (var bridge in new[] { target, neighbor }) {
+                var point = bridge.transform.position;
+                var sw = LookupSwitch(bridge.Id, point);
+                var door = FindInteractableDoor(bridge.Id, point);
+                Check(sw == null && door == null && woken == null, String.Format(
+                    "host bridge {0}: switch={1}, door={2}, woke switch={3}", bridge.Id,
+                    sw == null ? 0 : sw.Id, door == null ? 0 : door.Id, woken == nearbySwitch.transform));
+                Check(FindInvisibleBridge(bridge.Id, point) == bridge
+                    && woken == (bridge == target ? target.transform : null), "wake only the selected sleeping bridge");
+            }
+            Check(LookupSwitch(99, at) == nearbySwitch && woken == nearbySwitch.transform,
+                "missing bridge ID still allows a sleeping switch fallback");
+            neighbor.transform.position.x = 3;
+            woken = null;
+            Check(FindInteractableDoor(99, at) == nearbyDoor && woken == null,
+                "door fallback does not wake an unrelated sleeping bridge");
+            neighbor.transform.position.x = 1;
+            woken = null;
+            var selected = FindInvisibleBridge(target.Id, at);
+            selected.RegenerateBridge();
+            Check(selected == target && woken == target.transform
+                && target.Regenerations == 1 && neighbor.Regenerations == 0,
+                "host bridge lookup wakes the exact sleeping bridge before an active neighbor");
+            woken = null;
+            Check(FindInvisibleBridge(99, at) == neighbor && woken == null,
+                "host bridge lookup keeps distance fallback when exact ID is absent");
+
+            target.Regenerations = 0;
+            Instance = new EtgMultiplayerPlugin { sessionStarted = true, IsClient = true };
+            var generations = Instance.environmentState.invisibleBridgeGeneration;
+            bool applied = ReplayBridge(target.Id, at, 7);
+            Check(!applied && neighbor.Regenerations == 0 && generations.Count == 0, String.Format(
+                "sleeping bridge must retry: applied={0}, neighbor calls={1}, memoized={2}",
+                applied, neighbor.Regenerations, generations.ContainsKey(target.Id)));
+            Check(!ReplayBridge(99, at, 7) && neighbor.Regenerations == 0 && generations.Count == 0,
+                "missing bridge must retry");
+
+            sleeping.activeInHierarchy = true;
+            Check(ReplayBridge(target.Id, at, 7) && target.Regenerations == 1 && generations[target.Id] == 7,
+                "retry regenerates the exact bridge");
+            Check(ReplayBridge(target.Id, at, 7) && target.Regenerations == 1, "duplicate generation already applied");
+            Check(ReplayBridge(target.Id, at, 29) && ReplayBridge(target.Id, at, 0)
+                && generations[target.Id] == 0 && target.Regenerations == 3 && neighbor.Regenerations == 0,
+                "generation wraps from 29 to zero on the target alone");
+        }
+        static bool ReplayJail(int id, Vector2 at, int eaten, bool released) {
+            var jail = FindBabyDragunJail(id, at);
+            return jail != null && ApplyBabyDragunJailState(jail, eaten, released);
+        }
+        static void CheckJailReplay() {
+            Instance = new EtgMultiplayerPlugin { sessionStarted = true, IsClient = true };
+            var root = Root();
+            var sleeping = new GameObject { scene = root.scene, activeInHierarchy = false };
+            var target = new BabyDragunJailController { Id = 91, gameObject = sleeping };
+            var neighbor = new BabyDragunJailController { Id = 92, gameObject = new GameObject { scene = root.scene } };
+            neighbor.transform.position.x = 1;
+            root.Children = new MonoBehaviour[] { neighbor, target };
+            GameManager.Instance.Dungeon = new Dungeon { gameObject = root };
+            var at = target.transform.position;
+            bool fed = ReplayJail(target.Id, at, 3, false);
+            bool released = ReplayJail(target.Id, at, 4, true);
+            Check(!fed && !released && neighbor.m_itemsEaten == 0 && !neighbor.gameObject.Destroyed
+                && neighbor.CagedBabyDragun.spriteAnimator.Plays == 0 && AkSoundEngine.Munches == 0 && LootEngine.Poofs == 0,
+                String.Format("sleeping jail: fed={0}, released={1}, neighbor eaten={2}, destroyed={3}",
+                    fed, released, neighbor.m_itemsEaten, neighbor.gameObject.Destroyed));
+            Check(!ReplayJail(99, at, 3, false) && !ReplayJail(99, at, 4, true), "missing jail must retry");
+
+            sleeping.activeInHierarchy = true;
+            Check(ReplayJail(target.Id, at, 3, false) && target.m_itemsEaten == 3 && !sleeping.Destroyed,
+                "retry feeds the exact jail");
+            Check(ReplayJail(target.Id, at, 3, false) && target.CagedBabyDragun.spriteAnimator.Plays == 1
+                && AkSoundEngine.Munches == 1 && LootEngine.Poofs == 0, "duplicate feed has no extra effects");
+            Check(ReplayJail(target.Id, at, 4, true) && sleeping.Destroyed && LootEngine.Poofs == 1
+                && !neighbor.gameObject.Destroyed && neighbor.m_itemsEaten == 0, "release only the target jail");
+        }
+        static void CheckTrapLookup() {
+            var root = Root();
+            var sleeping = new GameObject { scene = root.scene, activeInHierarchy = false };
+            var door = new InteractableDoorController { Id = 10, gameObject = sleeping };
+            var neighbor = new InteractableDoorController { Id = 11, gameObject = root };
+            neighbor.transform.position.x = 1;
+            var trigger = new ComplexSecretRoomTrigger { Id = 20, gameObject = sleeping };
+            var other = new ComplexSecretRoomTrigger { Id = 21, gameObject = root };
+            trigger.transform.position.x = other.transform.position.x = 10;
+            other.transform.position.y = 2;
+            root.Children = new MonoBehaviour[] { door, neighbor, other, trigger };
+            GameManager.Instance.Dungeon = new Dungeon { gameObject = root };
+            var at = door.transform.position;
+            var puzzleAt = trigger.transform.position;
+            var foundDoor = FindInteractableDoor(door.Id, at);
+            var foundTrigger = FindComplexSecretTrigger(trigger.Id, puzzleAt);
+            Check(foundDoor == door && foundTrigger == trigger, String.Format(
+                "expected sleeping door 10 and puzzle 20, got {0} and {1}", foundDoor.Id, foundTrigger.Id));
+            Check(FindInteractableDoor(neighbor.Id, at) == neighbor, "active exact door");
+            Check(FindComplexSecretTrigger(99, puzzleAt) == other, "active fallback wins at the inclusive distance limit");
+            Check(ExtraTrapLookupCache.Find(ExtraTrapLookupCache.InteractableDoors, door.Id, at, 4f, false,
+                extraTrapNetworkId) == neighbor, "active-only lookup ignores sleeping ID");
+            neighbor.transform.position.x = 3;
+            Check(FindInteractableDoor(99, at) == door, "sleeping fallback when active door is too far");
+            sleeping.scene = new Scene { Valid = false };
+            Check(FindInteractableDoor(door.Id, at) == null, "invalid scene and distant neighbor excluded");
+            Check(root.Scans == 1, "trap lookups reuse the floor scan");
         }
         public static void Main() {
             var cache = HiddenFloorSceneCache.Shared;
@@ -150,9 +376,14 @@ namespace EtgMultiplayer {
             Check(HiddenFloorCandidates<CrestDoorController>() != primaryOnly && root.Scans == 8, "new dungeon identity invalidates even in same scene");
             GameManager.Instance.Dungeon = null;
             Check(!EnsureHiddenFloorSceneCache(null) && HiddenFloorCandidates<CrestDoorController>() == empty && cache.CrestDoors == empty, "null dungeon clears populated cache and reuses typed empty");
+            CheckTrapLookup();
+            CheckSimpleSwitch(true);
+            CheckSimpleSwitch(false);
+            CheckBridgeReplay();
+            CheckJailReplay();
             Console.WriteLine("PASS T3-P3-W9-07: {0} C#5 cache/entry checks; offline", checks);
         }
     }
 }
 '@
-Invoke-P2Fixture $fixture @($cacheFile, $scenesFile) 'EtgMultiplayer.EtgMultiplayerPlugin'
+Invoke-P2Fixture $fixture @($cacheFile, $scenesFile, $trapFile) 'EtgMultiplayer.EtgMultiplayerPlugin'

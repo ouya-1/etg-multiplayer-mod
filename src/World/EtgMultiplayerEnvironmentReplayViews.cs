@@ -795,7 +795,14 @@ namespace EtgMultiplayer
             ProjectileWire.WriteSingle(packet, 28, state.hitPoints);
             if (direction != 0) packet[EnvironmentFlipDirectionOffset] = direction;
             if (state.kind == EnvironmentTrap && status == EnvironmentTriggered)
+            {
+                if (state.flamePipeEndsAt.HasValue)
+                {
+                    packet[27] = 1;
+                    ProjectileWire.WriteSingle(packet, 32, Math.Max(0f, state.flamePipeEndsAt.Value - BraveTime.ScaledTimeSinceStartup));
+                }
                 ProjectileWire.WriteUInt32(packet, 36, state.moduleShotHash);
+            }
             if (state.kind == EnvironmentChest && status == EnvironmentChestCarried)
             {
                 packet[EnvironmentFlipDirectionOffset] = state.chestCarrySlot;
@@ -940,6 +947,16 @@ namespace EtgMultiplayer
             // native replay. Never borrow a revision from the other component.
             if (old != null && old.kind == kind && ChestEndFor(kind, status) < ChestEndFor(kind, old.lastStatus))
                 return;
+            float? flamePipeEndsAt = null;
+            if (kind == EnvironmentTrap && status == EnvironmentTriggered && packet[27] == 1)
+            {
+                float remaining = BitConverter.ToSingle(packet, 32);
+                if (!IsFinite(remaining) || remaining < 0f) return;
+                flamePipeEndsAt = BraveTime.ScaledTimeSinceStartup + remaining;
+                if (old != null && old.kind == kind && old.revision == revision && old.lastStatus == status
+                    && old.flamePipeEndsAt.HasValue)
+                    old.flamePipeEndsAt = Math.Min(old.flamePipeEndsAt.Value, flamePipeEndsAt.Value);
+            }
             float fuseEndsAt = 0f;
             if (kind == EnvironmentChest && status == EnvironmentChestFuseLit)
             {
@@ -1038,12 +1055,12 @@ namespace EtgMultiplayer
                         + " revision=" + revision + " pos=" + position);
             }
             EnvironmentState state = new EnvironmentState { id = id, kind = kind, revision = revision,
-                position = position, hitPoints = hitPoints, fuseEndsAt = fuseEndsAt,
+                position = position, hitPoints = hitPoints, fuseEndsAt = fuseEndsAt, flamePipeEndsAt = flamePipeEndsAt,
                 destroyed = status == EnvironmentBroken
                     || (kind == EnvironmentChest && (status == EnvironmentChestFuseExploded || status == EnvironmentChestMimicTransformed)),
                 lastStatus = status,
                 terminalTrigger = kind == EnvironmentDragunBridge && old != null && old.terminalTrigger,
-                coopChest = (packet[27] & 1) != 0, chestRevival = (packet[27] & 2) != 0, truthChest = (packet[27] & 4) != 0,
+                coopChest = kind == EnvironmentChest && (packet[27] & 1) != 0, chestRevival = (packet[27] & 2) != 0, truthChest = (packet[27] & 4) != 0,
                 bossRewardChest = birth, bossRewardChestSpawned = old != null && old.bossRewardChestSpawned,
                 bossRewardChestInstance = old == null ? null : old.bossRewardChestInstance };
             if (kind == EnvironmentChest && status == EnvironmentChestCarried)
@@ -1153,6 +1170,24 @@ namespace EtgMultiplayer
                 return TryReplayPedestalMimicTransformed(id, position);
             if (kind == EnvironmentTrap)
             {
+                if (packet[EnvironmentFlipDirectionOffset] == GungeonEggActionHatch)
+                {
+                    GungeonEggItem egg = FindGungeonEgg(id, position);
+                    return egg != null && TryReplayGungeonEggHatch(egg);
+                }
+                int jailEaten;
+                bool jailReleased;
+                if (TryDecodeBabyDragunJailAction(packet[EnvironmentFlipDirectionOffset], out jailEaten, out jailReleased))
+                {
+                    BabyDragunJailController jail = FindBabyDragunJail(id, position);
+                    return jail != null && ApplyBabyDragunJailState(jail, jailEaten, jailReleased);
+                }
+                int bridgeGen;
+                if (TryDecodeInvisibleBridgeGeneration(packet[EnvironmentFlipDirectionOffset], out bridgeGen))
+                {
+                    InvisibleBridgeMaker bridge = FindInvisibleBridge(id, position);
+                    return bridge != null && ApplyClientInvisibleBridge(bridge, id, bridgeGen);
+                }
                 float lookupRefreshAt = trapIndexRefreshAt;
                 BasicTrapController trap = FindTrap(id, position);
                 if (trap != null)
@@ -1194,24 +1229,19 @@ namespace EtgMultiplayer
                     }
                     finally { environmentState.replayQueue.EndTrapReplay(); }
                 }
-                ForgeCrushDoorController crushDoor = FindCrushDoor(id, position, lookupRefreshAt);
-                if (crushDoor != null)
-                {
-                    if (DiscardExpiredTrapReplay(id)) return false;
-                    try { environmentState.replayQueue.BeginTrapReplay(); return TryStartCrushDoor(crushDoor); }
-                    finally { environmentState.replayQueue.EndTrapReplay(); }
-                }
-                MineCartSwitch mineSwitch = FindMineCartSwitch(id, position, lookupRefreshAt);
+                // Hanging objects also send an index in this byte. Resolve them before decoding dedicated actions.
                 bool altState;
-                if (mineSwitch != null && TryDecodeMineCartSwitchDirection(packet[EnvironmentFlipDirectionOffset], out altState))
-                    return ApplyMineCartSwitchRoomState(mineSwitch, altState);
-                ForgeFlamePipeController flamePipe = FindFlamePipe(id, position, lookupRefreshAt);
-                if (flamePipe != null) return TryBurstFlamePipe(flamePipe);
-                BrazierController brazier = FindBrazier(id, position, lookupRefreshAt);
+                if (TryDecodeMineCartSwitchDirection(packet[EnvironmentFlipDirectionOffset], out altState))
+                {
+                    MineCartSwitch mineSwitch = FindMineCartSwitch(id, position, lookupRefreshAt);
+                    return mineSwitch != null && ApplyMineCartSwitchRoomState(mineSwitch, altState);
+                }
                 bool brazierBreak;
                 float bx, by;
-                if (brazier != null && TryDecodeBrazierAction(packet[EnvironmentFlipDirectionOffset], out brazierBreak, out bx, out by))
+                if (TryDecodeBrazierAction(packet[EnvironmentFlipDirectionOffset], out brazierBreak, out bx, out by))
                 {
+                    BrazierController brazier = FindBrazier(id, position, lookupRefreshAt);
+                    if (brazier == null) return false;
                     try
                     {
                         environmentState.replayQueue.BeginTrapReplay();
@@ -1219,6 +1249,16 @@ namespace EtgMultiplayer
                     }
                     finally { environmentState.replayQueue.EndTrapReplay(); }
                 }
+                ForgeCrushDoorController crushDoor = FindCrushDoor(id, position, lookupRefreshAt);
+                if (crushDoor != null)
+                {
+                    if (DiscardExpiredTrapReplay(id)) return false;
+                    try { environmentState.replayQueue.BeginTrapReplay(); return TryStartCrushDoor(crushDoor); }
+                    finally { environmentState.replayQueue.EndTrapReplay(); }
+                }
+                ForgeFlamePipeController flamePipe = FindFlamePipe(id, position, lookupRefreshAt);
+                if (flamePipe != null)
+                    return TryBurstFlamePipe(flamePipe, environmentState.environmentStates[id].flamePipeEndsAt - BraveTime.ScaledTimeSinceStartup);
                 AlarmMushroom alarm = FindAlarmMushroom(id, position, lookupRefreshAt);
                 if (alarm != null) return TryReplayAlarmMushroomVisuals(alarm);
                 SimpleSecretRoomTrigger secretSwitch = FindSimpleSecretSwitch(id, position);
@@ -1227,22 +1267,6 @@ namespace EtgMultiplayer
                 if (interactableDoor != null) return ApplyInteractableDoor(interactableDoor);
                 ComplexSecretRoomTrigger complexSecret = FindComplexSecretTrigger(id, position);
                 if (complexSecret != null) return ApplyComplexSecretTrigger(complexSecret);
-                BabyDragunJailController jail = FindBabyDragunJail(id, position);
-                int jailEaten;
-                bool jailReleased;
-                if (jail != null && TryDecodeBabyDragunJailAction(packet[EnvironmentFlipDirectionOffset], out jailEaten, out jailReleased))
-                    return ApplyBabyDragunJailState(jail, jailEaten, jailReleased);
-                int bridgeGen;
-                if (TryDecodeInvisibleBridgeGeneration(packet[EnvironmentFlipDirectionOffset], out bridgeGen))
-                {
-                    InvisibleBridgeMaker bridge = FindInvisibleBridge(id, position);
-                    if (bridge != null) return ApplyClientInvisibleBridge(bridge, id, bridgeGen);
-                }
-                if (packet[EnvironmentFlipDirectionOffset] == GungeonEggActionHatch)
-                {
-                    GungeonEggItem egg = FindGungeonEgg(id, position);
-                    if (egg != null) return TryReplayGungeonEggHatch(egg);
-                }
                 return false;
             }
             if (kind == EnvironmentColumn)

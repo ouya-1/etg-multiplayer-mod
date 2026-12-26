@@ -107,12 +107,11 @@ namespace EtgMultiplayer
             LogBoth("Coin counter visibility hook applied (per-player wallet display).");
         }
 
-        // 联机会话里才切：前厅是原生自己的元货币显示，单机根本不是我们的场景。
-        // 判据只看**游戏自己的状态**，不看 `sessionStarted`：那一面旗在"协调重开到前厅"之后
-        // 由别的路径负责清（实测 `20260918-102734-724`：`IsFoyer` 已经是真、玩家也确实回到了
-        // 前厅，插件那一面旗还是开的，于是前厅里照样"在场"）。作用域这件事不该依赖别人的旗。
+        // 联机会话与游戏状态共同确定作用域。协调重开到前厅期间可能仍保留 sessionStarted，
+        // 所以前厅状态仍由游戏自己的状态收口。
         private bool ConsumablesHudShouldShow()
         {
+            if (!sessionStarted) return false;
             if (!GameManager.HasInstance) return false;
             GameManager gm = GameManager.Instance;
             if (gm == null || gm.Dungeon == null || gm.IsLoadingLevel) return false;

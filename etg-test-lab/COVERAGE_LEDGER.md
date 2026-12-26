@@ -29,6 +29,18 @@ PR #3436 集成复验（`c6f223254`）：机关索引 139 项、终态 ACK 162 �
 - `pilot_layer_gun_sweep` 飞行员/陆战队员无头双向 6 GREEN、387 RED（两端各 2 个 wire 均到，只有 1 个原枪模板见证）。`slinger_headless_gun_sweep` 枪手/悖论同样 14 个方向，5 次 `select_idle` 缺片段经两个日志入口触发 10 个否决，整批 RED。`short_live` 原短射双向十项 GREEN。持射复算额外拒绝同帧补采和跨越下一次请求、松手屏障；用同机单调时钟与明确采样号，不作近邻配对。地面初始清空和水类型验收沿用原门禁。修前掉电仍 RED。
 - `all379_layer_gun_sweep` 在 8 弓自动装填止步。按原生 `CeaseAttack` 单发条件允许装填中断静默计数，仍须装填结束后三次清空和尾段无复发。`all379_reload_gun_sweep` 弓两方向均见装填结束、静默成立；前 15 把完成双向流程，10 数量缺证。16 Yari 主发 8 枚，客机 8 个 0x77 见证，8 秒后主端仍有可绘制物、客端仍有 5 个 0x77，未获静默。未强杀，16 反向和本批其余 363 把未执行，整表 379 YELLOW，不等于全测或 379 项产品错误。#3317 续查。
 
+## 积液过期离滩（#3570）
+
+[接触回归](support/native-reference/World/test_friendly_goop_poison.ps1) 以寿命归零、尚未删格为输入，执行原版位置判定、接触及移速效果进出逻辑。基线 `150e39342` 在主机和客机本地玩家模拟中，敌方格与免伤友方格均残留接触，重入漏施加，共 8 败。修后当次移除一次，停留无重复移除或补伤，重入同管理器的有效格再次施加。仅离线，未实机、未用 WINDOW。
+
+## 友方毒液上的毒槽衰减（#3526）
+
+[定向回归](support/native-reference/World/test_friendly_goop_poison.ps1) 传 `-GameRoot` 和 `-NativeRoot`（反编译目录）。HarmonyX 离线执行原版接触循环和 `LateUpdate` 的毒槽分支，记录 `DoGoopEffect` 调用。主机与客机本地玩家分别模拟，每步 0.25 秒。关闭友伤后，从敌方毒液走到同种友方毒液上两步，基线 `ff79cc82a` 毒槽停在 0.25，重入敌方毒液第 4 步就触发毒伤。修后降至 0.125、0，第 5 步才触发。保留积液接触与离滩清理，离地、开启友伤和单机对照通过。未实机，未用 WINDOW。
+
+## 矿车换乘乱序（#3577）
+
+[矿车回归](offline/Session/test_minecart_session_prefix.ps1) 用联机主机生成两辆车的状态，客机按新车上座、旧车迟到心跳、旧车交接顺序接收。基线 89617c7633c 共 3 败。修后新车先到即可驾驶，旧车只保留接任者，回换可坐副座。传输、车体和设备为离线替身，未实机、未用 WINDOW。
+
 ## 既有无头记录
 
 > 基准目录：`etg-test-lab/catalog/catalog.json`（SHA-256 `0e28c35beeb1fc3f9494f2635b35424e5d50a039b8bbb529013c39411ae1f52e`）
@@ -59,6 +71,7 @@ PR #3436 集成复验（`c6f223254`）：机关索引 139 项、终态 ACK 162 �
 ### 3. 同伴与环绕物（`PassivesCompanions`：22 项可执行 / 2 项隔离）
 - **状态**：已完成全量扫描，并完成 `PlayerOrbitalFollower` 同步缺口修复与全绿复测。
 - **隔离项**：`#451 Pig`（防死消耗型）、`#664 Baby Good Mimic`（需模仿目标夹具）。
+- **#3517 跟随物离线回归**：`offline/Diagnostics/test_wf3_orbital_owner_alloc.ps1` 以原件、拟态复制体和枪械跟随物为输入，原实现仅登记原件。修复后主客席位各发三条，接收端按物品和处理器槽还原，覆盖复制体移除、切层重建、错模板与未知实例。原生资源核对了 232、664、563，实机隔离项保留。
 - **修复内容**（`src/EtgMultiplayerCompanions.cs`）：
   - 在 `RefreshLocalCompanions()` 增加 `player.trailOrbitals`（`PlayerOrbitalFollower`）采集与 `m_extantOrbital` 精确归属。
   - 在 `CompanionItemPrefab()` 增加 `OrbitalFollowerPrefab` / `UpgradeOrbitalFollowerPrefab` 解析。

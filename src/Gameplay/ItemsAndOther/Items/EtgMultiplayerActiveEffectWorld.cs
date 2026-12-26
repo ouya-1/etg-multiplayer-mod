@@ -290,6 +290,7 @@ namespace EtgMultiplayer
             MarkActiveItemHealApplied(activeEffectsState, initiatorSlot, ordinal);
             activeEffectsState.activeItemHealApplied++;
             activeEffectsState.activeItemHealAmountLast = amount;
+            if (heal.healVFX != null) local.PlayEffectOnActor(heal.healVFX, Vector3.zero);
             host.AuthorityLogBoth("Authoritative heal " + heal.PickupObjectId + " from slot " + initiatorSlot + " ordinal "
                 + ordinal + " applied to this process's own body (+" + amount + ")");
             return true;
@@ -825,6 +826,9 @@ namespace EtgMultiplayer
                     applied = false;
                     return origin;
                 }
+                // EscapeRoom unlocks only an explicit target. The rope passes null for both fallbacks.
+                if (activeEffectsState.activeItemRopeRule == "shop")
+                    to.EnsureUpstreamLocksUnlocked();
                 activeEffectsState.activeItemRopeAccepted++;
                 activeEffectsState.activeItemRopeAuthorityRoom = new Vector2(to.area.basePosition.x, to.area.basePosition.y);
                 activeEffectsState.activeItemRopeDestination = "slot=" + slot + " from=" + from.area.basePosition
@@ -1234,6 +1238,8 @@ namespace EtgMultiplayer
             if (local == null || local.healthHaver == null || !local.healthHaver.IsAlive) return false;
             Vector2 target = room.GetCenteredVisibleClearSpot(3, 3).ToCenterVector2();
             local.TeleportToPoint(target, true);
+            local.specRigidbody.Velocity = Vector2.zero;
+            local.knockbackDoer.TriggerTemporaryKnockbackInvulnerability(1f);
             activeEffectsState.activeItemRopeAppliedKeys.Add(key);
             if (activeEffectsState.activeItemRopeAppliedKeys.Count > EtgMultiplayerPlugin.ActiveWorldValues.ActiveItemHealKeyCapacity)
                 activeEffectsState.activeItemRopeAppliedKeys.RemoveAt(0);

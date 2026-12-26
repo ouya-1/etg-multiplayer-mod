@@ -73,6 +73,8 @@ namespace EtgMultiplayer
             if (processActor != null)
                 harmony.Patch(processActor, prefix: new HarmonyMethod(GetType().GetMethod("GoopProcessActorPrefix")),
                     transpiler: new HarmonyMethod(GetType().GetMethod("GoopPlayerStepTranspiler")));
+            harmony.Patch(AccessTools.Method(typeof(PlayerController), "LateUpdate", Type.EmptyTypes),
+                transpiler: new HarmonyMethod(GetType(), "GoopPoisonMeterTranspiler"));
             // The per-cell ignite entry is counted so a rebuilt cell that starts burning
             // again can be attributed to the native rule instead of to the rebuild.
             MethodInfo igniteCell = AccessTools.Method(typeof(DeadlyDeadlyGoopManager), "IgniteCell",
@@ -384,11 +386,8 @@ namespace EtgMultiplayer
             {
                 Vector2 actorCenter = actor.specRigidbody.UnitCenter;
                 IntVector2 actorCell = (actorCenter / DeadlyDeadlyGoopManager.GOOP_GRID_SIZE).ToIntVector2(VectorConversions.Floor);
-                if (EnforceFiniteGoopDecayAtCell(__instance, actorCell))
-                {
-                    __result = false;
-                    return false;
-                }
+                // Native IsPositionInGoop rejects expired cells and runs EndGoopEffect on exit.
+                if (EnforceFiniteGoopDecayAtCell(__instance, actorCell)) return true;
             }
             if (plugin == null || !plugin.ShouldSuppressFriendlyGoopDamage(__instance, actor))
                 return true;
@@ -447,6 +446,38 @@ namespace EtgMultiplayer
             }
             __result = true;
             return false;
+        }
+
+        // Friendly contact still sets CurrentGoop for movement and exit effects. Only
+        // the poison meter's decay check should treat this cell as harmless.
+        public static bool GoopPoisonHoldsMeter(GoopDefinition goop, PlayerController player)
+        {
+            if (!goop.damagesPlayers) return false;
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted) return true;
+            IntVector2 cell = (player.specRigidbody.UnitCenter / DeadlyDeadlyGoopManager.GOOP_GRID_SIZE)
+                .ToIntVector2(VectorConversions.Floor);
+            DeadlyDeadlyGoopManager manager;
+            if (!DeadlyDeadlyGoopManager.allGoopPositionMap.TryGetValue(cell, out manager)
+                || manager.goopDefinition != goop) return true;
+            return !plugin.ShouldSuppressFriendlyGoopDamage(manager, player);
+        }
+
+        public static IEnumerable<CodeInstruction> GoopPoisonMeterTranspiler(IEnumerable<CodeInstruction> instructions)
+        {
+            FieldInfo damage = AccessTools.Field(typeof(GoopDefinition), "damagesPlayers");
+            foreach (CodeInstruction instruction in instructions)
+            {
+                if (instruction.opcode == OpCodes.Ldfld && Equals(instruction.operand, damage))
+                {
+                    instruction.opcode = OpCodes.Ldarg_0;
+                    instruction.operand = null;
+                    yield return instruction;
+                    yield return new CodeInstruction(OpCodes.Call,
+                        AccessTools.Method(typeof(EtgMultiplayerPlugin), "GoopPoisonHoldsMeter"));
+                }
+                else yield return instruction;
+            }
         }
 
         public static bool GoopPlayerStepAllowed()

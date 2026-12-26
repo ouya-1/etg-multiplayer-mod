@@ -402,7 +402,7 @@ namespace EtgMultiplayer
                 {
                     int slot = waiting.Current;
                     CoopLife life = port.GetLife(slot);
-                    RoomHandler watchRoom = life.anchorFloor == port.HostFloor
+                    RoomHandler watchRoom = life.anchorFloor == port.HostFloor && life.anchor != Vector2.zero
                         ? (life.anchor.GetAbsoluteRoom() ?? hostRoom) : hostRoom;
                     bool watchSealed = watchRoom.IsSealed;
                     bool watchEnemies = watchRoom.HasActiveEnemies(RoomHandler.ActiveEnemyType.RoomClear);
@@ -430,7 +430,7 @@ namespace EtgMultiplayer
                             continue;
                         }
                         CoopLife life = port.GetLife(slot);
-                        RoomHandler dropRoom = life.anchorFloor == port.HostFloor
+                        RoomHandler dropRoom = life.anchorFloor == port.HostFloor && life.anchor != Vector2.zero
                             ? (life.anchor.GetAbsoluteRoom() ?? hostRoom) : hostRoom;
                         Vector2 dropPos = life.anchor != Vector2.zero ? life.anchor : host.CenterPosition;
                         GrantMidRunFloorCatchUp(port, slot, dropRoom, dropPos);
@@ -670,6 +670,7 @@ namespace EtgMultiplayer
                 return;
             }
             Vector2 targetPos = SafeHotJoinWarpPosition(hostRemote.netPos);
+            if (targetPos == Vector2.zero) return;
             player.WarpToPoint(targetPos, false, true);
             if (player.CurrentRoom != hostRoom) player.ForceChangeRoom(hostRoom);
             if (gm.MainCameraController != null) gm.MainCameraController.ForceToPlayerPosition(player);
@@ -680,10 +681,13 @@ namespace EtgMultiplayer
 
         internal static Vector2 SafeHotJoinWarpPosition(Vector2 desired)
         {
+            // An absent ghost anchor must not be resolved to the room nearest the origin.
+            if (desired == Vector2.zero) return Vector2.zero;
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
             Dungeon dungeon = gm != null ? gm.Dungeon : null;
-            if (dungeon == null || dungeon.data == null) return desired;
+            if (dungeon == null || dungeon.data == null) return Vector2.zero;
             RoomHandler desiredRoom = desired.GetAbsoluteRoom();
+            if (desiredRoom == null) return Vector2.zero;
             IntVector2 baseCell = new IntVector2(Mathf.FloorToInt(desired.x), Mathf.FloorToInt(desired.y));
             if (IsWalkableHotJoinCell(dungeon.data, baseCell, desiredRoom)) return desired;
             for (int radius = 1; radius <= 4; radius++)
@@ -699,12 +703,13 @@ namespace EtgMultiplayer
                     }
                 }
             }
-            if (desiredRoom != null)
+            // Native GetRandomVisibleClearSpot returns (0, 0) on failure and allows traps.
+            foreach (IntVector2 cell in desiredRoom.CellsWithoutExits)
             {
-                IntVector2? clearSpot = desiredRoom.GetRandomVisibleClearSpot(1, 1);
-                if (clearSpot.HasValue) return clearSpot.Value.ToCenterVector2();
+                if (IsWalkableHotJoinCell(dungeon.data, cell, desiredRoom))
+                    return cell.ToCenterVector2();
             }
-            return desired;
+            return Vector2.zero;
         }
 
         internal static bool IsWalkableHotJoinCell(DungeonData data, IntVector2 cell)

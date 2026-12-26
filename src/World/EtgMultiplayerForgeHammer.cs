@@ -112,13 +112,16 @@ namespace EtgMultiplayer
                 || !plugin.forgeHammers.ContainsKey(__instance);
         }
 
-        private void CollectForgeHammerTargets(RoomHandler room)
+        private bool CollectForgeHammerTargets(RoomHandler room)
         {
             forgeHammerTargets.Clear();
+            bool hasProtectedTarget = false;
             PlayerController local = GameManager.Instance.PrimaryPlayer;
-            if (IsLivingLocalRoomOccupant(local) && local.CurrentRoom == room
-                && !IsPointNearDownedTeammate(local.CenterPosition))
-                forgeHammerTargets.Add(mySlot);
+            if (IsLivingLocalRoomOccupant(local) && local.CurrentRoom == room)
+            {
+                if (IsPointNearDownedTeammate(local.CenterPosition)) hasProtectedTarget = true;
+                else forgeHammerTargets.Add(mySlot);
+            }
             foreach (KeyValuePair<int, Peer> pair in remotePlayers)
             {
                 if (pair.Value == null || IsCoopDown(pair.Key)) continue;
@@ -126,9 +129,10 @@ namespace EtgMultiplayer
                 if (!playerVitals.TryGetValue(pair.Key, out vitals) || vitals == null) continue;
                 if (ResolveRemoteRoom(pair.Value) != room) continue;
                 Vector2 pos;
-                if (TryCoopPosition(pair.Key, out pos) && IsPointNearDownedTeammate(pos)) continue;
-                forgeHammerTargets.Add((byte)pair.Key);
+                if (TryCoopPosition(pair.Key, out pos) && IsPointNearDownedTeammate(pos)) hasProtectedTarget = true;
+                else forgeHammerTargets.Add((byte)pair.Key);
             }
+            return hasProtectedTarget;
         }
 
         private bool HasAnyLivingRoomOccupant(RoomHandler room)
@@ -187,10 +191,11 @@ namespace EtgMultiplayer
                 binding.ImpactProjectiles.Clear();
             }
             if (phase != ForgeHammerPhase.PreSwing) return true;
-            plugin.CollectForgeHammerTargets(binding.Room);
+            bool hasProtectedTarget = plugin.CollectForgeHammerTargets(binding.Room);
             if (plugin.forgeHammerTargets.Count == 0)
             {
-                __instance.Deactivate();
+                // InitialDelay reaches PreSwing before the Gone occupancy check can run.
+                if (!hasProtectedTarget) __instance.Deactivate();
                 __instance.m_state = ForgeHammerController.HammerState.Gone;
                 binding.TargetSlot = byte.MaxValue;
                 return false;

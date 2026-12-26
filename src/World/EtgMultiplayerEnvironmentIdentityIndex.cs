@@ -448,7 +448,7 @@ namespace EtgMultiplayer
         }
 
         private static T FindFloorTrap<T>(FloorTrapTargets<T> targets, int id, Vector2 position, bool wakeSleeping,
-            float lookupRefreshAt = float.NaN)
+            float lookupRefreshAt = float.NaN, bool dedicatedAction = false)
             where T : Component
         {
             Dungeon dungeon = GameManager.HasInstance ? GameManager.Instance.Dungeon : null;
@@ -468,8 +468,11 @@ namespace EtgMultiplayer
             if (match == null && lookupRefreshAt != trapIndexRefreshAt && !IsFloorTrapIdIndexed(id))
             {
                 match = targets.FindNearest(position, true);
-                if (match != null) return match;
-                if (wakeSleeping) match = targets.FindNearest(position, false);
+                bool active = match != null;
+                if (!active && wakeSleeping) match = targets.FindNearest(position, false);
+                // Ordinary requests and replays also address scene objects outside the floor index.
+                if (match != null && !dedicatedAction && HasExactSceneTrap(id, position)) return null;
+                if (active) return match;
             }
             if (match == null && !IsFloorTrapIdIndexed(id) && FloorTrapIndexBackoff.MissStreak >= 2)
                 FloorTrapIndexBackoff.RecordMiss(id, now);

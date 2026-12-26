@@ -11,12 +11,13 @@ $names = 'DuelPendingHit','DuelRemoteShotState','CoopPastDuelState','TickHostCoo
     'RefreshHostAliveMaskFromVitals','ApplyAuthoritativeDuelHit','CoopPastDuelClaimsDeath',
     'ScanIncomingDuelTeammateShots','PlayerShotKey','DuelHitDedupeKey','HandleCoopPastDuelUplink',
     'HandleCoopPastDuel','BroadcastHostCoopPastDuelState','ApplyLocalDuelDamage',
-    'RetireLocalDuelProjectileOnHit','StartOvertimeRound','EnterDuelPhaseFight'
+    'RetireLocalDuelProjectileOnHit','StartOvertimeRound','EnterDuelPhaseFight',
+    'UpdateDuelCamera','PickNextSpectatorTarget'
 $members = foreach ($tree in $index.Compilation.SyntaxTrees) {
     $tree.GetRoot().DescendantNodes() | Where-Object {
         $_.Parent.Identifier.ValueText -eq 'EtgMultiplayerPlugin' -and
         ($_.Identifier.ValueText -in $names -or $_.Declaration.Variables.Identifier.ValueText -cmatch
-            '^(duelBatch.*|duelState|duelRemoteShotStates|duelBlankTerminatedShots|coopPastDuel(Active|LocalDead|LocalSpectator|AliveMask|Winner)|CoopPastDuel(TerminalWindowSeconds|HitboxHalf.*))$')
+            '^(duelBatch.*|duelState|duelRemoteShotStates|duelBlankTerminatedShots|coopPastDuel(Active|LocalDead|LocalSpectator|AliveMask|Winner|CameraManual)|CoopPastDuel(TerminalWindowSeconds|HitboxHalf.*))$')
     } | ForEach-Object ToString
 }
 $units = foreach ($file in (Join-Path $coop 'EtgMultiplayerCoopPastDuelRules.cs'),
@@ -39,6 +40,20 @@ struct Vector2 {
     public static Vector2 right => new Vector2(1,0);
 }
 enum Achievement { DIE_IN_PAST }
+enum KeyCode { Tab }
+static class Input {
+    public static bool GetKeyDown(KeyCode key) => false;
+    public static bool GetMouseButtonDown(int button) => false;
+}
+struct Vector3 {
+    public float x,y,z;
+    public Vector3(float x,float y,float z) { this.x=x; this.y=y; this.z=z; }
+}
+class CameraController {
+    public CameraController transform => this;
+    public Vector3 position, OverridePosition;
+    public void SetManualControl(bool manual,bool lerp) {}
+}
 enum CoreDamageTypes { Normal }
 enum DamageCategory { Normal }
 static class Mathf { public static float Min(float first,float second) => Math.Min(first,second); }
@@ -46,6 +61,7 @@ static class Time { public static float realtimeSinceStartup; }
 class GameManager {
     public static GameManager Instance = new GameManager(); public static bool HasInstance => true;
     public GameManager platformInterface; public void AchievementUnlock(Achievement value) {}
+    public CameraController MainCameraController = new CameraController();
     public PlayerController PrimaryPlayer;
 }
 class PlayerController {
@@ -94,7 +110,7 @@ public class Duel {
     bool CoopPastDuelActive() => coopPastDuelActive;
     bool IsCoopPastScene() => true;
     int CoopPastLocalSlot() => mySlot;
-    bool TryGetDuelSlotPosition(int slot,out Vector2 center) { center = default(Vector2); return true; }
+    bool TryGetDuelSlotPosition(int slot,out Vector2 center) { center = new Vector2(slot,0); return slot>=0; }
     void BroadcastWorldPacket(byte[] data) { Decode(data); packets.Add(data); }
     void EnterLocalDuelSpectator(PlayerController player) { coopPastDuelLocalSpectator=true; }
     void TriggerRemoteHurtPresentation(int slot) { remoteHurt++; }
@@ -130,7 +146,12 @@ public class Duel {
     }
     void Tick(float now) { GameManager.Instance.PrimaryPlayer=actor; Time.realtimeSinceStartup=now; TickHostCoopPastFight(now); }
     CoopPastDuelWire.Packet[] Hits => packets.Select(Decode).Where(packet=>packet.Kind==CoopPastDuelWire.KindHit).ToArray();
-    void Exchange(bool reverse,bool rescue,bool blankDuringHit) {
+    void Exchange(bool reverse,bool rescue,bool blankDuringHit,bool priorElimination=false) {
+        if (priorElimination) {
+            // P3's earlier death arrives just before P1 and P2 trade lethal hits.
+            duelState.coopPastDuelParticipantMask = duelState.coopPastDuelConnectedMask = coopPastDuelAliveMask = 7;
+            playerVitals[2] = new PlayerVitals {flags=1};
+        }
         actor.rescue=rescue;
         if (blankDuringHit) actor.damaged=()=>duelBlankTerminatedShots.Add(PlayerShotKey(0,102));
         if (!reverse) teammateShots.Add(PlayerShotKey(1,101),new PlayerShot());
@@ -139,7 +160,7 @@ public class Duel {
         Tick(1);
         var hits=Hits;
         Check(hits.Length==2 && hits[0].Attacker==(reverse?0:1) && hits[1].Attacker==(reverse?1:0)
-            && hits.All(hit=>hit.AliveMask==3 && hit.ConnectedMask==3) && hits[0].Sequence < hits[1].Sequence,
+            && hits.All(hit=>hit.AliveMask==3 && hit.ConnectedMask==(priorElimination?7:3)) && hits[0].Sequence < hits[1].Sequence,
             "decoded="+string.Join(",",hits.Select(hit=>hit.Attacker+"->"+hit.Target))+" consumed="+duelState.duelConsumedHits.Count+" retired="+!outgoing.activeInHierarchy+" fx="+remoteHurt);
         Check(!outgoing.activeInHierarchy && remoteHurt==1 && duelState.duelConsumedHits.Count==2 && coopPastDuelAliveMask==(rescue?3:2),"host effects");
         var client=new Duel(1); GameManager.Instance.PrimaryPlayer=client.actor;
@@ -154,6 +175,77 @@ public class Duel {
         if (rescue) Check(coopPastDuelWinner==0 && duelState.coopPastDuelRound==1,"rescue should win");
         else Check(duelState.coopPastDuelRound==2 && coopPastDuelAliveMask==3 && duelState.coopPastDuelOvertimeMask==3
             && duelState.duelConsumedHits.Count==0 && !coopPastDuelLocalDead,"double KO overtime");
+    }
+    void RemoteFinalists(int firstReport, bool split) {
+        // P1 was eliminated earlier. Both remaining clients report a projectile hitting themselves.
+        duelState.coopPastDuelParticipantMask = duelState.coopPastDuelConnectedMask = 7;
+        coopPastDuelAliveMask = 6;
+        coopPastDuelLocalDead = coopPastDuelLocalSpectator = true;
+        actor.health = 0;
+        Report(2,1,201,sender:1);
+        Report(1,2,101,sender:2);
+        Tick(1f);
+        Check(Hits.Length == 2 && Hits.All(hit => hit.AliveMask == 6), "missing remote exchange");
+
+        var finalists = new[] {new Duel(1), new Duel(2)};
+        var reports = new Dictionary<int,PlayerVitals>();
+        foreach (var client in finalists) {
+            GameManager.Instance.PrimaryPlayer = client.actor;
+            foreach (var data in packets) client.HandleCoopPastDuel(data);
+            Check(client.actor.IsDead && client.coopPastDuelLocalDead, "remote survived the hit");
+            reports[client.mySlot] = new PlayerVitals {health=client.actor.health, flags=1};
+        }
+        playerVitals[firstReport] = reports[firstReport];
+        if (split) Tick(1.1f);
+        int secondReport = 3 - firstReport;
+        playerVitals[secondReport] = reports[secondReport];
+        Tick(split ? 1.25f : 1.1f);
+        Tick(1.49f);
+        Check(duelState.coopPastDuelRound == 1 && coopPastDuelWinner == -1, "early decision");
+        Tick(1.51f);
+        var state = Decode(packets.Last());
+        Check(coopPastDuelWinner == -1 && state.Round == 2 && state.OvertimeMask == 6
+            && state.AliveMask == 6 && state.SpectatorMask == 1 && coopPastDuelLocalSpectator,
+            "winner=" + coopPastDuelWinner + " round=" + state.Round + " overtime=" + state.OvertimeMask);
+        foreach (var client in finalists) {
+            GameManager.Instance.PrimaryPlayer = client.actor;
+            client.HandleCoopPastDuel(packets.Last());
+            Check(!client.actor.IsDead && !client.coopPastDuelLocalSpectator, "finalist not back in combat");
+        }
+    }
+    void SpectatorAfterElimination(int eliminated, bool beforeTick=false) {
+        // P4 is following the player who dies. Two others keep fighting.
+        duelState.coopPastDuelParticipantMask = duelState.coopPastDuelConnectedMask = 15;
+        coopPastDuelAliveMask = 7;
+        var observer = new Duel(3);
+        observer.coopPastDuelLocalDead = observer.coopPastDuelLocalSpectator = true;
+        observer.duelState.coopPastDuelSpectateTarget = eliminated;
+        BroadcastHostCoopPastDuelState(true);
+        if (beforeTick) {
+            GameManager.Instance.PrimaryPlayer = actor;
+            ApplyLocalDuelDamage(.5f,Vector2.right,CoreDamageTypes.Normal);
+        }
+        else if (eliminated == 0) teammateShots.Add(PlayerShotKey(1,101),new PlayerShot());
+        else Report(0,1,102);
+        Tick(1f);
+        if (!beforeTick) Check(Hits.Length == 1 && Hits[0].Target == eliminated, "missing lethal hit");
+        if (eliminated == 1) {
+            var victim = new Duel(1);
+            GameManager.Instance.PrimaryPlayer = victim.actor;
+            foreach (var data in packets) victim.HandleCoopPastDuel(data);
+            Check(victim.actor.IsDead, "remote victim still alive");
+            playerVitals[1] = new PlayerVitals {health=victim.actor.health, flags=1};
+        }
+        Tick(1.1f);
+        BroadcastHostCoopPastDuelState(false);
+        GameManager.Instance.PrimaryPlayer = observer.actor;
+        foreach (var data in packets) observer.HandleCoopPastDuel(data);
+        foreach (var data in packets.AsEnumerable().Reverse()) observer.HandleCoopPastDuel(data);
+        observer.UpdateDuelCamera();
+        float focus = GameManager.Instance.MainCameraController.OverridePosition.x;
+        Check(observer.coopPastDuelAliveMask == (7 & ~(1 << eliminated)) && observer.remoteHurt == (beforeTick ? 0 : 1)
+            && observer.coopPastDuelCameraManual && focus == eliminated + 1,
+            "observer alive=" + observer.coopPastDuelAliveMask + " camera slot=" + focus);
     }
     void Invalid() {
         duelBlankTerminatedShots.Add(PlayerShotKey(0,100)); Report(0,1,100); Report(0,1,102,0,2);
@@ -194,6 +286,13 @@ public class Duel {
         foreach (var test in new Dictionary<string,Action> {
             {"mutual",()=>new Duel().Exchange(false,false,false)}, {"reverse",()=>new Duel().Exchange(true,false,false)},
             {"rescue",()=>new Duel().Exchange(false,true,false)}, {"late blank",()=>new Duel().Exchange(false,false,true)},
+            {"P2 reports first",()=>new Duel().RemoteFinalists(1,true)},
+            {"P3 reports first",()=>new Duel().RemoteFinalists(2,true)},
+            {"both reports together",()=>new Duel().RemoteFinalists(1,false)},
+            {"prior elimination before final exchange",()=>new Duel().Exchange(false,false,false,true)},
+            {"spectator after host death",()=>new Duel().SpectatorAfterElimination(0)},
+            {"host death between ticks",()=>new Duel().SpectatorAfterElimination(0,true)},
+            {"spectator after client death",()=>new Duel().SpectatorAfterElimination(1)},
             {"invalid/retry/replay",()=>new Duel().Invalid()}, {"disconnect",()=>new Duel().Disconnect()},
             {"disconnect during hit",()=>new Duel().DisconnectOnHit()}, {"miss/roll/unrelated shot",()=>new Duel().Miss()} }) {
             try { test.Value(); Console.WriteLine("PASS "+test.Key); }

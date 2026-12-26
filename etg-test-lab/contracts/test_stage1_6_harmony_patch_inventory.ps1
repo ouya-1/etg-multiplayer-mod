@@ -2794,6 +2794,48 @@ namespace EtgMultiplayer
         IncludeReviewedCompatibilityHooks(referenceRoots);
         IncludeReviewedCombatAndRewardHooks(referenceRoots);
         IncludeReviewedMechanismHooks(referenceRoots);
+        // #3661: bind the normal board entry with its current layout and screen types.
+        const string modes="Session/EtgMultiplayerDifficultyModes.cs";
+        referenceRoots[modes]=Parse(modes,ReplaceOnce(referenceRoots[modes].ToFullString(),
+            @"AccessTools.Method(typeof(EtgMultiplayerPlugin), ""LayoutRuleCard"")",
+            @"AccessTools.Method(typeof(EtgMultiplayerPlugin), ""LayoutSteamBoard"")",modes+".challenge"));
+        // The old board implementation is no longer the plugin entry. Project the
+        // wrapper in the menu's import scope, with the namespace-level layout type.
+        const string panel="Session/EtgMultiplayerLobbyPanel.cs";
+        referenceRoots[panel]=Parse(panel,ReplaceOnce(referenceRoots[panel].ToFullString(),
+            "LayoutSteamBoard(LobbyLayout page, float w, Vector2 screen, float s)",
+            "LayoutSteamBoardPresentation(LobbyLayout page, float w, Vector2 screen, float s)",panel+".board-implementation"));
+        const string menu="Gameplay/ItemsAndOther/UI/EtgMultiplayerMenu.cs";
+        referenceRoots[menu]=Parse(menu,referenceRoots[menu].ToFullString()+@"
+namespace EtgMultiplayer
+{
+    internal struct LobbyLayout {}
+    public partial class EtgMultiplayerPlugin
+    {
+        private void LayoutSteamBoard(EtgMultiplayer.LobbyLayout page, float w, UnityEngine.Vector2 screen, float s) {}
+    }
+}");
+        // #3546: both native dynamic speed writers use the same store-site scaling hook.
+        const string scaling="Session/EtgMultiplayerDifficultyScaling.cs";
+        const string speedHook=@"postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), ""DifficultyDynamicSpeedPostfix""));";
+        const string scaleSpeed=@"transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), ""DifficultyDynamicSpeedTranspiler""));";
+        string speedHooks=ReplaceOnce(referenceRoots[scaling].ToFullString(),speedHook,scaleSpeed+@"
+            h.Patch(AccessTools.Method(typeof(KeybulletFleeBehavior), ""Flee"", Type.EmptyTypes),
+                "+scaleSpeed,scaling+".speed");
+        const string levelHook="private static IEnumerable<CodeInstruction> DifficultyLevelTranspiler";
+        referenceRoots[scaling]=Parse(scaling,ReplaceOnce(speedHooks,levelHook,
+            @"private static IEnumerable<CodeInstruction> DifficultyDynamicSpeedTranspiler(IEnumerable<CodeInstruction> instructions) { return instructions; }
+        "+levelHook,scaling+".speed-signature"));
+        // #3526: only the player's poison decay decision changes on friendly goop.
+        const string goop="Gameplay/ItemsAndOther/Goop/EtgMultiplayerGoopCaptureHooks.cs";
+        const string stepHook=@"transpiler: new HarmonyMethod(GetType().GetMethod(""GoopPlayerStepTranspiler"")));";
+        string goopHooks=ReplaceOnce(referenceRoots[goop].ToFullString(),stepHook,stepHook+@"
+            harmony.Patch(AccessTools.Method(typeof(PlayerController), ""LateUpdate"", Type.EmptyTypes),
+                transpiler: new HarmonyMethod(GetType(), ""GoopPoisonMeterTranspiler""));",goop+".poison");
+        const string installGoop="private void InstallGoopHooks(Harmony harmony)";
+        referenceRoots[goop]=Parse(goop,ReplaceOnce(goopHooks,installGoop,
+            @"public static IEnumerable<CodeInstruction> GoopPoisonMeterTranspiler(IEnumerable<CodeInstruction> instructions) { return instructions; }
+        "+installGoop,goop+".poison-signature"));
         IncludeReviewedPickupAndScopeHooks(referenceRoots);
         IncludeReviewed20261225Hooks(referenceRoots);
         const string generation="Gameplay/ItemsAndOther/Traversal/EtgMultiplayerGenerationAuthority.cs";
@@ -2849,7 +2891,7 @@ namespace EtgMultiplayer
         bool audit=AuditPair(ReviewedReflection,ReviewedUncalled,expected.ReflectionRecords,expected.UncalledRecords,actual.ReflectionRecords,actual.UncalledRecords,true) && FourRoles(actual.Rows);
         foreach(string row in actual.Errors)Console.WriteLine("WIRING-DIAGNOSTIC "+row);
         foreach(string row in actual.HardErrors)Console.WriteLine("WIRING-ERROR "+row);
-        Console.WriteLine("PINNED {0} + reviewed #3281/#3285/#3296-#3309/#3340/#3342/#3459/#3470/#3472/#3479/#3483/#3484/#3487/#3502/#3513 rows={1} anomalies={2}; candidate rows={3}; missing={4} extra={5} orderedMultisetEqual={6}",
+        Console.WriteLine("PINNED {0} + reviewed #3281/#3285/#3296-#3309/#3340/#3342/#3459/#3470/#3472/#3479/#3483/#3484/#3487/#3502/#3513/#3526/#3546/#3661 rows={1} anomalies={2}; candidate rows={3}; missing={4} extra={5} orderedMultisetEqual={6}",
             commit,expected.Rows.Count,expected.Errors.Count,actual.Rows.Count,missing.Length,extra.Length,same);
         Console.WriteLine("SOURCE INVENTORY reached={0}, expandedPatchCalls={1}, roleRows={2} [prefix/postfix/transpiler/finalizer/ilmanipulator={3}]; unresolvedPhysicalSites={4}, distinctDiagnostics={5}, externalNameOnlySelectors={6}, negativesRejected={7}",
             actual.Reach,actual.Instances,actual.Rows.Count,string.Join("/",actual.RoleCounts.Skip(1)),actual.OpenSites,actual.Errors.Count,actual.ExternalNameOnly,negatives);

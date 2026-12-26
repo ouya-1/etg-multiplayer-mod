@@ -24,7 +24,15 @@ $unit = [IO.File]::ReadAllText((Resolve-Source 'EtgMultiplayerPickupOutcomeCapac
 $identity = [IO.File]::ReadAllText((Resolve-Source 'EtgMultiplayerPickupGrantAndIdentityCore.cs'))
 $gate = [regex]::Matches($unit, '(?ms)^    internal sealed class PickupOutcomeCapacityGateCore\s*\{.*?^    \}')
 if ($gate.Count -ne 1) { throw 'Expected exactly one production capacity gate' }
+$pedestals = [IO.File]::ReadAllText((Resolve-Source 'EtgMultiplayerPedestal.cs'))
+$ratRooms = [IO.File]::ReadAllText((Resolve-Source 'EtgMultiplayerRatBossRooms.cs'))
 $production = @(
+    Method $ratRooms 'TickRatBossRooms'
+    Method $pedestals 'RegisterRatKeyPedestals'
+    [regex]::Match($pedestals, '(?m)^        private const byte RatKeyPedestal = .*;').Value
+    foreach ($name in 'NetworkPedestalInteract','CreatePedestalPickup','IsPedestalPickupChimeCandidate') {
+        (Method $pedestals $name).Replace('public static bool','private static bool').Replace('EtgMultiplayerPlugin plugin','SharedGroundKeyChimeFixture plugin')
+    }
     foreach ($name in 'CommitHostPickup', 'CommitDirectHostPickup', 'FinishClientPickupOutcome', 'HandlePickupReject', 'RememberSharedKeyChimeClaim',
         'RecordHostPickupOutcome', 'BroadcastPickupOutcome',
         'IsCurrentSharedKeyChimeClaim', 'ClearDeferredPickupOutcomes', 'AcknowledgeDurablePickupGrants') { Method $pickups $name }
@@ -43,11 +51,55 @@ public sealed class SharedGroundKeyChimeFixture
     const int NpcJailKeyId = 392;
     const float PeerTimeout = 5;
     struct PeerHandle { public int id; }
-    struct Vector2 {}
+    struct Vector2 {
+        public float x,y;
+        public static bool operator ==(Vector2 a,Vector2 b) { return a.x==b.x && a.y==b.y; }
+        public static bool operator !=(Vector2 a,Vector2 b) { return !(a==b); }
+        public override bool Equals(object b) { return b is Vector2 && this==(Vector2)b; }
+        public override int GetHashCode() { return x.GetHashCode(); }
+    }
+    RewardPedestal[] ratRewardPedestals;
+    sealed class Health { public bool IsDead = false; }
+    sealed class ItemDisplay { public GameObject gameObject = new GameObject(); }
+    sealed class RewardPedestal {
+        public bool pickedUp;
+        public PickupObject contents;
+        public RewardPedestal transform { get { return this; } }
+        public Vector2 position;
+        public ItemDisplay m_itemDisplaySprite = new ItemDisplay();
+        public void DoMimicTransformation(PickupObject item) { throw new Exception(); }
+    }
+    static class RatBossRoomWire { public const int FlagMechDestroyed = 1; }
+    sealed class RatRooms {
+        public int ratBossRoomFlags = 1, clientRatBossRoomFlags = 1, ratBossRoomSequence = 1;
+        public float ratBossRoomPublishTimer = 1;
+        public RatRooms clientRewardRoomController { get { return this; } }
+        public RewardPedestal[] m_pedestals;
+    }
+    readonly RatRooms ratRoomCacheState = new RatRooms(), ratBossRoomsState = new RatRooms();
+    readonly Dictionary<RewardPedestal, NetPickup> pedestalPickups = new Dictionary<RewardPedestal, NetPickup>();
+    static SharedGroundKeyChimeFixture Instance;
+    bool hosting { get { return !IsClient; } }
+    bool sessionStarted = true;
+    bool EnvironmentSceneReady() { return true; }
+    void ResolveClientRatBossRooms() {}
+    void ApplyClientRatBossRoomState() {}
+    void RetryClientRatMouseTraps(float now) {}
+    void UpdateClientMechCamera() {}
+    void CheckHostRatPhaseTwoRemotePitfall() {}
+    void PublishRatBossRoomState() {}
+    static bool IsFinite(float f) { return true; }
+    bool IsNetworkBossPedestal(RewardPedestal view) { return false; }
+    bool PedestalClaimInReach(int slot,NetPickup entry) { return true; }
+    int requested;
+    void SendPickupClaim(NetPickup entry) { requested = entry.netId; }
+    static void PlayPedestalPickupChime(PlayerController player) { throw new Exception(); }
     sealed class Peer { public int assignedSlot = 1; public float lastRx = 0; public Guid participantId = Guid.Empty; }
-    sealed class GameObject {}
+    sealed class GameObject { public bool active = true; public void SetActive(bool value) { active = value; } }
     sealed class PlayerConsumables { public int KeyBullets = 1; }
     sealed class PlayerController {
+        public Health healthHaver = new Health();
+        public bool IsGhost = false, IsInputOverridden = false;
         public GameObject gameObject = new GameObject();
         public PlayerConsumables carriedConsumables = new PlayerConsumables();
         public bool HasGottenKeyThisRun;
@@ -81,6 +133,7 @@ public sealed class SharedGroundKeyChimeFixture
     class PickupObject { public int PickupObjectId; }
     sealed class KeyBulletPickup : PickupObject { public int numberKeyBullets = 1; public bool IsRatKey; }
     sealed class PickupState {
+        public bool pedestalMimic = false;
         public int pickupId; public int kind = 4; public float[] extra = new float[1];
         public PickupState CopyForAcquisition() { return (PickupState)MemberwiseClone(); }
     }
@@ -104,6 +157,10 @@ public sealed class SharedGroundKeyChimeFixture
         sentAcks++;
     }
     sealed class NetPickup {
+        public byte pedestalVariant;
+        public RewardPedestal pedestal;
+        public Guid owner;
+        public SharedKeyChimeClaim pedestalChimeClaim;
         public int netId, pickupObjectId;
         public PickupState state; public PickupObject pickup;
         public object position = null;
@@ -219,7 +276,45 @@ $production
             && !client.pendingRecoveryPickupAcks.Contains(1), label + " must still send one durable ACK");
         Expect(0, label + " settlement/ACK");
     }
+    static RewardPedestal[] RewardRoom(SharedGroundKeyChimeFixture plugin) {
+        int[] items = {78,85,224,67,600,120,565,67,727};
+        var views = new RewardPedestal[items.Length];
+        for(int i = 0; i < items.Length; i++)
+            views[i] = new RewardPedestal { contents = Key(items[i]), position = new Vector2 { x = i, y = 1 } };
+        plugin.ratRoomCacheState.m_pedestals = views;
+        plugin.TickRatBossRooms(0);
+        plugin.TickRatBossRooms(0);
+        return views;
+    }
+    static void RatKeys() {
+        var host = Instance = Fresh(); host.IsClient = false;
+        var player = GameManager.Instance.PrimaryPlayer;
+        var views = RewardRoom(host);
+        Check(!NetworkPedestalInteract(views[3], player) && host.sharedKeyLedger.Balance == 2,
+            "A4 host pedestal must credit shared ledger once");
+        Check(host.pedestalPickups.Count == 2 && host.netPickupsById.Count == 2 && host.native == 0,
+            "two authored keys, no direct prefab grant");
+        Check(NetworkPedestalInteract(views[0], player) && NetworkPedestalInteract(views[8], player),
+            "other rewards and personal rat keys stay native");
+        var second = host.pedestalPickups[views[7]];
+        var client = Instance = Fresh();
+        Check(client.CreatePedestalPickup(second.netId, second.state, (Vector2)second.position, second.owner, second.pedestalVariant, null) == null,
+            "early definition waits for native room");
+        var remoteViews = RewardRoom(client);
+        Check(remoteViews[3].pickedUp && !remoteViews[3].m_itemDisplaySprite.gameObject.active
+            && !remoteViews[0].pickedUp && !remoteViews[8].pickedUp,"client waits for host availability");
+        client.CreatePedestalPickup(second.netId, second.state, (Vector2)second.position, second.owner, second.pedestalVariant, null);
+        Check(remoteViews[7].m_itemDisplaySprite.gameObject.active && !remoteViews[7].pickedUp
+            && !NetworkPedestalInteract(remoteViews[7], GameManager.Instance.PrimaryPlayer)
+            && client.requested == second.netId && client.sharedKeyLedger.Balance == 1,
+            "client claims B4 by host id, leaves A4 retired and waits for mirror");
+        host.CommitHostPickup(host.netPickupsById[client.requested], 1);
+        host.CommitHostPickup(second, 0);
+        Check(host.sharedKeyLedger.Balance == 3 && host.retired == 2,"A4/B4 have distinct receipts, duplicate suppressed");
+        Console.WriteLine("PASS rat reward keys: host A4, client B4 and duplicate");
+    }
     public static void Run() {
+        RatKeys();
         foreach (bool direct in new[] { false, true }) {
             var host = Fresh(); host.IsClient = false;
             Guid reserved = Guid.NewGuid(), live = Guid.NewGuid();

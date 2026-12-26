@@ -96,6 +96,7 @@ namespace EtgMultiplayer
             // #1: 0x8D 单调状态序号与权威空车停泊/归位表 + 3 次补发队列
             public uint hostCartStateSeq;
             public readonly Dictionary<int, uint> cartLastStateSeq = new Dictionary<int, uint>(64);
+            public uint cartLocalSeatSeq;
 
             public readonly Dictionary<int, EmptyCartAuthState> cartEmptyAuthoritativeState =
                 new Dictionary<int, EmptyCartAuthState>(64);
@@ -1610,20 +1611,34 @@ namespace EtgMultiplayer
                 BitConverter.ToSingle(packet, MineCartCartPosOffset + 4));
             if (!IsFinite(pose.x) || !IsFinite(pose.y)) { mineCartState.cartStateRejects++; return; }
             mineCartState.cartStatesReceived++;
-            if (mineCartState.cartPendingLeaveKey == key)
+            bool containsLocal = mineCartState.cartRidersScratch.Contains(LocalCartSlot);
+            if (!containsLocal && mineCartState.cartPendingLeaveKey == key && stateSeq != 0u
+                && unchecked((int)(stateSeq - mineCartState.cartPendingLeaveMinSeq)) > 0)
             {
-                bool containsLocal = mineCartState.cartRidersScratch.Contains(LocalCartSlot);
-                if (stateSeq != 0u && unchecked((int)(stateSeq - mineCartState.cartPendingLeaveMinSeq)) > 0 && !containsLocal)
+                mineCartState.cartPendingLeaveKey = 0;
+                mineCartState.cartPendingLeaveUntil = 0f;
+            }
+            if (containsLocal)
+            {
+                // The host sequences all carts together. A new seat can arrive before the old cart's transfer.
+                bool leaving = mineCartState.cartPendingLeaveKey == key && Time.unscaledTime < mineCartState.cartPendingLeaveUntil;
+                bool olderSeat = stateSeq != 0u && mineCartState.cartLocalSeatSeq != 0u
+                    && unchecked((int)(stateSeq - mineCartState.cartLocalSeatSeq)) < 0;
+                if (leaving || olderSeat)
                 {
-                    mineCartState.cartPendingLeaveKey = 0;
-                    mineCartState.cartPendingLeaveUntil = 0f;
-                }
-                else if (containsLocal && Time.unscaledTime < mineCartState.cartPendingLeaveUntil)
-                {
-                    // Suppress 1-RTT in-flight host state from re-inserting local slot while leave is pending.
                     mineCartState.cartRidersScratch.Remove(LocalCartSlot);
                     if (driver == LocalCartSlot)
                         driver = (byte)(mineCartState.cartRidersScratch.Count > 0 ? mineCartState.cartRidersScratch[0] : MineCartNoDriver);
+                }
+                else if (stateSeq != 0u)
+                {
+                    mineCartState.cartLocalSeatSeq = stateSeq;
+                    int previousKey = LocalCartKey();
+                    if (previousKey != 0 && previousKey != key)
+                    {
+                        RemoveCartRider(previousKey, LocalCartSlot);
+                        if (!HasCartRiders(previousKey)) ForgetCart(previousKey);
+                    }
                 }
             }
             ApplyCartTable(key, mineCartState.cartRidersScratch, driver, pose);
@@ -2336,6 +2351,7 @@ namespace EtgMultiplayer
             cartSeatPendingStaticStart.Clear();
             cartSeatDriftSince.Clear();
             mineCartState.cartLastStateSeq.Clear();
+            mineCartState.cartLocalSeatSeq = 0u;
             mineCartState.cartEmptyAuthoritativeState.Clear();
             mineCartState.cartPendingLeaveKey = 0;
             mineCartState.cartPendingLeaveUntil = 0f;

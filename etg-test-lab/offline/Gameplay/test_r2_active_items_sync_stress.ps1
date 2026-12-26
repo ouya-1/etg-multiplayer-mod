@@ -213,7 +213,12 @@ public class FixturePlayerWorld
 {
     public RoomHandler CurrentRoom;
     public string ActorName;
-    public EtgMultiplayer.SpeculativeRigidbody specRigidbody;
+    public EtgMultiplayer.SpeculativeRigidbody specRigidbody = new EtgMultiplayer.SpeculativeRigidbody();
+    public KnockbackDoer knockbackDoer = new KnockbackDoer();
+}
+public sealed class KnockbackDoer
+{
+    public void TriggerTemporaryKnockbackInvulnerability(float duration) { }
 }
 public static class StaticReferenceManager
 {
@@ -239,6 +244,7 @@ namespace EtgMultiplayer
     }
     public sealed class SpeculativeRigidbody
     {
+        public Vector2 Velocity;
         public bool CollideWithTileMap;
         public void AddCollisionLayerIgnoreOverride(int mask) { }
     }

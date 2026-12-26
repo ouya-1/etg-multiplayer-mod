@@ -34,7 +34,7 @@ $members = @(
     Project $requests 'HostEnvironmentQueueFor EnvironmentRequestAnswersWithoutWork TryApplyQueuedEnvironmentTrapRequest ApplyEnvironmentTrapRequest SendEnvironmentAck HandleEnvironmentAck EncodeBrazierFlipVector TryDecodeBrazierAction BrazierActionBreak BrazierActionFlipEast BrazierActionFlipWest BrazierActionFlipNorth BrazierActionFlipSouth EnvironmentChestFuseLit'
     Project ($environment+'SceneObjects') 'ApplyBrazierFlip PublishBrazierState'
     Project $views 'PublishEnvironmentState BuildEnvironmentStatePacket'
-    Project $ports 'FindSimpleSecretSwitch FindInteractableDoor FindInvisibleBridge TryStartCrushDoor PublishTrapTriggered TryBurstFlamePipe PublishFlamePipeBurst ApplyBrazierBreak TryStartHostAlarmMushroom ApplySimpleSecretSwitch PublishSimpleSecretSwitch InteractableDoorIsOpen InteractableDoorCanOpen ApplyInteractableDoor PublishInteractableDoor AdvanceHostInvisibleBridge'
+    Project $ports 'FindInvisibleBridge TryStartCrushDoor PublishTrapTriggered TryBurstFlamePipe PublishFlamePipeBurst ApplyBrazierBreak TryStartHostAlarmMushroom ApplySimpleSecretSwitch PublishSimpleSecretSwitch InteractableDoorIsOpen InteractableDoorCanOpen ApplyInteractableDoor PublishInteractableDoor AdvanceHostInvisibleBridge'
     Project $ports 'IsNpcPersonalVariantPacket SettleChestKey LogChestDiagThrottled CompleteBigShotgun CompleteNpcPersonalVariant ApplyModuleRevisionAck ApplyChestAcquisition ClearPredictedCheeseEat RecordKnownUnknownBreakable ReplayRejectedModuleTrigger EnvironmentLogThrottled'
     Project 'World/EtgMultiplayerChestPreview' 'EnvironmentChestPreview'
     Project $ports 'HandleChestPreviewAck'
@@ -109,8 +109,15 @@ class GlobalSparksDoer {
 }
 class DeadlyDeadlyGoopManager {
     public static DeadlyDeadlyGoopManager GetGoopManagerForGoopType(object goop) { return new DeadlyDeadlyGoopManager(); }
-    public void TimedAddGoopLine(Vector2 start,Vector2 end,float width,float time) { BrazierController.active.Step("line"); }
-    public static void IgniteGoopsCircle(Vector2 start,float radius) { BrazierController.active.Step("ignite"); }
+    public void TimedAddGoopLine(Vector2 start,Vector2 end,float width,float time) {
+        BrazierController.active.lineStart=start;
+        BrazierController.active.lineEnd=end;
+        BrazierController.active.Step("line");
+    }
+    public static void IgniteGoopsCircle(Vector2 start,float radius) {
+        BrazierController.active.ignition=start;
+        BrazierController.active.Step("ignite");
+    }
 }
 class BrazierController:BraveBehaviour {
     public static BrazierController active;
@@ -123,6 +130,7 @@ class BrazierController:BraveBehaviour {
     public Vector2 m_cachedFlipVector; public float m_flipTime { set { Step("time"); } }
     public BrazierController specRigidbody { get { return this; } } public bool enabled=true;
     public Vector2 UnitCenter,UnitBottomLeft,UnitTopRight;
+    public Vector2 lineStart,lineEnd,ignition;
     public BrazierController spriteAnimator { get { return this; } } public BrazierController directionalAnimationInfo { get { return this; } }
     public int GetAnimationForVector(Vector2 dir) { return 1; }
     public void Play(int clip) {
@@ -139,9 +147,13 @@ public class EtgMultiplayerPlugin {
     EtgMultiplayerEnvironmentState environmentState=new EtgMultiplayerEnvironmentState();
     EnvironmentAttributionCore environmentAttribution=new EnvironmentAttributionCore();
     Dictionary<int,Peer> remotePlayers=new Dictionary<int,Peer>(); Peer peer=new Peer();
+    static SimpleSecretRoomTrigger FindSimpleSecretSwitch(int id, Vector2 position) { return null; }
+    static InteractableDoorController FindInteractableDoor(int id, Vector2 position) { return null; }
+    static InvisibleBridgeMaker routedBridge;
+    static int routedSimpleApplications, routedDoorApplications, routedBridgeApplications;
     BasicTrapController cachedBasicTraps; ForgeCrushDoorController cachedCrushDoors; MineCartSwitch cachedMineCartSwitches;
     ForgeFlamePipeController cachedFlamePipes; AlarmMushroom cachedAlarmMushrooms; BrazierController cachedBraziers;
-    T FindFloorTrap<T>(T target,int id,Vector2 position,bool wake,float refresh) { return target; }
+    T FindFloorTrap<T>(T target,int id,Vector2 position,bool wake,float refresh,bool dedicatedAction=false) { return target; }
     int EnvironmentId(byte kind,BrazierController target) { return 501; }
     void SendSellPitSnapshot(EnvironmentState state,byte[] packet) { throw new Exception(); }
     bool IsChestCarrySourceTerminal(int id) { throw new Exception(); }
@@ -212,13 +224,33 @@ public class EtgMultiplayerPlugin {
         }
         Check(effects==stop+1,"effect count "+effects);
     }
+    void CheckFlipAxis(float dx,float dy,byte expected,float axisX,float axisY) {
+        Exercise("success",EncodeBrazierFlipVector(dx,dy));
+        label="offset ("+dx+","+dy+")";
+        var brazier=cachedBraziers;
+        var axis=new Vector2(axisX,axisY);
+        var start=brazier.UnitCenter+axis;
+        var end=start+axis*brazier.goopLength;
+        Check((brazier.lineStart-start).sqrMagnitude==0,"fire line start");
+        Check((brazier.lineEnd-end).sqrMagnitude==0,"fire line end");
+        Check((brazier.ignition-start).sqrMagnitude==0,"ignition");
+        Check(publication[EnvironmentFlipDirectionOffset]==expected,"published direction");
+    }
     public static void Run() {
+        // BraveUtility.GetMajorAxis chooses the vertical axis on ties.
+        foreach (float dx in new[]{-1f,1f}) {
+            new EtgMultiplayerPlugin().CheckFlipAxis(dx,1,BrazierActionFlipNorth,0,1);
+            new EtgMultiplayerPlugin().CheckFlipAxis(dx,-1,BrazierActionFlipSouth,0,-1);
+        }
+        new EtgMultiplayerPlugin().CheckFlipAxis(1,0.99f,BrazierActionFlipEast,1,0);
+        new EtgMultiplayerPlugin().CheckFlipAxis(-1,0.99f,BrazierActionFlipWest,-1,0);
+        new EtgMultiplayerPlugin().CheckFlipAxis(0.99f,-1,BrazierActionFlipSouth,0,-1);
         foreach (string fault in new[]{"before","time","deregister","animation","redirect","sparks","line","ignite","publish","sent"})
             new EtgMultiplayerPlugin().Exercise(fault,BrazierActionFlipEast);
         foreach (byte action in new[]{BrazierActionFlipNorth,BrazierActionFlipEast,BrazierActionFlipSouth,BrazierActionFlipWest})
             new EtgMultiplayerPlugin().Exercise("success",action);
         if (failures>0) throw new Exception("brazier failures="+failures);
-        Console.WriteLine("PASS brazier flip faults, cached direction, publication, duplicate transactions and Applied consumption");
+        Console.WriteLine("PASS brazier fire line, ignition, flip faults, cached direction, publication, duplicate transactions and Applied consumption");
     }
 }
 }

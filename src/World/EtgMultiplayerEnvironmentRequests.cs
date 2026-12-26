@@ -954,28 +954,25 @@ namespace EtgMultiplayer
         {
             float lookupRefreshAt = trapIndexRefreshAt;
             bool wakeSleeping = MasteryHiddenFloorRules.ShouldWakeSleepingTargetOnHost(!IsClient && hosting, sessionStarted, false);
-            BasicTrapController trap = FindFloorTrap(cachedBasicTraps, id, position, wakeSleeping, lookupRefreshAt);
-            ForgeCrushDoorController crushDoor = trap == null ? FindFloorTrap(cachedCrushDoors, id, position, wakeSleeping, lookupRefreshAt) : null;
-            MineCartSwitch mineSwitch = (trap == null && crushDoor == null)
-                ? FindFloorTrap(cachedMineCartSwitches, id, position, wakeSleeping, lookupRefreshAt) : null;
-            ForgeFlamePipeController flamePipe = (trap == null && crushDoor == null && mineSwitch == null)
-                ? FindFloorTrap(cachedFlamePipes, id, position, wakeSleeping, lookupRefreshAt) : null;
-            BrazierController brazier = (trap == null && crushDoor == null && mineSwitch == null && flamePipe == null)
-                ? FindFloorTrap(cachedBraziers, id, position, wakeSleeping, lookupRefreshAt) : null;
-            AlarmMushroom alarm = (trap == null && crushDoor == null && mineSwitch == null && flamePipe == null && brazier == null)
-                ? FindFloorTrap(cachedAlarmMushrooms, id, position, wakeSleeping, lookupRefreshAt) : null;
-            SimpleSecretRoomTrigger secretSwitch = (trap == null && crushDoor == null && mineSwitch == null
-                && flamePipe == null && brazier == null && alarm == null) ? FindSimpleSecretSwitch(id, position) : null;
-            InteractableDoorController interactableDoor = (trap == null && crushDoor == null && mineSwitch == null
-                && flamePipe == null && brazier == null && alarm == null && secretSwitch == null)
-                ? FindInteractableDoor(id, position) : null;
-            InvisibleBridgeMaker bridge = (trap == null && crushDoor == null && mineSwitch == null
-                && flamePipe == null && brazier == null && alarm == null && secretSwitch == null
-                && interactableDoor == null)
-                ? FindInvisibleBridge(id, position) : null;
-            Component target = (Component)trap ?? (Component)crushDoor ?? (Component)mineSwitch
-                ?? (Component)flamePipe ?? (Component)brazier ?? (Component)alarm ?? (Component)secretSwitch
-                ?? (Component)interactableDoor ?? bridge;
+            bool isBreak;
+            float dx, dy;
+            Component target;
+            // A proximity lookup can wake a room, so select the action's target type first.
+            if (TryDecodeBrazierAction(direction, out isBreak, out dx, out dy))
+            {
+                target = FindFloorTrap(cachedBraziers, id, position, wakeSleeping, lookupRefreshAt, dedicatedAction: true);
+            }
+            else
+            {
+                target = (Component)FindFloorTrap(cachedBasicTraps, id, position, wakeSleeping, lookupRefreshAt)
+                    ?? (Component)FindFloorTrap(cachedCrushDoors, id, position, wakeSleeping, lookupRefreshAt)
+                    ?? (Component)FindFloorTrap(cachedMineCartSwitches, id, position, wakeSleeping, lookupRefreshAt)
+                    ?? (Component)FindFloorTrap(cachedFlamePipes, id, position, wakeSleeping, lookupRefreshAt)
+                    ?? (Component)FindFloorTrap(cachedAlarmMushrooms, id, position, wakeSleeping, lookupRefreshAt)
+                    ?? (Component)FindSimpleSecretSwitch(id, position)
+                    ?? (Component)FindInteractableDoor(id, position)
+                    ?? FindInvisibleBridge(id, position);
+            }
             if (target == null)
             {
                 EnvironmentState known;
@@ -984,6 +981,15 @@ namespace EtgMultiplayer
                 ReplyEnvironmentTerminalState(id, txn, source);
                 return;
             }
+            var trap = target as BasicTrapController;
+            var crushDoor = target as ForgeCrushDoorController;
+            var mineSwitch = target as MineCartSwitch;
+            var flamePipe = target as ForgeFlamePipeController;
+            var brazier = target as BrazierController;
+            var alarm = target as AlarmMushroom;
+            var secretSwitch = target as SimpleSecretRoomTrigger;
+            var interactableDoor = target as InteractableDoorController;
+            var bridge = target as InvisibleBridgeMaker;
             Peer remote;
             float maxDistSq = (mineSwitch != null || flamePipe != null || bridge != null || secretSwitch != null) ? 1600f : 64f;
             bool module = trap is ProjectileTrapController && trap.triggerMethod != BasicTrapController.TriggerMethod.Timer;
@@ -1036,26 +1042,21 @@ namespace EtgMultiplayer
                 }
                 else if (brazier != null)
                 {
-                    bool isBreak;
-                    float dx, dy;
-                    if (TryDecodeBrazierAction(direction, out isBreak, out dx, out dy))
+                    if (isBreak)
                     {
-                        if (isBreak)
+                        bool wasEnabled = brazier.specRigidbody != null && brazier.specRigidbody.enabled;
+                        if (wasEnabled && ApplyBrazierBreak(brazier))
+                            PublishBrazierState(brazier, BrazierActionBreak, true);
+                    }
+                    else if (!brazier.m_flipped)
+                    {
+                        try { ApplyBrazierFlip(brazier, new Vector2(dx, dy), true); }
+                        finally
                         {
-                            bool wasEnabled = brazier.specRigidbody != null && brazier.specRigidbody.enabled;
-                            if (wasEnabled && ApplyBrazierBreak(brazier))
-                                PublishBrazierState(brazier, BrazierActionBreak, true);
-                        }
-                        else if (!brazier.m_flipped)
-                        {
-                            try { ApplyBrazierFlip(brazier, new Vector2(dx, dy), true); }
-                            finally
+                            if (brazier.m_flipped)
                             {
-                                if (brazier.m_flipped)
-                                {
-                                    Vector2 dir = brazier.m_cachedFlipVector;
-                                    PublishBrazierState(brazier, EncodeBrazierFlipVector(dir.x, dir.y), false);
-                                }
+                                Vector2 dir = brazier.m_cachedFlipVector;
+                                PublishBrazierState(brazier, EncodeBrazierFlipVector(dir.x, dir.y), false);
                             }
                         }
                     }
@@ -1895,12 +1896,15 @@ namespace EtgMultiplayer
         private void ClearPendingEnvironmentRequestsForObject(int id, byte status = 0, byte trapAction = 0)
         {
             bool alternate;
-            bool switchState = TryDecodeMineCartSwitchDirection(trapAction, out alternate);
+            int generation;
+            // Another player can change the same switch or bridge before our request arrives.
+            bool repeatableTrigger = TryDecodeMineCartSwitchDirection(trapAction, out alternate)
+                || TryDecodeInvisibleBridgeGeneration(trapAction, out generation);
             List<uint> answered = environmentState.environmentAnsweredScratch;
             answered.Clear();
             foreach (KeyValuePair<uint, ClientEnvironmentRequest> request in environmentState.pendingEnvironmentRequests)
                 if (request.Value.id == id && !IsNpcPersonalVariantPacket(request.Value.packet)
-                    && !(switchState && request.Value.packet[24] == EnvironmentTrapRequest && request.Value.packet[25] == EnvironmentTrap)
+                    && !(repeatableTrigger && request.Value.packet[24] == EnvironmentTrapRequest && request.Value.packet[25] == EnvironmentTrap)
                     && request.Value.packet[25] != BigShotgunEnvironmentKind
                     && !HasChestKeyEscrow(request.Key)
                     && (status == 0 || request.Value.packet[24] == status))

@@ -27,6 +27,7 @@ $null = New-Item -ItemType Directory -Path $run
 $body = [IO.File]::ReadAllText($ModSource)
 $enemyBody = [IO.File]::ReadAllText((Resolve-EtgmSrc $project 'EtgMultiplayerModEnemyLifecycle.cs'))
 $heartbeatBody = [IO.File]::ReadAllText((Resolve-EtgmSrc $project 'EtgMultiplayerModNetworkHeartbeat.cs'))
+$reconnectBody = [IO.File]::ReadAllText((Resolve-EtgmSrc $project 'EtgMultiplayerReconnect.cs'))
 
 function Get-Block([string]$Text, [string]$Header) {
     $at = $Text.IndexOf($Header)
@@ -60,27 +61,21 @@ foreach ($header in @('internal static bool ReplicaHeldByOutage(float replicaSil
     $pieces.Add((Get-Block $owner $header))
 }
 foreach ($marker in @('const float EnemyOutageHoldSlack =', 'const float EnemyOutageRecoveryGrace =',
-        'const float EnemyOutageMinimumGap =', 'private float linkSilenceLastFrame', 'private float lastDownlinkGap;',
+        'const float EnemyOutageMinimumGap =', 'private float lastDownlinkGap;',
         'private float lastDownlinkGapEndedAt')) {
     $owner = if ($marker -cin 'const float EnemyOutageHoldSlack =', 'const float EnemyOutageRecoveryGrace =') { $body } else { $heartbeatBody }
     $pieces.Add((Get-Line $owner $marker))
 }
 $pieces.Add((Get-Line $heartbeatBody 'private readonly EtgMultiplayerConnectionStateCore connectionState ='))
 $pieces.Add((Get-Line $heartbeatBody 'private float sinceLastRx {'))
+$pieces.Add((Get-Block $reconnectBody 'private bool ClientRecoveryBlocked'))
 $pieces.Add((Get-Line ([IO.File]::ReadAllText($SessionSource)) 'private const float PeerTimeout ='))
 $pieces.Add('} }')
 $text = $pieces -join ([string][char]13 + [string][char]10)
 $extracted = Join-Path $run 'OutageHoldProduct.cs'
 [IO.File]::WriteAllText($extracted, $text)
-$originalFixture = Join-Path $PSScriptRoot '../Gameplay/OutageHoldTests.cs'
+$fixture = Join-Path $PSScriptRoot '../Gameplay/OutageHoldTests.cs'
 $connectionCore = Resolve-EtgmSrc $project 'EtgMultiplayerConnectionStateCore.cs'
-$fixtureText = [IO.File]::ReadAllText($originalFixture)
-$fixtureText = $fixtureText.Replace('        private float sinceLastRx = 999f;', '')
-$clockSeeds = [regex]'(?m)\bsinceLastRx = (999f|0f|parked|8\.5f|2\.9f|3\.4f|8\.9f|0\.05f);'
-if ($clockSeeds.Matches($fixtureText).Count -ne 10) { throw 'Expected ten original clock seeds' }
-$fixtureText = $clockSeeds.Replace($fixtureText, 'connectionState.SetSinceLastRx($1);')
-$fixture = Join-Path $run 'OutageHoldFixture.cs'
-[IO.File]::WriteAllText($fixture, $fixtureText, [Text.UTF8Encoding]::new($false))
 @($ModSource, $SessionSource, $fixture, $extracted, $PSCommandPath) | ForEach-Object {
     $item = Get-Item -LiteralPath $_
     [ordered]@{ path = $item.FullName; size = $item.Length }
@@ -100,10 +95,9 @@ if ($Mutations) {
         @('same-threshold', 'return explained + EnemyOutageHoldSlack >= replicaSilence;', 'return linkSilence >= 3f;'),
         @('no-slack', 'return explained + EnemyOutageHoldSlack >= replicaSilence;', 'return explained >= replicaSilence;'),
         @('no-recovery-grace', 'explained = Math.Max(explained, lastGap + sinceGapEnded);', ';'),
-        @('every-reset-is-a-gap', 'sinceLastRx < linkSilenceLastFrame && linkSilenceLastFrame >= EnemyOutageMinimumGap',
-            'sinceLastRx < linkSilenceLastFrame'),
+        @('every-reset-is-a-gap', 'gap >= EnemyOutageMinimumGap', 'gap > 0f'),
         @('always-hold', 'return explained + EnemyOutageHoldSlack >= replicaSilence;', 'return true;'),
-        @('reconnect-is-a-gap', ' && linkSilenceLastFrame < PeerTimeout)', ')'),
+        @('reconnect-is-a-gap', ' && gap < PeerTimeout)', ')'),
         @('lost-link-not-held', 'sinceLastRx >= PeerTimeout || ', ''),
         @('host-enemy-held', 'return IsClient && (sinceLastRx', 'return (sinceLastRx'),
         @('body-past-peer-timeout', 'IsClient && sinceLastRx < PeerTimeout', 'IsClient'),

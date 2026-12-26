@@ -202,7 +202,7 @@ $world = @(
         return cursor.player;
     }
     void Run(){
-        Check(ProtocolRevision==255 && WireProtocol.CompatibilityRevision==415 && IdentityAnnouncementSize==56,"protocol");
+        Check(ProtocolRevision==255 && WireProtocol.CompatibilityRevision==417 && IdentityAnnouncementSize==56,"protocol");
         Instance=this; IsClient=true; hosting=false; peers.Add(manualPeer,new Peer{handle=manualPeer});
         InstallBlackHoleAuthorityHooks(new Harmony()); PhysicsEngine.Instance.AllRigidbodies.Add(new GameObject().AddComponent<SpeculativeRigidbody>());
         var end=Hole(42,2,true); var start=Hole(42,1);
@@ -374,7 +374,6 @@ $stub = $stub.Replace('public RoomHandler Room;', 'public RoomHandler Room; publ
 $stub = $stub.Replace('public enum EscapeSealedRoomStyle', 'public bool IsGhost,IsInCombat; public bool HasActiveBonusSynergy(CustomSynergyType t){return false;} public enum EscapeSealedRoomStyle')
 $stub = $stub.Replace('public void FadeToColor(float duration, Color color, bool reverse) { }','public int flashes; public void FadeToColor(float duration, Color color, bool reverse) { flashes++; }')
 $support = Slice (& $projection -EmitFixture) 'namespace HarmonyLib' '        private PlayerController LocalOwnerForActiveItem('
-$support = $support.Replace('public EtgMultiplayer.SpeculativeRigidbody specRigidbody;', 'public EtgMultiplayer.SpeculativeRigidbody specRigidbody = new EtgMultiplayer.SpeculativeRigidbody();')
 $support = $support.Replace('public bool CollideWithTileMap;', 'public bool CollideWithTileMap,fail; public Vector2 GetUnitCenter(ColliderType t){if(fail)throw new InvalidOperationException("read");return Vector2.zero;}')
 $active = @(
     'using System.Runtime.InteropServices; using Mod=EtgMultiplayer.EtgMultiplayerPlugin;'

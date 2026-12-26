@@ -158,7 +158,11 @@ public static class W1003Audit
         Need(gi > 0 && gi+1 < gb.Statements.Count && Flat(gb.Statements[gi-1])=="BeginHostDirectedWait();"
             && Flat(gb.Statements[gi+1])=="port.ProtectCoopPlayer(player);", "ghost takeover order");
         var guard = (IfStatementSyntax)gb.Parent;
+        var landing = flow.Members.OfType<MethodDeclarationSyntax>()
+            .Where(m => m.Identifier.ValueText == "SafeHotJoinWarpPosition" || m.Identifier.ValueText == "IsWalkableHotJoinCell")
+            .Select(m => m.ToString().Replace("internal static ", "static "));
         return string.Join("\n", new[]{ghostFlag.ToString(), hostFlow.ToString(), hostAlias.ToString(), string.Join("\n",enums),
+            string.Join("\n", landing),
             "void OnReset(){"+reset+"}", "void OnDescriptor(FloorDescriptor floor, bool newSession){"+descriptor+"}",
             "void OnWelcome(){"+welcome+"}",
             "void OnGhost(CoopLife life){if("+FixturePorts(guard.Condition.ToString())+"){midRunGhostWait."+gb.Statements[gi-1]+ghost.ToString()+"}}",
@@ -202,17 +206,57 @@ public sealed class EtgMultiplayerPlugin
     sealed class RoomHandler {
         public enum ActiveEnemyType { RoomClear }
         public readonly Area area = new Area();
+        public readonly List<IntVector2> CellsWithoutExits = new List<IntVector2>();
+        // Native 1x1 search returns a value type, including (0,0) on an empty result.
+        public IntVector2 GetRandomVisibleClearSpot(int width, int height) {
+            foreach (var cell in CellsWithoutExits) {
+                var data = GameManager.Instance.Dungeon.data[cell];
+                if (data.type == CellType.FLOOR && !data.isOccupied) return cell;
+            }
+            return new IntVector2();
+        }
         public bool IsSealed, enemies;
         public bool HasActiveEnemies(ActiveEnemyType kind) { return enemies; }
     }
-    struct Vector2 {
+    enum CellType { FLOOR, PIT }
+    sealed class CellData {
+        public CellType type;
+        public bool isOccupied, containsTrap;
         public RoomHandler Room;
-        public RoomHandler GetAbsoluteRoom() { return Room; }
+    }
+    sealed class DungeonData : Dictionary<IntVector2, CellData> {
+        public bool CheckInBoundsAndValid(IntVector2 cell) { return ContainsKey(cell); }
+    }
+    sealed class Dungeon { public readonly DungeonData data = new DungeonData(); }
+    static class Mathf {
+        public static int FloorToInt(float n) { return (int)Math.Floor(n); }
+        public static int Abs(int n) { return Math.Abs(n); }
+    }
+    struct IntVector2 {
+        public readonly int x, y;
+        public IntVector2(int x, int y) { this.x = x; this.y = y; }
+        public Vector2 ToCenterVector2() { return new Vector2(x + 0.5f, y + 0.5f); }
+    }
+    struct Vector2 {
+        public static readonly Vector2 zero = new Vector2();
+        public readonly float x, y;
+        public Vector2(float x, float y) { this.x = x; this.y = y; }
+        public static bool operator ==(Vector2 a, Vector2 b) { return a.x == b.x && a.y == b.y; }
+        public static bool operator !=(Vector2 a, Vector2 b) { return !(a == b); }
+        public override bool Equals(object obj) { return obj is Vector2 && this == (Vector2)obj; }
+        public override int GetHashCode() { return x.GetHashCode() ^ y.GetHashCode(); }
+        public RoomHandler GetAbsoluteRoom() {
+            CellData cell;
+            var key = new IntVector2(Mathf.FloorToInt(x), Mathf.FloorToInt(y));
+            return GameManager.Instance.Dungeon.data.TryGetValue(key, out cell) ? cell.Room : null;
+        }
     }
     sealed class PlayerController {
         public RoomHandler CurrentRoom; public Action<string> Note;
+        public Vector2 position;
         public void WarpToPoint(Vector2 pos, bool first, bool second) {
-            Check(pos.Room != null && !first && second, "actual warp arguments");
+            Check(pos.GetAbsoluteRoom() != null && !first && second, "invalid warp to (" + pos.x + ", " + pos.y + ")");
+            position = pos;
             Note("warp");
         }
         public void ForceChangeRoom(RoomHandler room) { CurrentRoom=room; Note("room"); }
@@ -223,6 +267,7 @@ public sealed class EtgMultiplayerPlugin
     }
     sealed class GameManager {
         public static GameManager Instance;
+        public readonly Dungeon Dungeon = new Dungeon();
         public static bool HasInstance { get { return Instance!=null; } }
         public PlayerController PrimaryPlayer; public Camera MainCameraController; public bool IsFoyer, IsLoadingLevel;
     }
@@ -246,7 +291,6 @@ public sealed class EtgMultiplayerPlugin
     bool ExplicitFloorRecoveryReady(){return true;}
     bool ClientFloorEstablished(){return false;}
     int NetworkRoomKey(int pos){return pos;}
-    Vector2 SafeHotJoinWarpPosition(Vector2 pos){return pos;}
     void LogBoth(string text){Check(text.StartsWith("MIDRUN-CLIENT-WARP:"),"warp log after completion"); effects.Add("log");}
 
     static int checks, descriptorRows, welcomeRows, ghostRows, blockedTicks;
@@ -299,13 +343,57 @@ public sealed class EtgMultiplayerPlugin
     static W1003Spec Start(int floor){
         var p=new W1003Spec();p.myFloor=p.lastFollowedFloor=floor;p.Arm(floor);
         GameManager.Instance=new GameManager{PrimaryPlayer=new PlayerController{Note=p.effects.Add},MainCameraController=new Camera{Note=p.effects.Add}};
-        p.remotePlayers.Add(0,new Peer{hasPos=true,floor=floor,netPos=new Vector2{Room=p.hostRoomFixture}});
+        p.remotePlayers.Add(0,new Peer{hasPos=true,floor=floor,netPos=new Vector2(10.25f,10.75f)});
+        p.AddCell(10, p.hostRoomFixture);
         p.networkRooms.Add(p.hostRoomFixture.area.basePosition,new NetworkRoom());
         p.enemyReplicaAdmission.OnInvalidate=delegate {
             p.State(false,floor,"retire prior to dummy-room invalidation");
             p.effects.Add("invalidate");
         };
         return p;
+    }
+    CellData AddCell(int x, RoomHandler room) {
+        var key = new IntVector2(x, 10);
+        var cell = new CellData { Room = room };
+        GameManager.Instance.Dungeon.data.Add(key, cell);
+        hostRoomFixture.CellsWithoutExits.Add(key);
+        return cell;
+    }
+    static void LandingCases() {
+        var p = Start(3);
+        var game = GameManager.Instance;
+        game.Dungeon.data[new IntVector2(10, 10)].type = CellType.PIT;
+        p.TickClientHotJoinAutoWarp();
+        p.State(true, 3, "no floor keeps the same warp intent");
+        Check(p.effects.Count == 0, "no warp, room, camera or completion on an empty result");
+
+        p.AddCell(15, p.hostRoomFixture).containsTrap = true;
+        p.AddCell(16, new RoomHandler());
+        var landing = p.AddCell(17, p.hostRoomFixture);
+        landing.isOccupied = true;
+        p.TickClientHotJoinAutoWarp();
+        p.State(true, 3, "trap, other room and occupied cell cannot satisfy the request");
+        Check(p.effects.Count == 0, "unsafe fallback has no side effects");
+        landing.isOccupied = false;
+        p.TickClientHotJoinAutoWarp();
+        p.State(false, 3, "a distant safe cell completes the pending warp");
+        Check(game.PrimaryPlayer.position == new Vector2(17.5f, 10.5f), "same-room fallback center");
+        p.TickClientHotJoinAutoWarp();
+        Check(string.Join(",", p.effects) == "warp,room,camera,invalidate,log", "retry completes exactly once");
+
+        // Native room lookup can resolve the nearest room even for a missing anchor.
+        game.Dungeon.data[new IntVector2(0, 0)] = new CellData { Room = p.hostRoomFixture, type = CellType.PIT };
+        Check(SafeHotJoinWarpPosition(Vector2.zero) == Vector2.zero, "empty ghost anchor must not resolve to a room");
+
+        p = Start(3);
+        p.AddCell(16, p.hostRoomFixture);
+        p.AddCell(11, p.hostRoomFixture);
+        Check(SafeHotJoinWarpPosition(p.remotePlayers[0].netPos) == p.remotePlayers[0].netPos, "keep exact valid host position");
+        GameManager.Instance.Dungeon.data[new IntVector2(10, 10)].isOccupied = true;
+        p.TickClientHotJoinAutoWarp();
+        Check(GameManager.Instance.PrimaryPlayer.position == new Vector2(11.5f, 10.5f), "prefer near cell over distant fallback");
+        GameManager.Instance = null;
+        Check(SafeHotJoinWarpPosition(p.remotePlayers[0].netPos) == Vector2.zero, "no landing before dungeon data");
     }
     static void Block(string label, Action<W1003Spec> change){
         var p=Start(3);change(p);int remembered=p.midRunJoinWarpIntent.Floor;
@@ -367,7 +455,7 @@ public sealed class EtgMultiplayerPlugin
         Check(string.Join(",",native.effects)=="warp,invalidate,log","same room and optional camera");
     }
     public static string Run(){
-        IntentCases(); Readiness(); TickCases();
+        IntentCases(); Readiness(); TickCases(); LandingCases();
         return "runtime="+checks+" descriptor="+descriptorRows+" welcome="+welcomeRows+" ghost="+ghostRows+" blockedTickGates="+blockedTicks;
     }
 }

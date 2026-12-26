@@ -178,6 +178,7 @@ namespace EtgMultiplayer
             public int tableSourceWire;
             public FlippableCover tablePrefab;
             public uint moduleShotHash;
+            public float? flamePipeEndsAt;
             public int moduleTriggerFrame = -1;
             public float lastPublished;
             public float convergenceUntil;

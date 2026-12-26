@@ -28,6 +28,17 @@ namespace EtgMultiplayer
     internal sealed class LobbyBoardPresentation
     {
         private RuleSlider[] ruleSliders;
+        private string copiedRoomId; // 复制 LAN 地址时为 null。
+        private string copiedClientHostAddress;
+        private int copiedLanIndex;
+        internal int ClientHostPort;
+
+        // 地址框保留用户输入，分享时用当前 UDP 对端的端口补全省略项。
+        private string ClientHostAddress(string input)
+        {
+            if (ClientHostPort == 0 || input.Length == 0 || input.IndexOf(':') >= 0) return input;
+            return input + ":" + ClientHostPort;
+        }
 
         private sealed class RuleSlider
         {
@@ -477,9 +488,16 @@ namespace EtgMultiplayer
                 if (boardPort.networkMenuView != NetworkMenuView.Steam || !boardPort.TeamRoomOpen()) return;
                 boardPort.ScanFoyerLanAddresses();
                 string address = boardPort.SteamHasLobby ? boardPort.steamLobby.CurrentLobbyId
-                    : boardPort.IsClient ? boardPort.ipField : boardPort.foyerLanAddresses.Count > 0 ? boardPort.foyerLanAddresses[boardPort.foyerLanIndex] + ":" + boardPort.boundPort : "";
+                    : boardPort.IsClient ? ClientHostAddress(boardPort.ipField)
+                    : boardPort.foyerLanAddresses.Count > 0 ? boardPort.foyerLanAddresses[boardPort.foyerLanIndex] + ":" + boardPort.boundPort : "";
                 if (address.Length > 0 && ClipboardBridge.SetText(address))
+                {
+                    copiedRoomId = boardPort.SteamHasLobby ? address : null;
+                    copiedClientHostAddress = !boardPort.SteamHasLobby && boardPort.IsClient ? address : null;
+                    copiedLanIndex = boardPort.foyerLanIndex;
+                    boardPort.lobbyPanelState.lanCopyFeedbackUntil = 0f;
                     boardPort.steamBoardCopyFeedbackUntil = Time.unscaledTime + 2f;
+                }
             }));
             boardPort.networkLanCopyButton = boardPort.CreateNetworkMenuButton("EtgmLanCopy", delegate
             {
@@ -487,7 +505,10 @@ namespace EtgMultiplayer
                 boardPort.ScanFoyerLanAddresses();
                 string lanAddr = boardPort.foyerLanAddresses.Count > 0 ? boardPort.foyerLanAddresses[boardPort.foyerLanIndex] + ":" + boardPort.boundPort : "";
                 if (lanAddr.Length > 0 && ClipboardBridge.SetText(lanAddr))
+                {
+                    boardPort.steamBoardCopyFeedbackUntil = 0f;
                     boardPort.lobbyPanelState.lanCopyFeedbackUntil = Time.unscaledTime + 2f;
+                }
             });
             boardPort.networkLanCopyButton.IsVisible = false;
             boardPort.networkLanSwitchButton = boardPort.CreateNetworkMenuButton("EtgmLanSwitch", delegate
@@ -610,14 +631,13 @@ namespace EtgMultiplayer
             TickRuleCard(boardPort);
             boardPort.ScanFoyerLanAddresses();
             bool dualStackHost = !boardPort.IsClient && boardPort.SteamHasLobby && boardPort.UsesUdpTransport;
+            bool hasLanAddress = boardPort.foyerLanAddresses.Count > 0;
             if (boardPort.networkSteamCopyButton != null)
-                boardPort.networkSteamCopyButton.Text = Time.unscaledTime < boardPort.steamBoardCopyFeedbackUntil
-                    ? LobbyBoardPort.MenuText("COPIED", "已复制")
-                    : boardPort.SteamHasLobby ? LobbyBoardPort.MenuText("COPY ROOM ID", "复制房间号") : LobbyBoardPort.MenuText("COPY ADDRESS", "复制连接地址");
+                boardPort.networkSteamCopyButton.IsEnabled = boardPort.SteamHasLobby || boardPort.IsClient || hasLanAddress;
             if (boardPort.networkLanCopyButton != null)
             {
                 boardPort.networkLanCopyButton.IsVisible = dualStackHost;
-                boardPort.networkLanCopyButton.IsEnabled = dualStackHost;
+                boardPort.networkLanCopyButton.IsEnabled = dualStackHost && hasLanAddress;
                 boardPort.networkLanCopyButton.Text = Time.unscaledTime < boardPort.lobbyPanelState.lanCopyFeedbackUntil
                     ? LobbyBoardPort.MenuText("LAN COPIED", "已复制 IP") : LobbyBoardPort.MenuText("COPY LAN IP", "复制局域网地址");
             }
@@ -696,7 +716,22 @@ namespace EtgMultiplayer
             LobbyBoardPort.LobbyPlaceRaw(boardPort.menuDivider, x * s, 267 * s, width * s, LobbyBoardPort.LobbyLine(s));
             LayoutRuleCard(boardPort, page.Width, page.Height, s);
             LobbyBoardEntry[] entries = boardPort.TeamRoomEntries();
-            if (boardPort.networkSteamStatus != null) boardPort.networkSteamStatus.Text = BoardSubtitle(boardPort, entries);
+            string clientHost = boardPort.IsClient && !boardPort.SteamHasLobby ? ClientHostAddress(boardPort.ipField) : null;
+            if (Time.unscaledTime < boardPort.steamBoardCopyFeedbackUntil)
+            {
+                bool sameTarget;
+                if (boardPort.SteamHasLobby) sameTarget = copiedRoomId == boardPort.steamLobby.CurrentLobbyId;
+                else if (boardPort.IsClient) sameTarget = copiedClientHostAddress == clientHost;
+                else sameTarget = copiedRoomId == null && copiedClientHostAddress == null && copiedLanIndex == boardPort.foyerLanIndex;
+                if (!sameTarget) boardPort.steamBoardCopyFeedbackUntil = 0f;
+            }
+            if (boardPort.networkSteamCopyButton != null)
+            {
+                boardPort.networkSteamCopyButton.Text = Time.unscaledTime < boardPort.steamBoardCopyFeedbackUntil
+                    ? LobbyBoardPort.MenuText("COPIED", "已复制")
+                    : boardPort.SteamHasLobby ? LobbyBoardPort.MenuText("COPY ROOM ID", "复制房间号") : LobbyBoardPort.MenuText("COPY ADDRESS", "复制连接地址");
+            }
+            if (boardPort.networkSteamStatus != null) boardPort.networkSteamStatus.Text = BoardSubtitle(boardPort, entries, clientHost);
             LobbyBoardPort.LobbyPlace(boardPort.networkSteamStatus, x, 510, width, 44, s);
             LobbyBoardPort.LobbyLabelStyle(boardPort.networkSteamStatus, 16);
             boardPort.networkSteamStatus.WordWrap = true;
@@ -795,9 +830,13 @@ namespace EtgMultiplayer
                     name.TextAlignment = TextAlignment.Left;
                     LobbyBoardPort.LobbyLabelStyle(name, 18);
                     string label = entry.Present
-                        ? SteamRoster.FitDisplayWidth(entry.Name, 24)
+                        ? entry.Name
                         : LobbyBoardPort.MenuText("WAITING FOR PLAYER", "等待玩家加入");
-                    name.Text = LobbyBoardPort.FitLobbyLabel(name, label);
+                    string displayName = LobbyBoardPort.FitLobbyLabel(name, label);
+                    // 纯表情昵称可能在标签清洗后变空，用看板席位号区分玩家。
+                    if (entry.Present && displayName.Length == 0)
+                        displayName = LobbyBoardPort.FitLobbyLabel(name, LobbyBoardPort.MenuText("SLOT ", "座位 ") + (slot + 1));
+                    name.Text = displayName;
                     name.Color = !entry.Present || entry.Reconnecting ? LobbyBoardPort.LobbyMuted
                         : entry.Self ? LobbyBoardPort.LobbyGreen : LobbyBoardPort.LobbyInk;
                 }
@@ -852,7 +891,7 @@ namespace EtgMultiplayer
         }
 
         // 状态行：显示双通道连接信息、人数与中途加入状态。
-        private static string BoardSubtitle(LobbyBoardPort boardPort, LobbyBoardEntry[] entries)
+        private static string BoardSubtitle(LobbyBoardPort boardPort, LobbyBoardEntry[] entries, string clientHost)
         {
             int present = 0;
             if (entries != null)
@@ -865,7 +904,7 @@ namespace EtgMultiplayer
             else if (boardPort.SteamHasLobby)
                 head = LobbyBoardPort.MenuText("ROOM ", "房间 ") + boardPort.steamLobby.CurrentLobbyId;
             else if (boardPort.IsClient)
-                head = LobbyBoardPort.MenuText("HOST ", "主机 ") + boardPort.ipField;
+                head = LobbyBoardPort.MenuText("HOST ", "主机 ") + clientHost;
             else
                 head = LobbyBoardPort.MenuText("LAN ", "局域网 ") + lanText;
             string midTag = !boardPort.IsClient ? (boardPort.allowMidRunJoin

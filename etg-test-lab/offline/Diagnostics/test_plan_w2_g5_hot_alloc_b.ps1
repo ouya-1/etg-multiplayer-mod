@@ -59,7 +59,11 @@ foreach($contract in @(@{Expected=$oldPackets;Pattern=$packetPattern},@{Expected
     $rows=$expected['BuildEnvironmentStatePacket/3']
     $hp=[Array]::IndexOf($rows,'ProjectileWire.WriteSingle(packet, 28, state.hitPoints);')
     if($hp -lt 0){throw 'Historical hit-point write missing'}
-    $rows=@($rows[0..$hp])+'ProjectileWire.WriteUInt32(packet, 36, state.moduleShotHash);'+@($rows[($hp+1)..($rows.Count-1)])
+    $rows=@($rows[0..$hp])+@(
+        'packet[27] = 1;',
+        'ProjectileWire.WriteSingle(packet, 32, Math.Max(0f, state.flamePipeEndsAt.Value - BraveTime.ScaledTimeSinceStartup));',
+        'ProjectileWire.WriteUInt32(packet, 36, state.moduleShotHash);'
+    )+@($rows[($hp+1)..($rows.Count-1)])
     $ack=$expected['SendEnvironmentAck/7']
     if(!$expected.Remove('SendEnvironmentAck/7')){throw 'Historical ACK missing'}
     $expected.Add('SendEnvironmentAck/8',[string[]]($ack+'ProjectileWire.WriteUInt32(packet, 32, moduleRevision);'))
@@ -68,6 +72,8 @@ foreach($contract in @(@{Expected=$oldPackets;Pattern=$packetPattern},@{Expected
     if($insert -le 0){throw 'Historical table source write missing'}
     $expected['BuildEnvironmentStatePacket/3']=@($rows[0..($insert-1)])+$extension+@($rows[$insert..($rows.Count-1)])
     $expected.Add('SendHangingInteractionRequest/1',[string[]]@('packet[24] = HangingInteractionPolicy.RequestStatus;'))
+    # Breakables receive their transaction ID when the paced send starts.
+    $expected.Add('TryStartBreakableSend/4',[string[]]@('ProjectileWire.WriteUInt32(packet, 12, txn);'))
     $expected.Add('SendChestAcquisition/1',[string[]]@(
         'byte[] packet = new byte[EnvironmentPacketSize];','ProjectileWire.WriteUInt32(packet, 0, Magic);',
         'packet[4] = MsgEnvironmentAck;','packet[5] = (byte)action.slot;','packet[6] = EnvironmentAckApplied;',
@@ -99,7 +105,7 @@ namespace EtgMultiplayer {
 $(Get-T3Members PacketSlice PacketSlice '')
 static class WireProtocol { $(Get-T3Members Protocol 'Revision EnvelopeSize DatagramBudget MaxInnerPayload' WireProtocol) }
 static class TrapAndFuseRules {
-    $(Get-T3Members TrapAndFuseRules TryDecodeMineCartSwitchDirection TrapAndFuseRules)
+    $(Get-T3Members TrapAndFuseRules 'TryDecodeMineCartSwitchDirection TryDecodeInvisibleBridgeGeneration InvisibleBridgeActionBase InvisibleBridgeGenMod' TrapAndFuseRules)
 }
 class EtgMultiplayerEnvironmentState {
     $(Get-T3Members EnvironmentState 'pendingEnvironmentRequests pendingEnvironmentSends environmentAnsweredScratch' EtgMultiplayerEnvironmentState)
@@ -108,7 +114,7 @@ class EtgMultiplayerEnvironmentState {
 }
 public class EtgMultiplayerPlugin {
     $(Get-T3Members Environment 'ClientEnvironmentRequest EnvironmentPacketSize EnvironmentMinor EnvironmentObject EnvironmentDamaged EnvironmentTrap EnvironmentTrapRequest')
-    $(Get-T3Members EnvironmentRequests 'ClearPendingEnvironmentRequestsForObject TryDecodeMineCartSwitchDirection IsTerminalEnvironmentRequest')
+    $(Get-T3Members EnvironmentRequests 'ClearPendingEnvironmentRequestsForObject TryDecodeMineCartSwitchDirection TryDecodeInvisibleBridgeGeneration IsTerminalEnvironmentRequest')
     $(Get-T3Members EnvironmentSceneObjects HasChestKeyEscrow)
     $(Get-T3Members NpcPersonalRewards IsNpcPersonalVariantPacket)
     $(Get-T3Members BigShotgun BigShotgunEnvironmentKind)

@@ -462,7 +462,9 @@ namespace EtgMultiplayer
             h.Patch(AccessTools.Method(typeof(BasicAttackBehavior), "Upkeep", Type.EmptyTypes),
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "DifficultyLeafCooldownPrefix"));
             h.Patch(AccessTools.Method(typeof(ModifySpeedBehavior), "Update", Type.EmptyTypes),
-                postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "DifficultyDynamicSpeedPostfix"));
+                transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "DifficultyDynamicSpeedTranspiler"));
+            h.Patch(AccessTools.Method(typeof(KeybulletFleeBehavior), "Flee", Type.EmptyTypes),
+                transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "DifficultyDynamicSpeedTranspiler"));
         }
 
         // Replace just the two reads, not the getter also used by breakables and mirror images.
@@ -562,17 +564,34 @@ namespace EtgMultiplayer
             actor.MovementSpeed = state.baseMove * state.move;
         }
 
-        private static void DifficultyDynamicSpeedPostfix(AIActor ___m_aiActor, bool __runOriginal)
+        // Both behaviors can skip the write. Scale the native turbo-adjusted speed only
+        // when assigned, before Flee starts pathfinding with the new speed.
+        private static IEnumerable<CodeInstruction> DifficultyDynamicSpeedTranspiler(IEnumerable<CodeInstruction> instructions)
+        {
+            FieldInfo speed = AccessTools.Field(typeof(AIActor), "MovementSpeed");
+            MethodInfo setter = AccessTools.Method(typeof(EtgMultiplayerPlugin), "DifficultySetDynamicSpeed");
+            foreach (CodeInstruction instruction in instructions)
+            {
+                if (instruction.opcode == OpCodes.Stfld && speed.Equals(instruction.operand))
+                {
+                    instruction.opcode = OpCodes.Call;
+                    instruction.operand = setter;
+                }
+                yield return instruction;
+            }
+        }
+
+        private static void DifficultySetDynamicSpeed(AIActor actor, float speed)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            AIActor actor = ___m_aiActor;
-            // Update only writes speed with a target; native code handles jammed speed itself.
-            if (!__runOriginal || plugin == null || !plugin.sessionStarted || !plugin.hosting
-                || actor == null || actor.IsBlackPhantom || !actor.TargetRigidbody) return;
             DifficultyActorState state;
-            if (!plugin.difficultyActors.TryGetValue(actor, out state) || !state.started || state.jammed) return;
-            state.baseMove = actor.MovementSpeed;
-            actor.MovementSpeed = state.baseMove * state.move * plugin.GetActiveEliteMoveSpeedMultiplier(actor);
+            if (plugin != null && plugin.sessionStarted && plugin.hosting && !actor.IsBlackPhantom
+                && plugin.difficultyActors.TryGetValue(actor, out state) && state.started && !state.jammed)
+            {
+                state.baseMove = speed;
+                speed = speed * state.move * plugin.GetActiveEliteMoveSpeedMultiplier(actor);
+            }
+            actor.MovementSpeed = speed;
         }
 
         private static void DifficultyBeforeJam(AIActor __instance)

@@ -105,7 +105,7 @@ namespace EtgMultiplayer
         // 环绕体身份的**变体标记**（ASCII，跟在 4 字节物品 id 之后上线，见
         // `CompanionsWire.OrbitalVariantMax`）。它回答的是"这具环绕体由哪个创建点产出"：
         // `"i"` = 物品自身的 `PlayerOrbitalItem` 预制体；`"p<N>"` = 该物品上第 N 个
-        // `OrbitalSynergyProcessor` 的 `OrbitalPrefab`。空串 = 旧语义（接收端按老规则回退）。
+        // `OrbitalSynergyProcessor` 创建的环绕物或跟随物。空串 = 旧语义（接收端按老规则回退）。
         private const string CompanionVariantItem = "i";
         private const string CompanionVariantProcessorPrefix = "p";
         // 扩展变体形式的**放行开关**，由协议号派生（见下方赋值），**不是**固定默认关闭。
@@ -205,8 +205,8 @@ namespace EtgMultiplayer
         //     `OrbitalPrefab` —— 与原生 `CreateOrbital` 用的是同一个字段。
         // 判据一律是**原生实例引用**（`ExtantCompanion` / `m_extantOrbital` 对
         // `orbital.gameObject`）；定不出创建者才是真的没有可上线身份。
-        private bool TryResolveSourceLessOrbitalOwner(PlayerController player, PlayerOrbital orbital, out int itemId,
-            out string variant)
+        private bool TryResolveSourceLessOrbitalOwner(PlayerController player, GameObject go, bool follower,
+            out int itemId, out string variant)
         {
             itemId = 0;
             variant = "";
@@ -214,9 +214,7 @@ namespace EtgMultiplayer
             // processor 扫描**之前**存下来：那些扫描用 out 参数写 itemId，会把已认出的创建者抹成 0，
             // 调用方就会把"认得出但不可上线"误记成"没认出创建者"，两种失败在账上分不开。
             int recognizedUnpublishable = 0;
-            if (player == null || orbital == null) return false;
-            GameObject go = orbital.gameObject;
-            if (go == null) return false;
+            if (player == null || go == null) return false;
             List<PassiveItem> passives = player.passiveItems;
             if (passives != null)
             {
@@ -227,19 +225,19 @@ namespace EtgMultiplayer
                     PlayerOrbitalItem mimicked = companion.OverridePlayerOrbitalItem;
                     if (mimicked == null || mimicked.PickupObjectId <= 0) continue;
                     if (companion.ExtantCompanion != go) continue;
+                    if (follower != (mimicked.OrbitalFollowerPrefab != null)) continue;
                     itemId = mimicked.PickupObjectId;
-                    // 链 B 的创建者就是 `OverridePlayerOrbitalItem`（**本身是 `PlayerOrbitalItem`**），
-                    // 原生走的是它自己的 `OrbitalPrefab`。能不能上线由 `CompanionDecideVariant` 定：
-                    // 只有接收端的旧 4 字节路径在本机复算出**同一具**预制体时才发物品 id，
-                    // 否则宁可不发，也不让对端按老规则挑一个别的可见对象顶上。
-                    if (!CompanionDecideVariant(CompanionItemPrefab(mimicked, CompanionKindOrbital),
+                    // CompanionItem.CreateCompanion 优先复制跟随物，且不使用原物品的升级形态。
+                    GameObject native = follower ? mimicked.OrbitalFollowerPrefab.gameObject
+                        : CompanionItemPrefab(mimicked, CompanionKindOrbital);
+                    if (!CompanionDecideVariant(native,
                             CompanionLegacyTemplatePrefab(itemId, CompanionKindOrbital),
                             CompanionVariantItem, out variant)) { recognizedUnpublishable = itemId; continue; }
                     return true;
                 }
                 for (int i = 0; i < passives.Count; i++)
                 {
-                    if (TryResolveProcessorOwner(passives[i], go, out itemId, out variant)) return true;
+                    if (TryResolveProcessorOwner(passives[i], go, follower, out itemId, out variant)) return true;
                     if (itemId != 0) recognizedUnpublishable = itemId;
                 }
             }
@@ -247,7 +245,7 @@ namespace EtgMultiplayer
             if (inventory != null && inventory.AllGuns != null)
                 for (int i = 0; i < inventory.AllGuns.Count; i++)
                 {
-                    if (TryResolveProcessorOwner(inventory.AllGuns[i], go, out itemId, out variant)) return true;
+                    if (TryResolveProcessorOwner(inventory.AllGuns[i], go, follower, out itemId, out variant)) return true;
                     if (itemId != 0) recognizedUnpublishable = itemId;
                 }
             // 走到这里说明没找到可用创建者；但若中途认出来过一个"证明不了可上线"的，要把 id 交回调用方，
@@ -277,8 +275,8 @@ namespace EtgMultiplayer
         // 来还原 —— 多 processor 时那一具真实可见的环绕体会被重建成**另一个预制体**，也就是把
         // 错误实例同步了出去。索引取自 `GetComponents(list)` 的顺序，与接收端
         // 读数据库模板时的顺序同源（持有端实例是模板的克隆，组件顺序随预制体）⇒ 两端指同一个槽。
-        private bool TryResolveProcessorOwner(PickupObject owner, GameObject go, out int itemId,
-            out string variant)
+        private bool TryResolveProcessorOwner(PickupObject owner, GameObject go, bool follower,
+            out int itemId, out string variant)
         {
             itemId = 0;
             variant = "";
@@ -292,11 +290,10 @@ namespace EtgMultiplayer
                     OrbitalSynergyProcessor processor = processors[i];
                     if (processor == null) continue;
                     if (companionOrbitalProcessorField.GetValue(processor) as GameObject != go) continue;
-                    // 命中槽自己必须有 `OrbitalPrefab`：原生 `CreateOrbital` 在它为 null 时改走
-                    // `OrbitalFollowerPrefab`（`decompiled/OrbitalSynergyProcessor.cs:39-48`），
-                    // 那条链产出的是 `PlayerOrbitalFollower`，不进 `player.orbitals`。真在这里
-                    // 命中一个没有 `OrbitalPrefab` 的槽，说明命中的不是同一个对象 —— 拒绝，不猜。
-                    if (processor.OrbitalPrefab == null) return false;
+                    // 原生处理器优先生成普通环绕物。实际实例必须来自对应的玩家列表。
+                    if (follower != (processor.OrbitalPrefab == null)) return false;
+                    GameObject native = CompanionProcessorSlotPrefab(processors, i);
+                    if (native == null) return false;
                     int id = owner.PickupObjectId;
                     // 先把 id 落进 `out`：调用方靠它区分"认不出创建者"（itemId == 0）与"认得出、
                     // 但身份不可上线"（itemId != 0）。两种拒绝的排查方向完全不同，不能混成一个数。
@@ -312,7 +309,7 @@ namespace EtgMultiplayer
                     string extended = CompanionProcessorVariant(i);
                     if (extended.Length > CompanionsWire.OrbitalVariantMax) return false;
                     GameObject legacy = CompanionLegacyTemplatePrefab(template, CompanionKindOrbital, companionTemplateProcessors);
-                    return CompanionDecideVariant(processor.OrbitalPrefab.gameObject, legacy, extended, out variant);
+                    return CompanionDecideVariant(native, legacy, extended, out variant);
                 }
                 return false;
             }
@@ -769,7 +766,7 @@ namespace EtgMultiplayer
                     // `TryResolveSourceLessOrbitalOwner`），不能一律当"没有身份"丢掉。
                     int creatorId;
                     string creatorVariant;
-                    if (!TryResolveSourceLessOrbitalOwner(player, orbital, out creatorId, out creatorVariant))
+                    if (!TryResolveSourceLessOrbitalOwner(player, orbital.gameObject, false, out creatorId, out creatorVariant))
                     {
                         // `creatorId != 0` = 创建者**认出来了**，但它的身份不可上线
                         // （`CompanionDecideVariant` 证明不了接收端会解出同一具预制体）。
@@ -818,7 +815,21 @@ namespace EtgMultiplayer
                         if (source != null) { source = null; break; }
                         source = poi;
                     }
-                    if (source == null || source.PickupObjectId <= 0)
+                    if (source == null)
+                    {
+                        // 拟态复制体和枪械协同跟随物由各自的创建者持有实例引用。
+                        int creatorId;
+                        string creatorVariant;
+                        if (TryResolveSourceLessOrbitalOwner(player, follower.gameObject, true, out creatorId, out creatorVariant))
+                        {
+                            companionSourceLessOwned++;
+                            MarkLocalCompanion(follower, CompanionKindOrbital, creatorVariant, creatorId, stamp);
+                        }
+                        else if (creatorId != 0) companionVariantUnpublishable++;
+                        else companionSkippedUnidentified++;
+                        continue;
+                    }
+                    if (source.PickupObjectId <= 0)
                     {
                         companionSkippedUnidentified++;
                         continue;
@@ -2483,13 +2494,12 @@ namespace EtgMultiplayer
         {
             if (index >= 0)
             {
-                // 精确槽位：**只认这一个** processor。槽位不存在、或它没有 `OrbitalPrefab`
-                // （原生 `CreateOrbital` 那种情况会走 `OrbitalFollowerPrefab`，产出的不是
-                // `PlayerOrbital`，根本不会出现在持有端的 `orbitals` 里）⇒ 不还原。
-                // 这里绝不能回落到"挑一个非空的"：那会把创建点换成另一具可见对象。
+                // 精确槽位按 OrbitalSynergyProcessor.CreateOrbital 的顺序选取，不能借用其他槽。
                 if (index >= processors.Count) return null;
                 OrbitalSynergyProcessor exact = processors[index];
-                return exact != null && exact.OrbitalPrefab != null ? exact.OrbitalPrefab.gameObject : null;
+                if (exact == null) return null;
+                if (exact.OrbitalPrefab != null) return exact.OrbitalPrefab.gameObject;
+                return exact.OrbitalFollowerPrefab != null ? exact.OrbitalFollowerPrefab.gameObject : null;
             }
             // index < 0 = 旧语义回退（对端是旧发送端，只带了物品 id）。
             for (int i = 0; i < processors.Count; i++)

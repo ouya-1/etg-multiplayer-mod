@@ -95,6 +95,8 @@ namespace EtgMultiplayer
             PlayerController owner = plugin == null ? null : plugin.LocalOwnerForActiveItem(__instance);
             if (owner == null) return true;
             if (!plugin.IsManagedActiveProfile(__instance, ActiveProfileRadialControl)) return true;
+            if (__instance.FlashScreen)
+                Pixelator.Instance.FadeToColor(0.1f, Color.white, true, 0.1f);
             plugin.SubmitActiveProfile(__instance, ActiveProfileRadialControl, owner.CenterPosition,
                 true, 0, 0, StartRadialOwnerClock);
             return false;
@@ -229,6 +231,7 @@ namespace EtgMultiplayer
                     + ((flags & CorpseBlastRequestShoot) != 0 ? 1 : 0) + " shield="
                     + ((flags & CorpseBlastRequestShield) != 0 ? 1 : 0));
             plugin.SubmitActiveProfile(__instance, ActiveProfileCorpseBlast, owner.CenterPosition, true, flags);
+            AkSoundEngine.PostEvent("Play_OBJ_dead_again_01", __instance.gameObject);
             return false;
         }
 
@@ -244,6 +247,7 @@ namespace EtgMultiplayer
             if (!plugin.IsManagedActiveProfile(__instance, ActiveProfileRoomObject)) return true;
             plugin.SubmitActiveProfile(__instance, ActiveProfileRoomObject,
                 plugin.RoomObjectPlacementPoint(owner));
+            AkSoundEngine.PostEvent("Play_ITM_Folding_Table_Use_01", __instance.gameObject);
             return false;
         }
 

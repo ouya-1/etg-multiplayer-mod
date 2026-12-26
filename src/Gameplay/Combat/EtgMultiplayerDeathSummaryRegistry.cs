@@ -757,6 +757,38 @@ namespace EtgMultiplayer
             return playerVitals.ContainsKey(0);
         }
 
+        private static int? LocalCollectedMoney()
+        {
+            if (!GameStatsManager.HasInstance) return null;
+            return (int)GameStatsManager.Instance.GetSessionStatValue(TrackedStats.TOTAL_MONEY_COLLECTED);
+        }
+
+        private byte[] BuildFinalStatsReady()
+        {
+            byte[] ready = BuildPacket(MsgFinalStatsReady, mySlot, Vector3.zero);
+            WriteSettlementValue(ready, 8, localVitals.sequence);
+            // 0x63 的序号后跟拾金标记和总数。旧端尾部全零，缺报与实际零金币分开。
+            int? collected = LocalCollectedMoney();
+            if (collected.HasValue)
+            {
+                ready[12] = 1;
+                WriteSettlementValue(ready, 16, collected.Value);
+            }
+            return ready;
+        }
+
+        private static void RecordSettlementMoney(PlayerRunStats stats, int? collected)
+        {
+            if (!collected.HasValue) return;
+            // 保留结算卡的五项资源。重复上报只替换累计值，不能让定长串截出半个数字。
+            string resources = stats.cardResources.Length == 0 ? "?|?|?|?|?" : stats.cardResources;
+            string[] fields = resources.Split('|');
+            if (fields.Length > 5) resources = string.Join("|", fields, 0, 5);
+            string withMoney = resources + "|" + collected.Value.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            stats.cardResources = System.Text.Encoding.UTF8.GetByteCount(withMoney) < StatsCardResourceBytes
+                ? withMoney : resources;
+        }
+
         private void HandleFinalStatsReady(byte[] packet, PeerHandle source)
         {
             if (!settlementPending || settlementFinalized) return;
@@ -767,6 +799,9 @@ namespace EtgMultiplayer
             if (finalReadyVitals.TryGetValue(peer.assignedSlot, out previous)
                 && unchecked((int)(sequence - previous)) <= 0) return;
             finalReadyVitals[peer.assignedSlot] = sequence;
+            int collected = BitConverter.ToInt32(packet, 16);
+            if (packet[12] == 1 && collected >= 0)
+                RecordSettlementMoney(GetRunStats(peer.assignedSlot), collected);
             scoreboardState.closingStableSince = -1f;
         }
 
@@ -780,6 +815,7 @@ namespace EtgMultiplayer
             // 两次之间的空档里，那份快照就会带着上一次（甚至空的）装备列表。实测
             // `20260918-151524-966`：实时报告 `items=4`，冻结表 `items=0`，断言读冻结表所以一直红。
             RefreshCardData();
+            RecordSettlementMoney(GetRunStats(0), LocalCollectedMoney());
             settlementDurationSeconds = RunDurationSeconds();
             // 与用时一起只冻结一次；补正统计或重发时不再读取大厅配置。
             RunDifficultyRules rules = GetLockedRunDifficultyRules();
@@ -1193,9 +1229,7 @@ namespace EtgMultiplayer
                 if (scoreboardState.finalReadySendTimer <= 0f)
                 {
                     scoreboardState.finalReadySendTimer = 0.15f;
-                    byte[] ready = BuildPacket(MsgFinalStatsReady, mySlot, Vector3.zero);
-                    WriteSettlementValue(ready, 8, localVitals.sequence);
-                    SendRunPacket(ready, manualPeer);
+                    SendRunPacket(BuildFinalStatsReady(), manualPeer);
                 }
                 return;
             }

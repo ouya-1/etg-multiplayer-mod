@@ -1219,6 +1219,8 @@ namespace EtgMultiplayer
             // 状态记录可能比定义先到（新生成实体的定义晚一个往返）：建出镜像的这一刻把它落上去，
             // 否则那条记录在接收端会被丢掉，稳态状态就永远不显示（`EtgMultiplayerEnemyStatus.cs`）。
             ApplyPendingEnemyStatus(id, st.actor);
+            EnemyFormWire.Record pendingForm;
+            if (enemyFormState.Pending.TryTake(id, out pendingForm)) ApplyEnemyForm(st, pendingForm);
             // #240：血量读数可能比定义先到（新实体的定义晚一个往返）——建出镜像的这一刻落上去，
             // 否则这一具会一直停在 prefab 的满血值上（实测 B 端 key=33 恒 90/90 的成因之一）。
             ApplyPendingEnemyHealth(id, st.actor);
@@ -1500,10 +1502,10 @@ namespace EtgMultiplayer
 
         private static Vector3 InterpEnemyHistory(EnemyState state, float interval)
         {
-            // Cadence compensation spaces velocity samples, not receiver age.
-            // The player's independently mapped render clock stays unchanged.
+            // TrySampleFromAge holds the latest position until two continuous
+            // segments establish velocity. A single spawn correction can be a teleport.
             float x, y, vx, vy;
-            if (state.history != null && state.history.Count >= 3
+            if (state.history != null
                 && state.history.TrySampleFromAge(Time.unscaledTime - state.positionReceivedAt,
                     out x, out y, out vx, out vy))
                 return new Vector3(x, y, state.net.z);
@@ -1652,6 +1654,7 @@ namespace EtgMultiplayer
                     RememberDeadEnemyGuid(removeIds[i], removed.guid);
                 RemoveEnemyState(removeIds[i]);
                 hostEnemyChildAnimCandidates.Remove(removeIds[i]);
+                lichCosmicsState.lichCosmics.Remove(removeIds[i]);
                 RemoveHostBossCandidate(removeIds[i]);
             }
 
@@ -2382,6 +2385,16 @@ namespace EtgMultiplayer
                 terminalToCollisionOffMaxMs = terminalToCollisionOffMs;
         }
 
+        private void DiscardPendingEnemyUpdates(int id)
+        {
+            pendingToadieEvents.Remove(id);
+            pendingTransmogrifiedIds.Remove(id);
+            pendingEnemySpawnAt.Remove(id);
+            pendingEnemyPoses.Remove(id);
+            enemyHealthState.enemyHealthPending.Remove(id);
+            enemyFormState.Pending.Remove(id);
+        }
+
         private void HandleEnemyRemove(byte[] data)
         {
             long terminalStarted = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -2426,9 +2439,7 @@ namespace EtgMultiplayer
                 NoteClientRoomClearTerminal(id, (flags & CompanionAdmission.DeathFlagsSilentRetire) != 0);
                 RememberDeadEnemyGuid(id, spawnGuid);
                 pendingEnemySpawns.Remove(id);
-                pendingToadieEvents.Remove(id);
-                pendingEnemySpawnAt.Remove(id);
-                pendingEnemyPoses.Remove(id);
+                DiscardPendingEnemyUpdates(id);
                 if (string.IsNullOrEmpty(spawnGuid) && missingEnemyIds.Contains(id))
                 {
                     // No resource identity exists for this owner: stop asking
@@ -2728,6 +2739,19 @@ namespace EtgMultiplayer
             TickReplicaBodyParts();
             for (int i = 0; i < gone.Count; i++)
             {
+                // 首包只记序号，不会进入 TickEnemyFlash 的播放列表。重建时须重新建立基线。
+                DropEnemyFlash(gone[i], null);
+                DropEnemyStatusVfx(gone[i]);
+                DropEnemyLaser(gone[i]);
+                DropMeduziRoot(gone[i]);
+                DropBossActorVisual(gone[i]);
+                RestoreLichCosmic(gone[i]);
+                DropMimicBeam(gone[i]);
+                DropDaggerReticles(gone[i]);
+                DropTreadnaughtPresentation(gone[i]);
+                DropBeholsterCharge(gone[i]);
+                DropBossChildren(gone[i], true);
+                RemoveSpectreView(gone[i]);
                 DropReplicaBodyParts(gone[i]);
                 DropClientSpecialEnemyReplica(gone[i]);
                 RemoveEnemyState(gone[i]);

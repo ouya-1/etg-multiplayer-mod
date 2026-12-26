@@ -1529,6 +1529,8 @@ namespace EtgMultiplayer
             coinAttractSnapshot.Invalidate();
             if (!IsClient && slot > 0)
             {
+                // 超时保座和重新挂接都会清理远端槽位。诅咒值保留，但在场成员已变。
+                if (curseBySlot.ContainsKey(slot)) curseRevision++;
                 RunSlotCleanupIsolated(phase, "CleanupSlotFromAllMineCarts", slot, (owner, seat) => owner.CleanupSlotFromAllMineCarts(seat));
                 goopPeerSentDefFingerprints.Remove(slot);
             }
@@ -1923,7 +1925,7 @@ namespace EtgMultiplayer
                 ClearSlotVitalsEquipment(slot);
                 ReleasePersonalLootSlot(slot);
                 statsTable.Remove(slot);
-                curseBySlot.Remove(slot);
+                if (curseBySlot.Remove(slot)) curseRevision++;
                 coopLives[slot] = new CoopLife { lifeRevision = GetCoopLife(slot).lifeRevision + 1u };
                 rescueSequences.Remove(slot);
                 finalReadyVitals.Remove(slot);

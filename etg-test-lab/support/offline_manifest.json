@@ -7,6 +7,21 @@
       "review": "Exercises pressure contact scope restoration, collision attribution and binding lifetime with simulated contacts."
     },
     {
+      "path": "offline/Gameplay/test_enemy_timeout_status_vfx.ps1",
+      "capabilities": ["offline", "source", "compiler"],
+      "review": "Checks stale enemy timeout retirement clears status VFX before removing the replica state, while explicit removal keeps the same cleanup."
+    },
+    {
+      "path": "offline/Gameplay/test_enemy_status_late_tombstone.ps1",
+      "capabilities": ["offline", "source", "compiler"],
+      "review": "Exercises the production enemy status receiver so late tombstoned records are dropped while missing and live enemy records retain their existing paths."
+    },
+    {
+      "path": "offline/Gameplay/test_enemy_timeout_laser_cleanup.ps1",
+      "capabilities": ["offline", "source", "compiler"],
+      "review": "Checks stale enemy timeout retirement clears enemy laser state before removing the replica state, while explicit removal keeps the same cleanup."
+    },
+    {
       "path": "offline/Gameplay/test_track_p1_state.ps1",
       "capabilities": ["offline", "source", "compiler", "scratch"],
       "review": "Checks stats reset, magnificence rollover and heart counter isolation independently of the wire suites."
@@ -77,9 +92,19 @@
       "review": "Checks real door request, host settlement, client relock and replay across duplicate and failed unlocks."
     },
     {
+      "path": "offline/World/test_q_shared_door_fallback.ps1",
+      "capabilities": ["offline", "source", "compiler"],
+      "review": "Checks native fallback when host shared-key settlement fails, while preserving host success and client request interception."
+    },
+    {
       "path": "offline/World/test_environment_recovery_replay.ps1",
       "capabilities": ["offline", "source", "compiler"],
       "review": "Drives received revisions through the recovery queue, retry clock, drain and acknowledgement."
+    },
+    {
+      "path": "offline/World/test_egg_hatch_replay_routing.ps1",
+      "capabilities": ["offline", "source", "compiler"],
+      "review": "Exercises exact-ID egg, jail and invisible bridge actions against neighboring doors, eggs and secret triggers, including missing targets."
     },
     {
       "path": "offline/World/test_brazier_flip_commit.ps1",
@@ -944,6 +969,15 @@
       "review": "Checks effect attribution scope nesting and exception cleanup."
     },
     {
+      "path": "offline/Gameplay/test_enemy_form_pending.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Exercises enemy form wire receive, replay on spawn, sequencing and cleanup in memory."
+    },
+    {
       "path": "offline/Gameplay/test_ghost_shot_delivery.ps1",
       "capabilities": [
         "offline",
@@ -1139,6 +1173,11 @@
         "compiler"
       ],
       "review": "Checks Rat Punchout pit-sweep decisions."
+    },
+    {
+      "path": "offline/Gameplay/test_punchout_replay_room.ps1",
+      "capabilities": ["offline", "source", "compiler"],
+      "review": "Replays settled Punchout packets against room and interaction doubles in memory."
     },
     {
       "path": "offline/Gameplay/test_personal_equipment_state.ps1",
@@ -2486,6 +2525,11 @@
         "compiler"
       ],
       "review": "Checks remote visual bridge, native catalog and display callbacks."
+    },
+    {
+      "path": "offline/Presentation/test_bug_3554_secondary_charge_vfx.ps1",
+      "capabilities": ["offline", "source", "compiler"],
+      "review": "Exercises per-hand charge levels, effects and cleanup with the in-memory remote visual fixture."
     },
     {
       "path": "offline/Gameplay/test_t3_p3_w22_06.ps1",
@@ -4499,6 +4543,11 @@
       "review": "Audio negotiation and retransmission"
     },
     {
+      "path": "offline/Presentation/test_minimap_party_reveal.ps1",
+      "capabilities": ["offline", "source", "compiler"],
+      "review": "Drives the production minimap reveal and build hooks against interleaved room updates and an in-memory tilemap."
+    },
+    {
       "path": "offline/Presentation/test_meduzi_projectile_replay.ps1",
       "capabilities": [
         "offline",
@@ -4760,6 +4809,15 @@
       "review": "Verified offline pass during #3158 Batch 6 closeout."
     },
     {
+      "path": "offline/Presentation/test_death_summary_money.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Exercises final-ready money reports and the frozen resource text codec using managed fixtures."
+    },
+    {
       "path": "offline/Presentation/test_death_page_ownership.ps1",
       "capabilities": [
         "offline",
@@ -4830,6 +4888,11 @@
         "scratch"
       ],
       "review": "Inspected declared csc source slices and local fixture, parser-only validation of native wrapper, stdlib-only Python analyzer on synthetic local receipts; private scratch, no native launch."
+    },
+    {
+      "path": "offline/Session/test_lobby_hotkeys.ps1",
+      "capabilities": ["offline", "source", "compiler"],
+      "review": "Runs the production input tick in memory with simulated keys, text focus and recorded UI actions."
     },
     {
       "path": "offline/Session/test_lobby_metrics.ps1",
@@ -5735,6 +5798,15 @@
         "compiler"
       ],
       "review": "Trap cache and request projection"
+    },
+    {
+      "path": "offline/World/test_flame_pipe_terminal_replay.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Host flame pipe duration and late terminal replay in memory"
     },
     {
       "path": "offline/World/test_floor5_past_perf_cache.ps1",
@@ -6767,6 +6839,11 @@
         "scratch"
       ],
       "review": "Checks the one-frame-delayed GGV Optimize Goop Updates warning, exact static-field ABI, disabled and unrelated-assembly controls, and no per-frame hook."
+    },
+    {
+      "path": "offline/Gameplay/test_reload_shield_lifetime.ps1",
+      "capabilities": ["offline", "source", "compiler"],
+      "review": "In-memory C# 5 replay of placed shield expiry, repeat reloads, owner rebinding and amp replacement."
     },
     {
       "path": "offline/Gameplay/test_duel_blank_destruction.ps1",
