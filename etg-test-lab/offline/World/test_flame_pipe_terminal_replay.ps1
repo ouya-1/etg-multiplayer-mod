@@ -11,7 +11,7 @@ $plugin = 'EtgMultiplayer.EtgMultiplayerPlugin'
 $burst = (Get-TestMember -Index $index -TypeName $plugin -Kind Method -Name TryBurstFlamePipe).Source
 $dispatch = (Get-TestMember -Index $index -TypeName $plugin -Kind Method -Name TryReplayEnvironmentState).Node
 $trap = $dispatch.Body.Statements | Where-Object { [string]$_.Condition -eq 'kind == EnvironmentTrap' }
-$replay = $trap.Statement.Statements | Where-Object { $_.ToString() -match '\b(FindFlamePipe|TryBurstFlamePipe)\(' }
+$replay = $trap.Statement.Statements | Where-Object { $_.ToString() -match '\bflamePipeEndsAt\b' }
 $fixture = @'
 using System;
 public class FlamePipeReplay {
