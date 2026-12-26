@@ -1312,7 +1312,11 @@ namespace EtgMultiplayer
             if (id <= 0) return;
             Vector2 position = component.transform.position;
             if (!IsFinite(position.x) || !IsFinite(position.y) || !IsFinite(damage) || damage <= 0f) return;
-            uint txn = ResolveEnvironmentTransaction();
+            bool breakable = IsBreakableEnvironmentKind(kind);
+            if (breakable && SuppressBreakableHit(kind, id, damage, forceDamageOverride)) return;
+            // Only sent hits belong in the host's rolling transaction window. Pacing,
+            // repeated contact and a full queue must not age unrelated requests out.
+            uint txn = breakable ? 0u : ResolveEnvironmentTransaction();
             byte[] packet = BuildEnvironmentRequestPacket(id, kind, damage, position, txn, sourceDirection,
                 isSourceEnemy, isExplosion, forceDamageOverride);
             DispatchEnvironmentRequest(packet, id, txn);
@@ -1523,7 +1527,6 @@ namespace EtgMultiplayer
             return packet;
         }
 
-        // One place owns the pacing and the registration, so the two request kinds cannot drift apart.
         private bool IsTerminalEnvironmentRequest(byte[] packet)
         {
             if (packet == null || packet.Length != EnvironmentPacketSize
@@ -1535,9 +1538,33 @@ namespace EtgMultiplayer
                 && state.kind == kind && state.destroyed && state.revision != 0;
         }
 
+        private bool TryStartBreakableSend(byte[] packet, int id, ref uint txn, bool fromQueue = false)
+        {
+            if (txn != 0 || !IsBreakableEnvironmentKind(packet[25])) return true;
+            if (!fromQueue && packet[25] == EnvironmentMajor)
+            {
+                foreach (byte[] queued in environmentState.pendingEnvironmentSends)
+                    if (queued[25] == EnvironmentMajor && BitConverter.ToInt32(queued, 8) == id) return false;
+            }
+            // Partial Major hits are independent. Hold the excess in the pacer
+            // until an ACK frees space, without merging damage, flags or direction.
+            if (packet[25] == EnvironmentMajor && environmentState.pendingEnvironmentRequests.Count >= EnvironmentSendBurst)
+            {
+                int outstanding = 0;
+                foreach (ClientEnvironmentRequest pending in environmentState.pendingEnvironmentRequests.Values)
+                {
+                    if (pending.id != id || pending.packet[25] != EnvironmentMajor) continue;
+                    outstanding++;
+                    if (outstanding >= EnvironmentSendBurst) return false;
+                }
+            }
+            txn = ResolveEnvironmentTransaction();
+            ProjectileWire.WriteUInt32(packet, 12, txn);
+            return true;
+        }
+
         private void DispatchEnvironmentRequest(byte[] packet, int id, uint txn)
         {
-            if (IsKnownUnknownBreakableRequest(packet)) return;
             if (IsTerminalEnvironmentRequest(packet))
             {
                 EnvironmentLogThrottled("terminal-send-suppressed", "Environment terminal suppress source=dispatch id="
@@ -1546,7 +1573,7 @@ namespace EtgMultiplayer
             }
             float now = Time.unscaledTime;
             RefillEnvironmentSendTokens(now);
-            if (environmentState.environmentSendTokens >= 1f)
+            if (environmentState.environmentSendTokens >= 1f && TryStartBreakableSend(packet, id, ref txn))
             {
                 environmentState.environmentSendTokens -= 1f;
                 SendWorldPacket(packet, manualPeer);
@@ -1597,7 +1624,8 @@ namespace EtgMultiplayer
             {
                 byte[] packet = environmentState.pendingEnvironmentSends[index];
                 if (onlyKind != 0 && packet[25] != onlyKind) { index++; continue; }
-                if (IsKnownUnknownBreakableRequest(packet))
+                int id = BitConverter.ToInt32(packet, 8);
+                if (IsBreakableEnvironmentKind(packet[25]) && BreakableInBackoff(packet[25], id))
                 {
                     environmentState.pendingEnvironmentSends.RemoveAt(index);
                     continue;
@@ -1612,11 +1640,12 @@ namespace EtgMultiplayer
                         + BitConverter.ToInt32(packet, 8) + " txn=" + BitConverter.ToUInt32(packet, 12));
                     continue;
                 }
+                uint txn = BitConverter.ToUInt32(packet, 12);
+                if (!TryStartBreakableSend(packet, id, ref txn, fromQueue: true)) { index++; continue; }
                 environmentState.environmentSendTokens -= 1f;
                 if (!TrySendQueuedEnvironmentRequest(packet)) { index++; continue; }
                 environmentState.pendingEnvironmentSends.RemoveAt(index);
-                RegisterEnvironmentRequest(packet, BitConverter.ToInt32(packet, 8),
-                    BitConverter.ToUInt32(packet, 12), now);
+                RegisterEnvironmentRequest(packet, id, txn, now);
             }
         }
 
@@ -1791,12 +1820,8 @@ namespace EtgMultiplayer
                 + ") damage=" + BitConverter.ToSingle(packet, 28) + " reason=" + (timedOut ? "expired" : "host-unknown"));
         }
 
-        private bool IsKnownUnknownBreakableRequest(byte[] packet)
+        private bool BreakableInBackoff(byte kind, int id)
         {
-            if (packet == null || packet.Length <= 25) return false;
-            byte kind = packet[25];
-            if (!IsBreakableEnvironmentKind(kind)) return false;
-            int id = BitConverter.ToInt32(packet, 8);
             long key = UnknownBreakableKey(kind, id);
             float until;
             if (environmentState.clientKnownUnknownBreakables.TryGetValue(key, out until))
@@ -1813,9 +1838,30 @@ namespace EtgMultiplayer
                 environmentState.clientKnownUnknownBreakables.Remove(key);
                 if (kind == EnvironmentMajor) environmentIdentityStorm.failedMajorRevisions.Remove(id);
             }
-            if (!EnvironmentRefactorRules.IsIdempotentBreakRequest(packet, EnvironmentPacketSize,
-                EnvironmentDamaged, EnvironmentMinor, EnvironmentMajor, EnvironmentObject))
+            return false;
+        }
+
+        private bool SuppressBreakableHit(byte kind, int id, float damage, bool forceDamageOverride)
+        {
+            if (BreakableInBackoff(kind, id)) return true;
+            if (kind == EnvironmentMajor && !EnvironmentRefactorRules.IsForcedMajorBreak(forceDamageOverride, damage))
+            {
+                // Keep one unresolved target from filling the shared pacer. Beyond
+                // one timeout's worth of sends even an otherwise idle link falls behind.
+                const int maxQueuedHits = (int)(EnvironmentSendRatePerSecond * EnvironmentRequestTotalTimeout);
+                if (environmentState.pendingEnvironmentSends.Count < maxQueuedHits) return false;
+                EnvironmentState live;
+                if (environmentState.environmentStates.TryGetValue(id, out live)
+                    && live.kind == kind && live.lastStatus == EnvironmentAlive) return false;
+                int queuedHits = 0;
+                foreach (byte[] queued in environmentState.pendingEnvironmentSends)
+                {
+                    if (queued[25] != kind || BitConverter.ToInt32(queued, 8) != id) continue;
+                    queuedHits++;
+                    if (queuedHits >= maxQueuedHits) return true;
+                }
                 return false;
+            }
             foreach (ClientEnvironmentRequest pending in environmentState.pendingEnvironmentRequests.Values)
             {
                 if (pending.id == id && pending.packet != null && pending.packet.Length == EnvironmentPacketSize
@@ -1827,7 +1873,7 @@ namespace EtgMultiplayer
             for (int i = 0; i < environmentState.pendingEnvironmentSends.Count; i++)
             {
                 byte[] queued = environmentState.pendingEnvironmentSends[i];
-                if (!ReferenceEquals(queued, packet) && queued != null && queued.Length == EnvironmentPacketSize
+                if (queued != null && queued.Length == EnvironmentPacketSize
                     && queued[25] == kind && BitConverter.ToInt32(queued, 8) == id
                     && EnvironmentRefactorRules.IsIdempotentBreakRequest(queued, EnvironmentPacketSize,
                         EnvironmentDamaged, EnvironmentMinor, EnvironmentMajor, EnvironmentObject))

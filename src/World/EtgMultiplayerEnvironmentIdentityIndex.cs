@@ -673,14 +673,12 @@ namespace EtgMultiplayer
             ProbeEnvironmentDestructibles();
         }
 
-        partial void SyncHostEnvironmentMissesOnEmptyCache();
         partial void NoteHostEnvironmentResolveFound(int id);
         partial void NoteHostEnvironmentResolveMiss(int id, byte kind, Vector2 position, bool didRebuild, ref float missingUntil);
 
         private Component FindEnvironmentObject(int id, byte kind, Vector2 position, byte source, bool indexedOnly = false)
         {
             if (id <= 0 || !EnvironmentSceneReady()) return null;
-            SyncHostEnvironmentMissesOnEmptyCache();
             ProfileLookup();
             // 诊断（第 22 轮）：本次查找是谁发起的（ENV-MISS 里打 src=…），用于把"同一个 id 反复 miss"
             // 直接定位到调用者，而不用再靠排除法。
@@ -797,6 +795,8 @@ namespace EtgMultiplayer
             else if (major != null) plugin.environmentState.majorList.Add(major);
             else if (breakable != null) plugin.environmentState.breakableList.Add(breakable);
             else plugin.environmentState.tableList.Add(table);
+            // A Start invalidates cached lookups. Only finding the requested ID
+            // (or resetting the floor) ends its sequence of failed searches.
             plugin.environmentState.environmentIndexMissingUntil.Clear();
         }
 
