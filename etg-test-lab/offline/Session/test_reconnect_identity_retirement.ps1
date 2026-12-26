@@ -150,6 +150,10 @@ try {
         $specifications['EtgMultiplayerVitals.cs'] = @('ClearSlotVitalsEquipment')
         $specifications['EtgMultiplayerPersonalLootDedup.cs'] = @('recordedSlotEquipment')
     }
+    if ((Read-Member (Read-Type 'EtgMultiplayerSession.cs' 'EtgMultiplayerPlugin') 'RemoveRemotePlayer').Contains('curseBySlot')) {
+        if (!$specifications.Contains('EtgMultiplayerVitals.cs')) { $specifications['EtgMultiplayerVitals.cs'] = @() }
+        $specifications['EtgMultiplayerVitals.cs'] += @('curseBySlot', 'curseRevision')
+    }
     $standaloneIdentity = (Read-Product 'EtgMultiplayerIdentity.cs').Contains('internal sealed class ParticipantIdentityFlow')
     if ($standaloneIdentity) {
         $identityMembers = @($specifications['EtgMultiplayerIdentity.cs'] | Where-Object { $_ -cne 'runIdentityHello' })

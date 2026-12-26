@@ -478,6 +478,34 @@ public sealed class EtgMultiplayerPlugin
             && !rescueSequences.ContainsKey(s) && runStats.Contains(s), "forget slot, not history");
         Check(coopLives[s].lifeRevision == 33 && coopLives[s].identity == Guid.Empty, "revision fence");
     }
+    static void RetainedCurse() {
+        GameManager.Instance = new GameManager { PrimaryPlayer = new PlayerController() };
+        // Exercise each transition with a warm cache even if the other transition fails.
+        foreach (bool primeBeforeTimeout in new[] { true, false }) {
+            var h = new Stage556();
+            var peer = h.Seat(1);
+            h.Seat(2);
+            h.NotePlayerCurse(0, 10);
+            h.NotePlayerCurse(1, 4);
+            if (primeBeforeTimeout)
+                Check(h.LordOfTheJammedMeanCurse() == 8, "three active seats before timeout");
+            peer.lastRx = 7.75f;
+            h.TickPeerMaintenance(.25f);
+            h.Retained(peer);
+            h.NotePlayerCurse(0, 10);
+            Check(h.AverageCurse() == 10 && h.LordOfTheJammedMeanCurse() == 10,
+                "timed-out retained seat still lowers cached curse");
+
+            // Same-process reattachment at the host slot cleanup boundary, after hello binds the peer.
+            peer.lastRx = 0f;
+            h.peers[peer.handle] = peer;
+            h.RemoveRemotePlayer(peer.assignedSlot);
+            h.NotePlayerCurse(1, 4);
+            Check(h.AverageCurse() == 8 && h.LordOfTheJammedMeanCurse() == 8,
+                "reattached retained seat missing from cached curse");
+        }
+        GameManager.Instance = null;
+    }
     static void Timeout() {
         var h = new Stage556();
         var a = h.Seat(1); var b = h.Seat(2);
@@ -654,6 +682,7 @@ public sealed class EtgMultiplayerPlugin
     }
     public static void Run() {
         Group("floor", Floor); Group("session", Session); Group("timeout", Timeout); Group("leave", Leave);
+        Group("retained curse", RetainedCurse);
         Group("session StopCoroutine/Dispose", SessionFailure);
         Group("empty-slot isolation", EmptySlotFailure);
         Group("lobby", Lobby); Group("lobby reclaim", LobbyReclaim); Group("lobby multiple expiry", LobbyMultipleExpiry);

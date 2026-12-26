@@ -1289,6 +1289,8 @@ namespace EtgMultiplayer
                     return;
                 }
                 peer.recoveryRequired = false;
+                // 需恢复的座位在握手完成后才重新计入队伍均值。
+                if (curseBySlot.ContainsKey(peer.assignedSlot)) curseRevision++;
                 foreach (PickupOutcome outcome in pickupOutcomes.Values) outcome.acknowledged.Remove(peer.participantId);
             }
             MarkHostCommittedRecoveryJournal(peer.participantId);
