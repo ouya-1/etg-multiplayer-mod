@@ -229,7 +229,7 @@ public class EtgMultiplayerPlugin {
     void LogRemoteGun(int s,Peer p,string reason){}
     void RetireRemoteCharge(RemoteWeaponVisualPort port,int s,string reason){}
     void ReleaseRemoteCharge(RemoteWeaponVisualPort port,int s,string reason){remoteChargeStates.Remove(s);}
-    void UpdateRemoteChargeVisual(RemoteWeaponVisualPort port,int s,Peer p,GameObject o,GunVisualResource a,RemoteWeaponDescriptor d,float x,bool b){}
+    void UpdateRemoteChargeVisual(RemoteWeaponVisualPort port,int s,ref RemoteGunVisual visual,GunVisualResource a,RemoteWeaponDescriptor d,byte flags,float x,bool b){}
     internal class RemoteChargeState{}
     // This fixture never starts a continuous muzzle effect (Tick above is a native-boundary
     // stand-in). The sweep still resets the shared scratch list. R19B exercises live records.
