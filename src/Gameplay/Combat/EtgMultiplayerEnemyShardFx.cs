@@ -576,8 +576,7 @@ namespace EtgMultiplayer
                 return false;
             }
             float height = record.height / EnemyDeathDropWire.HeightUnits;
-            float angular = cluster.rotationMultiplier > 0f ? cluster.rotationMultiplier : 1f;
-            debris.Trigger(force, height, angular);
+            debris.Trigger(force, height, cluster.rotationMultiplier);
             debris.additionalHeightBoost = record.additionalHeightBoost / EnemyDeathDropWire.HeightUnits;
             int replayDelayFrames = Time.frameCount - replayStartFrame;
             if (replayDelayFrames > enemyShardFxState.shardReplayFrameMax) enemyShardFxState.shardReplayFrameMax = replayDelayFrames;
