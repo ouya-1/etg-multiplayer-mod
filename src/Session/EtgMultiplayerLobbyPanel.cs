@@ -29,6 +29,7 @@ namespace EtgMultiplayer
     {
         private RuleSlider[] ruleSliders;
         private string copiedRoomId; // 复制 LAN 地址时为 null。
+        private int copiedLanIndex;
 
         private sealed class RuleSlider
         {
@@ -482,6 +483,7 @@ namespace EtgMultiplayer
                 if (address.Length > 0 && ClipboardBridge.SetText(address))
                 {
                     copiedRoomId = boardPort.SteamHasLobby ? address : null;
+                    copiedLanIndex = boardPort.foyerLanIndex;
                     boardPort.lobbyPanelState.lanCopyFeedbackUntil = 0f;
                     boardPort.steamBoardCopyFeedbackUntil = Time.unscaledTime + 2f;
                 }
@@ -618,9 +620,13 @@ namespace EtgMultiplayer
             TickRuleCard(boardPort);
             boardPort.ScanFoyerLanAddresses();
             bool dualStackHost = !boardPort.IsClient && boardPort.SteamHasLobby && boardPort.UsesUdpTransport;
-            if (Time.unscaledTime < boardPort.steamBoardCopyFeedbackUntil
-                && copiedRoomId != (boardPort.SteamHasLobby ? boardPort.steamLobby.CurrentLobbyId : null))
-                boardPort.steamBoardCopyFeedbackUntil = 0f;
+            if (Time.unscaledTime < boardPort.steamBoardCopyFeedbackUntil)
+            {
+                bool sameTarget = boardPort.SteamHasLobby
+                    ? copiedRoomId == boardPort.steamLobby.CurrentLobbyId
+                    : copiedRoomId == null && (boardPort.IsClient || copiedLanIndex == boardPort.foyerLanIndex);
+                if (!sameTarget) boardPort.steamBoardCopyFeedbackUntil = 0f;
+            }
             if (boardPort.networkSteamCopyButton != null)
                 boardPort.networkSteamCopyButton.Text = Time.unscaledTime < boardPort.steamBoardCopyFeedbackUntil
                     ? LobbyBoardPort.MenuText("COPIED", "已复制")
