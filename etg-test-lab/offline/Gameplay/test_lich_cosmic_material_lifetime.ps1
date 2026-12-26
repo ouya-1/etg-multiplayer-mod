@@ -19,6 +19,8 @@ foreach ($reactivate in $false, $true) {
     $plugin.GetField('enemyStates', $instance).GetValue($client).Add(5, $enemy)
     $renderer = $actor.sprite.renderer
     $first = $renderer.sharedMaterial
+    # A base shader can have neither clamp keyword set.
+    $first.DisableKeyword('BRIGHTNESS_CLAMP_ON')
     $active = $packet.Invoke($null, @(5, [uint32]1, $true, 'stars', [byte]1))
     $inactive = $packet.Invoke($null, @(5, [uint32]2, $false, '', [byte]0))
     $receive.Invoke($client, (,$active))
@@ -27,10 +29,16 @@ foreach ($reactivate in $false, $true) {
     if ($clone.source -ne $first -or $clone.destroys -ne 1 -or $renderer.sharedMaterial -ne $first) {
         throw 'initial material cycle failed'
     }
+    if ($first.IsKeywordEnabled('BRIGHTNESS_CLAMP_ON') -or $first.IsKeywordEnabled('BRIGHTNESS_CLAMP_OFF') -or
+        !$first.IsKeywordEnabled('UNRELATED')) {
+        $errors += 'deactivation changed the unclamped source keywords'
+    }
 
     # While cosmic replay is inactive, the game installs a different appearance.
     $current = [UnityEngine.Material]::new()
+    $current.EnableKeyword('BRIGHTNESS_CLAMP_ON')
     $current.EnableKeyword('BRIGHTNESS_CLAMP_OFF')
+    $current.EnableKeyword('UNRELATED')
     $renderer.material = $renderer.sharedMaterial = $current
     $actor.sprite.usesOverrideMaterial = $true
     $shader = [UnityEngine.Shader]::new()
@@ -43,11 +51,15 @@ foreach ($reactivate in $false, $true) {
     }
     $retire.Invoke($client, @(5))
     if ($reactivate -and $nextClone.destroys -ne 1) { $errors += 'second clone was not destroyed once' }
+    if (!$current.IsKeywordEnabled('BRIGHTNESS_CLAMP_ON') -or !$current.IsKeywordEnabled('BRIGHTNESS_CLAMP_OFF') -or
+        !$current.IsKeywordEnabled('UNRELATED')) {
+        $errors += "retirement changed source keywords (reactivate=$reactivate)"
+    }
     if ($renderer.sharedMaterial -ne $current -or $renderer.material -ne $current -or
         !$actor.sprite.usesOverrideMaterial -or $actor.OverrideBlackPhantomShader -ne $shader -or
-        !$current.IsKeywordEnabled('BRIGHTNESS_CLAMP_OFF') -or $first.destroys -or $current.destroys) {
+        $first.destroys -or $current.destroys) {
         $errors += "retirement overwrote current bindings (reactivate=$reactivate)"
     }
 }
 if ($errors.Count) { throw ($errors -join ', ') }
-'LICH-COSMIC-LIFETIME PASS: inactive retirement and reactivation preserve current material ownership'
+'LICH-COSMIC-LIFETIME PASS: deactivation and retirement preserve material ownership and independent clamp keywords'
