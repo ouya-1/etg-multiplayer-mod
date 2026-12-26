@@ -34,7 +34,7 @@ $members = @(
     Project $requests 'HostEnvironmentQueueFor EnvironmentRequestAnswersWithoutWork TryApplyQueuedEnvironmentTrapRequest ApplyEnvironmentTrapRequest SendEnvironmentAck HandleEnvironmentAck EncodeBrazierFlipVector TryDecodeBrazierAction BrazierActionBreak BrazierActionFlipEast BrazierActionFlipWest BrazierActionFlipNorth BrazierActionFlipSouth EnvironmentChestFuseLit'
     Project ($environment+'SceneObjects') 'ApplyBrazierFlip PublishBrazierState'
     Project $views 'PublishEnvironmentState BuildEnvironmentStatePacket'
-    Project $ports 'FindSimpleSecretSwitch FindInteractableDoor FindInvisibleBridge TryStartCrushDoor PublishTrapTriggered TryBurstFlamePipe PublishFlamePipeBurst ApplyBrazierBreak TryStartHostAlarmMushroom ApplySimpleSecretSwitch PublishSimpleSecretSwitch InteractableDoorIsOpen InteractableDoorCanOpen ApplyInteractableDoor PublishInteractableDoor AdvanceHostInvisibleBridge'
+    Project $ports 'FindInvisibleBridge TryStartCrushDoor PublishTrapTriggered TryBurstFlamePipe PublishFlamePipeBurst ApplyBrazierBreak TryStartHostAlarmMushroom ApplySimpleSecretSwitch PublishSimpleSecretSwitch InteractableDoorIsOpen InteractableDoorCanOpen ApplyInteractableDoor PublishInteractableDoor AdvanceHostInvisibleBridge'
     Project $ports 'IsNpcPersonalVariantPacket SettleChestKey LogChestDiagThrottled CompleteBigShotgun CompleteNpcPersonalVariant ApplyModuleRevisionAck ApplyChestAcquisition ClearPredictedCheeseEat RecordKnownUnknownBreakable ReplayRejectedModuleTrigger EnvironmentLogThrottled'
     Project 'World/EtgMultiplayerChestPreview' 'EnvironmentChestPreview'
     Project $ports 'HandleChestPreviewAck'
@@ -147,6 +147,9 @@ public class EtgMultiplayerPlugin {
     EtgMultiplayerEnvironmentState environmentState=new EtgMultiplayerEnvironmentState();
     EnvironmentAttributionCore environmentAttribution=new EnvironmentAttributionCore();
     Dictionary<int,Peer> remotePlayers=new Dictionary<int,Peer>(); Peer peer=new Peer();
+    static SimpleSecretRoomTrigger FindSimpleSecretSwitch(int id, Vector2 position) { return null; }
+    static InteractableDoorController FindInteractableDoor(int id, Vector2 position) { return null; }
+    static int routedSimpleApplications, routedDoorApplications;
     BasicTrapController cachedBasicTraps; ForgeCrushDoorController cachedCrushDoors; MineCartSwitch cachedMineCartSwitches;
     ForgeFlamePipeController cachedFlamePipes; AlarmMushroom cachedAlarmMushrooms; BrazierController cachedBraziers;
     T FindFloorTrap<T>(T target,int id,Vector2 position,bool wake,float refresh) { return target; }

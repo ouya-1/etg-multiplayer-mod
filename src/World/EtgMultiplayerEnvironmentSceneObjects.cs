@@ -307,7 +307,14 @@ namespace EtgMultiplayer
             if (!EnsureExtraTrapLookupCache()) return null;
             EtgMultiplayerPlugin plugin = Instance;
             bool includeSleeping = plugin != null && plugin.sessionStarted && (plugin.IsClient || plugin.hosting);
-            return ExtraTrapLookupCache.Find(ExtraTrapLookupCache.SimpleSecretSwitches, id, position, 4f, includeSleeping, extraTrapNetworkId);
+            SimpleSecretRoomTrigger candidate = ExtraTrapLookupCache.Find(ExtraTrapLookupCache.SimpleSecretSwitches,
+                id, position, 4f, includeSleeping, extraTrapNetworkId);
+            if (candidate == null || extraTrapNetworkId(candidate) == id) return candidate;
+
+            // Reject a neighboring switch before the Harmony postfix wakes its room on the host.
+            if (HasExactReplayTrigger(id, position)) return null;
+            InteractableDoorController door = FindInteractableDoor(id, position);
+            return door != null && extraTrapNetworkId(door) == id ? null : candidate;
         }
 
         private static bool ApplySimpleSecretSwitch(SimpleSecretRoomTrigger sw)
@@ -346,7 +353,18 @@ namespace EtgMultiplayer
         private static InteractableDoorController FindInteractableDoor(int id, Vector2 position)
         {
             if (!EnsureExtraTrapLookupCache()) return null;
-            return ExtraTrapLookupCache.Find(ExtraTrapLookupCache.InteractableDoors, id, position, 4f, true, extraTrapNetworkId);
+            InteractableDoorController door = ExtraTrapLookupCache.Find(ExtraTrapLookupCache.InteractableDoors,
+                id, position, 4f, true, extraTrapNetworkId);
+            if (door == null || extraTrapNetworkId(door) == id) return door;
+            return HasExactReplayTrigger(id, position) ? null : door;
+        }
+
+        private static bool HasExactReplayTrigger(int id, Vector2 position)
+        {
+            // Complex secret triggers are replay targets only, never host request targets.
+            if (Instance == null || !Instance.IsClient) return false;
+            ComplexSecretRoomTrigger trigger = FindComplexSecretTrigger(id, position);
+            return trigger != null && extraTrapNetworkId(trigger) == id;
         }
 
         private bool ApplyInteractableDoor(InteractableDoorController door)
