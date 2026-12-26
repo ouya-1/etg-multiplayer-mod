@@ -284,26 +284,24 @@ namespace EtgMultiplayer
             enemyHealthState.enemyHealthDeferred++;
         }
 
-        // `HandleEnemySpawn` 建出镜像之后立刻调用：把等着的那条读数落上去（通常就是 src=spawn 那条）。
+        // 建体时优先写入新到的读数。同层重建若没有可用的新读数，恢复上次已接受的血量。
         internal static void ApplyPending(HealthPort port, int id, AIActor actor)
         {
             HealthState enemyHealthState = port.State;
             if (actor == null) return;
             PendingEnemyHealth pending;
-            if (!enemyHealthState.enemyHealthPending.TryGetValue(id, out pending)) return;
-            enemyHealthState.enemyHealthPending.Remove(id);
-            if (Time.unscaledTime >= pending.until)
+            if (enemyHealthState.enemyHealthPending.TryGetValue(id, out pending))
             {
+                enemyHealthState.enemyHealthPending.Remove(id);
+                if (Time.unscaledTime < pending.until)
+                {
+                    if (ApplyEnemyHealth(port, id, actor, pending.mode, pending.current, pending.max, pending.seq, onBind: true))
+                        enemyHealthState.enemyHealthDeferredApplied++;
+                    return;
+                }
                 enemyHealthState.enemyHealthDeferredExpired++;
-                return;
             }
-            if (actor.healthHaver == null)
-            {
-                enemyHealthState.enemyHealthMissing++;
-                return;
-            }
-            if (ApplyEnemyHealth(port, id, actor, pending.mode, pending.current, pending.max, pending.seq))
-                enemyHealthState.enemyHealthDeferredApplied++;
+            Reapply(port, id, actor);
         }
 
         internal static void TickPending(HealthPort port, float dt)
@@ -348,7 +346,8 @@ namespace EtgMultiplayer
             }
         }
 
-        private static bool ApplyEnemyHealth(HealthPort port, int id, AIActor actor, byte mode, float current, float max, uint seq)
+        private static bool ApplyEnemyHealth(HealthPort port, int id, AIActor actor, byte mode, float current, float max, uint seq,
+            bool onBind = false)
         {
             HealthState enemyHealthState = port.State;
             if (actor == null) return false;
@@ -362,6 +361,7 @@ namespace EtgMultiplayer
             if (enemyHealthState.enemyHealthSeqSeen.TryGetValue(id, out seen) && !HealthPort.IsNewer(seq, seen))
             {
                 enemyHealthState.enemyHealthStale++;
+                if (onBind) Reapply(port, id, actor);
                 return false;
             }
             if (!EnemyHealthWire.Finite(current) || !EnemyHealthWire.Finite(max)

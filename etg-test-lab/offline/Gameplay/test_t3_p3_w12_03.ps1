@@ -202,8 +202,11 @@ $driver = @'
         a.HandleEnemyHealth(Packet(id,17,20,13,0));
         Check(hp.writes == "MCC" && hp.current == 17, "current-only native write");
         hp.maximum = 40; hp.current = 34; hp.writes = "";
+        a.HandleEnemyHealth(Packet(id,2,20,12,0));
+        Check(hp.writes == "" && hp.current == 34, "ordinary stale packet triggered a mirror write");
+        long reapplied = s.enemyHealthReapplied;
         a.ReapplyEnemyHealthMirror(id,actor);
-        Check(hp.writes == "MC" && hp.maximum == 20 && hp.current == 17 && s.enemyHealthReapplied == 1, "Jammed replay restores mirror");
+        Check(hp.writes == "MC" && hp.maximum == 20 && hp.current == 17 && s.enemyHealthReapplied == reapplied + 1, "Jammed replay restores mirror");
         hp.refuseCurrent = true; a.HandleEnemyHealth(Packet(id,2,20,14,0));
         Check(s.enemyHealthFailed == 1 && s.enemyHealthSeqSeen[id] == 13 && s.enemyHealthMirrored[id].current == 17, "failed native write not committed");
         hp.refuseCurrent = false; a.HandleEnemyHealth(Packet(id,2,20,14,0));
@@ -226,7 +229,7 @@ $driver = @'
         client.enemyStates.Remove(7);
         client.TickPendingEnemyHealth(.5f);
         client.HandleEnemyHealth(Packet(7,12,20,9,0));
-        var rebound = client.Put(7,20,20);
+        var rebound = client.Put(7,9,20);
         client.ApplyPendingEnemyHealth(7,client.enemyStates[7].actor);
         Check(rebound.writes == "" && state.enemyHealthStale == 1 && state.enemyHealthSeqSeen[7] == 10 &&
             state.enemyHealthMirrored[7].current == 9 && state.enemyHealthDeferredApplied == 0,
@@ -251,6 +254,35 @@ $driver = @'
         client.ApplyPendingEnemyHealth(8,client.enemyStates[8].actor);
         Check(same.writes == "" && state.enemyHealthSeqSeen[8] == 2 && state.enemyHealthApplied == 3 &&
             client.DescribeEnemyHealth().Contains(":defer3/1/0:"), "unchanged deferred snapshot was accepted but not counted");
+    }
+    static void RebuildHealth() {
+        Time.unscaledTime = 30;
+        var client = new EtgMultiplayerPlugin { IsClient = true };
+        var state = client.enemyHealthState;
+        client.Put(41,5,5);
+        client.HandleEnemyHealth(Packet(41,9,20,10,2));
+        client.enemyStates.Remove(41);
+        var rebuilt = client.Put(41,5,5);
+        client.ApplyPendingEnemyHealth(41,client.enemyStates[41].actor);
+        Check(rebuilt.current == 9 && rebuilt.maximum == 20 && rebuilt.writes == "MC" &&
+            state.enemyHealthApplied == 1 && state.enemyHealthDeferredApplied == 0,
+            "no pending record on rebuild: hp=" + rebuilt.current + "/" + rebuilt.maximum + ", writes=" + rebuilt.writes);
+
+        client.enemyStates.Remove(41);
+        client.HandleEnemyHealth(Packet(41,8,20,11,1));
+        Time.unscaledTime = 36;
+        rebuilt = client.Put(41,5,5);
+        client.ApplyPendingEnemyHealth(41,client.enemyStates[41].actor);
+        Check(rebuilt.current == 9 && rebuilt.maximum == 20 && state.enemyHealthDeferredExpired == 1 &&
+            state.enemyHealthSeqSeen[41] == 10 && state.enemyHealthDeferredApplied == 0, "expired record displaced mirror");
+
+        client.enemyStates.Remove(41);
+        client.HandleEnemyHealth(Packet(41,7,24,12,1));
+        rebuilt = client.Put(41,5,5);
+        client.ApplyPendingEnemyHealth(41,client.enemyStates[41].actor);
+        Check(rebuilt.current == 7 && rebuilt.maximum == 24 && rebuilt.writes == "MC" &&
+            state.enemyHealthSeqSeen[41] == 12 && state.enemyHealthDeferredApplied == 1 && state.enemyHealthApplied == 2,
+            "fresh pending record must apply without an intermediate mirror write");
     }
     static void ExpiryAndCapacity() {
         var a = new EtgMultiplayerPlugin { IsClient = true }; var s = a.enemyHealthState;
@@ -303,10 +335,9 @@ $driver = @'
         a.TickPendingEnemyHealth(.5f);
         var rebound = a.Put(33,20,20);
         a.ApplyPendingEnemyHealth(33,a.enemyStates[33].actor);
-        Check(rebound.writes == "" && s.enemyHealthStale == 1 && s.enemyHealthSeqSeen[33] == 10 &&
+        Check(rebound.writes == "C" && rebound.current == 10 && s.enemyHealthStale == 1 && s.enemyHealthSeqSeen[33] == 10 &&
             s.enemyHealthDeferredApplied == 0, "stale health after sweep: hp=" + rebound.current + ", applied=" + s.enemyHealthDeferredApplied);
-        a.ReapplyEnemyHealthMirror(33,a.enemyStates[33].actor);
-        Check(rebound.current == 10 && s.enemyHealthReapplied == 1, "lost mirror after temporary unbind");
+        Check(s.enemyHealthReapplied == 1, "lost mirror after temporary unbind");
         Check(s.enemyHealthMirrored.Count == 3 && s.enemyHealthSeqSeen.Count == 3 && s.enemyHealthLogAt.Count == 3 &&
             s.enemyHealthLoggedOnce.Count == 35 && s.enemyHealthMirrored.ContainsKey(35), "retired ids removed, live ids and log-once kept");
         a.HandleEnemyHealth(Packet(33,8,20,11,0));
@@ -348,7 +379,8 @@ $driver = @'
     public static string RunHealthChecks() {
         checks = 0; SendCadence(); BatchAndRetire(); DeferredAndNativeWrites(); ExpiryAndCapacity();
         ClientRetirementAndIsolation(); AdmissionAndIdle(); LateHealthAfterRemoval(); DeferredApplicationCounts();
-        return "W12-03 PASS: 8 groups, " + checks + " checks; packet 0xC2/8+14n, max 82; idle 65536 x 2 calls 0 B (offline C# 5)";
+        RebuildHealth();
+        return "W12-03 PASS: 9 groups, " + checks + " checks; packet 0xC2/8+14n, max 82; idle 65536 x 2 calls 0 B (offline C# 5)";
     }
 '@
 $source = (@($unit.Usings.ToString(), 'using System.Runtime.InteropServices;', $stubs, 'namespace EtgMultiplayer {',
