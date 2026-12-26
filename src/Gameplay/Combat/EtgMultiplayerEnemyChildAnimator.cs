@@ -637,7 +637,8 @@ namespace EtgMultiplayer
         {
             string guid;
             AIActor actor = EnemyChildClientActor(record.id, out guid);
-            if (actor == null) return false;
+            // 墓碑仍可能有死亡演出身体。两处都找不到且已退场时，重试也不会再绑定。
+            if (actor == null) return IsEnemyTombstoned(record.id);
             EnemyChildEntity entity = EnemyChildEntityFor(record.id, actor, guid);
             if (entity == null) return false;
             entity.seenFrame = Time.frameCount;
