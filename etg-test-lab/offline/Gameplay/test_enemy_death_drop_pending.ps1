@@ -62,6 +62,21 @@ public class DeathDropProbe {
         string actual = String.Join(",", replayed);
         if (actual != expected) throw new Exception("expected " + expected + ", got " + actual);
     }
+    public void ReceiveAfterBinding() {
+        Time.unscaledTime = 0;
+        Receive(Drop(1, 0), Drop(1, 1));
+        TickEnemyDeathDrop();
+        // The enemy spawn drain follows the retry tick. Next frame receives first.
+        ready.Add(1);
+        ready.Add(2);
+        Time.unscaledTime = 0.02f;
+        Receive(Drop(2, 2));
+        Expect("2");
+        Receive(Drop(1, 3));
+        TickEnemyDeathDrop();
+        TickEnemyDeathDrop();
+        Expect("2,0,1,3");
+    }
     public void Run() {
         Time.unscaledTime = 0;
         ready.Add(0);
@@ -90,4 +105,5 @@ public class DeathDropProbe {
 }
 "@
 [EtgMultiplayer.DeathDropProbe]::new().Run()
+[EtgMultiplayer.DeathDropProbe]::new().ReceiveAfterBinding()
 'PASS 0xD3 immediate replay, pending order across batches, independent bodies and six-second expiry'
