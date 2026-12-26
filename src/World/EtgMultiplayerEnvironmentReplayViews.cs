@@ -1175,6 +1175,19 @@ namespace EtgMultiplayer
                     GungeonEggItem egg = FindGungeonEgg(id, position);
                     return egg != null && TryReplayGungeonEggHatch(egg);
                 }
+                int jailEaten;
+                bool jailReleased;
+                if (TryDecodeBabyDragunJailAction(packet[EnvironmentFlipDirectionOffset], out jailEaten, out jailReleased))
+                {
+                    BabyDragunJailController jail = FindBabyDragunJail(id, position);
+                    return jail != null && ApplyBabyDragunJailState(jail, jailEaten, jailReleased);
+                }
+                int bridgeGen;
+                if (TryDecodeInvisibleBridgeGeneration(packet[EnvironmentFlipDirectionOffset], out bridgeGen))
+                {
+                    InvisibleBridgeMaker bridge = FindInvisibleBridge(id, position);
+                    return bridge != null && ApplyClientInvisibleBridge(bridge, id, bridgeGen);
+                }
                 float lookupRefreshAt = trapIndexRefreshAt;
                 BasicTrapController trap = FindTrap(id, position);
                 if (trap != null)
@@ -1250,17 +1263,6 @@ namespace EtgMultiplayer
                 if (interactableDoor != null) return ApplyInteractableDoor(interactableDoor);
                 ComplexSecretRoomTrigger complexSecret = FindComplexSecretTrigger(id, position);
                 if (complexSecret != null) return ApplyComplexSecretTrigger(complexSecret);
-                BabyDragunJailController jail = FindBabyDragunJail(id, position);
-                int jailEaten;
-                bool jailReleased;
-                if (jail != null && TryDecodeBabyDragunJailAction(packet[EnvironmentFlipDirectionOffset], out jailEaten, out jailReleased))
-                    return ApplyBabyDragunJailState(jail, jailEaten, jailReleased);
-                int bridgeGen;
-                if (TryDecodeInvisibleBridgeGeneration(packet[EnvironmentFlipDirectionOffset], out bridgeGen))
-                {
-                    InvisibleBridgeMaker bridge = FindInvisibleBridge(id, position);
-                    if (bridge != null) return ApplyClientInvisibleBridge(bridge, id, bridgeGen);
-                }
                 return false;
             }
             if (kind == EnvironmentColumn)

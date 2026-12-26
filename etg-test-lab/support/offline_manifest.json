@@ -89,7 +89,7 @@
     {
       "path": "offline/World/test_egg_hatch_replay_routing.ps1",
       "capabilities": ["offline", "source", "compiler"],
-      "review": "Exercises egg hatch replay against a nearby interactable door and preserves the ordinary door route."
+      "review": "Exercises egg, jail and invisible bridge actions against neighboring doors and secret triggers, including missing targets."
     },
     {
       "path": "offline/World/test_brazier_flip_commit.ps1",

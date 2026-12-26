@@ -17,10 +17,12 @@ foreach ($name in 'EnvironmentReplayRetrySeconds','EnvironmentTerminalReplayRetr
     'EnvironmentIndexCapacity','EnvironmentFlipDirectionOffset','EnvironmentTrap') {
     $members += (Get-TestMember -Index $index -TypeName $plugin -Kind Field -Name $name).Source
 }
-foreach ($name in 'ClassifyBasicTrapReplayState','TryDecodeMineCartSwitchDirection') {
+foreach ($name in 'ClassifyBasicTrapReplayState','TryDecodeMineCartSwitchDirection','TryDecodeBabyDragunJailAction','TryDecodeInvisibleBridgeGeneration') {
     $members += (Get-TestMember -Index $index -TypeName 'EtgMultiplayer.TrapAndFuseRules' -Kind Method -Name $name).Source
 }
-$members += (Get-TestMember -Index $index -TypeName 'EtgMultiplayer.TrapAndFuseRules' -Kind Field -Name GungeonEggActionHatch).Source
+foreach ($name in 'GungeonEggActionHatch','BabyDragunActionBase','BabyDragunActionReleased','InvisibleBridgeActionBase','InvisibleBridgeGenMod') {
+    $members += (Get-TestMember -Index $index -TypeName 'EtgMultiplayer.TrapAndFuseRules' -Kind Field -Name $name).Source
+}
 $dispatch = (Get-TestMember -Index $index -TypeName $plugin -Kind Method -Name TryReplayEnvironmentState).Node
 $trap = $dispatch.Body.Statements | Where-Object { [string]$_.Condition -eq 'kind == EnvironmentTrap' }
 $replay = foreach ($statement in $trap.Statement.Statements) {
@@ -77,6 +79,12 @@ public class TrapReplay {
     GungeonEggItem egg;
     GungeonEggItem FindGungeonEgg(int id,Vector2 point){return egg;}
     bool TryReplayGungeonEggHatch(GungeonEggItem found){found.hatches++;return true;}
+    class BabyDragunJailController {}
+    class InvisibleBridgeMaker {}
+    BabyDragunJailController FindBabyDragunJail(int id,Vector2 point){return null;}
+    InvisibleBridgeMaker FindInvisibleBridge(int id,Vector2 point){return null;}
+    bool ApplyBabyDragunJailState(BabyDragunJailController jail,int eaten,bool released){throw new Exception();}
+    bool ApplyClientInvisibleBridge(InvisibleBridgeMaker bridge,int id,int generation){throw new Exception();}
     ProjectileTrapController target=new ProjectileTrapController(),replayingModuleTrap;
     uint replayingModuleHash;
     float trapIndexRefreshAt;
@@ -130,6 +138,10 @@ public class TrapReplay {
         Check(receipts==3 && target.triggers==1 && environmentState.pendingEnvironmentReplays.ContainsKey(7),"missing egg stays pending without ACK");
         egg=new GungeonEggItem();Drain(.25f);Drain(.25f);
         Check(egg.hatches==1 && receipts==4 && target.triggers==1 && environmentState.pendingEnvironmentReplays.Count==0,"egg retry hatches and ACKs once");
+        foreach(byte action in new byte[]{BabyDragunActionReleased,InvisibleBridgeActionBase}){
+            Revision(action);Drain(.25f);
+            Check(receipts==4 && target.triggers==1 && environmentState.pendingEnvironmentReplays.ContainsKey(7),"jail and bridge must wait for their own target");
+        }
         Check(environmentState.depth==0 && replayingModuleTrap==null && replayingModuleHash==0,"native scope restored");
     }
     public static void Run(){new TrapReplay().Cases();}

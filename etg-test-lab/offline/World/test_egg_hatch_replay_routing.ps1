@@ -10,24 +10,41 @@ $tree = [CSharpSyntaxTree]::ParseText($source).GetRoot()
 $type = $tree.DescendantNodes() | Where-Object { $_ -is [ClassDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' }
 $method = $type.Members | Where-Object { $_ -is [MethodDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'TryReplayEnvironmentState' }
 $trap = $method.Body.Statements | Where-Object { [string]$_.Condition -eq 'kind == EnvironmentTrap' }
+$routes = $trap.Statement.Statements | Where-Object {
+    $_.ToString() -cmatch '\b(?:Find|Apply|TryDecode)(?:GungeonEgg|InteractableDoor|SimpleSecretSwitch|ComplexSecretTrigger|BabyDragunJail|BabyDragunJailAction|InvisibleBridgeGeneration)\s*\('
+}
 $route = ($trap.Statement.Statements | Where-Object {
-    $_.ToString() -cmatch '\b(?:Find|Apply)(?:GungeonEgg|InteractableDoor|SimpleSecretSwitch|ComplexSecretTrigger)\s*\('
+    $_ -in $routes -or ($_ -is [LocalDeclarationStatementSyntax] -and !$_.Declaration.Variables[0].Initializer -and
+        ($routes -join ' ') -cmatch "\b$($_.Declaration.Variables[0].Identifier.ValueText)\b")
 }) -join "`n"
 $rules = [IO.File]::ReadAllText((Join-Path $root 'src/World/EtgMultiplayerTrapAndFuseRules.cs'))
+$rulesType = [CSharpSyntaxTree]::ParseText($rules).GetRoot().DescendantNodes() | Where-Object { $_ -is [ClassDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'TrapAndFuseRules' }
 $code = @"
-$rules
+using System;
 class Vector2 { public float x,y; public Vector2(float left,float top) { x=left; y=top; } }
 class GungeonEggItem { public int hatches; }
 class InteractableDoorController { public int opens; }
 class SimpleSecretRoomTrigger { public int triggers; }
 class ComplexSecretRoomTrigger { public int triggers; }
+class BabyDragunJailController { public int eaten = -1; public bool released; }
+class InvisibleBridgeMaker { public int generation = -1; }
 public class Replay {
+    $($rulesType.Members -join "`n")
     const int EnvironmentFlipDirectionOffset = 26;
-    const byte GungeonEggActionHatch = EtgMultiplayer.TrapAndFuseRules.GungeonEggActionHatch;
     GungeonEggItem egg = new GungeonEggItem();
     InteractableDoorController door = new InteractableDoorController();
     SimpleSecretRoomTrigger simple;
     ComplexSecretRoomTrigger complex;
+    BabyDragunJailController cage = new BabyDragunJailController();
+    InvisibleBridgeMaker crossing = new InvisibleBridgeMaker();
+    BabyDragunJailController FindBabyDragunJail(int id, Vector2 position) { return cage; }
+    InvisibleBridgeMaker FindInvisibleBridge(int id, Vector2 position) { return crossing; }
+    bool ApplyBabyDragunJailState(BabyDragunJailController target, int eaten, bool released) {
+        target.eaten = eaten; target.released = released; return true;
+    }
+    bool ApplyClientInvisibleBridge(InvisibleBridgeMaker target, int id, int generation) {
+        target.generation = generation; return true;
+    }
     GungeonEggItem FindGungeonEgg(int id, Vector2 position) { return egg; }
     InteractableDoorController FindInteractableDoor(int id, Vector2 position) { return door; }
     SimpleSecretRoomTrigger FindSimpleSecretSwitch(int id, Vector2 position) { return simple; }
@@ -47,6 +64,20 @@ public class Replay {
     static void Check(bool ok, string message) { if (!ok) throw new Exception(message); }
     public static void Run() {
         var replay = new Replay();
+        Check(replay.Dispatch(EncodeBabyDragunJailAction(3, false)), "jail feed must replay");
+        Check(replay.Dispatch(EncodeInvisibleBridgeGeneration(29)), "bridge must replay");
+        Console.WriteLine("eaten={0} generation={1} opens={2}", replay.cage.eaten, replay.crossing.generation, replay.door.opens);
+        Check(replay.cage.eaten == 3 && !replay.cage.released && replay.door.opens == 0, "feed must bypass neighbor");
+        Check(replay.crossing.generation == 29, "bridge generation must bypass neighbor");
+        replay.simple = new SimpleSecretRoomTrigger();
+        Check(replay.Dispatch(EncodeBabyDragunJailAction(4, true)) && replay.cage.released, "jail release");
+        Check(replay.Dispatch(EncodeInvisibleBridgeGeneration(30)) && replay.crossing.generation == 0, "wrapped bridge generation");
+        replay.cage = null;
+        replay.crossing = null;
+        Check(!replay.Dispatch(EncodeBabyDragunJailAction(0, false)), "missing jail must await retry");
+        Check(!replay.Dispatch(EncodeInvisibleBridgeGeneration(1)), "missing bridge must await retry");
+        Check(replay.simple.triggers == 0 && replay.door.opens == 0, "unrelated targets must stay idle");
+        replay.simple = null;
         Check(replay.Dispatch(GungeonEggActionHatch), "egg action must replay");
         Check(replay.egg.hatches == 1 && replay.door.opens == 0, "egg replay must not open a nearby door");
         replay.egg = null;
@@ -59,7 +90,7 @@ public class Replay {
         replay.door = null;
         replay.complex = new ComplexSecretRoomTrigger();
         Check(replay.Dispatch(0) && replay.complex.triggers == 1, "complex secret route");
-        Console.WriteLine("PASS egg hatch and missing egg retry bypass door fallback; ordinary door and secrets replay");
+        Console.WriteLine("PASS egg, jail and bridge bypass neighbor fallback; ordinary door and secrets replay");
     }
 }
 "@
