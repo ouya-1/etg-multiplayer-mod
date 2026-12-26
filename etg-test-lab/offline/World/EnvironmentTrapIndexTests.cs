@@ -70,6 +70,7 @@ namespace EtgMultiplayer
         private static SimpleSecretRoomTrigger routedSimple;
         private static InteractableDoorController routedDoor;
         private static InvisibleBridgeMaker routedBridge;
+        private static ComplexSecretRoomTrigger routedComplex;
         private static int routedSimpleApplications, routedDoorApplications, routedBridgeApplications;
         private static bool EnsureExtraTrapLookupCache() { return true; }
         private static readonly Func<Component, int> extraTrapNetworkId = item => EnvironmentId(EnvironmentTrap, item);
@@ -82,7 +83,10 @@ namespace EtgMultiplayer
                 float maxSq, bool includeSleeping, Func<Component, int> networkId) { return candidate; }
         }
         private static ComplexSecretRoomTrigger FindComplexSecretTrigger(int id, Vector2 position)
-        { throw new Exception("Host requests must not look up a complex trigger"); }
+        {
+            if (!Instance.IsClient) throw new Exception("Host requests must not look up a complex trigger");
+            return routedComplex;
+        }
         private static InvisibleBridgeMaker FindInvisibleBridge(int id, Vector2 position) { return routedBridge; }
         private byte ReplyEnvironmentTerminalState(int id, uint txn, PeerHandle source)
         {
@@ -355,6 +359,37 @@ namespace EtgMultiplayer
             routedBridge = null;
         }
 
+        private static void TestClientCrossTypeRouting()
+        {
+            var saved = Instance;
+            Instance = new EtgMultiplayerPlugin { IsClient = true, hosting = false };
+            Scene scene = NewTrapFloor();
+            var root = new GameObject { scene = scene };
+            scene.Roots.Add(root);
+            var crush = SpawnTrap<ForgeCrushDoorController>(root, 42, 39f);
+            var point = new Vector2(40f, 0f);
+            routedDoor = new InteractableDoorController { EnvId = 40 };
+            routedSimple = new SimpleSecretRoomTrigger { EnvId = 31 };
+            routedComplex = new ComplexSecretRoomTrigger { EnvId = 65 };
+            foreach (int id in new[] { 40, 31, 65, 42, 99 })
+            {
+                // Ordinary client actions share the refresh stamp captured before the first lookup.
+                Time.unscaledTime = trapIndexRefreshAt;
+                float refresh = trapIndexRefreshAt;
+                Component target = (Component)FindTrap(id, point) ?? (Component)FindHanging(id, point)
+                    ?? (Component)FindCrushDoor(id, point, refresh) ?? (Component)FindFlamePipe(id, point, refresh)
+                    ?? (Component)FindAlarmMushroom(id, point, refresh) ?? (Component)FindSimpleSecretSwitch(id, point)
+                    ?? (Component)FindInteractableDoor(id, point) ?? FindComplexSecretTrigger(id, point);
+                int actual = target == null ? 0 : extraTrapNetworkId(target);
+                Check(id == 99 ? target == crush : actual == id,
+                    String.Format("client ordinary trap {0} selected {1} after index refresh", id, actual));
+            }
+            routedSimple = null;
+            routedDoor = null;
+            routedComplex = null;
+            Instance = saved;
+        }
+
         private static void TestInvisibleBridgeRetry()
         {
             var host = new EtgMultiplayerPlugin();
@@ -562,6 +597,7 @@ namespace EtgMultiplayer
             TestMineCartVolley();
             TestInvisibleBridgeRetry();
             TestHostCrossTypeRouting();
+            TestClientCrossTypeRouting();
 #endif
         }
 
