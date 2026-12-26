@@ -12,6 +12,11 @@
       "review": "Checks stale enemy timeout retirement clears status VFX before removing the replica state, while explicit removal keeps the same cleanup."
     },
     {
+      "path": "offline/Gameplay/test_enemy_status_late_tombstone.ps1",
+      "capabilities": ["offline", "source", "compiler"],
+      "review": "Exercises the production enemy status receiver so late tombstoned records are dropped while missing and live enemy records retain their existing paths."
+    },
+    {
       "path": "offline/Gameplay/test_enemy_timeout_laser_cleanup.ps1",
       "capabilities": ["offline", "source", "compiler"],
       "review": "Checks stale enemy timeout retirement clears enemy laser state before removing the replica state, while explicit removal keeps the same cleanup."
