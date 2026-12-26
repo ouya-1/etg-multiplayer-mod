@@ -32,9 +32,10 @@ $members = @(
     Project $environment 'MsgEnvironmentState EnvironmentPacketSize EnvironmentFlipDirectionOffset EnvironmentTrap EnvironmentTrapRequest EnvironmentTriggered EnvironmentMinor EnvironmentMajor EnvironmentChest EnvironmentBroken EnvironmentSpawned EnvironmentTableSpawn EnvironmentDamaged EnvironmentFlipRequest EnvironmentAppliedReceipt'
     Project $environment 'MsgEnvironmentAck EnvironmentAckApplied EnvironmentAckTerminal EnvironmentAckUnknown EnvironmentAckBusy EnvironmentLedgerRetryable EnvironmentRequestTotalTimeout TrapIndexRefreshSeconds ChestFuseDuration'
     Project $requests 'HostEnvironmentQueueFor EnvironmentRequestAnswersWithoutWork TryApplyQueuedEnvironmentTrapRequest ApplyEnvironmentTrapRequest SendEnvironmentAck HandleEnvironmentAck EncodeBrazierFlipVector TryDecodeBrazierAction BrazierActionBreak BrazierActionFlipEast BrazierActionFlipWest BrazierActionFlipNorth BrazierActionFlipSouth EnvironmentChestFuseLit'
-    Project ($environment+'SceneObjects') 'ApplyBrazierFlip PublishBrazierState'
+    Project $requests 'BuildEnvironmentTrapRequestPacket'
+    Project ($environment+'SceneObjects') 'ApplyBrazierFlip ApplyBrazierBreak PublishBrazierState'
     Project $views 'PublishEnvironmentState BuildEnvironmentStatePacket'
-    Project $ports 'FindInvisibleBridge TryStartCrushDoor PublishTrapTriggered TryBurstFlamePipe PublishFlamePipeBurst ApplyBrazierBreak TryStartHostAlarmMushroom ApplySimpleSecretSwitch PublishSimpleSecretSwitch InteractableDoorIsOpen InteractableDoorCanOpen ApplyInteractableDoor PublishInteractableDoor AdvanceHostInvisibleBridge'
+    Project $ports 'FindInvisibleBridge TryStartCrushDoor PublishTrapTriggered TryBurstFlamePipe PublishFlamePipeBurst TryStartHostAlarmMushroom ApplySimpleSecretSwitch PublishSimpleSecretSwitch InteractableDoorIsOpen InteractableDoorCanOpen ApplyInteractableDoor PublishInteractableDoor AdvanceHostInvisibleBridge'
     Project $ports 'IsNpcPersonalVariantPacket SettleChestKey LogChestDiagThrottled CompleteBigShotgun CompleteNpcPersonalVariant ApplyModuleRevisionAck ApplyChestAcquisition ClearPredictedCheeseEat RecordKnownUnknownBreakable ReplayRejectedModuleTrigger EnvironmentLogThrottled'
     Project 'World/EtgMultiplayerChestPreview' 'EnvironmentChestPreview'
     Project $ports 'HandleChestPreviewAck'
@@ -77,6 +78,7 @@ struct Vector2 {
     public static Vector2 operator +(Vector2 left,Vector2 right) { return new Vector2(left.x+right.x,left.y+right.y); }
     public static Vector2 operator *(Vector2 left,float scale) { return new Vector2(left.x*scale,left.y*scale); }
     public int IntXY() { return 1; } public Vector3 ToVector3ZisY() { return Vector3.up; }
+    public RoomHandler GetAbsoluteRoom() { return new RoomHandler(); }
 }
 class Component { public Component transform { get { return this; } } public Vector2 position; }
 class MinorBreakable:Component { public bool IsBroken; } class MajorBreakable:Component { public bool IsDestroyed; }
@@ -132,8 +134,13 @@ class BrazierController:BraveBehaviour {
     public Vector2 UnitCenter,UnitBottomLeft,UnitTopRight;
     public Vector2 lineStart,lineEnd,ignition;
     public BrazierController spriteAnimator { get { return this; } } public BrazierController directionalAnimationInfo { get { return this; } }
-    public int GetAnimationForVector(Vector2 dir) { return 1; }
-    public void Play(int clip) {
+    public BrazierController directionalBreakAnims, sprite;
+    public string BreakAnimName="break";
+    public bool IsPerpendicular;
+    public float HeightOffGround;
+    public void UpdateZDepth() {}
+    public string GetAnimationForVector(Vector2 dir) { return "flip"; }
+    public void Play(string clip) {
         if (fault=="redirect") { m_cachedFlipVector=new Vector2(-1,0); Step("redirect"); }
         Step("animation");
     }
@@ -143,6 +150,7 @@ public class EtgMultiplayerPlugin {
     const uint Magic=WireProtocol.Magic; const byte ProtocolRevision=WireProtocol.Revision;
     const byte EnvironmentSellPit=16,EnvironmentChestCarried=7,BigShotgunEnvironmentKind=18; const int BossRewardChestPacketSize=50;
     bool IsClient,hosting=true,sessionStarted=true,verboseLogs;
+    byte mySlot=1;
     int hostFloorCounter=2; uint sessionEpoch=3; float trapIndexRefreshAt; object trapIndexDungeon;
     EtgMultiplayerEnvironmentState environmentState=new EtgMultiplayerEnvironmentState();
     EnvironmentAttributionCore environmentAttribution=new EnvironmentAttributionCore();
@@ -179,26 +187,62 @@ public class EtgMultiplayerPlugin {
     static int failures;
     string label;
     void Check(bool ok,string reason) { if (!ok) { failures++; Console.WriteLine("FAIL "+label+" "+reason); } }
-    void Transaction(uint txn,byte action) {
-        var packet=new byte[EnvironmentPacketSize]; ProjectileWire.WriteUInt32(packet,0,Magic); packet[4]=MsgEnvironmentState;
-        packet[5]=1; packet[7]=ProtocolRevision; ProjectileWire.WriteUInt32(packet,8,501); ProjectileWire.WriteUInt32(packet,12,txn);
-        packet[24]=EnvironmentTrapRequest; packet[25]=EnvironmentTrap; packet[EnvironmentFlipDirectionOffset]=action;
+    void QueueTrap(uint txn,byte action) {
+        var packet=client.BuildEnvironmentTrapRequestPacket(501,new Vector2(),txn,action);
         client.environmentState.pendingEnvironmentRequests.Add(txn,new ClientEnvironmentRequest { id=501,txn=txn,packet=packet });
-        long consumed=client.environmentState.environmentRequestAcks, sent=environmentState.environmentAcksSent;
+        int queued=environmentState.pendingHostEnvironmentCount;
+        long sent=environmentState.environmentAcksSent;
         AdmitTrap(packet,peer); AdmitTrap(packet,peer);
-        Check(ack[6]==EnvironmentAckBusy && client.environmentState.pendingEnvironmentRequests.ContainsKey(txn) && environmentState.pendingHostEnvironmentCount==1,"in-flight duplicate");
-        var queue=HostEnvironmentQueueFor(peer); var request=queue.requests.Dequeue(); peer.environmentInFlight--;
+        Check(ack[6]==EnvironmentAckBusy && client.environmentState.pendingEnvironmentRequests.ContainsKey(txn)
+            && environmentState.pendingHostEnvironmentCount==queued+1 && environmentState.environmentAcksSent==sent+1,"in-flight duplicate");
+    }
+    void ApplyNext(uint txn) {
+        long consumed=client.environmentState.environmentRequestAcks, sent=environmentState.environmentAcksSent;
+        var queue=HostEnvironmentQueueFor(peer);
+        var request=queue.requests.Dequeue();
+        int remaining=queue.requests.Count;
+        peer.environmentInFlight--;
         environmentState.replayQueue.HostRequestDequeued(1);
+        Check(request.txn==txn,"wrong transaction order");
         Check(TryApplyQueuedEnvironmentTrapRequest(request,peer.environmentLedger) && environmentState.resolvingEnvironmentTrap==null,"queue completion");
-        Check(request.trapAck==EnvironmentAckApplied && peer.environmentLedger.StatusOf(txn)==EnvironmentAckApplied && ack[6]==EnvironmentAckApplied && environmentState.environmentAcksSent==sent+2,"single Applied");
-        AdmitTrap(packet,peer); client.HandleEnvironmentAck(ack);
-        Check(ack[6]==EnvironmentAckApplied && environmentState.environmentAcksSent==sent+3 && queue.requests.Count==0 && client.environmentState.pendingEnvironmentRequests.Count==0
+        Check(request.trapAck==EnvironmentAckApplied && peer.environmentLedger.StatusOf(txn)==EnvironmentAckApplied && ack[6]==EnvironmentAckApplied && environmentState.environmentAcksSent==sent+1,"single Applied");
+        AdmitTrap(request.packet,peer); client.HandleEnvironmentAck(ack);
+        Check(ack[6]==EnvironmentAckApplied && environmentState.environmentAcksSent==sent+2 && queue.requests.Count==remaining
+            && environmentState.pendingHostEnvironmentCount==remaining && peer.environmentInFlight==remaining
+            && client.environmentState.pendingEnvironmentRequests.Count==remaining && !client.environmentState.pendingEnvironmentRequests.ContainsKey(txn)
             && client.environmentState.environmentRequestAcks==consumed+1 && client.environmentState.environmentRequestUnknown==0,"duplicate ACK consumed twice or rejected");
+    }
+    void BreakBeforeFlip(byte action,bool queuedTogether) {
+        label="break before flip action="+action+" queuedTogether="+queuedTogether;
+        remotePlayers.Add(1,peer);
+        client=new EtgMultiplayerPlugin { IsClient=true,hosting=false };
+        var brazier=BrazierController.active=cachedBraziers=new BrazierController();
+        QueueTrap(2,BrazierActionBreak);
+        if (queuedTogether) QueueTrap(1,action);
+        ApplyNext(2);
+        Check(!brazier.enabled && !brazier.m_flipped && publications==1 && publication[26]==BrazierActionBreak,"break did not commit");
+        int steps=brazier.steps.Count;
+        if (!queuedTogether) QueueTrap(1,action);
+        ApplyNext(1);
+        var state=environmentState.environmentStates[501];
+        Check(!brazier.m_flipped && brazier.steps.Count==steps && errors==0 && publications==1 && publication[26]==BrazierActionBreak
+            && state.terminalTrigger && state.switchDirection==BrazierActionBreak && state.revision==1 && environmentState.pendingHostEnvironmentCount==0,
+            "steps="+String.Join(",",brazier.steps.ToArray())+" publications="+publications+" action="+state.switchDirection+" revision="+state.revision);
+    }
+    void FlipBeforeBreak() {
+        Exercise("success",BrazierActionFlipNorth);
+        label="break after flip";
+        QueueTrap(3,BrazierActionBreak);
+        ApplyNext(3);
+        var state=environmentState.environmentStates[501];
+        Check(!cachedBraziers.enabled && state.terminalTrigger && state.revision==2 && state.switchDirection==BrazierActionBreak
+            && publications==2 && publication[26]==BrazierActionBreak && errors==0,"flipped brazier did not break");
     }
     void Exercise(string fault,byte action) {
         label=fault+" action="+action; remotePlayers.Add(1,peer); client=new EtgMultiplayerPlugin { IsClient=true,hosting=false };
         var brazier=BrazierController.active=cachedBraziers=new BrazierController { fault=fault };
-        Transaction(1,action);
+        QueueTrap(1,action);
+        ApplyNext(1);
         bool flipped=fault!="before"; byte expected=fault=="redirect"?BrazierActionFlipWest:action;
         Check(brazier.m_flipped==flipped && errors==(fault=="success"?0:1),"fault point");
         Check(publications==(flipped?1:0),"flipped="+brazier.m_flipped+" publications="+publications+" Applied="+client.environmentState.environmentRequestAcks);
@@ -210,7 +254,9 @@ public class EtgMultiplayerPlugin {
                 && state.lastStatus==(fault=="publish" || fault=="sent"?0:EnvironmentTriggered),"authoritative state");
             Check(fault=="publish"?publication==null:publication!=null && publication[24]==EnvironmentTriggered && publication[25]==EnvironmentTrap
                 && publication[26]==expected && BitConverter.ToUInt32(publication,12)==1 && BitConverter.ToUInt32(publication,36)==0,"wire direction");
-            int steps=brazier.steps.Count; Transaction(2,BrazierActionFlipSouth);
+            int steps=brazier.steps.Count;
+            QueueTrap(2,BrazierActionFlipSouth);
+            ApplyNext(2);
             Check(brazier.steps.Count==steps,"second transaction repeated effect");
             Check(publications==1,"expected one publication across both transactions");
         } else Check(environmentState.environmentStates.Count==0,"phantom state");
@@ -237,6 +283,7 @@ public class EtgMultiplayerPlugin {
         Check(publication[EnvironmentFlipDirectionOffset]==expected,"published direction");
     }
     public static void Run() {
+        new EtgMultiplayerPlugin().FlipBeforeBreak();
         // BraveUtility.GetMajorAxis chooses the vertical axis on ties.
         foreach (float dx in new[]{-1f,1f}) {
             new EtgMultiplayerPlugin().CheckFlipAxis(dx,1,BrazierActionFlipNorth,0,1);
@@ -247,10 +294,13 @@ public class EtgMultiplayerPlugin {
         new EtgMultiplayerPlugin().CheckFlipAxis(0.99f,-1,BrazierActionFlipSouth,0,-1);
         foreach (string fault in new[]{"before","time","deregister","animation","redirect","sparks","line","ignite","publish","sent"})
             new EtgMultiplayerPlugin().Exercise(fault,BrazierActionFlipEast);
-        foreach (byte action in new[]{BrazierActionFlipNorth,BrazierActionFlipEast,BrazierActionFlipSouth,BrazierActionFlipWest})
+        foreach (byte action in new[]{BrazierActionFlipNorth,BrazierActionFlipEast,BrazierActionFlipSouth,BrazierActionFlipWest}) {
             new EtgMultiplayerPlugin().Exercise("success",action);
+            new EtgMultiplayerPlugin().BreakBeforeFlip(action,false);
+            new EtgMultiplayerPlugin().BreakBeforeFlip(action,true);
+        }
         if (failures>0) throw new Exception("brazier failures="+failures);
-        Console.WriteLine("PASS brazier fire line, ignition, flip faults, cached direction, publication, duplicate transactions and Applied consumption");
+        Console.WriteLine("PASS brazier break before late and queued flips, fire line, ignition, flip faults, cached direction, publication, duplicate transactions and Applied consumption");
     }
 }
 }
