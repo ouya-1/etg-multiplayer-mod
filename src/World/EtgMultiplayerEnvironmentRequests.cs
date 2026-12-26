@@ -1027,19 +1027,18 @@ namespace EtgMultiplayer
                 else if (mineSwitch != null)
                 {
                     RoomHandler room = mineSwitch.GetAbsoluteParentRoom();
-                    if (room != null)
+                    if (room == null) return;
+                    List<PathMover> movers = room.GetComponentsInRoom<PathMover>();
+                    bool? alternate = null;
+                    for (int i = 0; i < movers.Count; i++)
                     {
-                        List<PathMover> movers = room.GetComponentsInRoom<PathMover>();
-                        bool hasAny = false;
-                        bool altState = false;
-                        for (int i = 0; i < movers.Count; i++)
-                        {
-                            if (movers[i] == null) continue;
-                            movers[i].IsUsingAlternateTargets = !movers[i].IsUsingAlternateTargets;
-                            if (!hasAny) { altState = movers[i].IsUsingAlternateTargets; hasAny = true; }
-                        }
-                        if (hasAny) PublishMineCartSwitchState(mineSwitch, altState);
+                        PathMover mover = movers[i];
+                        if (mover == null) continue;
+                        mover.IsUsingAlternateTargets = !mover.IsUsingAlternateTargets;
+                        if (!alternate.HasValue) alternate = mover.IsUsingAlternateTargets;
                     }
+                    if (!alternate.HasValue) return;
+                    PublishMineCartSwitchState(mineSwitch, alternate.Value);
                 }
                 else if (flamePipe != null)
                 {

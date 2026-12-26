@@ -253,6 +253,47 @@ namespace EtgMultiplayer
                 && host.testLedger.StatusOf(expired.txn) == EnvironmentAckUnknown, "expired miss leaves no permanent busy ledger row");
         }
 
+        private static void TestMineCartRequestWithoutMovers()
+        {
+            Scene scene = NewTrapFloor();
+            var root = new GameObject { scene = scene };
+            scene.Roots.Add(root);
+            var target = SpawnTrap<MineCartSwitch>(root, 501, 40f);
+            var host = new EtgMultiplayerPlugin();
+            host.remotePlayers[2] = new Peer { hasPos = true, netPos = new Vector3(40f, 0f, 0f) };
+            var request = TrapRequest(501, 40f);
+            request.packet = host.BuildEnvironmentTrapRequestPacket(501, new Vector2(40f, 0f), request.txn);
+            var movers = new List<PathMover>();
+            target.room = new RoomHandler { components = movers };
+            bool done = host.ApplyAdmittedTrapRequest(request);
+            Check(!done && host.testLedger.StatusOf(request.txn) == EnvironmentAckBusy && host.replies == 0
+                && host.switchPublications == 0 && request.trapRetryAt > Time.unscaledTime,
+                String.Format("empty track: done={0} ack={1} publications={2}", done, request.trapAck, host.switchPublications));
+            if (!done)
+            {
+                movers.Add(null);
+                movers.Add(new PathMover());
+                movers.Add(new PathMover());
+                Time.unscaledTime = request.trapRetryAt;
+                Check(host.ApplyAdmittedTrapRequest(request) && host.testLedger.StatusOf(request.txn) == EnvironmentAckApplied
+                    && host.replies == 1 && host.switchPublications == 1 && host.publishedAlternate
+                    && movers[1].IsUsingAlternateTargets && movers[2].IsUsingAlternateTargets,
+                    "original hit toggles all available movers and publishes once on retry");
+            }
+
+            target.room = null;
+            var expired = TrapRequest(501, 40f);
+            expired.txn++;
+            expired.packet = host.BuildEnvironmentTrapRequestPacket(501, new Vector2(40f, 0f), expired.txn);
+            int publications = host.switchPublications;
+            Check(!host.ApplyAdmittedTrapRequest(expired) && expired.trapAck == EnvironmentAckBusy,
+                "a missing switch room must not consume the hit");
+            Time.unscaledTime = expired.receivedAt + EnvironmentRequestTotalTimeout;
+            Check(host.ApplyAdmittedTrapRequest(expired) && host.lastAck == EnvironmentAckUnknown
+                && host.testLedger.StatusOf(expired.txn) == EnvironmentAckUnknown && host.switchPublications == publications,
+                "unresolved switch expires without publishing a branch or acknowledging success");
+        }
+
         private static void TestMineCartVolley()
         {
             Scene scene = NewTrapFloor();
@@ -751,6 +792,7 @@ namespace EtgMultiplayer
                 "same ID still resolves to a surviving active candidate");
             TestHostTrapRefresh();
             TestNewMineCartSwitchNearCachedSwitch();
+            TestMineCartRequestWithoutMovers();
             TestMineCartVolley();
             TestBrazierBreakRetry();
             TestInvisibleBridgeRetry();
