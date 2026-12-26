@@ -374,42 +374,8 @@ namespace EtgMultiplayer
 
         private static void FindSleepingGungeonEggPostfix(int id, Vector2 position, ref GungeonEggItem __result)
         {
-            if (__result != null) return;
-            EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || !MasteryHiddenFloorRules.ShouldWakeSleepingTargetOnHost(
-                !plugin.IsClient && plugin.hosting, plugin.sessionStarted, false))
-            {
-                return;
-            }
-            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
-            if (gm == null || gm.Dungeon == null || gm.Dungeon.data == null) return;
-            GungeonEggItem nearest = null;
-            float best = 9f;
-            GungeonEggItem[] eggs = HiddenFloorCandidates<GungeonEggItem>();
-            for (int i = 0; i < eggs.Length; i++)
-            {
-                GungeonEggItem egg = eggs[i];
-                if (egg == null || egg.transform == null || !egg.gameObject.scene.IsValid()) continue;
-                if (EnvironmentId(EnvironmentTrap, egg) == id)
-                {
-                    plugin.WakeHiddenFloorRoom(ResolveHiddenFloorRoom(egg, gm.Dungeon), egg.transform);
-                    __result = egg;
-                    return;
-                }
-                bool broken = GungeonEggBrokenField != null && (bool)GungeonEggBrokenField.GetValue(egg);
-                if (broken) continue;
-                float sq = ((Vector2)egg.transform.position - position).sqrMagnitude;
-                if (sq <= best)
-                {
-                    best = sq;
-                    nearest = egg;
-                }
-            }
-            if (nearest != null)
-            {
-                plugin.WakeHiddenFloorRoom(ResolveHiddenFloorRoom(nearest, gm.Dungeon), nearest.transform);
-                __result = nearest;
-            }
+            if (__result == null)
+                __result = FindSleepingEnvTarget<GungeonEggItem>(EnvironmentTrap, id, position, float.PositiveInfinity, false);
         }
 
         private static void FindSleepingFlamePipePostfix(int id, Vector2 position, ref ForgeFlamePipeController __result)
