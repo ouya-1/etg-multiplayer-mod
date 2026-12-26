@@ -319,6 +319,7 @@ namespace EtgMultiplayer
             st.hittable = !st.clientTerminal && !sessionStarted;
             st.prev = st.net = position;
             st.createdAt = Time.unscaledTime;
+            st.lastPoseAt = st.createdAt;
             st.visible = true;
             BindEnemyState(newEntityId, st);
             missingEnemyIds.Remove(newEntityId);
