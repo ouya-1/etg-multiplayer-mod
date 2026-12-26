@@ -59,6 +59,7 @@ PR #3436 集成复验（`c6f223254`）：机关索引 139 项、终态 ACK 162 �
 ### 3. 同伴与环绕物（`PassivesCompanions`：22 项可执行 / 2 项隔离）
 - **状态**：已完成全量扫描，并完成 `PlayerOrbitalFollower` 同步缺口修复与全绿复测。
 - **隔离项**：`#451 Pig`（防死消耗型）、`#664 Baby Good Mimic`（需模仿目标夹具）。
+- **#3517 跟随物离线回归**：`offline/Diagnostics/test_wf3_orbital_owner_alloc.ps1` 以原件、拟态复制体和枪械跟随物为输入，原实现仅登记原件。修复后主客席位各发三条，接收端按物品和处理器槽还原，覆盖复制体移除、切层重建、错模板与未知实例。原生资源核对了 232、664、563，实机隔离项保留。
 - **修复内容**（`src/EtgMultiplayerCompanions.cs`）：
   - 在 `RefreshLocalCompanions()` 增加 `player.trailOrbitals`（`PlayerOrbitalFollower`）采集与 `m_extantOrbital` 精确归属。
   - 在 `CompanionItemPrefab()` 增加 `OrbitalFollowerPrefab` / `UpgradeOrbitalFollowerPrefab` 解析。

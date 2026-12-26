@@ -89,12 +89,12 @@ public class Capacity13 {
     CompanionsState companionsState=new CompanionsState();
     bool IsShadowPlayer(PlayerController player){return false;}
     interface IPlayerOrbital {}
-    class PlayerOrbital : UnityEngine.Object, IPlayerOrbital { public PlayerOrbitalItem SourceItem; }
+    class PlayerOrbital : UnityEngine.Object, IPlayerOrbital { public PlayerOrbitalItem SourceItem; public object gameObject; }
     class PlayerOrbitalItem { public int PickupObjectId; public bool HasUpgradeSynergy; }
     class PlayerOrbitalFollower : UnityEngine.Object { public object gameObject; }
     System.Reflection.FieldInfo companionOrbitalInstanceField, companionOrbitalUpgradeField;
     byte CompanionOrbitalKind(PlayerOrbital orbital){return CompanionKindOrbital;}
-    bool TryResolveSourceLessOrbitalOwner(PlayerController player,PlayerOrbital orbital,out int id,out string variant){throw new NotSupportedException();}
+    bool TryResolveSourceLessOrbitalOwner(PlayerController player,object go,bool follower,out int id,out string variant){throw new NotSupportedException();}
     object CompanionItemPrefab(PlayerOrbitalItem source,byte kind){throw new NotSupportedException();}
     object CompanionLegacyTemplatePrefab(int id,byte kind){throw new NotSupportedException();}
     bool CompanionDecideVariant(object prefab,object legacy,string item,out string variant){throw new NotSupportedException();}
