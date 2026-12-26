@@ -408,6 +408,17 @@ $fixture = @'
         rows=new[]{new LobbyBoardEntry{Present=true,Host=true,Origin=PeerTransportOrigin.Steam},
             new LobbyBoardEntry{Present=true,Name="Guest",Reconnecting=true,Origin=PeerTransportOrigin.Lan}};
         Refresh(KeyCode.None,"HOST server  2/4","PLAYER · LAN · RECONNECTING",true);
+        Check(ClipboardBridge.Text=="lan-b:1234" && networkSteamCopyButton.Text=="COPY ADDRESS",
+            "host-to-guest kept old copy feedback: "+networkSteamStatus.Text+" / "+ClipboardBridge.Text+" / "+networkSteamCopyButton.Text);
+        networkSteamCopyButton.Click();
+        TickSteamBoardPage(this);
+        Check(ClipboardBridge.Text=="server" && networkSteamCopyButton.Text=="COPIED", "guest copied current host address");
+        ipField="other-server";
+        Refresh(KeyCode.None,"HOST other-server  2/4","PLAYER · LAN · RECONNECTING",true);
+        Check(ClipboardBridge.Text=="server" && networkSteamCopyButton.Text=="COPY ADDRESS", "guest changed hosts");
+        ipField="server";
+        TickSteamBoardPage(this);
+        Check(networkSteamCopyButton.Text=="COPY ADDRESS", "returning to the previous host must not revive feedback");
         Check(lobbyPanelState.steamBoardChipText[1].IsVisible && steamBoardCache.NameAt(1).Text=="Guest","held card");
         const string prefix="01234567890123456789012345";
         rows[0].Name=prefix+"A";
@@ -426,6 +437,10 @@ $fixture = @'
         rows=null;
         Refresh(KeyCode.None,"HOST server  0/4","OPEN SEAT",false);
         Check(steamBoardCache.RoleAt(2).Text=="OPEN SEAT","standalone layout clears old roster");
+        networkSteamCopyButton.Click();
+        hosting=true;IsClient=false;
+        TickSteamBoardPage(this);
+        Check(ClipboardBridge.Text=="server" && networkSteamCopyButton.Text=="COPY ADDRESS", "guest-to-host resets feedback on the same NIC");
     }
     public static int Run(){
         var a=new SteamBoardProjection2667(); var b=new SteamBoardProjection2667(); a.Empty(false);b.Empty(false);

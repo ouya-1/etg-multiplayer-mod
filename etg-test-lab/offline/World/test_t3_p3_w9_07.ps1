@@ -217,8 +217,17 @@ namespace EtgMultiplayer {
             root.Children = new MonoBehaviour[] { neighbor, target };
             GameManager.Instance.Dungeon = new Dungeon { gameObject = root };
             var at = target.transform.position;
-            Check(FindInvisibleBridge(target.Id, at) == neighbor, "host bridge lookup retains proximity fallback");
+            woken = null;
+            var selected = FindInvisibleBridge(target.Id, at);
+            selected.RegenerateBridge();
+            Check(selected == target && woken == target.transform
+                && target.Regenerations == 1 && neighbor.Regenerations == 0,
+                "host bridge lookup wakes the exact sleeping bridge before an active neighbor");
+            woken = null;
+            Check(FindInvisibleBridge(99, at) == neighbor && woken == null,
+                "host bridge lookup keeps distance fallback when exact ID is absent");
 
+            target.Regenerations = 0;
             Instance = new EtgMultiplayerPlugin { sessionStarted = true, IsClient = true };
             var generations = Instance.environmentState.invisibleBridgeGeneration;
             bool applied = ReplayBridge(target.Id, at, 7);
