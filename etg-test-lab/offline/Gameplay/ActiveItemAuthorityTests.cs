@@ -330,6 +330,7 @@ public class RoomHandler
     public bool CompletelyPreventLeaving;
     public IEnumerable<IPlayerInteractable> GetRoomInteractables() { return new IPlayerInteractable[0]; }
     public int enemies;
+    public int singleTelefrags, roomTelefrags;
     public int resets;
     public int GetActiveEnemiesCount(ActiveEnemyType type) { return enemies; }
     public bool HasActiveEnemies(ActiveEnemyType type) { return enemies > 0; }
@@ -371,6 +372,9 @@ public class TileIndices { public GlobalDungeonData.ValidTilesets tilesetId; }
 public class Dungeon { public DungeonData data = new DungeonData(); public TileIndices tileIndices = new TileIndices(); }
 public class TeleporterPrototypeItem : PlayerItem
 {
+    private void TelefragRandomEnemy(RoomHandler room) { room.singleTelefrags++; }
+    private void TelefragRoom(RoomHandler room) { room.roomTelefrags++; }
+
     public float ChanceToGoToNextFloor = .01f, ChanceToGoToEyeballRoom = .01f, ChanceToGoToSpecialRoom = .1f,
         ChanceToGoToBossFoyer = .05f, ChanceToGoToSecretFloor = .01f;
 }
@@ -621,10 +625,12 @@ namespace EtgMultiplayer
             }
         }
         private RoomHandler CreateTeleporterEyeRoom() { throw new NotSupportedException("Eye room outside legacy authority fixture"); }
+#if !ACTIVE_ITEM_TELEFRAG
         private IEnumerator TeleporterRemoteTelefrag(TeleporterPrototypeItem item, RoomHandler room, int slot, uint ordinal, bool allEnemies)
         {
             throw new NotSupportedException("Telefrag outside legacy authority fixture");
         }
+#endif
         private void PlayRemoteTeleporterEffect(
 #if INSTALLED_PICKUP_FIXTURE
             TeleporterPrototypeItem item,
@@ -781,9 +787,9 @@ namespace EtgMultiplayer
         {
             return SubmitActiveProfile(item, profile, point);
         }
-        public uint TestSubmit(PlayerItem item, byte profile, Vector2 point, bool replacedLocalEffect)
+        public uint TestSubmit(PlayerItem item, byte profile, Vector2 point, bool replacedLocalEffect, byte flags = 0)
         {
-            return SubmitActiveProfile(item, profile, point, replacedLocalEffect, 0);
+            return SubmitActiveProfile(item, profile, point, replacedLocalEffect, flags);
         }
         public byte[] TestBuildAnswer(int slot, int itemId, uint ordinal, byte profile, Vector2 point, byte result, byte reason)
         {
@@ -1418,6 +1424,48 @@ public static class ActiveItemAuthorityTest
                 && host.TestExecutedCount == 1 && host.TestAckRejected == 0);
         }
     }
+
+#if ACTIVE_ITEM_TELEFRAG
+    private static void PrototypeTelefragAfterLanding()
+    {
+        foreach (string scenario in new[] { "single", "late-enemy", "synergy", "empty", "new-floor", "new-owner", "noncombat" })
+        {
+            var client = NewClient(2);
+            AddTeleporter();
+            SetupEscapeFloor(100, 200);
+            RoomHandler target = GameManager.Instance.Dungeon.data.rooms[1];
+            bool synergy = scenario == "synergy";
+            if (synergy) target.area.IsProceduralRoom = true;
+            else if (scenario != "noncombat")
+                target.area.PrototypeRoomNormalSubcategory = PrototypeDungeonRoom.RoomNormalSubCategory.COMBAT;
+            target.enemies = scenario == "late-enemy" ? 0 : 1;
+
+            var host = new EtgMultiplayer.EtgMultiplayerPlugin();
+            host.TestConfigureHost(2, "11580000-1111-1111-1111-111111111111");
+            host.TestCoopPosition(2, 10f, 10f);
+            client.TestSubmit((PlayerItem)PickupObjectDatabase.GetById(450), 7, new Vector2(12f, 10f),
+                true, (byte)(synergy ? 1 : 0));
+            host.TestHostRequest(client.TestLastRequestBytes);
+            client.TestReceiveWithoutAdvancing(host.TestAnswerAt(0));
+            client.TestAdvanceCoroutines(.64f);
+            byte[] receipt = client.TestSentReceiptPacket(0);
+            host.TestHostRequest(receipt);
+            Check("telefrag-ack-at-landing-" + scenario, host.TestConfirmed == 1 && client.TestTeleports == 1);
+
+            // Native position write at 0.6 s, enemy selection at 1.5 s. Advance the host from arrival.
+            host.TestAdvanceCoroutines(.5f);
+            target.enemies = scenario == "empty" ? 0 : 1;
+            if (scenario == "new-floor") host.TestClearAnswerRecord();
+            if (scenario == "new-owner") host.TestRebindHostSlot("11580000-2222-2222-2222-222222222222");
+            host.TestAdvanceCoroutines(.38f);
+            Check("telefrag-not-early-" + scenario, target.singleTelefrags == 0 && target.roomTelefrags == 0);
+            host.TestAdvanceCoroutines(.04f);
+            int singles = scenario == "single" || scenario == "late-enemy" ? 1 : 0;
+            Check("telefrag-at-deadline-" + scenario,
+                target.singleTelefrags == singles && target.roomTelefrags == (synergy ? 1 : 0));
+        }
+    }
+#endif
 
     private static void RealSendIsRetransmittedWhenTheRequestIsLost()
     {
@@ -3506,6 +3554,9 @@ public static class ActiveItemAuthorityTest
             RejectedAnswerAlsoBelongsToItsOwner();
             EscapeProfilesKeepTheirOwnAnswerSemantics();
             PrototypeReceiptsFollowTheSameMovement();
+#if ACTIVE_ITEM_TELEFRAG
+            PrototypeTelefragAfterLanding();
+#endif
             RealSendIsRetransmittedWhenTheRequestIsLost();
             ForeignAnswerThenTheRealTickStillRetransmits();
             RepeatedAndGlobalHealAnswersAreNotWronglyLimited();

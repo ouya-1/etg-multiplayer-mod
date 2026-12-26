@@ -854,7 +854,13 @@ try {
         }
         # Pre-extraction controls must use their own member; current sources compile the complete helper file.
         if ($hasRadialHelper) { $selection.Remove('EtgMultiplayerRadialSlowComposition.cs') }
-        $extract = & $extractor -Source $sourceRoot -Out $members -Usings @('System.Collections', 'System.Runtime.InteropServices') -Members $selection
+        $imports = @('System.Collections', 'System.Runtime.InteropServices')
+        if ($splitUnits.Count) {
+            $selection['EtgMultiplayerTeleporterPrototype.cs'] += @('TeleporterRemoteTelefrag',
+                'teleporterTelefragOrdinal', 'TeleporterNativeSingle', 'TeleporterNativeRoom')
+            $imports += @('System.Reflection', 'HarmonyLib')
+        }
+        $extract = & $extractor -Source $sourceRoot -Out $members -Usings $imports -Members $selection
         $extractIdentity = Identity $members
         if (-not $extractIdentity.readable) { throw "EXTRACTION: the member tree was not written: $members" }
         $roslynUsed = @([AppDomain]::CurrentDomain.GetAssemblies() |
@@ -1059,6 +1065,7 @@ try {
                 $memberText.Contains($receiver + 'activeItemPresentationFailed++'))
         }
         $defines = 'ACTIVE_ITEM_AUTHORITY_BOUNDARY'
+        if ($splitUnits.Count) { $defines += ';ACTIVE_ITEM_TELEFRAG' }
         if ($hasRadialHelper) { $defines += ';RADIAL_SLOW_COMPOSITION_HELPER' }
         if ($hasRetiredBits) { $defines += ';ACTIVE_ITEM_RETIREMENT_WINDOW' }
         if ($memberText.Contains('private int ActiveItemWireId(')) { $defines += ';INSTALLED_PICKUP_FIXTURE' }
@@ -1151,7 +1158,6 @@ try {
 
                 Edit-Fixture '            hosting = true;' '            fixturePoseFrames.Clear(); hosting = true;'
                 Edit-Fixture 'HandleActiveItemUse(packet, new PeerHandle(handle));' 'TestDeliverPoseFrames(); HandleActiveItemUse(packet, new PeerHandle(handle));'
-                Edit-Fixture 'throw new NotSupportedException("Telefrag outside legacy authority fixture");' 'yield break; // Native damage is not executed by the authority fixture.'
                 if (!$SyncStress) {
                     $support = & $projection -EmitFixture
                     $cut = $support.IndexOf('        private static readonly HealPlayerItem Heal =', [StringComparison]::Ordinal)
@@ -1729,7 +1735,7 @@ finally {
                 '以下只说明夹具范围，不声明本轮编译或执行成功；实际执行以 compile/run 日志、cases、mutation 和 failure 为准。编译失败不表示任何用例已执行。'
                 'SubmitActiveProfile 全部同名重载列入真实源码抽取清单；#911/#914 经 TestSubmit 调真实三参数入口。#914 三种空洞覆盖真实提交、重试、host、结果、pending与回执；旧用例仍保留手工 pending/ordinal seam。'
                 '应答、重传、ExecuteAuthoritativeActiveProfile、PickTeleporterDestination 和 heal/escape/rope 本地应用 helper 列入真实源码抽取清单。旧套件RNG固定普通分支；Shuffle/原生EscapeRoom/新特殊动作是边界桩。真实原生投影与Harmony另见test_teleporter_prototype，不以本套代验。'
-                'ConfirmTeleporterMovement 与 iterator身份关联成员真实抽取；EscapeRoom以0.6秒异步移动端点建模，不执行Harmony位置挂钩。TestReceive在接收后推进独立夹具协程钟1.51秒，重试钟仍由TestTickRequests控制；专用时序用例显式分开接收/推进/移动暂停。分离版运行真实 HostEscapeWorldHalf，独立投递夹具实际移动后的姿态和确认；历史版保留原事务释放桩。原生伤害、房间清理副作用和真实姿态传输未验。'
+                'ConfirmTeleporterMovement 与 iterator身份关联成员真实抽取；EscapeRoom以0.6秒异步移动端点建模，不执行Harmony位置挂钩。TestReceive在接收后推进独立夹具协程钟1.51秒，重试钟仍由TestTickRequests控制；专用时序用例显式分开接收/推进/移动暂停。分离版运行真实 HostEscapeWorldHalf 和 TeleporterRemoteTelefrag，独立投递移动后的姿态与确认，记录单体和全房调用；历史版保留原事务释放桩。原生伤害、房间清理副作用和真实姿态传输未验。'
                 'ClearActiveItemState 与其所需字段从产品抽取；TestClearAnswerRecord 直接调用真实 reset，身份绑定仍经真实 ActiveItemAnswerTable。完整换层与会话入口未运行。'
                 '当前版本使用完整产品 helper 和逐 actor 组件；历史版仍直接抽取 ComposeRadialSlow；Unity 与 Mathf.Min 为边界桩；RadialSlowProgram为显式抛错的范围外端点，本套件不覆盖 radial composition，也不声称逐 profile 覆盖全部 applied 语义。'
                 '丢包由测试侧不投递消息模拟，不注入真实 UDP 丢包；恰一次、失败前不确认、重播与拒绝回执的结果以实际运行用例日志为准。'

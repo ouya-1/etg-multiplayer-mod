@@ -197,6 +197,16 @@ namespace EtgMultiplayer
             if (!(target.area.PrototypeRoomCategory == PrototypeDungeonRoom.RoomCategory.NORMAL
                 && target.area.PrototypeRoomNormalSubcategory == PrototypeDungeonRoom.RoomNormalSubCategory.COMBAT)
                 && !target.area.IsProceduralRoom) yield break;
+
+            // Native movement lands at 0.6s and telefrag samples enemies at 1.5s.
+            // HostEscapeWorldHalf already confirmed the landing and its owner.
+            int generation = activeEffectsState.activeItemAnswerGeneration;
+            var incarnation = activeEffectsState.activeItemAnswerIncarnation[slot];
+            yield return new WaitForSeconds(0.9f);
+            Peer owner;
+            if (generation != activeEffectsState.activeItemAnswerGeneration
+                || !ActiveItemAuthorityFlow.TryPeerBySlot(this, slot, out owner)
+                || owner.incarnationId != incarnation) yield break;
             if (!target.HasActiveEnemies(RoomHandler.ActiveEnemyType.All)) yield break;
             CombatHitScopeCore.EffectFrame previousEffect = combatHitScope.CaptureEffect();
             uint previousOrdinal = teleporterTelefragOrdinal;
