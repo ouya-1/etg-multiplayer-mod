@@ -2393,7 +2393,11 @@ namespace EtgMultiplayer
             pendingTransmogrifiedIds.Remove(id);
             pendingEnemySpawnAt.Remove(id);
             pendingEnemyPoses.Remove(id);
+            // 仅永久退场释放血量记录。超时解绑后同一 ID 重建仍要拒绝旧包、恢复镜像。
             enemyHealthState.enemyHealthPending.Remove(id);
+            enemyHealthState.enemyHealthSeqSeen.Remove(id);
+            enemyHealthState.enemyHealthMirrored.Remove(id);
+            enemyHealthState.enemyHealthLogAt.Remove(id);
             enemyFormState.Pending.Remove(id);
             enemyFormState.SeqSeen.Remove(id);
             enemyStatusSequenceSeen.Remove(id);

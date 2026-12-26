@@ -41,7 +41,12 @@ public class EnemyStatusLateTombstoneHarness {
     readonly HashSet<int> pendingTransmogrifiedIds = new HashSet<int>();
     readonly HashSet<int> pendingEnemySpawnAt = new HashSet<int>();
     readonly HashSet<int> pendingEnemyPoses = new HashSet<int>();
-    class HealthState { public readonly HashSet<int> enemyHealthPending = new HashSet<int>(); }
+    class HealthState {
+        public readonly HashSet<int> enemyHealthPending = new HashSet<int>();
+        public readonly HashSet<int> enemyHealthSeqSeen = new HashSet<int>();
+        public readonly HashSet<int> enemyHealthMirrored = new HashSet<int>();
+        public readonly HashSet<int> enemyHealthLogAt = new HashSet<int>();
+    }
     readonly HealthState enemyHealthState = new HealthState();
     class FormState {
         public readonly HashSet<int> Pending = new HashSet<int>();
