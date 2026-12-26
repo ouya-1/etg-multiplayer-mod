@@ -2730,7 +2730,10 @@ namespace EtgMultiplayer
             TickReplicaBodyParts();
             for (int i = 0; i < gone.Count; i++)
             {
+                // 首包只记序号，不会进入 TickEnemyFlash 的播放列表。重建时须重新建立基线。
+                DropEnemyFlash(gone[i], null);
                 DropEnemyStatusVfx(gone[i]);
+                DropEnemyLaser(gone[i]);
                 DropReplicaBodyParts(gone[i]);
                 DropClientSpecialEnemyReplica(gone[i]);
                 RemoveEnemyState(gone[i]);

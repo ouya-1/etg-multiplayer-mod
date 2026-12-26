@@ -801,7 +801,7 @@ namespace EtgMultiplayer
                     name.TextAlignment = TextAlignment.Left;
                     LobbyBoardPort.LobbyLabelStyle(name, 18);
                     string label = entry.Present
-                        ? SteamRoster.FitDisplayWidth(entry.Name, 24)
+                        ? entry.Name
                         : LobbyBoardPort.MenuText("WAITING FOR PLAYER", "等待玩家加入");
                     name.Text = LobbyBoardPort.FitLobbyLabel(name, label);
                     name.Color = !entry.Present || entry.Reconnecting ? LobbyBoardPort.LobbyMuted
