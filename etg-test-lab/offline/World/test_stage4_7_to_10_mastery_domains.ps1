@@ -71,6 +71,8 @@ $members = @(
     [regex]::Match((Source EnvironmentState), '(?ms)^    internal sealed class EnvironmentReplayQueueCore\s*\{.*?^    \}').Value
     $drain
     $receiveAck
+    [regex]::Match((Source ChestPreview), 'private const byte EnvironmentChestPreview = [^;]+;').Value
+    'void HandleChestPreviewAck(byte[] packet, uint txn) { throw new InvalidOperationException("trap sent chest preview"); }'
     'void ApplyChestAcquisition(byte[] packet, uint txn) { throw new InvalidOperationException("trap sent chest action"); }'
     @"
     void AdmitTrap(byte[] packet, Peer connection)

@@ -50,6 +50,7 @@ $cu = Owner EtgMultiplayerCurrency.cs
 $personalTick = @((Member $cu TickCurrency).Body.Statements | Where-Object { $_.ToString().Contains('TickPersonalCoinCredits(') })
 if ($personalTick.Count -ne 1) { throw 'Expected one personal credit retry block' }
 $state = Owner EtgMultiplayerCurrencyState.cs EtgMultiplayerCurrencyState
+$view = Owner EtgMultiplayerCurrencyWorldView.cs WorldCoinPresentation
 $pick = Owner EtgMultiplayerPickups.cs
 $rec = Owner EtgMultiplayerRecoveryCompletion.cs
 $protocol = Owner EtgMultiplayerProtocol.cs WireProtocol
@@ -60,6 +61,7 @@ $stateNames = 'coinTerminals clientClaims coinIncomeProgress coinClaimLogBurst c
 $currencyConstants = 'CoinClaimPacketSize CoinGrantPacketSize CoinGrantAckPacketSize CoinResultPacketSize CoinClaimAttemptBudget CoinClaimSlowRetrySeconds CoinClaimRetrySeconds CoinRejectedTouchRetrySeconds CoinClaimPoseFreshSeconds CoinClaimMaxDistanceSq CoinMagnetMaxDistanceSq CoinPhaseCollected CoinPhaseGrounded AckDurable AckInMemory AckNeedBaseline AckRecoverRequired MsgCoinResult MsgCoinGrantAck CoinSpawnResendWindowSeconds CoinSpawnPacketSize MsgCoinClaim MsgCoinGrant MsgCoinSpawn'
 $code = @(
     'using System; using System.Net; using System.Collections.Generic; using System.Reflection; using System.Runtime.InteropServices; using UnityEngine; using Dungeonator; using HarmonyLib;'
+    'using WorldCoin = EtgMultiplayer.EtgMultiplayerPlugin.WorldCoin; using Port = EtgMultiplayer.EtgMultiplayerPlugin.WorldCoinViewPort;'
     'namespace BepInEx { }'
     (Unit CoinWire.cs).Members[0].ToString()
     (Unit PickupWire.cs).Members[0].ToString()
@@ -75,6 +77,10 @@ $code = @(
     (Unit EtgMultiplayerProjectileWire.cs).Members[0].ToString()
     'namespace EtgMultiplayer { internal sealed partial class EtgMultiplayerCurrencyState {'
     Members $state $stateNames
+    Members $state 'pendingCoinExpirations personalSpawnedCoinIds rejectedCoinObjects'
+    '} internal static class WorldCoinPresentation {'
+    Members $view 'IsPersonalCoinExpired RetireCoinView'
+    ($view.Members | Where-Object { $_.Identifier.ValueText -ceq 'TryExpireWorldCoin' -and $_.ParameterList.Parameters.Count -eq 2 }).ToString()
     '} internal static class WireProtocol {'
     Members $protocol 'CompatibilityRevision Revision BasePacketSize'
     '} internal static class WireSessionKey {'
@@ -93,6 +99,10 @@ $code = @(
     Members (Owner EtgMultiplayerSession.cs) PeerTimeout
     Members $cu "$currencyConstants currencyState WorldCoin PendingIncomeCommit PendingPersonalCoinCredit CoinNativeWords BuildCoinClaim BuildCoinSpawn BuildCoinGrant CoinWirePose NextCoinClaimId"
     Members $cu 'CoinDeliveryAttemptBudget CoinDeliverySlowRetrySeconds'
+    Members $cu CoinPhaseExpired
+    'internal struct WorldCoinViewPort {'
+    Members (Member (Owner EtgMultiplayerPickupState.cs) WorldCoinViewPort) CoinPhaseExpired
+    'internal static void Destroy(GameObject go) { go.SetActive(false); } }'
     "private void RetryCredits(float now) { $($personalTick[0].ToString()) }"
     Members (Owner EtgMultiplayerCombat.cs) 'StatsBytes IsFinite'
     Members $rec 'LocalWallet WalletFor IncomeBranch IncomeApplicationReady CommitContentHash PutIncomeWord32 PutIncomeWord64'

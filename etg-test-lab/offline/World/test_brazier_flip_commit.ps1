@@ -36,6 +36,8 @@ $members = @(
     Project $views 'PublishEnvironmentState BuildEnvironmentStatePacket'
     Project $ports 'FindSimpleSecretSwitch FindInteractableDoor FindInvisibleBridge TryStartCrushDoor PublishTrapTriggered TryBurstFlamePipe PublishFlamePipeBurst ApplyBrazierBreak TryStartHostAlarmMushroom ApplySimpleSecretSwitch PublishSimpleSecretSwitch InteractableDoorIsOpen InteractableDoorCanOpen ApplyInteractableDoor PublishInteractableDoor AdvanceHostInvisibleBridge'
     Project $ports 'IsNpcPersonalVariantPacket SettleChestKey LogChestDiagThrottled CompleteBigShotgun CompleteNpcPersonalVariant ApplyModuleRevisionAck ApplyChestAcquisition ClearPredictedCheeseEat RecordKnownUnknownBreakable ReplayRejectedModuleTrigger EnvironmentLogThrottled'
+    Project 'World/EtgMultiplayerChestPreview' 'EnvironmentChestPreview'
+    Project $ports 'HandleChestPreviewAck'
 )
 $admit = Project $requests 'HandleEnvironmentRequest'
 $admit = $admit.Substring($admit.IndexOf('EnvironmentTransactionLedger ledger = connection.environmentLedger;'))

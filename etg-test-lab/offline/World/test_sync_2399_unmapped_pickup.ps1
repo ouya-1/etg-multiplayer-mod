@@ -104,7 +104,7 @@ public partial class EtgMultiplayerPlugin {
     Dictionary<int, PendingDrop> pendingDrops = new Dictionary<int, PendingDrop>();
     HashSet<int> retiredPickupObjects = new HashSet<int>();
     Dictionary<int, NetPickup> netPickupsByObject = new Dictionary<int, NetPickup>();
-    Dictionary<PickupObject, PersonalLootTemplate> ratChestDrops = new Dictionary<PickupObject, PersonalLootTemplate>();
+    Dictionary<PickupObject, PersonalLootTemplate> chestDrops = new Dictionary<PickupObject, PersonalLootTemplate>();
     void ResetCoinPickupLatch(CurrencyPickup coin) {}
     NpcPersonalRewardSource NpcPersonalSource(PickupObject p) { return null; }
     bool CanUseLocalNpc(PlayerController p) { return true; }

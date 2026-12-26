@@ -1367,6 +1367,8 @@ namespace EtgMultiplayer
                 && (!clientRecoveryRequired || clientRecoveryApplied)
                 && !clientHostResumeRequired && gm != null && gm.PrimaryPlayer != null
                 ? floor.arkReset : (byte)0;
+            // 清场会还原临时的 IsEndTimes。首个有效方舟描述符到达时就保存，后续过去复用同一份装备。
+            if (arkReset != 0) CapturePreArkLoadoutSnapshot();
             TraceFloorTransition("superseded", true);
             // A newer descriptor supersedes the old readiness waiter, not the native coroutine.
             // Tick still waits for gm.IsLoadingLevel before invoking the new destination.
@@ -2256,8 +2258,6 @@ namespace EtgMultiplayer
                 if (arkReset != 0 && !clientHostResumeRequired
                     && (!clientRecoveryRequired || clientRecoveryApplied) && arkPlayer != null)
                 {
-                    if (gm.CurrentLevelOverrideState == GameManager.LevelOverrideState.END_TIMES)
-                        CapturePreArkLoadoutSnapshot();
                     ResetArkPlayer(arkPlayer, arkReset);
                     if (clientRecoveryRequired && arkReset == 1) clientRecoveryProgress.RecordArkFactoryReset();
                 }

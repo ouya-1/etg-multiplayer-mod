@@ -29,6 +29,11 @@
             return packet != null && packet.Length > 25 && packet[25] >= 1 && packet[25] <= 3;
         }
 
+        internal static bool IsForcedMajorBreak(bool forceDamageOverride, float damage)
+        {
+            return forceDamageOverride && damage >= 100000f;
+        }
+
         internal static bool IsIdempotentBreakRequest(byte[] packet, int packetSize, byte damagedStatus,
             byte minorKind, byte majorKind, byte objectKind)
         {
@@ -36,7 +41,7 @@
             byte kind = packet[25];
             if (kind == minorKind || kind == objectKind) return true;
             if (kind == majorKind)
-                return (packet[27] & 4) != 0 && System.BitConverter.ToSingle(packet, 28) >= 100000f;
+                return IsForcedMajorBreak((packet[27] & 4) != 0, System.BitConverter.ToSingle(packet, 28));
             return false;
         }
     }

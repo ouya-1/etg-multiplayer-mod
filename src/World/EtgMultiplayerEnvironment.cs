@@ -1003,7 +1003,11 @@ namespace EtgMultiplayer
             else TickHostTablePush(dt);
             DrainEnvironmentReplays(EnvironmentReplayDrainPerFrame);
             TickHostEnvironmentRequests();
-            if (!IsClient) TickEnvironmentConvergence();
+            if (!IsClient)
+            {
+                TickHostSponges();
+                TickEnvironmentConvergence();
+            }
             environmentState.environmentSnapshotTimer -= dt;
             if (environmentState.environmentSnapshotTimer <= 0f && environmentState.environmentMaintenanceStage < 0) environmentState.environmentMaintenanceStage = 0;
             switch (environmentState.environmentMaintenanceStage)

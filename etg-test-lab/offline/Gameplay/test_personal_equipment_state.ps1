@@ -15,7 +15,7 @@ $cases=foreach($path in (Join-Path $loot 'EtgMultiplayerPickups.cs'),(Join-Path 
     $tree=[Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText($path)).GetRoot()
     $tree.Members[0].Members[0].Members | Where-Object {
         $_.Identifier.ValueText -in 'ObserveLocalDrop','ConvertedPedestalMimicGuard','BossPedestalContentsPostfix','RollPersonalRewardState',
-            'CreatePedestalPickup','HandlePickupClaim','HostPedestalMimicFlagPostfix' -or
+            'ResolvePersonalRewardState','CreatePedestalPickup','HandlePickupClaim','HostPedestalMimicFlagPostfix' -or
         $_.Declaration.Variables.Identifier.ValueText -in 'personalRewardRolls','personalSlotSeenPickups'
     } | ForEach-Object ToString
 }

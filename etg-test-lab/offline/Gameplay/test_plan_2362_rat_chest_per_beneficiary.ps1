@@ -29,7 +29,7 @@ if ($open -match '__instance\.contents\s*=' -or
     $environment -notmatch 'transpiler: new HarmonyMethod\(hooks, "RatChestInteractTranspiler"\)' -or
     (Member $npc 'InstallNpcPersonalRewardHooks') -cnotmatch 'harmony\.Patch\(AccessTools\.Method\(typeof\(Chest\), "SpewContentsOntoGround", new Type\[\] \{ typeof\(List<Transform>\) \}\),\s*ilmanipulator: new HarmonyMethod\(hooks, "NpcPersonalChestSpewILManipulator"\)\);' -or
     (Member $npc 'NpcPersonalChestSpewILManipulator') -cnotmatch 'wrapper = il\.Import\(typeof\(EtgMultiplayerPlugin\)\.GetMethod\("NpcPersonalChestSpewLoot",\s*new Type\[\] \{ typeof\(List<GameObject>\), typeof\(Vector3\), typeof\(Chest\) \}\)\);\s*il\.IL\.InsertBefore\(site, il\.IL\.Create\(Mono\.Cecil\.Cil\.OpCodes\.Ldarg_0\)\);\s*site\.Operand = wrapper;' -or
-    $world -notmatch 'pendingRatChests\.Clear\(\);\s*ratChestDrops\.Clear\(\);') {
+    $world -notmatch 'pendingRatChests\.Clear\(\);' -or $world -notmatch 'chestDrops\.Clear\(\);') {
     throw 'Rat chest authority or lifecycle wiring changed'
 }
 $members = @(
@@ -48,11 +48,25 @@ $members = @(
     Member $dedup 'CollectLocalPlayerOwnedIds'
     Member $dedup 'CollectPersonalSlotOwnedIds'
     Extract $world '        private const int PersonalLootTemplateCapacity = 256;'
-    foreach ($name in 'PersonalLootTemplate','TrackRatChestDrop','RatChestRewardForOwner',
+    foreach ($name in 'PersonalLootTemplate','TrackPersonalChestDrop','RatChestRewardForOwner',
         'RegisterPersonalWorldLoot','HasPendingRatReward','TryRememberPersonalLootTemplate',
         'IsPendingPersonalLoot','MaterializePersonalLoot','BackfillPersonalLootForLateJoins',
-        'RollPersonalRewardState') { Member $world $name }
-    Extract $world '        private readonly Dictionary<Chest, int> pendingRatChests = [^\r\n]+\r?\n        private readonly Dictionary<PickupObject, PersonalLootTemplate> ratChestDrops = [^\r\n]+'
+        'RollPersonalRewardState','ResolvePersonalRewardState') { Member $world $name }
+    Get-T3Members WorldLoot 'pendingRatChests previewedChests chestDrops'
+    Get-T3Members WorldLoot 'RollRewardPickupId RolledForAnySlot'
+    Get-T3Members PersonalLootDedup 'ReleasePersonalLootSlot'
+    Get-T3Members ChestPreview 'EnvironmentChestPreview OrbitalPreviewTarget CompanionPreviewTarget ClientChestPreview clientChestPreview
+        UsesPersonalChestLoot ChestPreviewPrefix HandleChestPreviewRequest PreviewChestItem HandleChestPreviewAck'
+    Get-T3Members Environment 'EnvironmentChest EnvironmentPacketSize MsgEnvironmentState MsgEnvironmentAck
+        EnvironmentAckApplied EnvironmentAckUnknown ClientEnvironmentRequest EnvironmentRequestRetryInterval EnvironmentDamaged EnvironmentMajor'
+    Get-T3Members EnvironmentRequests 'BuildEnvironmentRequestPacket RegisterEnvironmentRequest'
+    'static class ProjectileWire {'
+    Get-T3Members ProjectileWire 'FloatBits WriteUInt16 WriteUInt32 WriteSingle' ProjectileWire
+    '} void ReceivePreview(byte[] packet,Peer connection) {'
+    Get-T3Statements (Get-T3Member EnvironmentRequests HandleEnvironmentRequest) 'if:packet[25] == EnvironmentChestPreview'
+    'throw new Exception("preview request not routed"); } void ReceivePreviewAck(byte[] packet) { uint txn=BitConverter.ToUInt32(packet,8);'
+    Get-T3Statements (Get-T3Member EnvironmentRequests HandleEnvironmentAck) 'if:packet[25] == EnvironmentChestPreview'
+    'throw new Exception("preview response not routed"); }'
 ) -join [Environment]::NewLine
 $sharing = Get-T3Member CoinAttract SharingPort
 $adapter = foreach ($name in 'Host','Owner','Pedestal','Definition') { (Get-T3Node $sharing $name SharingPort).ToString() }
@@ -66,6 +80,7 @@ using System.Linq;
 using System.Text;
 using System.Reflection;
 using System.Reflection.Emit;
+using System.Runtime.InteropServices;
 using Port = EtgMultiplayer.EtgMultiplayerPlugin.CurrencyClaimPort;
 $rules
 $([IO.File]::ReadAllText((Source-File 'PickupWire.cs')))
@@ -74,7 +89,7 @@ $(Source PickupOutcomeCapacityGateCore)
 $($counters.Substring($counters.IndexOf('namespace EtgMultiplayer')))
 $($pickupIdentity.Substring($pickupIdentity.IndexOf('namespace EtgMultiplayer')))
 namespace UnityEngine {
-    static class Random { public static float value = 0.25f; }
+    static class Random { public static float value = 0.25f; public struct State { public int draws; } public static State state; }
     static class Object { public static T Instantiate<T>(T source, object position, object rotation) { return source; } }
 }
 namespace EtgMultiplayer
@@ -84,6 +99,7 @@ namespace EtgMultiplayer
 $members
         partial void CollectPersonalSlotOwnedIds(int slot, HashSet<int> owned);
         static class AccessTools {
+            public static FieldInfo Field(Type type, string name) { return type.GetField(name); }
             public static MethodInfo Method(Type t, string name, Type[] args = null) {
                 return t.GetMethod(name, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static |
                     BindingFlags.Instance, null, args ?? new Type[]{typeof(PlayerController),typeof(int),typeof(Chest)}, null);
@@ -96,15 +112,19 @@ $members
             public CodeInstruction MoveLabelsFrom(CodeInstruction i) { return this; }
             public CodeInstruction MoveBlocksFrom(CodeInstruction i) { return this; }
         }
-        class Vector3 {} class Vector2 {
+        class Vector3 {} internal class Vector2 {
+            public Vector2() {}
+            public Vector2(float x, float y) { this.x=x; this.y=y; }
+            public static Vector2 operator -(Vector2 a, Vector2 b) { return new Vector2(a.x-b.x,a.y-b.y); }
+            public float sqrMagnitude { get { return x*x+y*y; } }
             public static Vector2 zero = new Vector2(); public float x,y;
             public RoomHandler GetAbsoluteRoom() { return null; }
         }
-        class RoomHandler {} class Renderer {}
+        internal class RoomHandler {} class Renderer {}
         class Quaternion { public static object identity = new object(); }
         class Time { public static float unscaledTime=1; }
         class RewardPedestal {}
-        class GenericLootTable { public int id; }
+        partial class GenericLootTable { public int id; }
         class LootData {
             public GenericLootTable lootTable; public int rolls; public bool throwOnRoll;
             public GameObject GetItemForPlayer(PlayerController p, GenericLootTable table,
@@ -112,7 +132,7 @@ $members
                 rolls++;
                 if (throwOnRoll) throw new InvalidOperationException("injected roll exception");
                 if (table.id==0) return null;
-                return new GameObject { pickup = new PickupObject { PickupObjectId=table.id } };
+                return new GameObject { pickup = PickupObjectDatabase.GetById(table.id) };
             }
         }
         class RewardManager {
@@ -125,15 +145,15 @@ $members
             public RewardManager RewardManager = new RewardManager(); public ChestData Dungeon;
             public PlayerController PrimaryPlayer = new PlayerController(); public PlayerController[] AllPlayers;
         }
-        class Chest {
+        partial class Chest {
             public enum SpecialChestIdentifier { NORMAL, RAT }
             public enum GeneralChestType { ITEM, WEAPON }
             public SpecialChestIdentifier ChestIdentifier; public GeneralChestType ChestType;
-            public List<int> forceContentIds = new List<int>(); public bool IsRainbowChest, IsGlitched;
+            public List<int> forceContentIds = new List<int>(); public bool IsRainbowChest, IsGlitched, IsBroken;
             public LootData lootTable = new LootData();
         }
         class Transform { public Vector2 position = new Vector2(); }
-        class PickupObject {
+        partial class PickupObject {
             public int PickupObjectId; public Transform transform = new Transform();
             public bool IsBeingSold, IgnoredByRat, ClearIgnoredByRatFlagOnPickup;
             public T GetComponentInParent<T>() where T:class { return null; }
@@ -147,7 +167,7 @@ $members
         class PassiveItem : PickupObject {} class PlayerItem : PickupObject {}
         class GunInventory { public List<Gun> AllGuns = new List<Gun>(); }
         class Health { public bool HasCrest, IsDead; }
-        class PlayerController {
+        partial class PlayerController {
             public GunInventory inventory = new GunInventory(); public Health healthHaver = new Health(); public bool IsGhost;
             public List<PassiveItem> passiveItems = new List<PassiveItem>();
             public List<PlayerItem> activeItems = new List<PlayerItem>();
@@ -156,7 +176,7 @@ $members
             }
         }
         class PlayerVitals { public string equipText; }
-        class GlobalItemIds { public const int CathedralCrest=901, Spice=902; }
+        class GlobalItemIds { public const int CathedralCrest=901, Spice=902, UnfinishedGun=903, FinishedGun=904; }
         class GameObject {
             public PickupObject pickup;
             public T GetComponent<T>() where T:class { return pickup as T; }
@@ -186,12 +206,14 @@ $members
             $(Extract $rainbow '^        internal bool HasSelected\(Guid owner\).*?^        \}')
         }
         class PickupObjectDatabase {
+            public static bool HasInstance=true;
             public static PickupObject GetById(int id) {
-                if (id==801) return new Gun { PickupObjectId=id };
+                if (id==801 || id==804) return new Gun { PickupObjectId=id };
+                if (id==805 || id==806) return new PlayerItem { PickupObjectId=id };
                 return new PickupObject { PickupObjectId=id };
             }
         }
-        static byte EquipmentKind(PickupObject p) { return (byte)(p.PickupObjectId==801 ? 1 : 2); }
+        static byte EquipmentKind(PickupObject p) { return (byte)(p is Gun ? 1 : p is PlayerItem ? 3 : 2); }
         static PickupState CapturePickupState(PickupObject p) {
             return new PickupState { pickupId=p.PickupObjectId, kind=EquipmentKind(p) };
         }
@@ -207,7 +229,6 @@ $members
         Dictionary<int, HashSet<int>> personalSlotSeenPickups = new Dictionary<int, HashSet<int>>();
         Dictionary<string, Dictionary<int,int>> personalRewardRolls = new Dictionary<string, Dictionary<int,int>>();
         List<PersonalLootTemplate> personalLootTemplates = new List<PersonalLootTemplate>();
-        int RollRewardPickupId(PickupState s, int slot, string token, Dictionary<int,int> rolls) { return 803; }
         bool IsOwnedOrNonGroundPickup(PickupObject p) { return false; }
         Guid participantId { get { return ParticipantForSlot(0); } }
         void LogPickupStateBlockThrottled(PickupObject pickup) {}
@@ -243,9 +264,12 @@ $members
             public void MidGameDeserialize(List<object> values) {}
         }
         class CompatPickupWireMap {
-            $(Get-T3Members CompatWireMap 'FirstExternal GroundExternalIdFlag GroundExternalGunLinkFlag CatalogStamp toWire localGuns ToWirePickupId' CompatPickupWireMap)
+            $(Get-T3Members CompatWireMap 'FirstExternal GroundExternalIdFlag GroundExternalGunLinkFlag CatalogStamp toWire fromWire localGuns ToWirePickupId FromWirePickupId' CompatPickupWireMap)
             public CompatPickupWireMap() {
-                foreach (int id in new[]{626,662,663,667,700,801,802,803}) toWire.Add(id,id);
+                foreach (int id in new[]{626,662,663,667,700,801,802,803,804,805,806,807}) {
+                    int wire = id == 807 ? 912 : id;
+                    toWire.Add(id,wire); fromWire.Add(wire,id);
+                }
             }
         }
         CompatPickupWireMap pickupWireMap = new CompatPickupWireMap();
@@ -253,7 +277,8 @@ $members
         const byte ProtocolRevision=255;
         const uint Magic=0x4D475445;
         const float PeerTimeout=10;
-        internal class Peer { public Guid participantId; public int assignedSlot,handle; public float lastRx; }
+        internal class Peer { public Guid participantId; public int assignedSlot,handle; public float lastRx;
+            public uint originBinding=42; public bool hasPos=true; public Vector2 netPos=Vector2.zero; }
         Dictionary<int,Peer> peers = new Dictionary<int,Peer>(), participants = new Dictionary<int,Peer>();
         void JoinThrough(int slot) {
             while (lastSlot<slot) {
@@ -292,12 +317,13 @@ $members
             var owner=new byte[16]; Array.Copy(packet,24,owner,0,16);
             Check(IsCompletePickupStatePacket(packet) && packet[4]==PickupWire.Spawn && packet[22]==0 && packet[23]==0
                 && BitConverter.ToInt32(packet,8)==entry.netId && new Guid(owner)==entry.owner
-                && BitConverter.ToUInt16(packet,PickupWire.HeaderSize)==expectedId
+                && BitConverter.ToUInt16(packet,PickupWire.HeaderSize)==pickupWireMap.ToWirePickupId(expectedId)
                 && packet[PickupWire.HeaderSize+2]==EquipmentKind(entry.pickup),"wrong outbound pickup slot "+slot);
         }
 
         bool hosting=true, verboseLogs, ClientRecoveryBlocked, CheckpointLocalBlocked, localDowned, settlementPending, settlementFinalized;
-        int myFloor, mySlot, directPrefabGrantDepth;
+        byte mySlot;
+        int myFloor, directPrefabGrantDepth;
         class EmptyBottleItem : PickupObject {}
         class CurrencyPickup : PickupObject {}
         class KeyBulletPickup : PickupObject { public bool IsRatKey; }
@@ -491,15 +517,15 @@ $members
                 "pedestal displaced pinned Rat history");
             var chest=p.Open(667,true,true);
             p.BackfillPersonalLootForLateJoins();
-            Check(p.ratChestDrops.Count==1 && p.personalLootTemplates[0]==oldest &&
+            Check(p.chestDrops.Count==1 && p.personalLootTemplates[0]==oldest &&
                 p.personalLootTemplates.Count==PersonalLootTemplateCapacity && p.netPickupsById.Count==0,
                 "overflow displaced a pending retry or exceeded cap");
-            PickupObject original=new List<PickupObject>(p.ratChestDrops.Keys)[0];
+            PickupObject original=new List<PickupObject>(p.chestDrops.Keys)[0];
             Check(p.IsPendingPersonalLoot(original),"overflow original exposed");
             oldest.ratRollRetryAt.Clear();
             p.BackfillPersonalLootForLateJoins();
             Check(p.personalLootTemplates.Count==PersonalLootTemplateCapacity && !p.personalLootTemplates.Contains(oldest)
-                && p.ratChestDrops.Count==0 && !p.IsPendingPersonalLoot(original) && p.hostRetired &&
+                && p.chestDrops.Count==0 && !p.IsPendingPersonalLoot(original) && p.hostRetired &&
                 p.Drop(0)==801 && chest.lootTable.rolls==1,"overflow did not recover");
         }
         static void CheckPublication() {
@@ -547,6 +573,7 @@ $members
             Check(!host.FilterEquipmentPickup(original,player) && host.acquired.Count==1,"retired original acquired twice");
         }
         public static string Run() {
+            CheckChestPreviews();
             CheckPublication();
             CheckPickupGate();
             // Backfill must consult this exact chest's owner set rather than suppressing everyone.
@@ -625,10 +652,11 @@ $members
             Check(ShouldReplaceWholeRatChest(GameManager.Instance.PrimaryPlayer,667,normal),"multi-ID bypassed");
             normal.forceContentIds.RemoveAt(1); a.sessionStarted=false;
             Check(ShouldReplaceWholeRatChest(GameManager.Instance.PrimaryPlayer,667,normal),"offline bypassed");
-            return "PASS #2362 C# 5: tracked owner definitions, snapshot retry, late join, pickup gate and commit; Rat, Rainbow, roll and creation retries, eviction, non-Rat and offline.";
+            return "PASS C# 5 personal chest previews through owner publication, slot reuse and retries, Rat, Rainbow, pickup gate, eviction, non-Rat and offline.";
         }
     }
 }
 "@
+$code += [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'PersonalChestPreviewTests.cs'))
 Add-Type -TypeDefinition $code -CompilerOptions '/langversion:5','/nowarn:0649'
 [EtgMultiplayer.EtgMultiplayerPlugin]::Run()

@@ -386,7 +386,9 @@ namespace EtgMultiplayer
                 // identity, value and terminal state stay host-authoritative
                 // either way, so an old sample must not turn a real pickup into a
                 // rejection.
-                claimerPos = player.lastPos;
+                // The pose stream carries the transform origin. Match the magnet
+                // and the touch's CenterPosition using the synced hitbox offset.
+                if (!port.TryCoopPosition(slot, out claimerPos)) claimerPos = player.lastPos;
                 claimerFloor = player.floor;
                 poseAge = Time.unscaledTime - player.poseUpdatedAt;
                 if (poseAge > Port.CoinClaimPoseFreshSeconds

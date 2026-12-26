@@ -135,12 +135,15 @@ public class EtgMultiplayerPlugin {
     static bool IsFinite(float value) { return !float.IsNaN(value) && !float.IsInfinity(value); }
     uint transactions;
     int builds, sends;
+    bool IsBreakableEnvironmentKind(byte kind) { return kind == EnvironmentMajor || kind == EnvironmentMinor; }
+    bool SuppressBreakableHit(byte kind, int id, float damage, bool force) { return false; }
     uint ResolveEnvironmentTransaction() { return ++transactions; }
     byte[] BuildEnvironmentRequestPacket(int id,byte kind,float damage,Vector2 position,uint txn,Vector2 direction,bool enemy,bool explosion,bool force) {
         builds++;
         return BitConverter.GetBytes(damage);
     }
     void DispatchEnvironmentRequest(byte[] packet,int id,uint txn) {
+        if (txn == 0) txn = ResolveEnvironmentTransaction();
         if (id != 17 || txn != ++sends || BitConverter.ToSingle(packet,0) != 2.5f) throw new Exception("unexpected damage request");
     }
     void DropCursePotState(Component item) {}

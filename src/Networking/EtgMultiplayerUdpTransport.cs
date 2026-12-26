@@ -21,6 +21,7 @@ namespace EtgMultiplayer
         private TransportState state = TransportState.Closed;
         private int maxDatagramBytes = 65507;   // UDP 理论上限；实际发送仍受 DatagramBudget 约束
         private readonly byte[] receiveBuffer = new byte[65536];
+        private readonly EndPoint receiveTemplate = new IPEndPoint(IPAddress.Any, 0);
         private readonly ReceivedPacketPool packetPool = new ReceivedPacketPool();
 
         // 接收时刻的来源。默认是 Unity 的实时钟（产品路径）；离线合同测试注入自己的时钟，
@@ -200,7 +201,9 @@ namespace EtgMultiplayer
             catch (SocketException) { ReceivesRefusedClosed++; return ReceiveResult.Fatal; }
             catch (ObjectDisposedException) { ReceivesRefusedClosed++; return ReceiveResult.Fatal; }
             if (available <= 0) return ReceiveResult.Empty;
-            EndPoint from = new IPEndPoint(IPAddress.Any, 0);
+            // Mono replaces the ref via EndPoint.Create. Reuse only the IPv4 template,
+            // never a sender retained by a queued packet or peer handle.
+            EndPoint from = receiveTemplate;
             int count;
             // Game Mono's UdpClient.Receive allocates 64 KiB before copying each datagram.
             try { count = client.Client.ReceiveFrom(receiveBuffer, ref from); }

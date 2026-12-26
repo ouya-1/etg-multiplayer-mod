@@ -59,6 +59,9 @@ namespace EtgMultiplayer
 
         private const byte PassiveGooperSynergyTrapAction = 0xE4;
 
+        private const int SpongePickupId = 452;
+        private const float SpongeInterval = 0.15f;
+
         private const byte WingsRollGoopTrapAction = 0xE3;
 
         private const byte IgniteGoopCircleTrapAction = 0xE2;
@@ -71,6 +74,8 @@ namespace EtgMultiplayer
 
         private sealed class SynergySendCadence
         {
+            internal float clientSpongeLastRunAt = -999f;
+            internal float hostSpongeLastRunAt = -999f;
             internal float clientPassiveGooperLastSentAt = -999f;
             internal float clientWingsGoopLastSentAt = -999f;
             internal float clientJetpackIgniteLastSentAt = -999f;
@@ -595,6 +600,37 @@ namespace EtgMultiplayer
             return false;
         }
 
+        private static bool IsContinuousSponge(PassiveGooperItem item)
+        {
+            return item.PickupObjectId == SpongePickupId && item.IsDegooperator
+                && item.condition == PassiveGooperItem.Condition.Always;
+        }
+
+        // Sponge follows its holder. A retry of a sampled position can arrive
+        // rooms later, so drive the continuous effect from the current host view.
+        private void TickHostSponges()
+        {
+            float now = Time.unscaledTime;
+            if (now - synergySendCadence.hostSpongeLastRunAt < SpongeInterval) return;
+            synergySendCadence.hostSpongeLastRunAt = now;
+            if (remotePlayers.Count == 0 || !PickupObjectDatabase.HasInstance) return;
+            PassiveGooperItem sponge = PickupObjectDatabase.GetById(SpongePickupId) as PassiveGooperItem;
+            if (sponge == null || !IsContinuousSponge(sponge)) return;
+            foreach (int slot in remotePlayers.Keys) TryClearRemoteSponge(slot, sponge);
+        }
+
+        private bool TryClearRemoteSponge(int slot, PassiveGooperItem sponge)
+        {
+            PlayerVitals vitals;
+            Vector2 center;
+            if (slot <= 0 || IsCoopDown(slot) || !playerVitals.TryGetValue(slot, out vitals)
+                || Time.unscaledTime - vitals.lastPacket > 1.5f
+                || !MasteryHiddenFloorRules.EquipTextContainsPickupId(vitals.equipText, SpongePickupId)
+                || !TryCoopPosition(slot, out center)) return false;
+            DeadlyDeadlyGoopManager.DelayedClearGoopsInRadius(center, sponge.goopRadius);
+            return true;
+        }
+
         private static bool ClientPassiveGooperDoGoopPrefix(PassiveGooperItem __instance)
         {
             EtgMultiplayerPlugin plugin = Instance;
@@ -602,13 +638,22 @@ namespace EtgMultiplayer
             if (!__instance.IsDegooperator) return true;
             PlayerController primary = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
             if (__instance.Owner == null || __instance.Owner != primary) return true;
+            if (IsContinuousSponge(__instance))
+            {
+                // Keep the native AIR_SOFT ammo calculation on its own cadence.
+                float now = Time.unscaledTime;
+                if (now - plugin.synergySendCadence.clientSpongeLastRunAt < SpongeInterval
+                    || plugin.IsCoopDown(plugin.mySlot)) return false;
+                plugin.synergySendCadence.clientSpongeLastRunAt = now;
+                return true;
+            }
             return Time.unscaledTime - plugin.synergySendCadence.clientPassiveGooperLastSentAt >= 0.15f;
         }
 
         private static void ClientPassiveGooperDoGoopPostfix(PassiveGooperItem __instance)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (__instance == null || plugin == null) return;
+            if (__instance == null || plugin == null || IsContinuousSponge(__instance)) return;
             PlayerController owner = __instance.Owner;
             PlayerController primary = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
             bool isLocal = owner != null && owner == primary && owner.specRigidbody != null;
@@ -638,42 +683,46 @@ namespace EtgMultiplayer
             {
                 return true;
             }
+            PassiveGooperItem prefab = __instance.EnvironmentPickupPrefab(id) as PassiveGooperItem;
+            if (prefab != null && IsContinuousSponge(prefab))
+            {
+                // Older clients still send this action. Never clear at the stale wire position.
+                byte result = __instance.TryClearRemoteSponge(slot, prefab) ? EnvironmentAckApplied : EnvironmentAckUnknown;
+                __instance.SendEnvironmentAck(source, result, txn, id, 0f);
+                return false;
+            }
             Peer remote;
-            if (__instance.IsCoopDown(slot) || !__instance.remotePlayers.TryGetValue(slot, out remote) || remote == null
+            if (prefab == null || __instance.IsCoopDown(slot) || !__instance.remotePlayers.TryGetValue(slot, out remote) || remote == null
                 || !remote.hasPos || remote.floor != __instance.hostFloorCounter
                 || ((Vector2)remote.netPos - position).sqrMagnitude > 64f)
             {
                 __instance.SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
                 return false;
             }
-            PassiveGooperItem prefab = __instance.EnvironmentPickupPrefab(id) as PassiveGooperItem;
-            if (prefab != null)
+            if (prefab.IsDegooperator)
             {
-                if (prefab.IsDegooperator)
+                DeadlyDeadlyGoopManager.DelayedClearGoopsInRadius(position, prefab.goopRadius);
+            }
+            else
+            {
+                GoopDefinition goop = prefab.goopType;
+                if (useSynergyGoop && prefab.Synergies != null && prefab.Synergies.Length > 0
+                    && prefab.Synergies[0] != null && prefab.Synergies[0].overrideGoopType != null)
                 {
-                    DeadlyDeadlyGoopManager.DelayedClearGoopsInRadius(position, prefab.goopRadius);
+                    goop = prefab.Synergies[0].overrideGoopType;
                 }
-                else
+                if (goop != null)
                 {
-                    GoopDefinition goop = prefab.goopType;
-                    if (useSynergyGoop && prefab.Synergies != null && prefab.Synergies.Length > 0
-                        && prefab.Synergies[0] != null && prefab.Synergies[0].overrideGoopType != null)
+                    DeadlyDeadlyGoopManager mgr = DeadlyDeadlyGoopManager.GetGoopManagerForGoopType(goop);
+                    if (mgr != null)
                     {
-                        goop = prefab.Synergies[0].overrideGoopType;
-                    }
-                    if (goop != null)
-                    {
-                        DeadlyDeadlyGoopManager mgr = DeadlyDeadlyGoopManager.GetGoopManagerForGoopType(goop);
-                        if (mgr != null)
+                        __instance.RunWithFriendlyGoopAuthor(() =>
                         {
-                            __instance.RunWithFriendlyGoopAuthor(() =>
-                            {
-                                if (prefab.condition == PassiveGooperItem.Condition.OnDamaged)
-                                    mgr.TimedAddGoopCircle(position, prefab.goopRadius);
-                                else
-                                    mgr.AddGoopCircle(position, prefab.goopRadius);
-                            });
-                        }
+                            if (prefab.condition == PassiveGooperItem.Condition.OnDamaged)
+                                mgr.TimedAddGoopCircle(position, prefab.goopRadius);
+                            else
+                                mgr.AddGoopCircle(position, prefab.goopRadius);
+                        });
                     }
                 }
             }

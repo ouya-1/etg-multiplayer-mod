@@ -171,8 +171,9 @@ public sealed class W611Probe {
     readonly Dictionary<int, uint> dispenserBottles = new Dictionary<int, uint>();
     readonly List<int> bossRewardRooms=new List<int>(), adoptedSecretRooms=new List<int>(), clientSecretRoomSpawns=new List<int>(),
         clientSweptSecretRooms=new List<int>(), convertedBossPedestals=new List<int>(), personalRewardRolls=new List<int>(),
-        pendingRatChests=new List<int>(), ratChestDrops=new List<int>(),
+        pendingRatChests=new List<int>(), previewedChests=new List<int>(), chestDrops=new List<int>(),
         pendingRoomClearDrops=new List<int>(), recentOwnerClears=new List<int>();
+    object clientChestPreview;
     sealed class Tail { public float clientSecretRoomSweepTimer; }
     readonly Tail worldLootTail = new Tail();
     int currencySpawnDepth;

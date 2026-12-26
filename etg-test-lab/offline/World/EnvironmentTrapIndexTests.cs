@@ -110,7 +110,9 @@ namespace EtgMultiplayer
         private void ProfileRetry() { }
         private bool TrySendQueuedEnvironmentRequest(byte[] packet) { SendWorldPacket(packet, manualPeer); return true; }
         private bool IsTerminalEnvironmentRequest(byte[] packet) { return false; }
-        private bool IsKnownUnknownBreakableRequest(byte[] packet) { return false; }
+        private bool IsBreakableEnvironmentKind(byte kind) { return false; }
+        private bool BreakableInBackoff(byte kind, int id) { throw new NotSupportedException(); }
+        private bool TryStartBreakableSend(byte[] packet, int id, ref uint txn, bool fromQueue = false) { return txn != 0; }
         private bool HasChestKeyEscrow(uint txn) { return false; }
         private bool IsNpcPersonalVariantPacket(byte[] packet) { return false; }
         private void CancelUnsentChestKeys(float now) { }
@@ -120,6 +122,7 @@ namespace EtgMultiplayer
         private void CompleteNpcPersonalVariant(uint txn, byte status) { throw new NotSupportedException(); }
         private void ApplyModuleRevisionAck(ClientEnvironmentRequest request, byte[] packet) { }
         private void ApplyChestAcquisition(byte[] packet, uint txn) { throw new InvalidOperationException("trap sent chest action"); }
+        private void HandleChestPreviewAck(byte[] packet, uint txn) { throw new InvalidOperationException("trap sent chest preview"); }
         private void ClearPredictedCheeseEat(byte[] packet, int id) { }
         private void RecordKnownUnknownBreakable(byte[] packet, int id, bool timedOut = false) { throw new NotSupportedException(); }
         private void ReplayRejectedModuleTrigger(ClientEnvironmentRequest request) { throw new NotSupportedException(); }

@@ -1167,7 +1167,7 @@
         "source",
         "compiler"
       ],
-      "review": "Checks Rat chest ownership, directed pickup publication, retries, late join, pending rejection and pickup commit."
+      "review": "Checks personal chest previews through directed pickup publication, slot reuse, retries, Rat ownership, late join, pending rejection and pickup commit."
     },
     {
       "path": "offline/Gameplay/test_plan_2364_bracket_key.ps1",
@@ -4344,6 +4344,15 @@
       "review": "Exercises Steam membership recovery rejection, ordering and retry exhaustion."
     },
     {
+      "path": "offline/Networking/test_udp_receive_alloc.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "生产 UDP 适配器与收包池，内存套接字交替来源，检查延期包与暖态分配。"
+    },
+    {
       "path": "offline/Networking/test_v05_contracts.ps1",
       "capabilities": [
         "offline",
@@ -7092,7 +7101,12 @@
     {
       "path": "offline/World/test_environment_identity_request_storm.ps1",
       "capabilities": ["offline", "source", "compiler"],
-      "review": "Forge frozen identity, delayed discovery, transaction-specific ACK, bounded timeout and Unknown backoff, authoritative state recovery, adjacent-prop and multi-hit controls without speculative local breaks."
+      "review": "Forge frozen identity, delayed discovery, transaction-specific ACK, sustained Major hits during unrelated spawns, bounded timeout and Unknown backoff, authoritative recovery and independent damage."
+    },
+    {
+      "path": "offline/World/test_passive_gooper.ps1",
+      "capabilities": ["offline", "source", "compiler"],
+      "review": "Checks continuous Sponge clearing at the synchronized holder, local ammo cadence, stale equipment and position, dropping, recovery, and other passive goop actions."
     },
     {
       "path": "offline/Gameplay/test_continuation_companion_world_ready.ps1",

@@ -42,11 +42,6 @@ namespace EtgMultiplayer
             hostMisses.Remove(id);
         }
 
-        internal void ClearAllHostMisses()
-        {
-            hostMisses.Clear();
-        }
-
         internal bool RecordHostMiss(int id, byte kind, float now, bool kindWarm,
             bool budgetBlocked, bool didRebuild, long rebuildSeq)
         {
@@ -105,15 +100,6 @@ namespace EtgMultiplayer
         partial void ResetEnvironmentIdentityStorm()
         {
             environmentIdentityStorm.Reset();
-        }
-
-        partial void SyncHostEnvironmentMissesOnEmptyCache()
-        {
-            if (environmentIdentityStorm.HostTrackedCount > 0
-                && environmentState.environmentIndexMissingUntil.Count == 0)
-            {
-                environmentIdentityStorm.ClearAllHostMisses();
-            }
         }
 
         partial void NoteHostEnvironmentResolveFound(int id)
