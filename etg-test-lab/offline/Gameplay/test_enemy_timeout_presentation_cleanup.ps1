@@ -35,25 +35,6 @@ $cleanup = @($ghost[0].Body.DescendantNodes() |
 if ($cleanup.Count -ne 1) { throw "expected one stale-enemy cleanup loop, found $($cleanup.Count)" }
 
 $cleanupText = $cleanup[0].ToString()
-$required = @(
-    'DropEnemyFlash(gone[i], null);',
-    'DropEnemyStatusVfx(gone[i]);',
-    'DropEnemyLaser(gone[i]);',
-    'DropMeduziRoot(gone[i]);',
-    'DropBossActorVisual(gone[i]);',
-    'RestoreLichCosmic(gone[i]);',
-    'DropMimicBeam(gone[i]);',
-    'DropDaggerReticles(gone[i]);',
-    'DropTreadnaughtPresentation(gone[i]);',
-    'DropBeholsterCharge(gone[i]);',
-    'DropBossChildren(gone[i], true);',
-    'RemoveSpectreView(gone[i]);',
-    'RemoveEnemyState(gone[i]);'
-)
-foreach ($call in $required) {
-    if (!$cleanupText.Contains($call)) { throw "RED: timeout cleanup is missing $call" }
-}
-
 $fixture = @"
 using System;
 using System.Collections.Generic;
@@ -88,7 +69,7 @@ public sealed class EnemyTimeoutCleanupProbe
     private void DropDaggerReticles(int id) { dagger.Remove(id); }
     private void DropTreadnaughtPresentation(int id) { treadnaught.Remove(id); }
     private void DropBeholsterCharge(int id) { beholster.Remove(id); }
-    private void DropBossChildren(int id, bool dropFrame) { children.Remove(id); }
+    private void DropBossChildren(int id, bool dropFrame) { if (dropFrame) children.Remove(id); }
     private void RemoveSpectreView(int id) { spectre.Remove(id); }
     private void DropReplicaBodyParts(int id) { }
     private void DropClientSpecialEnemyReplica(int id) { }
@@ -111,8 +92,11 @@ public sealed class EnemyTimeoutCleanupProbe
         var gone = new List<int> { 1, 2 };
         CLEANUP
         Check(live.SetEquals(new[] { 3 }), "timeout retirement removed a surviving enemy");
-        Check(!ContainsAnyLedger(1) && !ContainsAnyLedger(2), "timeout retirement left an old per-enemy ledger");
-        Check(ContainsAnyLedger(3), "timeout retirement cleared an unrelated enemy");
+        foreach (var ledger in new[] { flash, status, laser, meduzi, bossActor, lich, mimic,
+            dagger, treadnaught, beholster, children, spectre })
+        {
+            Check(ledger.SetEquals(live), "timeout retirement changed an unrelated enemy's presentation");
+        }
     }
 }
 "@
