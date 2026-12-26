@@ -28,7 +28,8 @@ namespace EtgMultiplayer
             state.terminalTrigger = true;
             state.kind = EnvironmentTrap;
             state.position = pipe.transform.position;
-            state.flamePipeEndsAt = BraveTime.ScaledTimeSinceStartup + pipe.TimeToSpew;
+            // HandleBurst advances elapsed before its first yield on both host trigger paths.
+            state.flamePipeEndsAt = BraveTime.ScaledTimeSinceStartup - BraveTime.DeltaTime + pipe.TimeToSpew;
             state.revision++;
             if (state.revision == 0) state.revision = 1;
             if (verboseLogs) LogBoth("Environment publish id=" + id + " kind=" + EnvironmentTrap + " flamePipeBurst revision=" + state.revision);
