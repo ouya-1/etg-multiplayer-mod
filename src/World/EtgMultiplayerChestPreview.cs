@@ -110,7 +110,7 @@ namespace EtgMultiplayer
                     token = "chest:" + hostFloorCounter + ":" + id + ":" + chest.GetInstanceID() };
                 previewedChests.Add(chest, preview);
             }
-            PickupState personal = RollPersonalRewardState(preview.state, slot, preview.token, true);
+            PickupState personal = ResolvePersonalRewardState(preview.state, slot, preview.token, recordSeen: false);
             return pickupWireMap.ToWirePickupId(personal.pickupId);
         }
 

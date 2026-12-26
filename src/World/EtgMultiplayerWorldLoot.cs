@@ -62,7 +62,13 @@ namespace EtgMultiplayer
         // reward token, slot) so a re-publish or recovery replay never re-rolls;
         // only the host ever calls this because clients receive their own
         // owner-scoped definition through the existing pickup protocol.
-        private PickupState RollPersonalRewardState(PickupState original, int slot, string token, bool preview = false)
+        // The Boss Rush pedestal hook intercepts this three-argument settlement entry.
+        private PickupState RollPersonalRewardState(PickupState original, int slot, string token)
+        {
+            return ResolvePersonalRewardState(original, slot, token, recordSeen: true);
+        }
+
+        private PickupState ResolvePersonalRewardState(PickupState original, int slot, string token, bool recordSeen)
         {
             if (original == null || slot <= 0 || slot > MaxPeers) return original;
             // World consumables (hearts, keys, ammo, currency) are exact-copy
@@ -92,7 +98,7 @@ namespace EtgMultiplayer
                 rolled[slot] = pickupId;
             }
             // An unopened chest reserves its own roll, but isn't yet part of the player's loot history.
-            if (!preview && pickupId > 0)
+            if (recordSeen && pickupId > 0)
             {
                 HashSet<int> seenBySlot;
                 if (!personalSlotSeenPickups.TryGetValue(slot, out seenBySlot))

@@ -51,7 +51,7 @@ $members = @(
     foreach ($name in 'PersonalLootTemplate','TrackPersonalChestDrop','RatChestRewardForOwner',
         'RegisterPersonalWorldLoot','HasPendingRatReward','TryRememberPersonalLootTemplate',
         'IsPendingPersonalLoot','MaterializePersonalLoot','BackfillPersonalLootForLateJoins',
-        'RollPersonalRewardState') { Member $world $name }
+        'RollPersonalRewardState','ResolvePersonalRewardState') { Member $world $name }
     Get-T3Members WorldLoot 'pendingRatChests previewedChests chestDrops'
     Get-T3Members WorldLoot 'RollRewardPickupId RolledForAnySlot'
     Get-T3Members PersonalLootDedup 'ReleasePersonalLootSlot'
