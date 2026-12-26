@@ -795,7 +795,14 @@ namespace EtgMultiplayer
             ProjectileWire.WriteSingle(packet, 28, state.hitPoints);
             if (direction != 0) packet[EnvironmentFlipDirectionOffset] = direction;
             if (state.kind == EnvironmentTrap && status == EnvironmentTriggered)
+            {
+                if (state.flamePipeEndsAt.HasValue)
+                {
+                    packet[27] = 1;
+                    ProjectileWire.WriteSingle(packet, 32, Math.Max(0f, state.flamePipeEndsAt.Value - BraveTime.ScaledTimeSinceStartup));
+                }
                 ProjectileWire.WriteUInt32(packet, 36, state.moduleShotHash);
+            }
             if (state.kind == EnvironmentChest && status == EnvironmentChestCarried)
             {
                 packet[EnvironmentFlipDirectionOffset] = state.chestCarrySlot;
@@ -940,6 +947,16 @@ namespace EtgMultiplayer
             // native replay. Never borrow a revision from the other component.
             if (old != null && old.kind == kind && ChestEndFor(kind, status) < ChestEndFor(kind, old.lastStatus))
                 return;
+            float? flamePipeEndsAt = null;
+            if (kind == EnvironmentTrap && status == EnvironmentTriggered && packet[27] == 1)
+            {
+                float remaining = BitConverter.ToSingle(packet, 32);
+                if (!IsFinite(remaining) || remaining < 0f) return;
+                flamePipeEndsAt = BraveTime.ScaledTimeSinceStartup + remaining;
+                if (old != null && old.kind == kind && old.revision == revision && old.lastStatus == status
+                    && old.flamePipeEndsAt.HasValue)
+                    old.flamePipeEndsAt = Math.Min(old.flamePipeEndsAt.Value, flamePipeEndsAt.Value);
+            }
             float fuseEndsAt = 0f;
             if (kind == EnvironmentChest && status == EnvironmentChestFuseLit)
             {
@@ -1038,12 +1055,12 @@ namespace EtgMultiplayer
                         + " revision=" + revision + " pos=" + position);
             }
             EnvironmentState state = new EnvironmentState { id = id, kind = kind, revision = revision,
-                position = position, hitPoints = hitPoints, fuseEndsAt = fuseEndsAt,
+                position = position, hitPoints = hitPoints, fuseEndsAt = fuseEndsAt, flamePipeEndsAt = flamePipeEndsAt,
                 destroyed = status == EnvironmentBroken
                     || (kind == EnvironmentChest && (status == EnvironmentChestFuseExploded || status == EnvironmentChestMimicTransformed)),
                 lastStatus = status,
                 terminalTrigger = kind == EnvironmentDragunBridge && old != null && old.terminalTrigger,
-                coopChest = (packet[27] & 1) != 0, chestRevival = (packet[27] & 2) != 0, truthChest = (packet[27] & 4) != 0,
+                coopChest = kind == EnvironmentChest && (packet[27] & 1) != 0, chestRevival = (packet[27] & 2) != 0, truthChest = (packet[27] & 4) != 0,
                 bossRewardChest = birth, bossRewardChestSpawned = old != null && old.bossRewardChestSpawned,
                 bossRewardChestInstance = old == null ? null : old.bossRewardChestInstance };
             if (kind == EnvironmentChest && status == EnvironmentChestCarried)
@@ -1206,7 +1223,8 @@ namespace EtgMultiplayer
                 if (mineSwitch != null && TryDecodeMineCartSwitchDirection(packet[EnvironmentFlipDirectionOffset], out altState))
                     return ApplyMineCartSwitchRoomState(mineSwitch, altState);
                 ForgeFlamePipeController flamePipe = FindFlamePipe(id, position, lookupRefreshAt);
-                if (flamePipe != null) return TryBurstFlamePipe(flamePipe);
+                if (flamePipe != null)
+                    return TryBurstFlamePipe(flamePipe, environmentState.environmentStates[id].flamePipeEndsAt - BraveTime.ScaledTimeSinceStartup);
                 BrazierController brazier = FindBrazier(id, position, lookupRefreshAt);
                 bool brazierBreak;
                 float bx, by;
