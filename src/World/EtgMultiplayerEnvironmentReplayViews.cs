@@ -1257,11 +1257,17 @@ namespace EtgMultiplayer
                 }
                 AlarmMushroom alarm = FindAlarmMushroom(id, position, lookupRefreshAt);
                 if (alarm != null) return TryReplayAlarmMushroomVisuals(alarm);
-                SimpleSecretRoomTrigger secretSwitch = FindSimpleSecretSwitch(id, position);
+                SimpleSecretRoomTrigger secretSwitch = FindSimpleSecretSwitch(id, position, true);
+                InteractableDoorController interactableDoor = FindInteractableDoor(id, position, true);
+                ComplexSecretRoomTrigger complexSecret = FindComplexSecretTrigger(id, position, true);
                 if (secretSwitch != null) return ApplySimpleSecretSwitch(secretSwitch);
-                InteractableDoorController interactableDoor = FindInteractableDoor(id, position);
                 if (interactableDoor != null) return ApplyInteractableDoor(interactableDoor);
-                ComplexSecretRoomTrigger complexSecret = FindComplexSecretTrigger(id, position);
+                if (complexSecret != null) return ApplyComplexSecretTrigger(complexSecret);
+                secretSwitch = FindSimpleSecretSwitch(id, position);
+                if (secretSwitch != null) return ApplySimpleSecretSwitch(secretSwitch);
+                interactableDoor = FindInteractableDoor(id, position);
+                if (interactableDoor != null) return ApplyInteractableDoor(interactableDoor);
+                complexSecret = FindComplexSecretTrigger(id, position);
                 if (complexSecret != null) return ApplyComplexSecretTrigger(complexSecret);
                 return false;
             }

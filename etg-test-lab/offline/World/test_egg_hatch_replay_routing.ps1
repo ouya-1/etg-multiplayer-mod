@@ -29,9 +29,9 @@ class Vector2 { public float x,y; public Vector2(float left,float top) { x=left;
 class Transform { public Vector2 position; }
 class GameObject { public bool activeInHierarchy = true; }
 class GungeonEggItem { public int id; public int hatches; public bool m_isBroken = false; public Transform transform = new Transform(); public GameObject gameObject = new GameObject(); }
-class InteractableDoorController { public int opens; }
-class SimpleSecretRoomTrigger { public int triggers; }
-class ComplexSecretRoomTrigger { public int triggers; }
+class InteractableDoorController { public int id; public int opens; }
+class SimpleSecretRoomTrigger { public int id; public int triggers; }
+class ComplexSecretRoomTrigger { public int id; public int triggers; }
 class BabyDragunJailController { public int eaten = -1; public bool released; }
 class InvisibleBridgeMaker { public int generation = -1; }
 public class Replay {
@@ -56,15 +56,14 @@ public class Replay {
     bool ApplyClientInvisibleBridge(InvisibleBridgeMaker target, int id, int generation) {
         target.generation = generation; return true;
     }
-    InteractableDoorController FindInteractableDoor(int id, Vector2 position) { return door; }
-    SimpleSecretRoomTrigger FindSimpleSecretSwitch(int id, Vector2 position) { return simple; }
-    ComplexSecretRoomTrigger FindComplexSecretTrigger(int id, Vector2 position) { return complex; }
+    InteractableDoorController FindInteractableDoor(int id, Vector2 position, bool exactOnly = false) { return !exactOnly || door != null && door.id == id ? door : null; }
+    SimpleSecretRoomTrigger FindSimpleSecretSwitch(int id, Vector2 position, bool exactOnly = false) { return !exactOnly || simple != null && simple.id == id ? simple : null; }
+    ComplexSecretRoomTrigger FindComplexSecretTrigger(int id, Vector2 position, bool exactOnly = false) { return !exactOnly || complex != null && complex.id == id ? complex : null; }
     bool TryReplayGungeonEggHatch(GungeonEggItem target) { target.hatches++; return true; }
     bool ApplyInteractableDoor(InteractableDoorController target) { target.opens++; return true; }
     bool ApplySimpleSecretSwitch(SimpleSecretRoomTrigger target) { target.triggers++; return true; }
     bool ApplyComplexSecretTrigger(ComplexSecretRoomTrigger target) { target.triggers++; return true; }
-    bool Dispatch(byte action) {
-        int id = 17;
+    bool Dispatch(int id, byte action) {
         Vector2 position = new Vector2(4, 9);
         byte[] packet = new byte[40];
         packet[EnvironmentFlipDirectionOffset] = action;
@@ -89,33 +88,36 @@ public class Replay {
         replay.SetEgg(replay.egg);
         CheckEggFinderDoesNotUseNeighbor();
         replay.SetEgg(replay.egg);
-        Check(replay.Dispatch(EncodeBabyDragunJailAction(3, false)), "jail feed must replay");
-        Check(replay.Dispatch(EncodeInvisibleBridgeGeneration(29)), "bridge must replay");
+        Check(replay.Dispatch(17, EncodeBabyDragunJailAction(3, false)), "jail feed must replay");
+        Check(replay.Dispatch(17, EncodeInvisibleBridgeGeneration(29)), "bridge must replay");
         Console.WriteLine("eaten={0} generation={1} opens={2}", replay.cage.eaten, replay.crossing.generation, replay.door.opens);
         Check(replay.cage.eaten == 3 && !replay.cage.released && replay.door.opens == 0, "feed must bypass neighbor");
         Check(replay.crossing.generation == 29, "bridge generation must bypass neighbor");
-        replay.simple = new SimpleSecretRoomTrigger();
-        Check(replay.Dispatch(EncodeBabyDragunJailAction(4, true)) && replay.cage.released, "jail release");
-        Check(replay.Dispatch(EncodeInvisibleBridgeGeneration(30)) && replay.crossing.generation == 0, "wrapped bridge generation");
+        replay.simple = new SimpleSecretRoomTrigger { id = 31 };
+        replay.door = new InteractableDoorController { id = 40 };
+        replay.complex = new ComplexSecretRoomTrigger { id = 50 };
+        Check(replay.Dispatch(17, EncodeBabyDragunJailAction(4, true)) && replay.cage.released, "jail release");
+        Check(replay.Dispatch(17, EncodeInvisibleBridgeGeneration(30)) && replay.crossing.generation == 0, "wrapped bridge generation");
         replay.cage = null;
         replay.crossing = null;
-        Check(!replay.Dispatch(EncodeBabyDragunJailAction(0, false)), "missing jail must await retry");
-        Check(!replay.Dispatch(EncodeInvisibleBridgeGeneration(1)), "missing bridge must await retry");
+        Check(!replay.Dispatch(17, EncodeBabyDragunJailAction(0, false)), "missing jail must await retry");
+        Check(!replay.Dispatch(17, EncodeInvisibleBridgeGeneration(1)), "missing bridge must await retry");
         Check(replay.simple.triggers == 0 && replay.door.opens == 0, "unrelated targets must stay idle");
         replay.simple = null;
-        Check(replay.Dispatch(GungeonEggActionHatch), "egg action must replay");
+        Check(replay.Dispatch(17, GungeonEggActionHatch), "egg action must replay");
         Check(replay.egg.hatches == 1 && replay.door.opens == 0, "egg replay must not open a nearby door");
         replay.SetEgg(null);
-        Check(!replay.Dispatch(GungeonEggActionHatch) && replay.door.opens == 0, "missing egg must await retry");
-        Check(replay.Dispatch(0), "ordinary door action must replay");
-        Check(replay.door.opens == 1, "ordinary door route must remain available");
-        replay.simple = new SimpleSecretRoomTrigger();
-        Check(replay.Dispatch(0) && replay.simple.triggers == 1 && replay.door.opens == 1, "simple secret route");
-        replay.simple = null;
-        replay.door = null;
-        replay.complex = new ComplexSecretRoomTrigger();
-        Check(replay.Dispatch(0) && replay.complex.triggers == 1, "complex secret route");
-        Console.WriteLine("PASS egg, jail and bridge bypass neighbor fallback; ordinary door and secrets replay");
+        Check(!replay.Dispatch(17, GungeonEggActionHatch) && replay.door.opens == 0, "missing egg must await retry");
+        replay.simple = new SimpleSecretRoomTrigger { id = 31 };
+        Check(replay.Dispatch(40, 0) && replay.door.opens == 1 && replay.simple.triggers == 0,
+            "exact door outranks nearby simple switch fallback");
+        Check(replay.Dispatch(31, 0) && replay.simple.triggers == 1 && replay.door.opens == 1,
+            "exact simple switch remains first");
+        Check(replay.Dispatch(50, 0) && replay.complex.triggers == 1 && replay.simple.triggers == 1 && replay.door.opens == 1,
+            "exact complex trigger outranks nearby fallback types");
+        Check(replay.Dispatch(99, 0) && replay.simple.triggers == 2 && replay.door.opens == 1 && replay.complex.triggers == 1,
+            "missing ID preserves simple-switch position fallback");
+        Console.WriteLine("PASS egg, jail and bridge bypass neighbor fallback; exact cross-type trap routing is retained");
     }
 }
 "@

@@ -302,11 +302,13 @@ namespace EtgMultiplayer
             return true;
         }
 
-        private static SimpleSecretRoomTrigger FindSimpleSecretSwitch(int id, Vector2 position)
+        private static SimpleSecretRoomTrigger FindSimpleSecretSwitch(int id, Vector2 position, bool exactOnly = false)
         {
             if (!EnsureExtraTrapLookupCache()) return null;
             EtgMultiplayerPlugin plugin = Instance;
             bool includeSleeping = plugin != null && plugin.sessionStarted && (plugin.IsClient || plugin.hosting);
+            if (exactOnly)
+                return ExtraTrapLookupCache.FindExact(ExtraTrapLookupCache.SimpleSecretSwitches, id, includeSleeping, extraTrapNetworkId);
             return ExtraTrapLookupCache.Find(ExtraTrapLookupCache.SimpleSecretSwitches, id, position, 4f, includeSleeping, extraTrapNetworkId);
         }
 
@@ -343,9 +345,11 @@ namespace EtgMultiplayer
             PublishEnvironmentState(state, EnvironmentTriggered);
         }
 
-        private static InteractableDoorController FindInteractableDoor(int id, Vector2 position)
+        private static InteractableDoorController FindInteractableDoor(int id, Vector2 position, bool exactOnly = false)
         {
             if (!EnsureExtraTrapLookupCache()) return null;
+            if (exactOnly)
+                return ExtraTrapLookupCache.FindExact(ExtraTrapLookupCache.InteractableDoors, id, true, extraTrapNetworkId);
             return ExtraTrapLookupCache.Find(ExtraTrapLookupCache.InteractableDoors, id, position, 4f, true, extraTrapNetworkId);
         }
 
@@ -402,9 +406,11 @@ namespace EtgMultiplayer
             return null;
         }
 
-        private static ComplexSecretRoomTrigger FindComplexSecretTrigger(int id, Vector2 position)
+        private static ComplexSecretRoomTrigger FindComplexSecretTrigger(int id, Vector2 position, bool exactOnly = false)
         {
             if (!EnsureExtraTrapLookupCache()) return null;
+            if (exactOnly)
+                return ExtraTrapLookupCache.FindExact(ExtraTrapLookupCache.ComplexSecretTriggers, id, true, extraTrapNetworkId);
             return ExtraTrapLookupCache.Find(ExtraTrapLookupCache.ComplexSecretTriggers, id, position, 4f, true, extraTrapNetworkId);
         }
 

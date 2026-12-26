@@ -84,8 +84,8 @@ class BraveBehaviour:Component {} class ForgeCrushDoorController:BraveBehaviour 
 class MineCartSwitch:Component { public RoomHandler GetAbsoluteParentRoom() { throw new Exception(); } }
 class PathMover { public bool IsUsingAlternateTargets; }
 class ForgeFlamePipeController:Component { public bool m_hasBurst; }
-class SimpleSecretRoomTrigger:Component { public SimpleSecretRoomTrigger referencedSecretRoom; public bool IsOpen; }
-class InteractableDoorController:Component {} class InvisibleBridgeMaker:Component {}
+class SimpleSecretRoomTrigger:Component { public int Id; public SimpleSecretRoomTrigger referencedSecretRoom; public bool IsOpen; }
+class InteractableDoorController:Component { public int Id; } class InvisibleBridgeMaker:Component {}
 class BasicTrapController:Component {
     public enum TriggerMethod { Timer } public TriggerMethod triggerMethod; public bool triggerOnBlank;
     public Vector2 CenterPoint() { throw new Exception(); } public void Trigger() { throw new Exception(); }
@@ -147,6 +147,8 @@ public class EtgMultiplayerPlugin {
     EtgMultiplayerEnvironmentState environmentState=new EtgMultiplayerEnvironmentState();
     EnvironmentAttributionCore environmentAttribution=new EnvironmentAttributionCore();
     Dictionary<int,Peer> remotePlayers=new Dictionary<int,Peer>(); Peer peer=new Peer();
+    static SimpleSecretRoomTrigger routedSimple; static InteractableDoorController routedDoor;
+    static int routedSimpleApplications, routedDoorApplications;
     BasicTrapController cachedBasicTraps; ForgeCrushDoorController cachedCrushDoors; MineCartSwitch cachedMineCartSwitches;
     ForgeFlamePipeController cachedFlamePipes; AlarmMushroom cachedAlarmMushrooms; BrazierController cachedBraziers;
     T FindFloorTrap<T>(T target,int id,Vector2 position,bool wake,float refresh) { return target; }

@@ -74,5 +74,26 @@ namespace EtgMultiplayer
             }
             return nearest;
         }
+
+        internal static T FindExact<T>(IList<T> cache, int id, bool includeInactiveValidScene,
+            Func<Component, int> networkId)
+            where T : Component
+        {
+            for (int i = 0; i < cache.Count; i++)
+            {
+                T item = cache[i];
+                if (item == null || item.transform == null || !item.gameObject.activeInHierarchy) continue;
+                if (networkId(item) == id) return item;
+            }
+            if (!includeInactiveValidScene) return null;
+            for (int i = 0; i < cache.Count; i++)
+            {
+                T item = cache[i];
+                if (item == null || item.transform == null || item.gameObject.activeInHierarchy
+                    || !item.gameObject.scene.IsValid()) continue;
+                if (networkId(item) == id) return item;
+            }
+            return null;
+        }
     }
 }
