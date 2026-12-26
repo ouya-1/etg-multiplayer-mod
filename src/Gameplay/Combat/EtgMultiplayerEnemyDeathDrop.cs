@@ -40,7 +40,9 @@ namespace EtgMultiplayer
             public bool deathDropHookLogged;
             public int deathDropTraceLines;
             public long deathDropLoggedRecv = -1, deathDropLoggedReplay = -1, deathDropLoggedMissing = -1;
+            public long deathDropLoggedDropped, deathDropLoggedInvalid;
             public long deathDropLoggedShardRecv = -1, deathDropLoggedShardReplay = -1;
+            public long deathDropLoggedShardDropped, deathDropLoggedShardInvalid;
             public int deathDropClientLogFrame;
         }
 
@@ -821,26 +823,36 @@ namespace EtgMultiplayer
             if (!IsClient) return;
             // 0x1B 的碎片通道在同一次死亡里也会动；两条一起看，客户端才有一行能回答「这一具的
             // 附属物与碎片各自到了多少」。
-            if (enemyDeathDropState.deathDropReceived == enemyDeathDropState.deathDropLoggedRecv && enemyDeathDropState.deathDropReplayed == enemyDeathDropState.deathDropLoggedReplay
-                && deathDropMissing == enemyDeathDropState.deathDropLoggedMissing
-                && shardRecordsReceived == enemyDeathDropState.deathDropLoggedShardRecv
-                && shardReplays == enemyDeathDropState.deathDropLoggedShardReplay) return;
-            if (Time.frameCount - enemyDeathDropState.deathDropClientLogFrame < 15 && enemyDeathDropState.deathDropLoggedRecv >= 0) return;
-            enemyDeathDropState.deathDropClientLogFrame = Time.frameCount;
-            enemyDeathDropState.deathDropLoggedRecv = enemyDeathDropState.deathDropReceived;
-            enemyDeathDropState.deathDropLoggedReplay = enemyDeathDropState.deathDropReplayed;
-            enemyDeathDropState.deathDropLoggedMissing = deathDropMissing;
-            enemyDeathDropState.deathDropLoggedShardRecv = shardRecordsReceived;
-            enemyDeathDropState.deathDropLoggedShardReplay = shardReplays;
+            EnemyDeathDropState state = enemyDeathDropState;
+            if (state.deathDropReceived == state.deathDropLoggedRecv
+                && state.deathDropReplayed == state.deathDropLoggedReplay
+                && deathDropMissing == state.deathDropLoggedMissing
+                && deathDropDropped == state.deathDropLoggedDropped
+                && deathDropInvalid == state.deathDropLoggedInvalid
+                && shardRecordsReceived == state.deathDropLoggedShardRecv
+                && shardReplays == state.deathDropLoggedShardReplay
+                && shardDropped == state.deathDropLoggedShardDropped
+                && shardInvalid == state.deathDropLoggedShardInvalid) return;
+            if (Time.frameCount - state.deathDropClientLogFrame < 15 && state.deathDropLoggedRecv >= 0) return;
+            state.deathDropClientLogFrame = Time.frameCount;
+            state.deathDropLoggedRecv = state.deathDropReceived;
+            state.deathDropLoggedReplay = state.deathDropReplayed;
+            state.deathDropLoggedMissing = deathDropMissing;
+            state.deathDropLoggedDropped = deathDropDropped;
+            state.deathDropLoggedInvalid = deathDropInvalid;
+            state.deathDropLoggedShardRecv = shardRecordsReceived;
+            state.deathDropLoggedShardReplay = shardReplays;
+            state.deathDropLoggedShardDropped = shardDropped;
+            state.deathDropLoggedShardInvalid = shardInvalid;
             LogBoth("DEATH-DROP-CLIENT tc=" + unchecked((uint)Environment.TickCount)
-                + " recv=" + enemyDeathDropState.deathDropReceived + " replay=" + enemyDeathDropState.deathDropReplayed
+                + " recv=" + state.deathDropReceived + " replay=" + state.deathDropReplayed
                 + " missing=" + deathDropMissing + " dropped=" + deathDropDropped
                 + " invalid=" + deathDropInvalid
                 + " shardRecv=" + shardRecordsReceived + " shardReplay=" + shardReplays
                 + " shardMissing=" + shardReplayMissing + " shardDropped=" + shardDropped
                 + " shardInvalid=" + shardInvalid
-                + " bonesReplay=" + enemyDeathDropState.deathDropBonesReplayed
-                + " bonesMissing=" + enemyDeathDropState.deathDropBonesMissing);
+                + " bonesReplay=" + state.deathDropBonesReplayed
+                + " bonesMissing=" + state.deathDropBonesMissing);
         }
 
         private void TickEnemyDeathDrop()
