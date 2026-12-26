@@ -580,7 +580,8 @@ namespace EtgMultiplayer
                     if (animator.renderer.enabled) animator.PlayAndDisableRenderer(pipe.OutAnimationName);
                 return true;
             }
-            if (remaining.HasValue) pipe.TimeToSpew = remaining.Value;
+            // The replay deadline already includes this frame. HandleBurst counts it on startup.
+            if (remaining.HasValue) pipe.TimeToSpew = remaining.Value + BraveTime.DeltaTime;
             pipe.StartCoroutine(pipe.HandleBurst());
             return true;
         }
