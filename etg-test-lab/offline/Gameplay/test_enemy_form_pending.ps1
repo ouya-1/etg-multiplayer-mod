@@ -161,13 +161,16 @@ namespace EtgMultiplayer {
         static bool TerminalIntact(AIActor actor) {
             return actor.IsGone && !actor.specRigidbody.CollideWithOthers && !actor.specRigidbody.enabled;
         }
+        EnemyState SpawnTransmogrified(int newEntityId) {
+            EnemyState st = new EnemyState { wireId = (ushort)newEntityId };
+            $($directBinding -join "`n")
+            return st;
+        }
         void ExerciseTransmogrifiedBirth() {
             Send(25, 5, false);
             Send(26, 7, true);
             Send(25, 7, true);
-            int newEntityId = 25;
-            EnemyState st = new EnemyState { wireId = (ushort)newEntityId };
-            $($directBinding -join "`n")
+            EnemyState st = SpawnTransmogrified(25);
             Check(st.actor.IsGone && !st.actor.specRigidbody.CollideWithOthers && enemyFormState.Applied == 1,
                 "transmogrified replica missed its latest pending form");
             Check(Spawn(26).IsGone && enemyFormState.Applied == 2, "direct creation consumed another form");
@@ -176,6 +179,21 @@ namespace EtgMultiplayer {
             Send(25, 8, false);
             Check(!st.actor.IsGone && enemyFormState.Applied == 3, "new form lost after direct creation");
             Check(!Spawn(25).IsGone && enemyFormState.Applied == 3, "direct creation left a form for replay");
+
+            // Direct creation can run in packet handling before the periodic expiry sweep.
+            Time.unscaledTime = 20f;
+            Send(27, 9, true);
+            Send(28, 9, true);
+            Time.unscaledTime = 21f;
+            Send(28, 9, true);
+            Time.unscaledTime = 22f;
+            var expired = SpawnTransmogrified(27).actor;
+            Check(!expired.IsGone && enemyFormState.Applied == 3 && !enemyFormState.SeqSeen.ContainsKey(27),
+                "expired form at direct birth: hidden=" + expired.IsGone + ", applied=" + enemyFormState.Applied);
+            Check(SpawnTransmogrified(28).actor.IsGone && enemyFormState.Applied == 4,
+                "same-sequence refresh lost before direct birth");
+            Send(27, 10, true);
+            Check(expired.IsGone && enemyFormState.Applied == 5, "live form lost after pending expiry");
         }
         void ExerciseCollisionBeforeSnapshot() {
             var actor = Spawn(24);
