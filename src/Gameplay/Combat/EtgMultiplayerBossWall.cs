@@ -203,6 +203,7 @@ namespace EtgMultiplayer
         {
             clientBossPlayCandidates.Remove(id);
             clientGunjurerSpins.Remove(id);
+            enemyFormState.DisplacerOutlineMaterials.Remove(id);
         }
 
         private void TrackClientGunjurerSpin(int id, EnemyState state)
