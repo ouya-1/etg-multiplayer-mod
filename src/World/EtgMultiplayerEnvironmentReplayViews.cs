@@ -1189,6 +1189,10 @@ namespace EtgMultiplayer
                     return bridge != null && ApplyClientInvisibleBridge(bridge, id, bridgeGen);
                 }
                 float lookupRefreshAt = trapIndexRefreshAt;
+                float? flamePipeEndsAt = environmentState.environmentStates[id].flamePipeEndsAt;
+                if (flamePipeEndsAt.HasValue)
+                    return TryBurstFlamePipe(FindFlamePipe(id, position, lookupRefreshAt),
+                        flamePipeEndsAt.Value - BraveTime.ScaledTimeSinceStartup);
                 BasicTrapController trap = FindTrap(id, position);
                 if (trap != null)
                 {
@@ -1256,9 +1260,9 @@ namespace EtgMultiplayer
                     try { environmentState.replayQueue.BeginTrapReplay(); return TryStartCrushDoor(crushDoor); }
                     finally { environmentState.replayQueue.EndTrapReplay(); }
                 }
-                ForgeFlamePipeController flamePipe = FindFlamePipe(id, position, lookupRefreshAt);
-                if (flamePipe != null)
-                    return TryBurstFlamePipe(flamePipe, environmentState.environmentStates[id].flamePipeEndsAt - BraveTime.ScaledTimeSinceStartup);
+                // Older senders omitted the duration. Only an exact ID distinguishes their pipe from an ordinary trap.
+                ForgeFlamePipeController legacyPipe = cachedFlamePipes.FindExact(id, position, true);
+                if (legacyPipe != null) return TryBurstFlamePipe(legacyPipe);
                 AlarmMushroom alarm = FindAlarmMushroom(id, position, lookupRefreshAt);
                 if (alarm != null) return TryReplayAlarmMushroomVisuals(alarm);
                 SimpleSecretRoomTrigger secretSwitch = FindSimpleSecretSwitch(id, position);

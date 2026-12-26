@@ -34,7 +34,7 @@ public class TrapReplay {
     static class Time {public static float unscaledTime;}
     struct Vector2 {public Vector2(float left,float top){}}
     static class BraveTime { public static float ScaledTimeSinceStartup { get { return Time.unscaledTime; } } }
-    class EnvironmentState {public int snapshotReplayCycles; public float replayOnSnapshotAt,flamePipeEndsAt=0;}
+    class EnvironmentState {public int snapshotReplayCycles; public float replayOnSnapshotAt; public float? flamePipeEndsAt;}
     class Store {
         public int depth;
         public Store replayQueue {get{return this;}}
@@ -106,7 +106,17 @@ public class TrapReplay {
     bool branch;
     bool ApplyMineCartSwitchRoomState(MineCartSwitch found,bool alternate){switches++;branch=alternate;return true;}
     class BrazierController {}
-    class ForgeFlamePipeController {}
+    class ForgeFlamePipeController {
+        public int id,bursts;
+        public float? remaining;
+    }
+    class PipeIndex {
+        public ForgeFlamePipeController pipe;
+        public ForgeFlamePipeController FindExact(int id,Vector2 point,bool active){
+            return pipe!=null && pipe.id==id ? pipe : null;
+        }
+    }
+    PipeIndex cachedFlamePipes=new PipeIndex();
     class AlarmMushroom {}
     class SimpleSecretRoomTrigger {}
     class InteractableDoorController {}
@@ -117,8 +127,15 @@ public class TrapReplay {
     BrazierController FindBrazier(int id,Vector2 point,float refresh){return brazierTarget;}
     bool ApplyBrazierFlip(BrazierController found,Vector2 direction,bool publish){flips++;return !publish;}
     bool ApplyBrazierBreak(BrazierController found){breaks++;return true;}
-    ForgeFlamePipeController FindFlamePipe(int id,Vector2 point,float refresh){return null;}
-    bool TryBurstFlamePipe(ForgeFlamePipeController found,float remaining){throw new Exception();}
+    ForgeFlamePipeController FindFlamePipe(int id,Vector2 point,float refresh){
+        return refresh!=trapIndexRefreshAt ? cachedFlamePipes.pipe : cachedFlamePipes.FindExact(id,point,true);
+    }
+    bool TryBurstFlamePipe(ForgeFlamePipeController found,float? remaining=null){
+        if(found==null) return false;
+        found.bursts++;
+        found.remaining=remaining;
+        return true;
+    }
     AlarmMushroom FindAlarmMushroom(int id,Vector2 point,float refresh){return null;}
     bool TryReplayAlarmMushroomVisuals(AlarmMushroom found){throw new Exception();}
     SimpleSecretRoomTrigger FindSimpleSecretSwitch(int id,Vector2 point){return nearby;}
@@ -186,8 +203,45 @@ public class TrapReplay {
         else Check(flips+breaks==1 && (breaks==1)==(action==BrazierActionBreak),"apply requested brazier action");
         Check(environmentState.depth==0,"restore trap scope after retry");
     }
+    static void CheckPipeRouting(){
+        var marked=new TrapReplay { door=true };
+        marked.Revision();
+        marked.packet[27]=1;
+        marked.environmentState.environmentStates[7].flamePipeEndsAt=Time.unscaledTime+2f;
+        marked.Drain(.25f);
+
+        var ordinary=new TrapReplay();
+        var neighbor=ordinary.cachedFlamePipes.pipe=new ForgeFlamePipeController { id=42 };
+        ordinary.Revision();
+        ordinary.Drain(.25f);
+        Console.WriteLine("pipe missing: crush={0} ACK={1} pending={2}; ordinary missing: bursts={3} ACK={4} pending={5}",
+            marked.crushes,marked.receipts,marked.environmentState.pendingEnvironmentReplays.Count,
+            neighbor.bursts,ordinary.receipts,ordinary.environmentState.pendingEnvironmentReplays.Count);
+        marked.Check(marked.crushes==0 && marked.receipts==0 && marked.environmentState.pendingEnvironmentReplays.ContainsKey(7),
+            "missing pipe must not start a nearby crush door or acknowledge");
+        ordinary.Check(neighbor.bursts==0 && ordinary.receipts==0 && ordinary.environmentState.pendingEnvironmentReplays.ContainsKey(7),
+            "ordinary replay must not burst a nearby pipe or acknowledge");
+
+        var pipe=marked.cachedFlamePipes.pipe=new ForgeFlamePipeController { id=7 };
+        marked.Drain(.25f);
+        marked.Drain(.25f);
+        marked.Check(marked.crushes==0 && pipe.bursts==1 && pipe.remaining==1.25f && marked.receipts==1,
+            "retry applies only the remaining duration to the pipe once");
+        ordinary.door=true;
+        ordinary.Drain(.25f);
+        ordinary.Drain(.25f);
+        ordinary.Check(ordinary.crushes==1 && ordinary.receipts==1 && neighbor.bursts==0,
+            "ordinary retry reaches its door once without bursting the pipe");
+
+        var legacy=new TrapReplay();
+        var exact=legacy.cachedFlamePipes.pipe=new ForgeFlamePipeController { id=7 };
+        legacy.Revision();
+        legacy.Drain(.25f);
+        legacy.Check(exact.bursts==1 && !exact.remaining.HasValue && legacy.receipts==1,"legacy exact pipe keeps native duration");
+    }
     public static void Run(){
         new TrapReplay().Cases();
+        CheckPipeRouting();
         foreach(byte action in new byte[]{1,2,11,12,13,14,15}) new TrapReplay().CheckAction(action);
         var indexed=new TrapReplay { hanging=new HangingObjectController() };
         indexed.Revision(1);

@@ -484,12 +484,15 @@ namespace EtgMultiplayer
                 Time.unscaledTime = trapIndexRefreshAt;
                 float refresh = trapIndexRefreshAt;
                 Component target = (Component)FindTrap(id, point) ?? (Component)FindHanging(id, point)
-                    ?? (Component)FindCrushDoor(id, point, refresh) ?? (Component)FindFlamePipe(id, point, refresh)
+                    ?? (Component)FindCrushDoor(id, point, refresh) ?? (Component)cachedFlamePipes.FindExact(id, point, true)
                     ?? (Component)FindAlarmMushroom(id, point, refresh) ?? (Component)FindSimpleSecretSwitch(id, point)
                     ?? (Component)FindInteractableDoor(id, point) ?? FindComplexSecretTrigger(id, point);
                 int actual = target == null ? 0 : extraTrapNetworkId(target);
                 Check(id == 99 ? target == crush : actual == id,
                     String.Format("client ordinary trap {0} selected {1} after index refresh", id, actual));
+                if (id == 99)
+                    Check(FindFlamePipe(id, point, refresh) != null && cachedFlamePipes.FindExact(id, point, true) == null,
+                        "only a marked pipe replay can use the nearby pipe after refresh");
                 if (id == 40)
                 {
                     Check(FindMineCartSwitch(id, point, refresh) == mine, "dedicated mine switch keeps proximity fallback");
