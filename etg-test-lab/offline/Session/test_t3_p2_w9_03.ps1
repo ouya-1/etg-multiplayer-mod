@@ -377,7 +377,7 @@ namespace EtgMultiplayer {
             calls++;
             if(host=="missing.example") throw new SocketException((int)SocketError.HostNotFound);
             if(host=="v6.example") return new[]{IPAddress.IPv6Loopback};
-            if(host!="play.example.org") throw new Exception("unexpected DNS query: "+host);
+            if(host!="play.example.org" && host!="123-456") throw new Exception("unexpected DNS query: "+host);
             return new[]{IPAddress.IPv6Loopback,IPAddress.Parse("192.0.2.44"),IPAddress.Parse("192.0.2.45")};
         }
     }
@@ -648,7 +648,8 @@ $fixture = @'
     {
         foreach(string invalid in new[]{null,"",":7777","play.example.org:","play.example.org:0","play.example.org:65536",
             "play.example.org:abc","play.example.org:+80","play.example.org:80:81","https://play.example.org:7777",
-            "bad host","bad..host","999.0.0.1:80","127.0.0.1:0","127.0.0.1:99999","::1","[::1]:7777","steam:76561198000000001"})
+            "bad host","bad..host","-123","123-","123-.456","123-456:0",
+            "999.0.0.1:80","127.0.0.1:0","127.0.0.1:99999","::1","[::1]:7777","steam:76561198000000001"})
             Check(UdpConnectTarget.Parse(invalid,7777)==null,"invalid target: "+invalid);
         Check(UdpConnectTarget.Parse("127.0.0.1",7777).Endpoint.ToString()=="127.0.0.1:7777","IPv4 default port");
         foreach (string input in new[]{"192.168.1:9000", "192.168", "7777"})
@@ -668,6 +669,18 @@ $fixture = @'
         Check(UdpConnectTarget.Parse("192.168.001.0300",7777)==null, "out-of-range decimal must not fall back to octal");
         Check(UdpConnectTarget.Parse("play.example.org",0)==null,"invalid configured port");
         Check(UdpConnectTarget.Parse("play.example.org:1",0)!=null,"explicit port overrides default");
+        foreach (string input in new[]{"123-456", "123-456:9000"})
+        {
+            var lan = new EtgMultiplayerPlugin();
+            lan.Cli(new[]{"-etgm-connect", input}, 0);
+            lan.ApplyPendingConnectTarget();
+            Check(lan.waiting != null && Dns.requested == "123-456" && lan.udpTransport.last == null,
+                "CLI must resolve " + input + " before binding, draft=" + lan.ipField + ", query=" + Dns.requested);
+            Dns.lookup.SetResult(Dns.requested);
+            int port = input == "123-456" ? lan.cfgRemotePort.Value : 9000;
+            Check(!lan.waiting.MoveNext() && lan.ipField == input && lan.udpTransport.last.ToString() == "192.0.2.44:" + port,
+                "CLI uses the first IPv4 and the selected port for " + input);
+        }
         var cli=new EtgMultiplayerPlugin();
         cli.Cli(new[]{"-etgm-connect","127.0.0.1:7778"},0);
         cli.Cli(new[]{"-etgm-connect"," play.example.org:65535 "},0);
