@@ -86,7 +86,7 @@ class PlayerController {
 // Substitute persistence boundary. Record the call even if there is nothing to persist; never open a profile.
 class SaveManager { public static readonly List<string> Writes=new List<string>(); public static void Save(){Writes.Add("Save");} }
 class GameManager { public enum GameType{SINGLE_PLAYER} public static GameManager Instance=new GameManager(); public PlayerController[] AllPlayers={new PlayerController(0),new PlayerController(1)}; }
-class PlayerRunStats { public int character,kills,deaths; public float damageDealt,participation; public Guid participantId=Guid.NewGuid(); public List<int> cardItems=new List<int>(); }
+class PlayerRunStats { public int character,kills,deaths; public double damageDealt; public float participation; public string cardResources=""; public Guid participantId=Guid.NewGuid(); public List<int> cardItems=new List<int>(); }
 class SettlementFlowRules {
  public static int ResolveLocalSlot(bool c,int s){return c?s:0;}
  public static int ResolveDefaultSummarySlot(List<int> l,int s,int local){return l.Contains(s)?s:local;}
@@ -98,7 +98,11 @@ class Projection {
 $tail = @'
  static Projection Instance=new Projection(); readonly DeathSummaryState deathSummaryState=new DeathSummaryState(); readonly Pages deathSummaryPages=new Pages();
  int deathSummarySlots, mySlot=0, requested, appended; bool replacementExpected; bool IsClient=false; const int MaxPeers=2; string deathSummaryReport;
- readonly PlayerRunStats[] stats={new PlayerRunStats{character=1},new PlayerRunStats{character=2},new PlayerRunStats{character=3}};
+ readonly PlayerRunStats[] stats = {
+  new PlayerRunStats { character=1, damageDealt=9999, cardResources="3|2|1|4|2|17" },
+  new PlayerRunStats { character=2, damageDealt=42, cardResources="3|0|1|0|2|0" },
+  new PlayerRunStats { character=3, damageDealt=84, cardResources="3|0|1|9|2" }
+ };
  PlayerRunStats DeathSummaryStats(int slot){return stats[slot];} int SlotOfPlayer(PlayerController p){return p.slot;}
  List<int> DeathSummarySlots(){return new List<int>{0,1,2};} string BuildDeathSummaryCounters(List<int>s,bool k){return "";}
  bool PollDeathSummarySwitchInput(List<int>s){deathSummaryState.deathSummarySlot=requested;return false;}
@@ -131,12 +135,19 @@ $tail = @'
  static int passed;
  static void Check(bool ok,string message){if(!ok)throw new Exception(message);passed++;}
  void Exercise(){
- var native=new AmmonomiconPageRenderer("p0","p1");Open(native,true);Select(1);
+ var native=new AmmonomiconPageRenderer("p0","p1");Open(native,true);
+ var money = deathSummaryPages.Left.moneyLabel;
+ Check(money.text == "17", "slot 0 moneyLabel expected=17 (collected), wallet=4, actual=" + money.text);
+ Select(1);
+ Check(money.text == "0", "slot 1 moneyLabel expected=0, actual=" + money.text);
  Check(!native.Cell(0).gameObject.activeSelf&&native.Cell(1).gameObject.activeSelf&&native.last.Count==1&&native.last[0]==native.Cell(1),"native 2p slicing");
  Select(0);Check(native.Cell(0).gameObject.activeSelf&&!native.Cell(1).gameObject.activeSelf,"native switch back");
+ Check(money.text == "17", "switching back restores slot 0 money");
  string nativeSnapshot=native.Snapshot();var extra=new AmmonomiconPageRenderer("api","p0","p1");
  extra.Cell(1).gameObject.activeSelf=false;string before=extra.Snapshot();int added=appended;
- Open(extra,false);Select(1);stats[2].cardItems.Add(91);Select(2);Select(0);
+ Open(extra,false);Select(1);stats[2].cardItems.Add(91);Select(2);
+ Check(deathSummaryPages.Left.moneyLabel.text == "", "missing total clears previous player money");
+ Select(0);
  Check(nativeSnapshot==native.Snapshot(),"no writes to cached native cells");
  Check(before==extra.Snapshot()&&appended==added,"replacement extra/hidden, late teammate and switches leave grid untouched");
  var st=deathSummaryState;Check(st.deathSummaryRightHost==null&&st.deathSummaryRightPanel==null&&st.deathSummaryRightPageOwner==null&&st.deathSummaryRightRenderer==null&&st.deathSummaryRightSprites.Count==0&&st.deathSummaryEquipment.Count==0&&st.deathSummaryArrangedRenderer==null&&st.deathSummaryArrangedSlot==-1&&st.deathSummaryArrangedCount==-1&&st.deathSummaryEquipmentCells==0&&st.deathSummaryShownCells==0,"stale ownership and arrangement discarded");

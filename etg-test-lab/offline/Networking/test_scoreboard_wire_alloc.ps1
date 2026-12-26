@@ -31,6 +31,8 @@ function Fixture($src, $name, $count) {
         $members = (Slice $src 'private const byte MsgSettlement =' 'private const byte SettlementIntegrityDrained') +
             (Slice $src 'private byte[] BuildSettlementPacket()' 'private void HandleSettlement')
         $write = 'Array.Copy(BitConverter.GetBytes(value), 0, data, offset, 8);'
+        $ready = 'void Ready() {' + (Slice $send 'byte[] ready = BuildPacket' 'SendRunPacket(ready, manualPeer);') +
+            'SendRunPacket(ready, manualPeer); }'
     } else {
         $send = $registry
         $wire = Slice $src 'private const int MaxPeers = EtgMultiplayerPlugin.ScoreboardPeerLimit;' "`n    }`n#endif"
@@ -43,8 +45,20 @@ function Fixture($src, $name, $count) {
             $ackConstants + $wireHost +
             'private const int SettlementIdentityOffset = StatsIdentityOffset; private readonly SettlementScoreboard settlementDisplay = new SettlementScoreboard();' +
             "class SettlementScoreboard { $($wire.Replace('EtgMultiplayerPlugin.', '')) }"
+        Add-Type -AssemblyName Microsoft.CodeAnalysis.CSharp
+        $plugin = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($registry).GetRoot().Members.Members
+        $readyMethods = $plugin.Members | Where-Object { $_.Identifier.ValueText -cin 'BuildFinalStatsReady','LocalCollectedMoney' }
+        $ready = ($readyMethods -join [Environment]::NewLine) + @'
+    public enum TrackedStats { TOTAL_MONEY_COLLECTED }
+    public class GameStatsManager {
+        public static bool HasInstance = false;
+        public static GameStatsManager Instance = new GameStatsManager();
+        public float GetSessionStatValue(TrackedStats stat) { return 17; }
+    }
+    void Ready() { SendRunPacket(BuildFinalStatsReady(), manualPeer); }
+'@
         if (($members + (Slice $send 'private void SendSettlementAck()' 'SendRunPacket(ack, manualPeer);') +
-            (Slice $send 'byte[] ready = BuildPacket' 'SendRunPacket(ready, manualPeer);')).Contains('BitConverter.GetBytes(')) {
+            $ready).Contains('BitConverter.GetBytes(')) {
             throw 'Current serialization allocation site returned'
         }
         $write = 'WriteSettlementValue(data, offset, value);'
@@ -56,10 +70,7 @@ public class $name {
     $(Slice $send 'private void SendSettlementAck()' 'SendRunPacket(ack, manualPeer);')
         SendRunPacket(ack, manualPeer);
     }
-    void Ready() {
-        $(Slice $send 'byte[] ready = BuildPacket' 'SendRunPacket(ready, manualPeer);')
-        SendRunPacket(ready, manualPeer);
-    }
+    $ready
     const int StatsRecordSize=52, StatsIdentityOffset=36, MaxPeers=3, PacketSize=24;
     const uint Magic=0xdeadbeef;
     const byte ProtocolRevision=255, mySlot=1, manualPeer=0;
@@ -159,6 +170,8 @@ public static class ScoreTest {
                 if(Object.ReferenceEquals(q,next)) throw new Exception("alias");
                 next[8]^=255; Equal(p,q,n);
             }
+            // Old senders omit the total. Measure the current sender with a real amount present.
+            if (k == 2) AfterScore.GameStatsManager.HasInstance = true;
             long before=Measure(a.Packet,k),after=Measure(b.Packet,k);
             Console.WriteLine("{0}: {1} -> {2} B/packet",new string[]{"Settlement","Ack","Ready"}[k],
                               before/8192.0,after/8192.0);

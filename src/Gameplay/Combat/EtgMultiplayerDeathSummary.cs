@@ -225,8 +225,10 @@ namespace EtgMultiplayer
                 (PlayableCharacters)stats.character) + "\"] " + ShortNameOf(stats.character), true, true);
             SetDeathSummaryLabel(page.areaLabel, FloorShortName(), false, true);
             SetDeathSummaryLabel(page.timeLabel, FormatDuration(stats.participation), false, true);
-            SetDeathSummaryLabel(page.moneyLabel, stats.damageDealt.ToString("0",
-                CultureInfo.InvariantCulture), false, true);
+            // 第六项是本局累计拾金。旧快照只有五项，第四项是可花余额。
+            string[] resources = stats.cardResources.Split('|');
+            string collected = resources.Length == 6 ? resources[5] : "";
+            SetDeathSummaryLabel(page.moneyLabel, collected, false, true);
             SetDeathSummaryLabel(page.killsLabel, kills, true, true);
             SetDeathSummaryLabel(page.deathNumberLabel, deaths, true, false);
             SetDeathSummaryLabel(page.coopDeathNumberLabel, deaths, true, false);
