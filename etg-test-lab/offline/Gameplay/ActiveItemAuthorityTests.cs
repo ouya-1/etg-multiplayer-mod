@@ -350,7 +350,8 @@ public class RoomHandler
         return new IntVector2(area.basePosition.x, area.basePosition.y);
     }
     public void ResetPredefinedRoomLikeDarkSouls() { resets++; }
-    public void EnsureUpstreamLocksUnlocked() { }
+    public int upstreamUnlocks;
+    public void EnsureUpstreamLocksUnlocked() { upstreamUnlocks++; }
 }
 public class DungeonData
 {
@@ -742,7 +743,7 @@ namespace EtgMultiplayer
             throw new NotSupportedException("Cookie revival is outside this authority fixture.");
         }
         private string RopeRefusalReason(RoomHandler from) { return null; }
-        // Profile 10's own destination rule: this suite resolves it to the one other room on the
+        // Profile 10's shop route: this suite resolves it to the one other room on the
         // fixture's floor, so the answer's point is the room's own base position and provably not the
         // request's point (src line: the rope answer carries activeItemRopeAuthorityRoom).
         private RoomHandler ResolveRopeDestination(GameManager gm, RoomHandler from)
@@ -754,6 +755,7 @@ namespace EtgMultiplayer
                 if (room == null || room == from) continue;
                 pick = room;
             }
+            if (pick != null) activeEffectsState.activeUseLedger.ChooseRopeRule("shop");
             return pick;
         }
 
@@ -2797,6 +2799,8 @@ public static class ActiveItemAuthorityTest
         Check("c13-the-rope-answer-carries-the-resolved-room-not-the-request-point",
             first != null && BitConverter.ToSingle(first, 16) == 300f
             && BitConverter.ToSingle(first, 20) == 400f && host.TestExecutedCount == 1);
+        RoomHandler shop = GameManager.Instance.Dungeon.data.rooms[1];
+        Check("rope-request-unlocks-the-shop", shop.upstreamUnlocks == 1);
         host.TestHostRequest(client.TestLastRequestBytes);
         byte[] replay = host.TestAnswerAt(host.TestBroadcastAnswers - 1);
         Check("c13-the-repeated-rope-request-replays-the-recorded-bytes",
@@ -2807,6 +2811,7 @@ public static class ActiveItemAuthorityTest
         Check("c13-the-rope-moves-the-initiator-to-the-resolved-room",
             client.TestRopeWorldHalves == 1 && client.TestRopeDestinationX == 300f
             && client.TestRopeDestinationY == 400f && client.TestSentReceipts == 1);
+        Check("rope-replay-and-client-delivery-do-not-unlock-again", shop.upstreamUnlocks == 1);
     }
 
     // C14: the authoritative entry point reports whether any effect ran, so a profile whose own

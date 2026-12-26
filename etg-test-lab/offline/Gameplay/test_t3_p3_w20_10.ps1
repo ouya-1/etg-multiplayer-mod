@@ -240,7 +240,12 @@ namespace UnityEngine {
   public T GetComponent<T>() where T:class { object o; return parts.TryGetValue(typeof(T),out o) ? (T)o : null; }
   public T GetComponentInChildren<T>(bool include) where T:class {return GetComponent<T>();}
  }
- public class Transform { public Vector3 position; public Transform parent; public T[] GetComponentsInChildren<T>(bool include) {return new T[0];} }
+ public class Transform {
+  public Vector3 position;
+  public Transform parent;
+  public object children;
+  public T[] GetComponentsInChildren<T>(bool include) { return children as T[] ?? new T[0]; }
+ }
  public struct Quaternion {public static Quaternion identity;}
  public struct Vector2 {
   public float x,y; public Vector2(float x,float y){this.x=x;this.y=y;} public static Vector2 zero;
@@ -279,7 +284,9 @@ namespace Dungeonator {
   public enum ActiveEnemyType {RoomClear} public Area area=new Area(); public bool CompletelyPreventLeaving,IsSecretRoom,IsWildWestEntrance,EverHadEnemies,hasEnemies;
   public int resets,sweeps; public Action afterReset; public List<Projectile> projectiles=new List<Projectile>();
   public Transform hierarchyParent; public SecretManager secretRoomManager;
-  public bool HasActiveEnemies(ActiveEnemyType t){return hasEnemies;} public void EnsureUpstreamLocksUnlocked(){}
+  public bool HasActiveEnemies(ActiveEnemyType t){return hasEnemies;}
+  public int upstreamUnlocks;
+  public void EnsureUpstreamLocksUnlocked(){upstreamUnlocks++;}
   public AIActor GetNearestEnemy(Vector2 c,out float d){d=0;return null;} public IntVector2 GetCenteredVisibleClearSpot(int x,int y){return area.basePosition;}
  }
  public class SecretManager {public List<SecretDoor> doorObjects=new List<SecretDoor>();} public class SecretDoor {public void BreakOpen(){}}
@@ -289,6 +296,8 @@ public class GlobalDungeonData {public enum ValidTilesets {NORMAL,RATGEON,HELLGE
 public class GameManager {public static GameManager Instance; public static bool HasInstance {get{return Instance!=null;}} public Dungeon Dungeon=new Dungeon(); public PlayerController PrimaryPlayer;}
 public class PunchoutGunController : Component {}
 public class PlayerController : Component {
+ public RoomHandler previousRoom;
+ private RoomHandler GetPreviousRoom(RoomHandler current) { return previousRoom; }
  public enum EscapeSealedRoomStyle {TELEPORTER,ESCAPE_SPIN}
  public string ActorName; public RoomHandler CurrentRoom; public bool IsGhost; public HealthHaver healthHaver=new HealthHaver(); public PlayerStats stats=new PlayerStats();
  public List<StatModifier> ownerlessStatModifiers=new List<StatModifier>(); public SpeculativeRigidbody specRigidbody;
@@ -391,6 +400,21 @@ namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {
   from.area.PrototypeRoomCategory=PrototypeDungeonRoom.RoomCategory.NORMAL; GameManager.Instance.Dungeon.tileIndices.tilesetId=GlobalDungeonData.ValidTilesets.NORMAL;
   from.IsWildWestEntrance=true;Check(a.RopeRefusalReason(from)!=null,"west entrance refused");from.IsWildWestEntrance=false;
   Check(a.RopeRefusalReason(from)==null && a.ResolveRopeDestination(GameManager.Instance,from)==entrance,"open route, entrance fallback");
+  a.activeEffectsState.activeUseLedger.PrepareRope(from,entrance);
+  Check(a.Execute(rope,ActiveProfileEscapeRope,2,origin) && entrance.upstreamUnlocks==0,"rope entrance fallback keeps locks");
+  local.previousRoom=to;
+  RoomHandler previous=a.ResolveRopeDestination(GameManager.Instance,from);
+  a.activeEffectsState.activeUseLedger.PrepareRope(from,previous);
+  Check(previous==to && a.Execute(rope,ActiveProfileEscapeRope,3,origin) && to.upstreamUnlocks==0,"rope previous room keeps locks");
+  BaseShopController shop=new BaseShopController();
+  shop.transform.position=dest;
+  entrance.hierarchyParent=new Transform{parent=new Transform{children=new[]{shop}}};
+  RoomHandler selected=a.ResolveRopeDestination(GameManager.Instance,from);
+  Check(selected==to && to.upstreamUnlocks==0,"resolving a shop alone does not unlock it");
+  a.activeEffectsState.activeUseLedger.PrepareRope(from,selected);
+  Check(a.Execute(rope,ActiveProfileEscapeRope,4,origin) && to.upstreamUnlocks==1 && from.upstreamUnlocks==0,
+      "accepted rope unlocks only the explicit shop destination");
+  Check(!a.Execute(rope,ActiveProfileEscapeRope,5,origin) && to.upstreamUnlocks==1,"missing route cannot reuse a shop unlock");
   Check(!b.ApplyEscapeRopeOnThisProcess(missing,1,7) && b.activeEffectsState.activeItemRopeAppliedKeys.Count==0,"no receipt for invalid room");
   Check(a.ApplyEscapeRopeOnThisProcess(dest,1,7) && local.teleports==0,"host never moves client body");
   Check(b.ApplyEscapeRopeOnThisProcess(dest,1,7) && b.ApplyEscapeRopeOnThisProcess(dest,1,7) && local.teleports==1,"owner teleports once");
