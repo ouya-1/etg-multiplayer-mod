@@ -311,16 +311,24 @@ namespace EtgMultiplayer
 
         private static void TestHostCrossTypeRouting()
         {
-            NewTrapFloor();
+            Scene scene = NewTrapFloor();
+            var root = new GameObject { scene = scene };
+            scene.Roots.Add(root);
+            var neighbor = SpawnTrap<MineCartSwitch>(root, 42, 39f);
+            var mover = new PathMover();
+            neighbor.room = new RoomHandler { components = new List<PathMover> { mover } };
             var host = new EtgMultiplayerPlugin();
             host.remotePlayers[2] = new Peer { hasPos = true, netPos = new Vector3(40f, 0f, 0f) };
             routedSimpleApplications = 0;
             routedDoorApplications = 0;
             routedSimple = new SimpleSecretRoomTrigger { EnvId = 31, transform = new Transform { position = new Vector3(41f, 0f, 0f) } };
             routedDoor = new InteractableDoorController { EnvId = 40, transform = new Transform { position = new Vector3(40f, 0f, 0f) } };
-            Check(host.ApplyAdmittedTrapRequest(TrapRequest(40, 40f)) && routedDoorApplications == 1
-                && routedSimpleApplications == 0,
-                "host exact door outranks nearby simple switch fallback");
+            bool applied = host.ApplyAdmittedTrapRequest(TrapRequest(40, 40f));
+            Check(applied && routedDoorApplications == 1 && routedSimpleApplications == 0
+                && !mover.IsUsingAlternateTargets && host.publishedMineSwitch == null,
+                String.Format("door 40: applied={0}, door calls={1}, simple calls={2}, mine 42 toggled={3}, published={4}",
+                    applied, routedDoorApplications, routedSimpleApplications,
+                    mover.IsUsingAlternateTargets, host.publishedMineSwitch == neighbor));
             routedDoorApplications = 0;
             routedSimpleApplications = 0;
             routedSimple.EnvId = 40;
