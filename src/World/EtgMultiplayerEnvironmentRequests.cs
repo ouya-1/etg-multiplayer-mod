@@ -1078,11 +1078,14 @@ namespace EtgMultiplayer
                         PublishSimpleSecretSwitch(secretSwitch);
                     }
                 }
-                else if (interactableDoor != null)
+                else if (interactableDoor != null && !InteractableDoorIsOpen(interactableDoor))
                 {
-                    if (!InteractableDoorIsOpen(interactableDoor) && InteractableDoorCanOpen(interactableDoor)
-                        && ApplyInteractableDoor(interactableDoor))
-                        PublishInteractableDoor(interactableDoor);
+                    if (!InteractableDoorCanOpen(interactableDoor) || !ApplyInteractableDoor(interactableDoor))
+                    {
+                        SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
+                        return;
+                    }
+                    PublishInteractableDoor(interactableDoor);
                 }
                 else if (bridge != null)
                 {

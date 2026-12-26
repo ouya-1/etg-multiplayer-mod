@@ -35,7 +35,7 @@ $members = @(
     Project $requests 'BuildEnvironmentTrapRequestPacket'
     Project ($environment+'SceneObjects') 'ApplyBrazierFlip ApplyBrazierBreak PublishBrazierState'
     Project $views 'PublishEnvironmentState BuildEnvironmentStatePacket'
-    Project $ports 'FindInvisibleBridge TryStartCrushDoor PublishTrapTriggered TryBurstFlamePipe PublishFlamePipeBurst TryStartHostAlarmMushroom InteractableDoorIsOpen InteractableDoorCanOpen ApplyInteractableDoor PublishInteractableDoor AdvanceHostInvisibleBridge'
+    Project $ports 'FindInvisibleBridge TryStartCrushDoor PublishTrapTriggered TryBurstFlamePipe PublishFlamePipeBurst TryStartHostAlarmMushroom AdvanceHostInvisibleBridge'
     Project $ports 'IsNpcPersonalVariantPacket SettleChestKey LogChestDiagThrottled CompleteBigShotgun CompleteNpcPersonalVariant ApplyModuleRevisionAck ApplyChestAcquisition ClearPredictedCheeseEat RecordKnownUnknownBreakable ReplayRejectedModuleTrigger EnvironmentLogThrottled'
     Project 'World/EtgMultiplayerChestPreview' 'EnvironmentChestPreview'
     Project $ports 'HandleChestPreviewAck'
@@ -158,7 +158,11 @@ public class EtgMultiplayerPlugin {
     static SimpleSecretRoomTrigger FindSimpleSecretSwitch(int id, Vector2 position) { return null; }
     static InteractableDoorController FindInteractableDoor(int id, Vector2 position) { return null; }
     static InvisibleBridgeMaker routedBridge;
-    static int routedDoorApplications, routedBridgeApplications;
+    static int routedBridgeApplications;
+    static bool InteractableDoorIsOpen(InteractableDoorController target) { throw new NotSupportedException(); }
+    static bool InteractableDoorCanOpen(InteractableDoorController target) { throw new NotSupportedException(); }
+    static bool ApplyInteractableDoor(InteractableDoorController target) { throw new NotSupportedException(); }
+    void PublishInteractableDoor(InteractableDoorController target) { throw new NotSupportedException(); }
     static bool ApplySimpleSecretSwitch(SimpleSecretRoomTrigger target) { throw new NotSupportedException(); }
     void PublishSimpleSecretSwitch(SimpleSecretRoomTrigger target) { throw new NotSupportedException(); }
     BasicTrapController cachedBasicTraps; ForgeCrushDoorController cachedCrushDoors; MineCartSwitch cachedMineCartSwitches;
