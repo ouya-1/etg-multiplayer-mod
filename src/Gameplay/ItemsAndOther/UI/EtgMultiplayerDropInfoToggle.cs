@@ -198,14 +198,30 @@ namespace EtgMultiplayer
             if ((doc.noteKeys != null && doc.noteKeys.Length > 0) || (doc.noteTexts != null && doc.noteTexts.Length > 0))
                 return false;
             DropInfoTextDocument builtin = english ? DropInfoTextBuiltinEnglish() : DropInfoTextBuiltinChinese();
-            if (doc.title != builtin.title || doc.qualityLabel != builtin.qualityLabel
-                || doc.styleLabel != builtin.styleLabel || doc.cycleHint != builtin.cycleHint
-                || doc.ownerPendingShare != builtin.ownerPendingShare
-                || doc.ownerSharedAnyone != builtin.ownerSharedAnyone)
-                return false;
-            if (doc.labels == null || doc.labels.Length != builtin.labels.Length) return false;
-            for (int i = 0; i < builtin.labels.Length; i++)
-                if (doc.labels[i] != builtin.labels[i]) return false;
+            // 切换语言会重写整个文件，只有所有可编辑字段都与默认模板相同才允许替换。
+            return doc.title == builtin.title && doc.qualityLabel == builtin.qualityLabel
+                && doc.styleLabel == builtin.styleLabel && doc.styleSeparator == builtin.styleSeparator
+                && doc.cycleHint == builtin.cycleHint && doc.ellipsis == builtin.ellipsis
+                && doc.ownerPendingShare == builtin.ownerPendingShare
+                && doc.ownerMineShared == builtin.ownerMineShared
+                && doc.ownerSharedAnyone == builtin.ownerSharedAnyone
+                && doc.ownerTeammate == builtin.ownerTeammate && doc.ownerMine == builtin.ownerMine
+                && MatchesTemplateEntries(doc.labels, builtin.labels)
+                && MatchesTemplateEntries(doc.qualityKeys, builtin.qualityKeys)
+                && MatchesTemplateEntries(doc.qualityTexts, builtin.qualityTexts)
+                && MatchesTemplateEntries(doc.styleKeys, builtin.styleKeys)
+                && MatchesTemplateEntries(doc.styleTexts, builtin.styleTexts)
+                && MatchesTemplateEntries(doc.classKeys, builtin.classKeys)
+                && MatchesTemplateEntries(doc.classTexts, builtin.classTexts)
+                && MatchesTemplateEntries(doc.currencyKeys, builtin.currencyKeys)
+                && MatchesTemplateEntries(doc.currencyTexts, builtin.currencyTexts);
+        }
+
+        private static bool MatchesTemplateEntries(string[] entries, string[] defaults)
+        {
+            if (entries == null || entries.Length != defaults.Length) return false;
+            for (int i = 0; i < defaults.Length; i++)
+                if (entries[i] != defaults[i]) return false;
             return true;
         }
 
