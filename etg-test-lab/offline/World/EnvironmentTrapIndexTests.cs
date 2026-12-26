@@ -505,6 +505,48 @@ namespace EtgMultiplayer
             Instance = saved;
         }
 
+        private static void TestBrazierBreakRetry()
+        {
+            foreach (byte flip in new[] { TrapAndFuseRules.BrazierActionFlipNorth, TrapAndFuseRules.BrazierActionFlipEast,
+                TrapAndFuseRules.BrazierActionFlipSouth, TrapAndFuseRules.BrazierActionFlipWest })
+            {
+                var client = new EtgMultiplayerPlugin { IsClient = true, hosting = false };
+                uint flipTxn = client.ResolveEnvironmentTransaction();
+                uint breakTxn = client.ResolveEnvironmentTransaction();
+                client.DispatchEnvironmentRequest(client.BuildEnvironmentTrapRequestPacket(501, new Vector2(), flipTxn, flip), 501, flipTxn);
+                client.DispatchEnvironmentRequest(client.BuildEnvironmentTrapRequestPacket(501, new Vector2(), breakTxn, BrazierActionBreak), 501, breakTxn);
+
+                // The host received the flip, but the subsequent roll that broke the brazier was lost.
+                var state = new byte[EnvironmentPacketSize];
+                state[EnvironmentFlipDirectionOffset] = flip;
+                client.ReceiveState(501, EnvironmentTrap, EnvironmentTriggered, state);
+                Time.unscaledTime += EnvironmentRequestRetryInterval;
+                client.TickEnvironmentRequests();
+                Check(client.dispatched.Count == 3 && client.dispatched[2].txn == breakTxn
+                    && client.dispatched[2].packet[EnvironmentFlipDirectionOffset] == BrazierActionBreak
+                    && client.pendingEnvironmentRequests.Count == 1 && client.pendingEnvironmentRequests.ContainsKey(breakTxn),
+                    String.Format("flip {0} must retry only the lost break: sends={1} pending={2}",
+                        flip, client.dispatched.Count, client.pendingEnvironmentRequests.Count));
+
+                if (flip == TrapAndFuseRules.BrazierActionFlipNorth)
+                {
+                    var host = new EtgMultiplayerPlugin();
+                    host.SendEnvironmentAck(client.dispatched[1].source, EnvironmentAckApplied, breakTxn, 501, 0f);
+                    client.HandleEnvironmentAck(host.ack);
+                }
+                else
+                {
+                    state[EnvironmentFlipDirectionOffset] = BrazierActionBreak;
+                    client.ReceiveState(501, EnvironmentTrap, EnvironmentTriggered, state);
+                }
+                int sent = client.dispatched.Count;
+                Time.unscaledTime += 1f;
+                client.TickEnvironmentRequests();
+                Check(client.pendingEnvironmentRequests.Count == 0 && client.dispatched.Count == sent,
+                    "break state or matching receipt ends retries");
+            }
+        }
+
         private static void TestInvisibleBridgeRetry()
         {
             var host = new EtgMultiplayerPlugin();
@@ -710,6 +752,7 @@ namespace EtgMultiplayer
             TestHostTrapRefresh();
             TestNewMineCartSwitchNearCachedSwitch();
             TestMineCartVolley();
+            TestBrazierBreakRetry();
             TestInvisibleBridgeRetry();
             TestHostCrossTypeRouting();
             TestHostBrazierRouting();
