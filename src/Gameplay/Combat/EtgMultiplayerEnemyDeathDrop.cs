@@ -829,33 +829,39 @@ namespace EtgMultiplayer
         private void TickEnemyDeathDrop()
         {
             LogEnemyDeathDropClient();
-            if (enemyDeathDropState.deathDropPending.Count == 0) return;
+            List<EnemyDeathDropWire.Record> pending = enemyDeathDropState.deathDropPending;
+            List<float> deadlines = enemyDeathDropState.deathDropPendingAt;
+            if (pending.Count == 0) return;
             float now = Time.unscaledTime;
-            for (int i = enemyDeathDropState.deathDropPending.Count - 1; i >= 0; i--)
+            // 按到达顺序重试，仍在等身体的记录连同原期限一起前移。
+            int kept = 0;
+            for (int i = 0; i < pending.Count; i++)
             {
-                if (i >= enemyDeathDropState.deathDropPendingAt.Count || now > enemyDeathDropState.deathDropPendingAt[i])
+                if (i >= deadlines.Count || now > deadlines[i])
                 {
-                    enemyDeathDropState.deathDropPending.RemoveAt(i);
-                    if (i < enemyDeathDropState.deathDropPendingAt.Count) enemyDeathDropState.deathDropPendingAt.RemoveAt(i);
                     deathDropDropped++;
                     continue;
                 }
-                if (ReplayDeathDrop(enemyDeathDropState.deathDropPending[i], false))
+                EnemyDeathDropWire.Record record = pending[i];
+                if (!ReplayDeathDrop(record, false))
                 {
-                    // 迟到的重放也要留一行：票面判据是「脱落阶段什么时候真的开始」，
-                    // 只记首次尝试会把「等了 N 帧才落地」写成「当场没落地」。
-                    if (CanTraceDeathDrop())
+                    if (kept != i)
                     {
-                        EnemyDeathDropWire.Record late = enemyDeathDropState.deathDropPending[i];
-                        DeathDropTrace("rx-late id=" + late.id + " guid=" + DeathDropGuidFor(late.id)
-                            + " kind=" + DeathDropKindName(late.kind) + "(" + late.kind + ")"
-                            + " index=" + late.index + " hframe=" + late.hostFrame
-                            + " ok=1 pending=0 tc=" + DeathDropClock());
+                        pending[kept] = record;
+                        deadlines[kept] = deadlines[i];
                     }
-                    enemyDeathDropState.deathDropPending.RemoveAt(i);
-                    enemyDeathDropState.deathDropPendingAt.RemoveAt(i);
+                    kept++;
+                    continue;
                 }
+                // 迟到重放的时标取实际落地时刻。
+                if (CanTraceDeathDrop())
+                    DeathDropTrace("rx-late id=" + record.id + " guid=" + DeathDropGuidFor(record.id)
+                        + " kind=" + DeathDropKindName(record.kind) + "(" + record.kind + ")"
+                        + " index=" + record.index + " hframe=" + record.hostFrame
+                        + " ok=1 pending=0 tc=" + DeathDropClock());
             }
+            pending.RemoveRange(kept, pending.Count - kept);
+            deadlines.RemoveRange(kept, deadlines.Count - kept);
         }
 
         private void ClearEnemyDeathDrop()
