@@ -79,7 +79,7 @@ public enum ColliderType { HitBox }
 public enum PlayerInputState { AllInput, NoInput }
 public class PixelCollider { public int ManualOffsetX; }
 public class CollisionData { }
-public static class StringTableManager { public static string GetEnemiesString(string key) => "localized:" + key; }
+public static class StringTableManager { public static string GetEnemiesString(string key, int index = -1) => "localized:" + key; }
 public class Component { public static implicit operator bool(Component value) => value != null; }
 public class HealthHaver : Component
 {

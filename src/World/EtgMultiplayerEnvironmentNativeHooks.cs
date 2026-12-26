@@ -100,8 +100,12 @@ namespace EtgMultiplayer
                 string.Equals(sourceName, StringTableManager.GetEnemiesString("#SHRINE"), StringComparison.Ordinal)
                 || string.Equals(sourceName, StringTableManager.GetEnemiesString("#DEMONFACE"), StringComparison.Ordinal)))
                 return false;
+            // Native forge impacts use Normal damage even when the target entered rescue range mid-swing.
             bool isTrapDamage = category == DamageCategory.Environment
-                || (!string.IsNullOrEmpty(sourceName) && string.Equals(sourceName, StringTableManager.GetEnemiesString("#TRAP"), StringComparison.Ordinal));
+                || (!string.IsNullOrEmpty(sourceName)
+                    && (string.Equals(sourceName, StringTableManager.GetEnemiesString("#TRAP"), StringComparison.Ordinal)
+                        || (category == DamageCategory.Normal && string.Equals(sourceName,
+                            StringTableManager.GetEnemiesString("#FORGE_HAMMER", 0), StringComparison.Ordinal))));
             return isTrapDamage && IsPointNearDownedTeammate(player.CenterPosition);
         }
 
