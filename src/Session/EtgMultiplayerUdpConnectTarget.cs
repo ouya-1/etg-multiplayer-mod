@@ -80,7 +80,11 @@ namespace EtgMultiplayer
 
         private static bool IsPeerAddress(IPAddress address)
         {
-            return address.AddressFamily == AddressFamily.InterNetwork && !address.Equals(IPAddress.Any);
+            if (address.AddressFamily != AddressFamily.InterNetwork || address.Equals(IPAddress.Any)
+                || address.Equals(IPAddress.Broadcast)) return false;
+            // A reply comes from an individual host, never the multicast group (224.0.0.0/4).
+            byte firstOctet = address.GetAddressBytes()[0];
+            return firstOctet < 224 || firstOctet > 239;
         }
 
         internal IAsyncResult BeginLookup()

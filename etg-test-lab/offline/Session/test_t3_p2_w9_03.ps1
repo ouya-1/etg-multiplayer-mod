@@ -378,7 +378,9 @@ namespace EtgMultiplayer {
             if(host=="missing.example") throw new SocketException((int)SocketError.HostNotFound);
             if(host=="v6.example") return new[]{IPAddress.IPv6Loopback};
             if(host=="any.example") return new[]{IPAddress.Any};
-            if(host=="mixed.example") return new[]{IPAddress.Any, IPAddress.Parse("192.0.2.44")};
+            if(host=="group.example") return new[]{IPAddress.Broadcast, IPAddress.Parse("224.0.0.251")};
+            if(host=="mixed.example") return new[]{IPAddress.Any, IPAddress.Broadcast, IPAddress.Parse("239.255.255.250"),
+                IPAddress.Parse("192.0.2.44"), IPAddress.Parse("192.0.2.45")};
             if(host!="play.example.org" && host!="123-456") throw new Exception("unexpected DNS query: "+host);
             return new[]{IPAddress.IPv6Loopback,IPAddress.Parse("192.0.2.44"),IPAddress.Parse("192.0.2.45")};
         }
@@ -648,22 +650,27 @@ $fixture = @'
     }
     static void CheckHostnames()
     {
-        var current = new EtgMultiplayerPlugin();
-        current.hosting = true;
-        current.coopRecoveryInteraction.OpenNetworkPanel();
-        GUILayout.next = "0.0.0.0:7777";
-        GUILayout.click = true;
-        current.DrawPanel(0);
-        GUILayout.click = false;
-        Check(current.udpTransport.last == null && current.waiting == null && current.events.Single().StartsWith("reject="),
-            "wildcard replaced session: " + current.udpTransport.last + " " + string.Join(",", current.events));
+        foreach (string input in new[]{"0.0.0.0:7777", "255.255.255.255:7777", "224.0.0.251:7777", "239.255.255.250:7777"})
+        {
+            var current = new EtgMultiplayerPlugin();
+            current.hosting = true;
+            current.coopRecoveryInteraction.OpenNetworkPanel();
+            GUILayout.next = input;
+            GUILayout.click = true;
+            current.DrawPanel(0);
+            GUILayout.click = false;
+            Check(current.udpTransport.last == null && current.waiting == null && current.events.Single().StartsWith("reject="),
+                input + " replaced session: " + string.Join(",", current.events));
+        }
         foreach(string invalid in new[]{null,"",":7777","play.example.org:","play.example.org:0","play.example.org:65536",
             "play.example.org:abc","play.example.org:+80","play.example.org:80:81","https://play.example.org:7777",
             "bad host","bad..host","-123","123-","123-.456","123-456:0",
             "999.0.0.1:80","127.0.0.1:0","127.0.0.1:99999","::1","[::1]:7777","steam:76561198000000001"})
             Check(UdpConnectTarget.Parse(invalid,7777)==null,"invalid target: "+invalid);
         Check(UdpConnectTarget.Parse("127.0.0.1",7777).Endpoint.ToString()=="127.0.0.1:7777","IPv4 default port");
-        foreach (string input in new[]{"192.168.1:9000", "192.168", "7777", "0.0.0.0", "000.000.000.000:7777"})
+        Check(UdpConnectTarget.Parse("10.0.0.255:9000",7777).Endpoint.ToString()=="10.0.0.255:9000", "last octet alone cannot identify a broadcast");
+        foreach (string input in new[]{"192.168.1:9000", "192.168", "7777", "0.0.0.0", "000.000.000.000:7777",
+            "255.255.255.255", "224.0.0.0", "239.255.255.255:9000"})
         {
             var incomplete = new EtgMultiplayerPlugin();
             incomplete.Cli(new[]{"-etgm-connect", input}, 0);
@@ -746,8 +753,8 @@ $fixture = @'
         var lookup = mixed.BeginLookup();
         Dns.lookup.SetResult(Dns.requested);
         mixed.FinishLookup(lookup);
-        Check(mixed.Endpoint.ToString() == "192.0.2.44:9000", "skip wildcard before a usable IPv4");
-        foreach(string host in new[]{"missing.example","v6.example","any.example","play.example.org"}) {
+        Check(mixed.Endpoint.ToString() == "192.0.2.44:9000", "skip wildcard, broadcast and multicast before first usable IPv4");
+        foreach(string host in new[]{"missing.example","v6.example","any.example","group.example","play.example.org"}) {
             var rejected=new EtgMultiplayerPlugin();
             rejected.sessionAdmission.ObserveTeamEntryGrant(1);
             rejected.networkMenuView=NetworkMenuView.Join;
