@@ -92,6 +92,11 @@
       "review": "Drives received revisions through the recovery queue, retry clock, drain and acknowledgement."
     },
     {
+      "path": "offline/World/test_egg_hatch_replay_routing.ps1",
+      "capabilities": ["offline", "source", "compiler"],
+      "review": "Exercises egg hatch replay against a nearby interactable door and preserves the ordinary door route."
+    },
+    {
       "path": "offline/World/test_brazier_flip_commit.ps1",
       "capabilities": ["offline", "source", "compiler"],
       "review": "Exercises the first brazier flip and its publication and ACK with injected engine and transport faults."
