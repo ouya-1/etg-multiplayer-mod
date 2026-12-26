@@ -188,7 +188,7 @@ $names = @('ClearTrapLookupCaches', 'FindTrap', 'FindHanging', 'FindCrushDoor', 
     'cachedCrushDoors', 'cachedFlamePipes', 'cachedBraziers')
 $candidateNames = @('FloorTrapTargets', 'TrapIndexRefreshSeconds', 'trapIndexDungeon', 'trapIndexScenes', 'trapIndexRefreshAt',
     'trapIndexRoots', 'trapIndexScratch', 'cachedMineCartSwitches', 'cachedAlarmMushrooms',
-    'RebuildTrapLookupCaches', 'FindFloorTrap', 'TryApplyQueuedEnvironmentTrapRequest', 'ApplyEnvironmentTrapRequest', 'FloorTrapStartedPostfix',
+    'RebuildTrapLookupCaches', 'FindFloorTrap', 'TryApplyQueuedEnvironmentTrapRequest', 'ApplyEnvironmentTrapRequest', 'FindSimpleSecretSwitch', 'FloorTrapStartedPostfix',
     'IndexFloorTrap', 'IsFloorTrapIdIndexed', 'SendEnvironmentAck')
 $modes = if ($CompareBaseline) { 'baseline', 'candidate' } else { 'candidate' }
 $environment = & (Join-Path $project 'tools/extract_product_members.ps1') -Source $source -Domain Environment

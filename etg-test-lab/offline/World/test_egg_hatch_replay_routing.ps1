@@ -29,9 +29,10 @@ class Vector2 { public float x,y; public Vector2(float left,float top) { x=left;
 class Transform { public Vector2 position; }
 class GameObject { public bool activeInHierarchy = true; }
 class GungeonEggItem { public int id; public int hatches; public bool m_isBroken = false; public Transform transform = new Transform(); public GameObject gameObject = new GameObject(); }
-class InteractableDoorController { public int id; public int opens; }
-class SimpleSecretRoomTrigger { public int id; public int triggers; }
-class ComplexSecretRoomTrigger { public int id; public int triggers; }
+class Mechanism { public int id; }
+class InteractableDoorController : Mechanism { public int opens; }
+class SimpleSecretRoomTrigger : Mechanism { public int triggers; }
+class ComplexSecretRoomTrigger : Mechanism { public int triggers; }
 class BabyDragunJailController { public int eaten = -1; public bool released; }
 class InvisibleBridgeMaker { public int generation = -1; }
 public class Replay {
@@ -41,6 +42,7 @@ public class Replay {
     static class ExtraTrapLookupCache { public static readonly System.Collections.Generic.List<GungeonEggItem> GungeonEggs = new System.Collections.Generic.List<GungeonEggItem>(); }
     static bool EnsureExtraTrapLookupCache() { return true; }
     static int EnvironmentId(byte kind, GungeonEggItem value) { return value.id; }
+    static int EnvironmentId(byte kind, Mechanism value) { return value.id; }
     $eggFinder
     GungeonEggItem egg = new GungeonEggItem { id = 17, transform = new Transform { position = new Vector2(4, 9) } };
     InteractableDoorController door = new InteractableDoorController();
@@ -56,9 +58,9 @@ public class Replay {
     bool ApplyClientInvisibleBridge(InvisibleBridgeMaker target, int id, int generation) {
         target.generation = generation; return true;
     }
-    InteractableDoorController FindInteractableDoor(int id, Vector2 position, bool exactOnly = false) { return !exactOnly || door != null && door.id == id ? door : null; }
-    SimpleSecretRoomTrigger FindSimpleSecretSwitch(int id, Vector2 position, bool exactOnly = false) { return !exactOnly || simple != null && simple.id == id ? simple : null; }
-    ComplexSecretRoomTrigger FindComplexSecretTrigger(int id, Vector2 position, bool exactOnly = false) { return !exactOnly || complex != null && complex.id == id ? complex : null; }
+    InteractableDoorController FindInteractableDoor(int id, Vector2 position) { return door; }
+    SimpleSecretRoomTrigger FindSimpleSecretSwitch(int id, Vector2 position) { return simple; }
+    ComplexSecretRoomTrigger FindComplexSecretTrigger(int id, Vector2 position) { return complex; }
     bool TryReplayGungeonEggHatch(GungeonEggItem target) { target.hatches++; return true; }
     bool ApplyInteractableDoor(InteractableDoorController target) { target.opens++; return true; }
     bool ApplySimpleSecretSwitch(SimpleSecretRoomTrigger target) { target.triggers++; return true; }
@@ -117,6 +119,11 @@ public class Replay {
             "exact complex trigger outranks nearby fallback types");
         Check(replay.Dispatch(99, 0) && replay.simple.triggers == 2 && replay.door.opens == 1 && replay.complex.triggers == 1,
             "missing ID preserves simple-switch position fallback");
+        replay.simple = null;
+        Check(replay.Dispatch(99, 0) && replay.door.opens == 2 && replay.complex.triggers == 1,
+            "missing ID falls back to the door without a switch");
+        replay.door = null;
+        Check(replay.Dispatch(99, 0) && replay.complex.triggers == 2, "complex trigger is the last fallback");
         Console.WriteLine("PASS egg, jail and bridge bypass neighbor fallback; exact cross-type trap routing is retained");
     }
 }

@@ -30,9 +30,9 @@ namespace EtgMultiplayer
         public static float Max(float first, float second) { return Math.Max(first, second); }
         public static float Pow(float value, float exponent) { return (float)Math.Pow(value, exponent); }
     }
-    public class SimpleSecretRoomTrigger : Component { public int Id; public SecretRoom referencedSecretRoom; }
+    public class SimpleSecretRoomTrigger : BraveBehaviour { public SecretRoom referencedSecretRoom; }
     public class SecretRoom { public bool IsOpen; }
-    public class InteractableDoorController : Component { public int Id; }
+    public class InteractableDoorController : BraveBehaviour { }
     public class InvisibleBridgeMaker : Component { }
 
 #endif
@@ -69,14 +69,15 @@ namespace EtgMultiplayer
         private static SimpleSecretRoomTrigger routedSimple;
         private static InteractableDoorController routedDoor;
         private static int routedSimpleApplications, routedDoorApplications;
-        private static SimpleSecretRoomTrigger FindSimpleSecretSwitch(int id, Vector2 position, bool exactOnly = false)
+        private static bool EnsureExtraTrapLookupCache() { return true; }
+        private static readonly Func<Component, int> extraTrapNetworkId = item => EnvironmentId(EnvironmentTrap, item);
+        private static class ExtraTrapLookupCache
         {
-            return !exactOnly || routedSimple != null && routedSimple.Id == id ? routedSimple : null;
+            internal static SimpleSecretRoomTrigger SimpleSecretSwitches { get { return routedSimple; } }
+            internal static SimpleSecretRoomTrigger Find(SimpleSecretRoomTrigger candidate, int id, Vector2 position,
+                float maxSq, bool includeSleeping, Func<Component, int> networkId) { return candidate; }
         }
-        private static InteractableDoorController FindInteractableDoor(int id, Vector2 position, bool exactOnly = false)
-        {
-            return !exactOnly || routedDoor != null && routedDoor.Id == id ? routedDoor : null;
-        }
+        private static InteractableDoorController FindInteractableDoor(int id, Vector2 position) { return routedDoor; }
         private static InvisibleBridgeMaker FindInvisibleBridge(int id, Vector2 position) { return null; }
         private byte ReplyEnvironmentTerminalState(int id, uint txn, PeerHandle source)
         {
@@ -311,16 +312,22 @@ namespace EtgMultiplayer
             host.remotePlayers[2] = new Peer { hasPos = true, netPos = new Vector3(40f, 0f, 0f) };
             routedSimpleApplications = 0;
             routedDoorApplications = 0;
-            routedSimple = new SimpleSecretRoomTrigger { Id = 31, transform = new Transform { position = new Vector3(41f, 0f, 0f) } };
-            routedDoor = new InteractableDoorController { Id = 40, transform = new Transform { position = new Vector3(40f, 0f, 0f) } };
+            routedSimple = new SimpleSecretRoomTrigger { EnvId = 31, transform = new Transform { position = new Vector3(41f, 0f, 0f) } };
+            routedDoor = new InteractableDoorController { EnvId = 40, transform = new Transform { position = new Vector3(40f, 0f, 0f) } };
             Check(host.ApplyAdmittedTrapRequest(TrapRequest(40, 40f)) && routedDoorApplications == 1
                 && routedSimpleApplications == 0,
                 "host exact door outranks nearby simple switch fallback");
-            routedSimple = new SimpleSecretRoomTrigger { Id = 40, transform = new Transform { position = new Vector3(40f, 0f, 0f) } };
-            routedDoor = new InteractableDoorController { Id = 41, transform = new Transform { position = new Vector3(41f, 0f, 0f) } };
+            routedDoorApplications = 0;
+            routedSimpleApplications = 0;
+            routedSimple.EnvId = 40;
+            routedDoor.EnvId = 41;
             Check(host.ApplyAdmittedTrapRequest(TrapRequest(40, 40f)) && routedSimpleApplications == 1
-                && routedDoorApplications == 1,
+                && routedDoorApplications == 0,
                 "host exact simple switch remains before door");
+            Check(host.ApplyAdmittedTrapRequest(TrapRequest(99, 40f)) && routedSimpleApplications == 2
+                && routedDoorApplications == 0, "host falls back to the nearby switch when both IDs differ");
+            routedSimple = null;
+            routedDoor = null;
         }
 
         private static void TestInvisibleBridgeRetry()

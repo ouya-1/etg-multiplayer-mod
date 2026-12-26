@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Net;
 using System.Reflection;
@@ -302,14 +302,18 @@ namespace EtgMultiplayer
             return true;
         }
 
-        private static SimpleSecretRoomTrigger FindSimpleSecretSwitch(int id, Vector2 position, bool exactOnly = false)
+        private static SimpleSecretRoomTrigger FindSimpleSecretSwitch(int id, Vector2 position)
         {
             if (!EnsureExtraTrapLookupCache()) return null;
             EtgMultiplayerPlugin plugin = Instance;
             bool includeSleeping = plugin != null && plugin.sessionStarted && (plugin.IsClient || plugin.hosting);
-            if (exactOnly)
-                return ExtraTrapLookupCache.FindExact(ExtraTrapLookupCache.SimpleSecretSwitches, id, includeSleeping, extraTrapNetworkId);
-            return ExtraTrapLookupCache.Find(ExtraTrapLookupCache.SimpleSecretSwitches, id, position, 4f, includeSleeping, extraTrapNetworkId);
+            SimpleSecretRoomTrigger candidate = ExtraTrapLookupCache.Find(ExtraTrapLookupCache.SimpleSecretSwitches,
+                id, position, 4f, includeSleeping, extraTrapNetworkId);
+            if (candidate == null || extraTrapNetworkId(candidate) == id) return candidate;
+
+            // Reject a neighboring switch before the Harmony postfix wakes its room on the host.
+            InteractableDoorController door = FindInteractableDoor(id, position);
+            return door != null && extraTrapNetworkId(door) == id ? null : candidate;
         }
 
         private static bool ApplySimpleSecretSwitch(SimpleSecretRoomTrigger sw)
@@ -345,11 +349,9 @@ namespace EtgMultiplayer
             PublishEnvironmentState(state, EnvironmentTriggered);
         }
 
-        private static InteractableDoorController FindInteractableDoor(int id, Vector2 position, bool exactOnly = false)
+        private static InteractableDoorController FindInteractableDoor(int id, Vector2 position)
         {
             if (!EnsureExtraTrapLookupCache()) return null;
-            if (exactOnly)
-                return ExtraTrapLookupCache.FindExact(ExtraTrapLookupCache.InteractableDoors, id, true, extraTrapNetworkId);
             return ExtraTrapLookupCache.Find(ExtraTrapLookupCache.InteractableDoors, id, position, 4f, true, extraTrapNetworkId);
         }
 
@@ -406,11 +408,9 @@ namespace EtgMultiplayer
             return null;
         }
 
-        private static ComplexSecretRoomTrigger FindComplexSecretTrigger(int id, Vector2 position, bool exactOnly = false)
+        private static ComplexSecretRoomTrigger FindComplexSecretTrigger(int id, Vector2 position)
         {
             if (!EnsureExtraTrapLookupCache()) return null;
-            if (exactOnly)
-                return ExtraTrapLookupCache.FindExact(ExtraTrapLookupCache.ComplexSecretTriggers, id, true, extraTrapNetworkId);
             return ExtraTrapLookupCache.Find(ExtraTrapLookupCache.ComplexSecretTriggers, id, position, 4f, true, extraTrapNetworkId);
         }
 

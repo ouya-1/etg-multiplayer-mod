@@ -150,7 +150,8 @@ namespace EtgMultiplayer {
             var target = new SimpleSecretRoomTrigger { Id = 30, gameObject = sleeping };
             var neighbor = new SimpleSecretRoomTrigger { Id = 31, gameObject = root };
             neighbor.transform.position.x = 1;
-            root.Children = new MonoBehaviour[] { neighbor, target };
+            var door = new InteractableDoorController { Id = 40, gameObject = root };
+            root.Children = new MonoBehaviour[] { neighbor, target, door };
             GameManager.Instance.Dungeon = new Dungeon { gameObject = root };
             var at = target.transform.position;
             var found = LookupSwitch(target.Id, at);
@@ -165,6 +166,7 @@ namespace EtgMultiplayer {
             Check(LookupSwitch(target.Id, at) == neighbor && woken == null, "inactive session only uses active switches");
             Instance.sessionStarted = true;
             neighbor.transform.position.x = 3;
+            Check(LookupSwitch(door.Id, at) == null && woken == null, "exact door excludes a sleeping switch before wake");
             Check(LookupSwitch(99, at) == target && woken == (client ? null : target.transform), "sleeping fallback");
             sleeping.scene = new Scene { Valid = false };
             Check(LookupSwitch(target.Id, at) == null && woken == null, "invalid scene and distant switch excluded");

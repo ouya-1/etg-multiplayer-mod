@@ -969,17 +969,6 @@ namespace EtgMultiplayer
             InteractableDoorController interactableDoor = (trap == null && crushDoor == null && mineSwitch == null
                 && flamePipe == null && brazier == null && alarm == null && secretSwitch == null)
                 ? FindInteractableDoor(id, position) : null;
-            if (trap == null && crushDoor == null && mineSwitch == null && flamePipe == null && brazier == null && alarm == null)
-            {
-                secretSwitch = FindSimpleSecretSwitch(id, position, true);
-                interactableDoor = FindInteractableDoor(id, position, true);
-                if (secretSwitch == null && interactableDoor == null)
-                {
-                    secretSwitch = FindSimpleSecretSwitch(id, position);
-                    if (secretSwitch != null) interactableDoor = null;
-                    else interactableDoor = FindInteractableDoor(id, position);
-                }
-            }
             InvisibleBridgeMaker bridge = (trap == null && crushDoor == null && mineSwitch == null
                 && flamePipe == null && brazier == null && alarm == null && secretSwitch == null
                 && interactableDoor == null)
