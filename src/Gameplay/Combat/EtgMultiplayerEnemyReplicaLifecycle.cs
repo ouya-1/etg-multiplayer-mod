@@ -547,17 +547,16 @@ namespace EtgMultiplayer
             }
             if (!outlined)
             {
-                enemyFormState.DisplacerOutlineMaterials.Remove(actor.GetInstanceID());
+                enemyFormState.DisplacerOutlineMaterials.Remove(record.id);
                 return;
             }
-            int instanceId = actor.GetInstanceID();
             Material previousOutline;
-            if (outline == null || (enemyFormState.DisplacerOutlineMaterials.TryGetValue(instanceId, out previousOutline)
+            if (outline == null || (enemyFormState.DisplacerOutlineMaterials.TryGetValue(record.id, out previousOutline)
                 && object.ReferenceEquals(previousOutline, outline))) return;
             outline.SetColor("_OverrideColor", new Color(0f, 11f, 33f, 1f));
             outline.EnableKeyword(DisplacerOutlineKeyword);
             outline.DisableKeyword("INCLUDE_INTERIOR");
-            enemyFormState.DisplacerOutlineMaterials[instanceId] = outline;
+            enemyFormState.DisplacerOutlineMaterials[record.id] = outline;
         }
 
         // 与 `EnemyVfxClock` 同一时钟（系统启动毫秒数），夹具与分析器用同一把尺子配对两端。

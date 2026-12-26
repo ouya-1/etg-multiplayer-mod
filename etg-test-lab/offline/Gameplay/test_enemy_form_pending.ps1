@@ -28,6 +28,7 @@ $members = @(
 # Project the spawn path in execution order, leaving unrelated Unity setup out of the fixture.
 $owner = $index.Compilation.GetTypeByMetadataName($plugin)
 $lookup = [Microsoft.CodeAnalysis.INamespaceOrTypeSymbol].GetMethod('GetMembers', [type[]]@([string]))
+$visual = $lookup.Invoke($owner, [object[]]@('ApplyDisplacerVisual'))[0]
 $method = $lookup.Invoke($owner, [object[]]@('MaterializeEnemySpawn'))[0]
 $spawn = $method.DeclaringSyntaxReferences[0].GetSyntax([Threading.CancellationToken]::None)
 $binding = $spawn.Body.Statements | Where-Object { $_.ToString() -cmatch 'BindEnemyState|ApplyEnemyTerminal|EnemyForm|enemyFormState|pendingTransmogrifiedIds' }
@@ -48,6 +49,7 @@ namespace EtgMultiplayer {
     static class ProjectileWire { $($writers -join "`n") }
     $(Source 'T:EtgMultiplayer.EnemyFormWire')
     static class EnemyFormReplication {
+        $(Source 'F:EtgMultiplayer.EnemyFormReplication.DisplacerFadeProperty')
         $(Source 'M:EtgMultiplayer.EnemyFormReplication.AcceptSequence(System.Byte,System.Byte)')
     }
     $pending
@@ -56,7 +58,30 @@ namespace EtgMultiplayer {
         const byte ProtocolRevision = WireProtocol.Revision;
         bool IsClient = true, verboseLogs = false;
         static class Time { public static float unscaledTime; }
-        class Material {}
+        class Material {
+            public int colorWrites;
+            float fade;
+            public float GetFloat(string key) { return fade; }
+            public void SetFloat(string key, float value) { fade = value; }
+            public void SetColor(string key, Color value) { colorWrites++; }
+            public void EnableKeyword(string key) {}
+            public void DisableKeyword(string key) {}
+        }
+        struct Color {
+            public float a;
+            public Color(float r, float g, float b, float alpha) { a = alpha; }
+        }
+        class Renderer { public Material material = new Material(); }
+        class tk2dBaseSprite {
+            public Renderer renderer = new Renderer();
+            public Material outline;
+            public bool usesOverrideMaterial;
+        }
+        class tk2dSprite { public Color color; }
+        class Shadow { public T GetComponent<T>() where T : class { return null; } }
+        static class SpriteOutlineManager {
+            public static Material GetOutlineMaterial(tk2dBaseSprite sprite) { return sprite.outline; }
+        }
         class Collider { public bool Enabled; }
         struct Vector2 { public static Vector2 zero; }
         class SpeculativeRigidbody {
@@ -66,6 +91,12 @@ namespace EtgMultiplayer {
             public void Reinitialize() {}
         }
         class AIActor {
+            public tk2dBaseSprite sprite = new tk2dBaseSprite();
+            public Shadow ShadowObject;
+            public int GetInstanceID() { return instanceId; }
+            static int serial = 1000;
+            readonly int instanceId = serial++;
+            public void SetOutlines(bool enabled) { sprite.outline = enabled ? new Material() : null; }
             public object gameObject = new object();
             public bool IsGone, IsTransmogrified;
             public SpeculativeRigidbody specRigidbody = new SpeculativeRigidbody();
@@ -89,7 +120,11 @@ namespace EtgMultiplayer {
         void EnemyFormTrace(string line) {}
         string EnemyFormGuid(AIActor actor) { return ""; }
         int EnemyFormClock() { return 0; }
-        void ApplyDisplacerVisual(AIActor actor, EnemyFormWire.Record record) {}
+        readonly HashSet<int> clientBossPlayCandidates = new HashSet<int>();
+        readonly HashSet<int> clientGunjurerSpins = new HashSet<int>();
+        $(Source "F:$plugin.DisplacerOutlineKeyword")
+        $($visual.DeclaringSyntaxReferences[0].GetSyntax([Threading.CancellationToken]::None))
+        $(Source "M:$plugin.DropClientSpecialEnemyReplica(System.Int32)")
         void ApplyKeybulletFade(AIActor actor, byte adapter, byte state) {}
         void TrackClientGunjurerSpin(int id, EnemyState state) {}
 
@@ -209,6 +244,35 @@ namespace EtgMultiplayer {
             Check(live.IsTransmogrified && !pendingTransmogrifiedIds.Contains(510),
                 "surviving birth did not consume its transmogrify marker");
         }
+        void SendOutline(ushort id, byte seq, bool enabled) {
+            var record = new EnemyFormWire.Record {
+                id = id, seq = seq, adapter = EnemyFormWire.AdapterDisplacer,
+                flags = enabled ? EnemyFormWire.FlagDisplacerOutline : (byte)0
+            };
+            HandleEnemyForm(EnemyFormWire.Build(ProtocolRevision, new[] { record }, 0, 1));
+        }
+        void ExerciseOutlines() {
+            var live = Spawn(0);
+            Spawn(2);
+            SendOutline(0, 1, true);
+            SendOutline(2, 1, true);
+            var cache = enemyFormState.DisplacerOutlineMaterials;
+            Check(cache.Count == 2, "missing independent outlines");
+            DropClientSpecialEnemyReplica(2);
+            enemyStates.Remove(2);
+            Check(cache.Count == 1, "retired replica kept its outline material");
+            SendOutline(0, 1, true);
+            Check(live.sprite.outline.colorWrites == 1, "same material recolored on refresh");
+            live.sprite.outline = new Material();
+            SendOutline(0, 1, true);
+            Check(live.sprite.outline.colorWrites == 1, "replacement outline skipped");
+            SendOutline(0, 2, false);
+            Check(cache.Count == 0 && live.sprite.outline == null, "disabled outline retained");
+            SendOutline(0, 3, true);
+            Check(cache.Count == 1, "outline did not return");
+            DropClientSpecialEnemyReplica(0);
+            Check(cache.Count == 0, "last replica kept its outline material");
+        }
         void Exercise() {
             Time.unscaledTime = 10f;
             Send(17, 255, false);
@@ -249,6 +313,7 @@ namespace EtgMultiplayer {
             new FormReceiver().Exercise();
             new FormReceiver().ExerciseTransmogrifiedBirth();
             new FormReceiver().ExerciseRetirement();
+            new FormReceiver().ExerciseOutlines();
         }
     }
 }
