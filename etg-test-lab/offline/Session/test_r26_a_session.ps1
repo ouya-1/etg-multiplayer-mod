@@ -49,7 +49,10 @@ namespace UnityEngine {
         public static bool operator ==(Vector2 a,Vector2 b){return a.x==b.x&&a.y==b.y;}
         public static bool operator !=(Vector2 a,Vector2 b){return !(a==b);}
     }
-    public struct Vector3 {public Vector3(float a,float b,float c){}}
+    public struct Vector3 {
+        public static Vector3 zero { get { return new Vector3(); } }
+        public Vector3(float a,float b,float c){}
+    }
     public class Quaternion{public static Quaternion identity;}
     public class Color{public static Color white;}
     public class GameObject{
@@ -116,6 +119,7 @@ namespace EtgMultiplayer {
         }
     }
     class PlayerController {
+        public GameObject PlayEffectOnActor(GameObject effect, Vector3 offset) { return effect; }
         public Vector2 CenterPosition {get{return transform.position;}}
         public List<PickupObject> additionalItems=new List<PickupObject>();
         public Inventory inventory=new Inventory();public Health healthHaver=new Health();
@@ -131,7 +135,7 @@ namespace EtgMultiplayer {
         public int PickupObjectId;public float CurrentDamageCooldown;
         public void DidDamage(PlayerController p,float n){CurrentDamageCooldown=Math.Max(0,CurrentDamageCooldown-n);}
     }
-    class HealPlayerItem:PlayerItem {public float healingAmount=1;public bool IsOrange;}
+    class HealPlayerItem:PlayerItem {public GameObject healVFX;public float healingAmount=1;public bool IsOrange;}
     class TeleporterPrototypeItem:PlayerItem{}
     class TargetedAttackPlayerItem:PlayerItem{public TargetedAttackPlayerItem strikeExplosionData;public GameObject effect;}
     class StatModifier {public float amount; public int modifyType,statToBoost; public class ModifyMethod{public const int ADDITIVE=1;}}

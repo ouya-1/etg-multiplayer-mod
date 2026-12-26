@@ -261,6 +261,7 @@ namespace UnityEngine {
   public IntVector2 ToIntVector2(){return new IntVector2((int)x,(int)y);}
  }
  public struct Vector3 {
+  public static Vector3 zero { get { return new Vector3(); } }
   public float x,y,z; public Vector3(float x,float y,float z){this.x=x;this.y=y;this.z=z;}
   public static implicit operator Vector2(Vector3 v){return new Vector2(v.x,v.y);}
   public IntVector2 IntXY(){return new IntVector2((int)x,(int)y);}
@@ -296,6 +297,15 @@ public class GlobalDungeonData {public enum ValidTilesets {NORMAL,RATGEON,HELLGE
 public class GameManager {public static GameManager Instance; public static bool HasInstance {get{return Instance!=null;}} public Dungeon Dungeon=new Dungeon(); public PlayerController PrimaryPlayer;}
 public class PunchoutGunController : Component {}
 public class PlayerController : Component {
+ public int effectCount;
+ public GameObject lastEffect;
+ public Vector3 effectOffset;
+ public GameObject PlayEffectOnActor(GameObject effect, Vector3 offset) {
+  effectCount++;
+  lastEffect = effect;
+  effectOffset = offset;
+  return effect;
+ }
  public RoomHandler previousRoom;
  private RoomHandler GetPreviousRoom(RoomHandler current) { return previousRoom; }
  public enum EscapeSealedRoomStyle {TELEPORTER,ESCAPE_SPIN}
@@ -308,7 +318,7 @@ public class StatModifier {public enum ModifyMethod {ADDITIVE} public float amou
 public class HealthHaver {public bool IsAlive=true,IsDead,IsVulnerable=true,IsBoss,IsSubboss; public float healed; public void ApplyHealing(float amount){healed+=amount;}}
 public class PlayerItem : Component {public PlayerController LastOwner; public int PickupObjectId,numberOfUses,CurrentRoomCooldown; public float CurrentTimeCooldown,CurrentDamageCooldown; public bool consumable; public void DidDamage(PlayerController p,float f){}}
 public class EmptyBottleItem:PlayerItem {} public class WandOfWonderItem:PlayerItem {} public class PaydayDrillItem:PlayerItem {} public class TeleporterPrototypeItem:PlayerItem {} public class EscapeRopeItem:PlayerItem {}
-public class HealPlayerItem:PlayerItem {public float healingAmount; public bool HealsBothPlayers,HasHealingSynergy,DoesRevive,ProvidesTemporaryDamageBuff,IsOrange;}
+public class HealPlayerItem:PlayerItem {public GameObject healVFX; public float healingAmount; public bool HealsBothPlayers,HasHealingSynergy,DoesRevive,ProvidesTemporaryDamageBuff,IsOrange;}
 public class TargetedAttackPlayerItem:PlayerItem {public ExplosionData strikeExplosionData; public object goopDefinition; public float goopRadius; public bool doesGoop;}
 public class DirectionalAttackActiveItem:PlayerItem {public bool doesGoop; public object goopDefinition; public float startDistance,attackLength,barrageRadius;}
 public class AffectEnemiesInRadiusItem:PlayerItem {} public class RadialSlowItem:AffectEnemiesInRadiusItem {public float EffectRadius,EffectTime;}
@@ -379,14 +389,23 @@ namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {
   heal.LastOwner=new PlayerController(); Check(b.LocalOwnerForActiveItem(heal)==null,"reject non-primary owner"); heal.LastOwner=local;
   Check(b.IsManagedActiveProfile(heal,ActiveProfileHeal),"plain managed heal"); heal.HasHealingSynergy=true;
   Check(!b.IsManagedActiveProfile(heal,ActiveProfileHeal),"synergy heal not managed"); heal.HasHealingSynergy=false;
+  heal.healVFX = new GameObject();
   Check(b.ApplyHealOnThisProcess(heal,1,8) && b.ApplyHealOnThisProcess(heal,1,8),"duplicate heal acknowledged");
+  Check(local.effectCount == 1 && local.lastEffect == heal.healVFX && local.effectOffset.x == 0f
+      && local.effectOffset.y == 0f && local.effectOffset.z == 0f, "shared heal plays item effect exactly once on local body");
   Check(local.healthHaver.healed==2 && local.ownerlessStatModifiers.Count==1 && b.activeEffectsState.activeItemHealApplied==1,"ordinary heal and orange once");
   Check(a.ApplyHealOnThisProcess(heal,1,8) && local.healthHaver.healed==4 && local.ownerlessStatModifiers.Count==1,"separate process, initiator-only orange");
+  Check(local.effectCount == 2, "other process plays its own heal effect");
   HealthHaver live=local.healthHaver; local.healthHaver=null;
   Check(!b.ApplyHealOnThisProcess(heal,1,9),"unloaded body retryable"); local.healthHaver=live;
-  Check(b.ApplyHealOnThisProcess(heal,1,9) && live.healed==6,"ready retry");
+  Check(local.effectCount == 2, "unloaded body waits for retry");
+  Check(b.ApplyHealOnThisProcess(heal,1,9) && live.healed==6 && local.effectCount == 3,"ready retry");
   local.IsGhost=true; Check(b.ApplyHealOnThisProcess(heal,1,10),"ghost terminal"); local.IsGhost=false;
   Check(b.ApplyHealOnThisProcess(heal,1,10) && live.healed==6,"ghost not paid later");
+  Check(local.effectCount == 3, "ghost never plays the skipped heal effect");
+  heal.healVFX = null;
+  Check(b.ApplyHealOnThisProcess(heal,1,11) && live.healed == 8 && local.effectCount == 3,
+      "heal without a prefab still restores health");
   RoomHandler entrance=Room(1,1), from=Room(3,4), to=Room(7,8);
   GameManager.Instance.Dungeon.data.Entrance=entrance;
   Vector2 origin=new Vector2(3,4), dest=new Vector2(7,8), missing=new Vector2(99,99);
