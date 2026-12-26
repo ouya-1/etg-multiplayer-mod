@@ -204,6 +204,8 @@ $gates
  const float CheeseEatAudioMinInterval=1f;
  static EtgMultiplayerPlugin Instance;
  bool IsClient=true,sessionStarted=true,hosting=true;
+ sealed class WaitState { public byte Slot; }
+ readonly WaitState reconnectWait=new WaitState();
  readonly StatusDamageAttributionScopeCore statusDamageScope=new StatusDamageAttributionScopeCore();
  int activeItemFairyGrants=1,myFloor=1,hostFloorCounter=1,applyingEffectAttributionSlot=11;
  int sends,hits,acks; byte lastAck;
@@ -248,6 +250,12 @@ $members
    p.TickMasteryAndHiddenFloor();Check(p.tickTrace=="FB","fairy and bleed run before client/host gate");
    p.IsClient=false;p.tickTrace="";p.TickMasteryAndHiddenFloor();
    Check(p.tickTrace=="BMHYS","host dispatch order; no client fairy");
+   p.hosting=false;p.tickTrace="";p.TickMasteryAndHiddenFloor();p.hosting=true;
+   Check(p.tickTrace=="B","non-host skips host world work");
+   p.sessionStarted=false;p.tickTrace="";p.TickMasteryAndHiddenFloor();p.sessionStarted=true;
+   Check(p.tickTrace=="B","inactive session skips host world work");
+   p.reconnectWait.Slot=2;p.tickTrace="";p.TickMasteryAndHiddenFloor();p.reconnectWait.Slot=0;
+   Check(p.tickTrace=="BMYS","reconnect wait suspends only remote hidden floor dispatch");
    GameManager.Instance.IsLoadingLevel=true;p.tickTrace="";p.TickMasteryAndHiddenFloor();GameManager.Instance.IsLoadingLevel=false;
    Check(p.tickTrace=="B","loading gate excludes host world work but not bleed");
 

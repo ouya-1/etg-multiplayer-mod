@@ -1,5 +1,5 @@
 #requires -Version 7.0
-# Compile the real timer, Abbey/Stairs/SellPit scans, and reset wiring with game stand-ins.
+# Compile the host dispatch, timer, Abbey/Stairs/SellPit scans, and reset wiring with game stand-ins.
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot '../../../tools/test_input_index.ps1')
 $sourceFiles = @(Get-EtgmSourceFile (Join-Path $PSScriptRoot '../../../src'))
@@ -32,6 +32,7 @@ $edges = @(
     $portMembers
     Extract (Read-Unit BulletClearTargetScopes) '(?m)^        private static readonly HashSet<object> ownedClientBlinkIterators = [^;]+;'
     Extract $achievements '(?m)^        private readonly MasteryItemCreditLedger masteryItemCredits = new MasteryItemCreditLedger\(\);'
+    Member $mastery TickMasteryAndHiddenFloor
     Member $entries TickHiddenFloorForLivingRemotes
     Member (Read-Unit SellPresentation) PublishSellPitState
     (Extract $entries '(?ms)^        private void TickRemoteHiddenFloorEntries\(.*?(?=^            for \(int i = 0; i < hiddenFloorCache\.HellDragZones\.Length)') + '        }'
@@ -64,7 +65,16 @@ $edges
         .GetField("hiddenFloorHadLivingRemote",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic).GetValue(hiddenFloorWitness); } }
     bool settlementPending, settlementFinalized, HostResumeRosterPending, hostContinuationPending;
     object hostCheckpointBarrier;
-    bool sessionStarted=true;
+    bool sessionStarted=true, hosting=true, IsClient=false;
+    sealed class WaitState { public byte Slot; }
+    readonly WaitState reconnectWait=new WaitState();
+    Stage25Dwell activeEffectsState { get { return this; } }
+    int activeItemFairyGrants=0;
+    void CompleteFairyCapture(object target){}
+    void TickClientBleed(float now){}
+    void TickBossFlawlessTracking(Dungeon dungeon){}
+    void TickRemoteYellowChamberCharmed(){}
+    void ReconcileRemoteGlobalStatPassivesOnHost(){}
     readonly HashSet<int> bossFlawlessRooms=new HashSet<int>(), bossFlawlessEligibilityByRoom=new HashSet<int>(),
         masteryTemplateEligibility=new HashSet<int>(), masteryTemplateTokens=new HashSet<int>();
     int CreditCount(string field) {
@@ -78,14 +88,17 @@ $edges
     void LogBoth(string value){}
     static class Time {public static float unscaledTime=1f, unscaledDeltaTime;}
     static class GlobalDungeonData {public enum ValidTilesets {CASTLE,CATACOMBGEON,CATHEDRALGEON}}
-    class Dungeon {public Tiles tileIndices=new Tiles();}
+    class Dungeon {public Tiles tileIndices=new Tiles(); public object data=new object();}
     class Tiles {public GlobalDungeonData.ValidTilesets tilesetId=GlobalDungeonData.ValidTilesets.CATACOMBGEON;}
     class GameManager {
+        public static GameManager Instance;
+        public static bool HasInstance { get { return Instance!=null; } }
         public readonly Dungeon Dungeon=new Dungeon();
-        public bool IsLoadingLevel=false;
+        public bool IsLoadingLevel=false, IsFoyer=false;
         public string Loaded;
-        public static void DoMidgameSave(GlobalDungeonData.ValidTilesets tiles){}
-        public void DelayedLoadCustomLevel(float delay,string level){Loaded=level;}
+        public int saves, loads;
+        public static void DoMidgameSave(GlobalDungeonData.ValidTilesets tiles){Instance.saves++;}
+        public void DelayedLoadCustomLevel(float delay,string level){Loaded=level;loads++;}
     }
     class Pixelator {
         public static readonly Pixelator Instance=new Pixelator();
@@ -164,7 +177,11 @@ $edges
     readonly GameManager gm=new GameManager();
     bool TryLivingRemotePos(int slot,out Peer p){p=peers[slot];return p!=null;}
     void Put(int slot,bool falling){peers[slot]=new Peer{netPos=new Vector2{x=1f}};playerVitals[slot]=new PlayerVitals{flags=falling?2:0};}
-    void Tick(float dt){Time.unscaledDeltaTime=dt;TickHiddenFloorForLivingRemotes(gm);}
+    void Tick(float dt){
+        GameManager.Instance=gm;
+        Time.unscaledDeltaTime=dt;
+        TickMasteryAndHiddenFloor();
+    }
     static int checks;
     static void Check(bool ok,string test){if(!ok)throw new Exception(test); checks++;}
     static Stage25Dwell Setup(int category,bool falling,int copies=1) {
@@ -190,6 +207,34 @@ $edges
         return sum;
     }
     public static void Run() {
+        // Slot 1 is on the stairs while the host chooses to wait for disconnected slot 2.
+        Stage25Dwell abbey=Setup(0,false);
+        abbey.Tick(.20f);
+        abbey.reconnectWait.Slot=2;
+        for(int frame=0;frame<6;frame++) abbey.Tick(.05f);
+
+        Stage25Dwell pit=Setup(2,true);
+        pit.reconnectWait.Slot=2;
+        pit.Tick(0f);
+        Check(abbey.gm.saves==0 && abbey.gm.loads==0 && !abbey.hiddenFloorWitness.TransitionTriggered,
+            "reconnect wait: Abbey saves="+abbey.gm.saves+", loads="+abbey.gm.loads+
+            ", destination="+abbey.gm.Loaded+", falling pit loads="+pit.gm.loads);
+        Check(pit.gm.loads==0 && !pit.hiddenFloorWitness.TransitionTriggered,
+            "reconnect wait also blocks immediate falling entry");
+
+        abbey.reconnectWait.Slot=0;
+        abbey.Tick(.24f);
+        Check(abbey.gm.loads==0,"paused time does not count toward stair dwell");
+        abbey.Tick(.02f);
+        abbey.Tick(.5f);
+        Check(abbey.gm.Loaded=="tt_cathedral" && abbey.gm.saves==1 && abbey.gm.loads==1,
+            "resume preserves active dwell and triggers Abbey once");
+
+        pit.reconnectWait.Slot=0;
+        pit.Tick(0f);
+        pit.Tick(0f);
+        Check(pit.gm.Loaded=="secret" && pit.gm.loads==1,"fall still triggers once on resume");
+
         float[] durations={.45f,.45f,.25f,2f};
         string[] destinations={"tt_cathedral","secret","secret","tt_nakatomi"};
         for(int i=0;i<durations.Length;i++){

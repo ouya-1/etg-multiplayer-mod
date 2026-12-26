@@ -100,7 +100,8 @@ namespace EtgMultiplayer
             if (gm == null || gm.IsFoyer || gm.IsLoadingLevel || gm.Dungeon == null || gm.Dungeon.data == null) return;
 
             TickBossFlawlessTracking(gm.Dungeon);
-            TickHiddenFloorForLivingRemotes(gm);
+            // Reconnect wait freezes the world, but stair dwell uses unscaled time and falls can trigger immediately.
+            if (reconnectWait.Slot == 0) TickHiddenFloorForLivingRemotes(gm);
             TickRemoteYellowChamberCharmed();
             ReconcileRemoteGlobalStatPassivesOnHost();
         }
