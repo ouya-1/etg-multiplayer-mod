@@ -1654,6 +1654,8 @@ namespace EtgMultiplayer
                     RememberDeadEnemyGuid(removeIds[i], removed.guid);
                 RemoveEnemyState(removeIds[i]);
                 hostEnemyChildAnimCandidates.Remove(removeIds[i]);
+                enemyFormState.LastSent.Remove(removeIds[i]);
+                enemyFormState.Skipped.Remove(removeIds[i]);
                 lichCosmicsState.lichCosmics.Remove(removeIds[i]);
                 RemoveHostBossCandidate(removeIds[i]);
             }
