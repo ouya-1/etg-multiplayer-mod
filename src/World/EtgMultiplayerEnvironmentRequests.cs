@@ -1045,12 +1045,12 @@ namespace EtgMultiplayer
                 {
                     if (!flamePipe.m_hasBurst && TryBurstFlamePipe(flamePipe)) PublishFlamePipeBurst(flamePipe);
                 }
-                else if (brazier != null)
+                // A roll can break an upright brazier while an earlier flip is still queued.
+                else if (brazier != null && brazier.specRigidbody != null && brazier.specRigidbody.enabled)
                 {
                     if (isBreak)
                     {
-                        bool wasEnabled = brazier.specRigidbody != null && brazier.specRigidbody.enabled;
-                        if (wasEnabled && ApplyBrazierBreak(brazier))
+                        if (ApplyBrazierBreak(brazier))
                             PublishBrazierState(brazier, BrazierActionBreak, true);
                     }
                     else if (!brazier.m_flipped)
