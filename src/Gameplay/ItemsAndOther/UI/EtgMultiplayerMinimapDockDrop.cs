@@ -1891,7 +1891,6 @@ namespace EtgMultiplayer
         {
             public readonly float[] statsScratch = new float[PlayerStatsWire.StatIndexCount];
             public readonly float[] statsLastSent = new float[PlayerStatsWire.StatIndexCount];
-            public readonly List<int> statsMirrorScratch = new List<int>();
             public readonly Dictionary<int, float[]> statsSnapshotRows = new Dictionary<int, float[]>();
             public int statsFloor = -1;
             public int[] statsSnapshotSlots = new int[0];

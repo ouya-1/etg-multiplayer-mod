@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.Globalization;
 using System.Text;
 using UnityEngine;
@@ -231,22 +230,22 @@ namespace EtgMultiplayer
             port.statsLocalState.statsSnapshotRevision = revision;
             if (newer) port.statsLocalState.statsSnapshotsApplied++;
             int mine = LocalStatsSlot(port);
-            if (!port.statsLocalState.statsSnapshotRows.ContainsKey(mine))
+            // 全量快照中缺席的远端槽位已失效。本机槽位缺席时保留自己的终值并补报。
+            for (int slot = 0; slot < PlayerStatsWire.MaxSnapshotRecords; slot++)
             {
-                port.statsLocalState.statsBaselineSent = false;
-                port.statsLocalState.statsDirty = true;
-                port.statsLocalState.statsResendsQueued++;
-            }
-            port.statsLocalState.statsMirrorScratch.Clear();
-            foreach (KeyValuePair<int, float[]> pair in port.statsLocalState.statsSnapshotRows) port.statsLocalState.statsMirrorScratch.Add(pair.Key);
-            port.statsLocalState.statsMirrorScratch.Sort();
-            for (int i = 0; i < port.statsLocalState.statsMirrorScratch.Count; i++)
-            {
-                int slot = port.statsLocalState.statsMirrorScratch[i];
-                float[] row = port.statsLocalState.statsSnapshotRows[slot];
+                float[] row;
+                bool present = port.statsLocalState.statsSnapshotRows.TryGetValue(slot, out row);
                 if (slot != mine)
                 {
-                    port.statsTable.Apply(slot, row);
+                    if (present) port.statsTable.Apply(slot, row);
+                    else port.statsTable.Remove(slot);
+                    continue;
+                }
+                if (!present)
+                {
+                    port.statsLocalState.statsBaselineSent = false;
+                    port.statsLocalState.statsDirty = true;
+                    port.statsLocalState.statsResendsQueued++;
                     continue;
                 }
                 // 自己那一槽：属性所属端才是权威。主机那份与我的终值不一致时**只对账**，
