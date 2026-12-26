@@ -493,7 +493,17 @@ namespace EtgMultiplayer
         private static InvisibleBridgeMaker FindInvisibleBridge(int id, Vector2 position)
         {
             if (!EnsureExtraTrapLookupCache()) return null;
-            return ExtraTrapLookupCache.Find(ExtraTrapLookupCache.InvisibleBridges, id, position, 4f, false, extraTrapNetworkId);
+            EtgMultiplayerPlugin plugin = Instance;
+            bool includeSleeping = plugin != null && !plugin.IsClient && plugin.hosting && plugin.sessionStarted;
+            InvisibleBridgeMaker bridge = ExtraTrapLookupCache.Find(
+                ExtraTrapLookupCache.InvisibleBridges, id, position, 4f, includeSleeping, extraTrapNetworkId);
+            if (includeSleeping && bridge != null && !bridge.gameObject.activeInHierarchy)
+            {
+                GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+                if (gm != null && gm.Dungeon != null && gm.Dungeon.data != null)
+                    plugin.WakeHiddenFloorRoom(ResolveHiddenFloorRoom(bridge, gm.Dungeon), bridge.transform);
+            }
+            return bridge;
         }
 
         private bool ApplyClientInvisibleBridge(InvisibleBridgeMaker bridge, int id, int gen)
