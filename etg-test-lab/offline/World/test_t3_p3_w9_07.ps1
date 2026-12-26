@@ -35,7 +35,7 @@ $bridges = foreach ($name in 'EnsureHiddenFloorSceneCache','HiddenFloorCandidate
 $sceneObjects = Classes (Join-Path $world 'EtgMultiplayerEnvironmentSceneObjects.cs')
 $bridges += $sceneObjects.Members | Where-Object {
     $_.Identifier.ValueText -cin 'EnsureExtraTrapLookupCache','FindInteractableDoor','FindComplexSecretTrigger',
-        'FindSimpleSecretSwitch','ApplySimpleSecretSwitch','HasExactReplayTrigger',
+        'FindSimpleSecretSwitch','ApplySimpleSecretSwitch','HasExactComplexTriggerOrBridge',
         'FindInvisibleBridge','ApplyClientInvisibleBridge','FindBabyDragunJail','ApplyBabyDragunJailState'
 } | ForEach-Object { $_.ToString() }
 $sleeping = Classes (Join-Path $world 'EtgMultiplayerSleepingEnvFinders.cs')
@@ -214,9 +214,30 @@ namespace EtgMultiplayer {
             var target = new InvisibleBridgeMaker { Id = 81, gameObject = sleeping };
             var neighbor = new InvisibleBridgeMaker { Id = 82, gameObject = root };
             neighbor.transform.position.x = 1;
-            root.Children = new MonoBehaviour[] { neighbor, target };
+            var nearbySwitch = new SimpleSecretRoomTrigger { Id = 31, gameObject = sleeping };
+            nearbySwitch.transform.position.x = 1;
+            var nearbyDoor = new InteractableDoorController { Id = 40, gameObject = root };
+            nearbyDoor.transform.position.x = -1;
+            root.Children = new MonoBehaviour[] { neighbor, target, nearbySwitch, nearbyDoor };
             GameManager.Instance.Dungeon = new Dungeon { gameObject = root };
             var at = target.transform.position;
+            foreach (var bridge in new[] { target, neighbor }) {
+                var point = bridge.transform.position;
+                var sw = LookupSwitch(bridge.Id, point);
+                var door = FindInteractableDoor(bridge.Id, point);
+                Check(sw == null && door == null && woken == null, String.Format(
+                    "host bridge {0}: switch={1}, door={2}, woke switch={3}", bridge.Id,
+                    sw == null ? 0 : sw.Id, door == null ? 0 : door.Id, woken == nearbySwitch.transform));
+                Check(FindInvisibleBridge(bridge.Id, point) == bridge
+                    && woken == (bridge == target ? target.transform : null), "wake only the selected sleeping bridge");
+            }
+            Check(LookupSwitch(99, at) == nearbySwitch && woken == nearbySwitch.transform,
+                "missing bridge ID still allows a sleeping switch fallback");
+            neighbor.transform.position.x = 3;
+            woken = null;
+            Check(FindInteractableDoor(99, at) == nearbyDoor && woken == null,
+                "door fallback does not wake an unrelated sleeping bridge");
+            neighbor.transform.position.x = 1;
             woken = null;
             var selected = FindInvisibleBridge(target.Id, at);
             selected.RegenerateBridge();
