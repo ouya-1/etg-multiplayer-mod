@@ -77,6 +77,11 @@
       "review": "Checks real door request, host settlement, client relock and replay across duplicate and failed unlocks."
     },
     {
+      "path": "offline/World/test_q_shared_door_fallback.ps1",
+      "capabilities": ["offline", "source", "compiler"],
+      "review": "Checks native fallback when host shared-key settlement fails, while preserving host success and client request interception."
+    },
+    {
       "path": "offline/World/test_environment_recovery_replay.ps1",
       "capabilities": ["offline", "source", "compiler"],
       "review": "Drives received revisions through the recovery queue, retry clock, drain and acknowledgement."
