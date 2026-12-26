@@ -622,6 +622,7 @@ namespace EtgMultiplayer
             TickRuleCard(boardPort);
             boardPort.ScanFoyerLanAddresses();
             bool dualStackHost = !boardPort.IsClient && boardPort.SteamHasLobby && boardPort.UsesUdpTransport;
+            bool hasLanAddress = boardPort.foyerLanAddresses.Count > 0;
             if (Time.unscaledTime < boardPort.steamBoardCopyFeedbackUntil)
             {
                 bool sameTarget;
@@ -631,13 +632,16 @@ namespace EtgMultiplayer
                 if (!sameTarget) boardPort.steamBoardCopyFeedbackUntil = 0f;
             }
             if (boardPort.networkSteamCopyButton != null)
+            {
+                boardPort.networkSteamCopyButton.IsEnabled = boardPort.SteamHasLobby || boardPort.IsClient || hasLanAddress;
                 boardPort.networkSteamCopyButton.Text = Time.unscaledTime < boardPort.steamBoardCopyFeedbackUntil
                     ? LobbyBoardPort.MenuText("COPIED", "已复制")
                     : boardPort.SteamHasLobby ? LobbyBoardPort.MenuText("COPY ROOM ID", "复制房间号") : LobbyBoardPort.MenuText("COPY ADDRESS", "复制连接地址");
+            }
             if (boardPort.networkLanCopyButton != null)
             {
                 boardPort.networkLanCopyButton.IsVisible = dualStackHost;
-                boardPort.networkLanCopyButton.IsEnabled = dualStackHost;
+                boardPort.networkLanCopyButton.IsEnabled = dualStackHost && hasLanAddress;
                 boardPort.networkLanCopyButton.Text = Time.unscaledTime < boardPort.lobbyPanelState.lanCopyFeedbackUntil
                     ? LobbyBoardPort.MenuText("LAN COPIED", "已复制 IP") : LobbyBoardPort.MenuText("COPY LAN IP", "复制局域网地址");
             }
