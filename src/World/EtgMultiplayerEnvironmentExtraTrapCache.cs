@@ -59,13 +59,16 @@ namespace EtgMultiplayer
                 float sq = ((Vector2)item.transform.position - position).sqrMagnitude;
                 if (sq <= best) { best = sq; nearest = item; }
             }
-            if (nearest != null || !includeInactiveValidScene) return nearest;
+            if (!includeInactiveValidScene) return nearest;
+            // A sleeping exact ID outranks proximity, but active neighbors win distance fallback.
+            bool hasActiveNeighbor = nearest != null;
             for (int i = 0; i < cache.Count; i++)
             {
                 T item = cache[i];
                 if (item == null || item.transform == null || item.gameObject.activeInHierarchy
                     || !item.gameObject.scene.IsValid()) continue;
                 if (networkId(item) == id) return item;
+                if (hasActiveNeighbor) continue;
                 float sq = ((Vector2)item.transform.position - position).sqrMagnitude;
                 if (sq <= best) { best = sq; nearest = item; }
             }
