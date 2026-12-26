@@ -437,23 +437,19 @@ namespace EtgMultiplayer
             float length = 0f;
             foreach (tk2dTiledSprite segment in fuse.fuseSegmentsInOrderOfAppearance)
                 length += segment.dimensions.x;
-            float previousEnd = float.PositiveInfinity;
             while (state.ledger != null && chest != null && !chest.IsBroken && !chest.IsOpen
                 && !chest.PreventFuse && fuse != null && chest.extantFuse == fuse)
             {
                 float remaining = state.fuseEndsAt - BraveTime.ScaledTimeSinceStartup;
                 float progress = Mathf.Clamp01(1f - remaining / ChestFuseDuration);
                 fuse.SetFuseCompletion(progress);
-                if (previousEnd != state.fuseEndsAt)
+                // A normal frame can cross a segment boundary just like a snapshot seek.
+                float left = (1f - progress) * length;
+                foreach (tk2dTiledSprite segment in fuse.fuseSegmentsInOrderOfAppearance)
                 {
-                    // Native playback shortens segments gradually. A seek can skip whole trailing segments.
-                    float left = (1f - progress) * length;
-                    foreach (tk2dTiledSprite segment in fuse.fuseSegmentsInOrderOfAppearance)
-                    {
-                        if (left <= 0f) segment.dimensions = segment.dimensions.WithX(0f);
-                        else left -= segment.dimensions.x;
-                    }
-                    previousEnd = state.fuseEndsAt;
+                    float width = segment.dimensions.x;
+                    if (left <= 0f && width > 0f) segment.dimensions = segment.dimensions.WithX(0f);
+                    left -= width;
                 }
                 if (remaining <= 0f) yield break;
                 yield return null;
