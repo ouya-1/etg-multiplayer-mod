@@ -53,7 +53,9 @@ namespace EtgMultiplayer
             public short additionalHeightBoost;
             public uint hostFrame;
             public uint hostUtcMs;
-            public float expiresAt; // Client pending queue only; not on the wire.
+            // Client-local timing, not serialized.
+            public int receivedFrame;
+            public float expiresAt;
         }
 
         private const int ShardPrefabFlatClusterCacheCap = 256;
@@ -505,6 +507,7 @@ namespace EtgMultiplayer
                     continue;
                 }
                 shardRecordsReceived++;
+                record.receivedFrame = Time.frameCount;
                 bool shardReplayed = ReplayShardRecord(record);
                 if (CanTraceShard())
                     ShardTrace("rx id=" + record.id + " guid=" + ShardGuidFor(record.id)
@@ -536,7 +539,6 @@ namespace EtgMultiplayer
         private bool ReplayShardRecord(EnemyShardBurstRecord record, bool countMissing)
         {
             int miss = countMissing ? 1 : 0;
-            int replayStartFrame = Time.frameCount;
             AIActor prefab = ShardPrefabFor(record.id);
             if (prefab == null)
             {
@@ -578,7 +580,7 @@ namespace EtgMultiplayer
             float height = record.height / EnemyDeathDropWire.HeightUnits;
             debris.Trigger(force, height, cluster.rotationMultiplier);
             debris.additionalHeightBoost = record.additionalHeightBoost / EnemyDeathDropWire.HeightUnits;
-            int replayDelayFrames = Time.frameCount - replayStartFrame;
+            int replayDelayFrames = Time.frameCount - record.receivedFrame;
             if (replayDelayFrames > enemyShardFxState.shardReplayFrameMax) enemyShardFxState.shardReplayFrameMax = replayDelayFrames;
             shardReplays++;
             return true;
