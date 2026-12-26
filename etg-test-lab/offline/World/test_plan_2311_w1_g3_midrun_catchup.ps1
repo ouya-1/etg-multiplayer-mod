@@ -101,7 +101,10 @@ $(Extract '^        private static [^\n]+ RollCatchUp\b.*?^        \}')
     }
     class Vector2 {
         public static readonly Vector2 zero = new Vector2();
-        public RoomHandler GetAbsoluteRoom() { return null; }
+        public RoomHandler GetAbsoluteRoom() {
+            if (this == zero) throw new Exception("missing ghost anchor used for room lookup");
+            return null;
+        }
     }
     enum CoopRevivalKind { Boss }
     const int LifePhaseDowned = 1, LifePhaseReviveCommitted = 2, LifeReasonMidRunWait = 3;
