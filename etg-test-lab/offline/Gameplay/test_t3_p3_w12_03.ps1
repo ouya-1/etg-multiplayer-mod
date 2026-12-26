@@ -216,6 +216,41 @@ $driver = @'
         a.HandleEnemyHealth(Packet(54,4,9,0,0)); a.HandleEnemyHealth(Packet(54,8,9,0x80000000u,0));
         Check(s.enemyHealthSeqSeen[54] == 0 && a.enemyStates[54].actor.healthHaver.current == 4, "uint wrap and half-range stale");
     }
+    static void DeferredApplicationCounts() {
+        Time.unscaledTime = 10;
+        var client = new EtgMultiplayerPlugin { IsClient = true };
+        var state = client.enemyHealthState;
+        client.Put(7,20,20);
+        client.HandleEnemyHealth(Packet(7,9,20,10,2));
+        client.enemyStates.Remove(7);
+        client.TickPendingEnemyHealth(.5f);
+        client.HandleEnemyHealth(Packet(7,12,20,9,0));
+        var rebound = client.Put(7,20,20);
+        client.ApplyPendingEnemyHealth(7,client.enemyStates[7].actor);
+        Check(rebound.writes == "" && state.enemyHealthStale == 1 && state.enemyHealthSeqSeen[7] == 10 &&
+            state.enemyHealthMirrored[7].current == 9 && state.enemyHealthDeferredApplied == 0,
+            "stale deferred health counted as applied on rebind");
+
+        var packet = Packet(8,3,20,1,2);
+        client.HandleEnemyHealth(packet);
+        var hp = client.Put(8,20,20);
+        hp.refuseCurrent = true;
+        client.ApplyPendingEnemyHealth(8,client.enemyStates[8].actor);
+        Check(hp.current == 20 && state.enemyHealthFailed == 1 && state.enemyHealthApplied == 1 &&
+            !state.enemyHealthSeqSeen.ContainsKey(8) && !state.enemyHealthMirrored.ContainsKey(8) &&
+            client.DescribeEnemyHealth().Contains(":defer2/0/0:"), "failed deferred write counted as applied");
+        hp.refuseCurrent = false;
+        client.HandleEnemyHealth(packet);
+        Check(hp.current == 3 && state.enemyHealthApplied == 2 && state.enemyHealthDeferredApplied == 0,
+            "immediate retry counted as deferred");
+
+        client.enemyStates.Remove(8);
+        client.HandleEnemyHealth(Packet(8,3,20,2,1));
+        var same = client.Put(8,3,20);
+        client.ApplyPendingEnemyHealth(8,client.enemyStates[8].actor);
+        Check(same.writes == "" && state.enemyHealthSeqSeen[8] == 2 && state.enemyHealthApplied == 3 &&
+            client.DescribeEnemyHealth().Contains(":defer3/1/0:"), "unchanged deferred snapshot was accepted but not counted");
+    }
     static void ExpiryAndCapacity() {
         var a = new EtgMultiplayerPlugin { IsClient = true }; var s = a.enemyHealthState;
         Time.unscaledTime = 0; a.HandleEnemyHealth(Packet(1,9,10,1,2)); a.HandleEnemyHealth(Packet(2,7,10,1,2));
@@ -290,8 +325,8 @@ $driver = @'
     }
     public static string RunHealthChecks() {
         checks = 0; SendCadence(); BatchAndRetire(); DeferredAndNativeWrites(); ExpiryAndCapacity();
-        ClientRetirementAndIsolation(); AdmissionAndIdle(); LateHealthAfterRemoval();
-        return "W12-03 PASS: 7 groups, " + checks + " checks; packet 0xC2/8+14n, max 82; idle 65536 x 2 calls 0 B (offline C# 5)";
+        ClientRetirementAndIsolation(); AdmissionAndIdle(); LateHealthAfterRemoval(); DeferredApplicationCounts();
+        return "W12-03 PASS: 8 groups, " + checks + " checks; packet 0xC2/8+14n, max 82; idle 65536 x 2 calls 0 B (offline C# 5)";
     }
 '@
 $source = (@($unit.Usings.ToString(), 'using System.Runtime.InteropServices;', $stubs, 'namespace EtgMultiplayer {',

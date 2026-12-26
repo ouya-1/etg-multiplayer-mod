@@ -320,8 +320,8 @@ namespace EtgMultiplayer
                 enemyHealthState.enemyHealthMissing++;
                 return;
             }
-            ApplyEnemyHealth(port, id, actor, pending.mode, pending.current, pending.max, pending.seq);
-            enemyHealthState.enemyHealthDeferredApplied++;
+            if (ApplyEnemyHealth(port, id, actor, pending.mode, pending.current, pending.max, pending.seq))
+                enemyHealthState.enemyHealthDeferredApplied++;
         }
 
         internal static void TickPending(HealthPort port, float dt)
@@ -370,31 +370,31 @@ namespace EtgMultiplayer
             }
         }
 
-        private static void ApplyEnemyHealth(HealthPort port, int id, AIActor actor, byte mode, float current, float max, uint seq)
+        private static bool ApplyEnemyHealth(HealthPort port, int id, AIActor actor, byte mode, float current, float max, uint seq)
         {
             HealthState enemyHealthState = port.State;
-            if (actor == null) return;
+            if (actor == null) return false;
             HealthHaver health = actor.healthHaver;
             if (health == null)
             {
                 enemyHealthState.enemyHealthMissing++;
-                return;
+                return false;
             }
             uint seen;
             if (enemyHealthState.enemyHealthSeqSeen.TryGetValue(id, out seen) && !HealthPort.IsNewer(seq, seen))
             {
                 enemyHealthState.enemyHealthStale++;
-                return;
+                return false;
             }
             if (!EnemyHealthWire.Finite(current) || !EnemyHealthWire.Finite(max)
                 || current < 0f || max < 0f)
             {
                 enemyHealthState.enemyHealthFailed++;
-                return;
+                return false;
             }
             float beforeCurrent = health.GetCurrentHealth();
             float beforeMax = health.GetMaxHealth();
-            if (!WriteEnemyHealth(port, health, current, max, id)) return;
+            if (!WriteEnemyHealth(port, health, current, max, id)) return false;
             enemyHealthState.enemyHealthSeqSeen[id] = seq;
             EnemyHealthLast mirror;
             if (!enemyHealthState.enemyHealthMirrored.TryGetValue(id, out mirror))
@@ -409,8 +409,8 @@ namespace EtgMultiplayer
             bool changed = beforeCurrent != current || beforeMax != max;
             // 每个 key 第一次拿到主机读数时也记一行（否则"这一具根本没有读数"和"读数没变"分不开）。
             bool first = enemyHealthState.enemyHealthLoggedOnce.Add(id);
-            if (!changed && !first) return;
-            LogEnemyHealthClient(port, id, mode, current, health);
+            if (changed || first) LogEnemyHealthClient(port, id, mode, current, health);
+            return true;
         }
 
         // 本端还有第二处会改敌人的**上限**：Jammed 重放里的 `AIActor.BecomeBlackPhantom`
