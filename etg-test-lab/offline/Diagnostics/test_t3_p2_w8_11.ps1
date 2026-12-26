@@ -97,7 +97,7 @@ public class EtgMultiplayerPlugin {
     sealed class Buffer { public int clears; public void Clear(){clears++;} }
     readonly Buffer keybulletFades=new Buffer(),keybulletFadeScratch=new Buffer(),keybulletFadeActor=new Buffer();
     sealed class EnemyFormState {
-        public readonly Buffer Batch=new Buffer(),LastSent=new Buffer(),SeqSeen=new Buffer(),ScratchIds=new Buffer(),Skipped=new Buffer(),DisplacerOutlineMaterials=new Buffer();
+        public readonly Buffer Batch=new Buffer(),LastSent=new Buffer(),SeqSeen=new Buffer(),Pending=new Buffer(),ScratchIds=new Buffer(),Skipped=new Buffer(),DisplacerOutlineMaterials=new Buffer();
         public float NextAt,RefreshAt;
         public long S,R,Applied=0,Unknown=0,Invalid=0; public int Sreads,Rreads;
         public long Sent {get{Sreads++;return S;}} public long Received {get{Rreads++;return R;}}

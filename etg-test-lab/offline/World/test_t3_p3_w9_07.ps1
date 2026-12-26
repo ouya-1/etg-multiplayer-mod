@@ -1,8 +1,9 @@
 #requires -Version 7.3
-# Compile the live cache, scene walker and the two plugin entry points in memory with C# 5.
+# Compile the live caches, scene walker and lookup entries in memory with C# 5.
 $ErrorActionPreference = 'Stop'
 $world = Join-Path $PSScriptRoot '../../../src/World'
 $cacheFile = Join-Path $world 'EtgMultiplayerHiddenFloorSceneCache.cs'
+$trapFile = Join-Path $world 'EtgMultiplayerEnvironmentExtraTrapCache.cs'
 $scenesFile = Join-Path $world 'EtgMultiplayerFloorScenes.cs'
 $entriesFile = Join-Path $world 'EtgMultiplayerHiddenFloorEntries.cs'
 Add-Type -AssemblyName Microsoft.CodeAnalysis.CSharp
@@ -31,6 +32,10 @@ $bridges = foreach ($name in 'EnsureHiddenFloorSceneCache','HiddenFloorCandidate
     if ($member.Count -ne 1 -or $member[0].Modifiers.ToString() -cne 'private static') { throw "Expected one private static $name" }
     $member[0].ToString()
 }
+$sceneObjects = Classes (Join-Path $world 'EtgMultiplayerEnvironmentSceneObjects.cs')
+$bridges += $sceneObjects.Members | Where-Object {
+    $_.Identifier.ValueText -cin 'EnsureExtraTrapLookupCache','FindInteractableDoor','FindComplexSecretTrigger'
+} | ForEach-Object { $_.ToString() }
 $fixture = @'
 using System;
 using System.Collections.Generic;
@@ -47,9 +52,20 @@ namespace UnityEngine.SceneManagement {
     }
 }
 namespace UnityEngine {
-    public class Component {}
+    public struct Vector2 {
+        public float x, y;
+        public float sqrMagnitude { get { return x*x + y*y; } }
+        public static Vector2 operator -(Vector2 a, Vector2 b) { return new Vector2 { x = a.x-b.x, y = a.y-b.y }; }
+    }
+    public class Transform { public Vector2 position; }
+    public class Component {
+        public int Id;
+        public GameObject gameObject;
+        public Transform transform = new Transform();
+    }
     public class MonoBehaviour : Component {}
     public class GameObject {
+        public bool activeInHierarchy = true;
         public Scene scene;
         public MonoBehaviour[] Children;
         public int Scans;
@@ -81,12 +97,17 @@ class SellCellController : MonoBehaviour {}
 class HellDragZoneController : MonoBehaviour {}
 class ResourcefulRatMinesHiddenTrapdoor : MonoBehaviour {}
 class SimpleSecretRoomTrigger : MonoBehaviour {}
+class InteractableDoorController : MonoBehaviour {}
+class ComplexSecretRoomTrigger : MonoBehaviour {}
+class InvisibleBridgeMaker : MonoBehaviour {}
+class GungeonEggItem : MonoBehaviour {}
 class BabyDragunJailController : MonoBehaviour {}
 class DemonFaceController : MonoBehaviour {}
 class AppliesGoopDoerModifier : MonoBehaviour {}
 
 namespace EtgMultiplayer {
     class EtgMultiplayerPlugin {
+        static readonly Func<Component, int> extraTrapNetworkId = item => item.Id;
         static EtgMultiplayerPlugin Instance;
         bool IsClient;
         int myFloor, hostFloorCounter;
@@ -97,6 +118,34 @@ namespace EtgMultiplayer {
             GameObject root = new GameObject { scene = new Scene(), Children = children };
             root.scene.Roots.Add(root);
             return root;
+        }
+        static void CheckTrapLookup() {
+            var root = Root();
+            var sleeping = new GameObject { scene = root.scene, activeInHierarchy = false };
+            var door = new InteractableDoorController { Id = 10, gameObject = sleeping };
+            var neighbor = new InteractableDoorController { Id = 11, gameObject = root };
+            neighbor.transform.position.x = 1;
+            var trigger = new ComplexSecretRoomTrigger { Id = 20, gameObject = sleeping };
+            var other = new ComplexSecretRoomTrigger { Id = 21, gameObject = root };
+            trigger.transform.position.x = other.transform.position.x = 10;
+            other.transform.position.y = 2;
+            root.Children = new MonoBehaviour[] { door, neighbor, other, trigger };
+            GameManager.Instance.Dungeon = new Dungeon { gameObject = root };
+            var at = door.transform.position;
+            var puzzleAt = trigger.transform.position;
+            var foundDoor = FindInteractableDoor(door.Id, at);
+            var foundTrigger = FindComplexSecretTrigger(trigger.Id, puzzleAt);
+            Check(foundDoor == door && foundTrigger == trigger, String.Format(
+                "expected sleeping door 10 and puzzle 20, got {0} and {1}", foundDoor.Id, foundTrigger.Id));
+            Check(FindInteractableDoor(neighbor.Id, at) == neighbor, "active exact door");
+            Check(FindComplexSecretTrigger(99, puzzleAt) == other, "active fallback wins at the inclusive distance limit");
+            Check(ExtraTrapLookupCache.Find(ExtraTrapLookupCache.InteractableDoors, door.Id, at, 4f, false,
+                extraTrapNetworkId) == neighbor, "active-only lookup ignores sleeping ID");
+            neighbor.transform.position.x = 3;
+            Check(FindInteractableDoor(99, at) == door, "sleeping fallback when active door is too far");
+            sleeping.scene = new Scene { Valid = false };
+            Check(FindInteractableDoor(door.Id, at) == null, "invalid scene and distant neighbor excluded");
+            Check(root.Scans == 1, "trap lookups reuse the floor scan");
         }
         public static void Main() {
             var cache = HiddenFloorSceneCache.Shared;
@@ -150,9 +199,10 @@ namespace EtgMultiplayer {
             Check(HiddenFloorCandidates<CrestDoorController>() != primaryOnly && root.Scans == 8, "new dungeon identity invalidates even in same scene");
             GameManager.Instance.Dungeon = null;
             Check(!EnsureHiddenFloorSceneCache(null) && HiddenFloorCandidates<CrestDoorController>() == empty && cache.CrestDoors == empty, "null dungeon clears populated cache and reuses typed empty");
+            CheckTrapLookup();
             Console.WriteLine("PASS T3-P3-W9-07: {0} C#5 cache/entry checks; offline", checks);
         }
     }
 }
 '@
-Invoke-P2Fixture $fixture @($cacheFile, $scenesFile) 'EtgMultiplayer.EtgMultiplayerPlugin'
+Invoke-P2Fixture $fixture @($cacheFile, $scenesFile, $trapFile) 'EtgMultiplayer.EtgMultiplayerPlugin'
