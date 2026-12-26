@@ -728,6 +728,21 @@ namespace EtgMultiplayer
             return PickupObject.ItemQuality.A;
         }
 
+        private static T RollCatchUp<T>(RewardManager rewards, PlayerController host,
+            GenericLootTable table, PickupObject.ItemQuality quality) where T : PickupObject
+        {
+            // Compiled tables can add Spice even to the gun pool. Let the native roll
+            // handle weights, prerequisites and quality fallback within the promised kind.
+            List<GameObject> excluded = new List<GameObject>();
+            foreach (WeightedGameObject entry in table.GetCompiledRawItems())
+            {
+                GameObject item = entry.gameObject;
+                if (item != null && item.GetComponent<T>() == null) excluded.Add(item);
+            }
+            GameObject selected = rewards.GetItemForPlayer(host, table, quality, excluded);
+            return selected != null ? selected.GetComponent<T>() : null;
+        }
+
         internal void GrantMidRunFloorCatchUp(Port port, int slot, RoomHandler room, Vector2 anchorPos)
         {
             EnsureMidRunCatchUpRun(port);
@@ -760,8 +775,7 @@ namespace EtgMultiplayer
                 PickupObject.ItemQuality gunQuality = QualityFromIndex(pkg.GunQualityIndex);
                 for (int i = 0; i < pkg.Guns; i++)
                 {
-                    GameObject gunObj = rewards.GetItemForPlayer(host, rewards.GunsLootTable, gunQuality, null);
-                    Gun gunPrefab = gunObj != null ? gunObj.GetComponent<Gun>() : null;
+                    Gun gunPrefab = RollCatchUp<Gun>(rewards, host, rewards.GunsLootTable, gunQuality);
                     if (gunPrefab != null && port.CommitDirectHostPickup(gunPrefab, (byte)slot, anchorPos))
                         gunsGranted++;
                 }
@@ -770,23 +784,10 @@ namespace EtgMultiplayer
                 PickupObject.ItemQuality passiveQuality = QualityFromIndex(pkg.PassiveQualityIndex);
                 for (int i = 0; i < pkg.Passives; i++)
                 {
-                    PickupObject passivePrefab = null;
-                    for (int attempt = 0; attempt < 6; attempt++)
-                    {
-                        GameObject itemObj = rewards.GetItemForPlayer(host, rewards.ItemsLootTable, passiveQuality, null);
-                        if (itemObj == null) continue;
-                        PassiveItem candidatePassive = itemObj.GetComponent<PassiveItem>();
-                        if (candidatePassive != null)
-                        {
-                            passivePrefab = candidatePassive;
-                            break;
-                        }
-                        if (passivePrefab == null) passivePrefab = itemObj.GetComponent<PickupObject>();
-                    }
+                    PassiveItem passivePrefab = RollCatchUp<PassiveItem>(rewards, host, rewards.ItemsLootTable, passiveQuality);
                     if (passivePrefab != null && port.CommitDirectHostPickup(passivePrefab, (byte)slot, anchorPos))
                         passivesGranted++;
                 }
-
 
                 port.LogBoth("MIDRUN-CATCHUP: slot=" + slot + " floor=" + floorNumber
                     + " guns=" + gunsGranted + "/" + pkg.Guns + " (direct)"

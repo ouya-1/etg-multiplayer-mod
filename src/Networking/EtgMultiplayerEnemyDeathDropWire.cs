@@ -24,7 +24,7 @@ namespace EtgMultiplayer
     // 索引的含义按 kind 分开：头盔是 HelmetController 在 GetComponentsInChildren 里的位置，其余是该敌人
     // 摊平后的 debrisSources 下标。两端用同一个枚举函数算，nameHash 是第二道闸。
     // 逐死亡有界：PerDeathMax=8 / 每包 ChunkMax=8 / 待重放 PendingMax=128。
-    // kind：0 = 头盔脱落（HelmetController），1 = 通用死亡附属物（其它 OnPreDeath 甩出的 debris）。
+    // kind：0 = 头盔脱落，1 = 通用死亡附属物，2 = 枪龙骨屑。三种编号互斥。
     // 反量化后的高度/旋转/垂直力及额外高度速度使用记录中的实际采样，按kind回放，不猜本端默认值。
     public static class EnemyDeathDropWire
     {
@@ -46,7 +46,13 @@ namespace EtgMultiplayer
         // 既不经过 `HelmetController` 也不经过 `ExplosionDebrisLauncher`。第三类复用同一条记录：
         // index = 死亡控制器上 finger/neck/skull 三个序列化字段的下标，nameHash 照旧是预制体名。
         public const byte KindSpawnBones = 2;
+        // 保留公开位掩码；它也覆盖未定义的 3，不能用来判定类型。
         public const byte KindMask = KindHelmet | KindDebris | KindSpawnBones;
+
+        private static bool IsValidKind(byte kind)
+        {
+            return kind == KindHelmet || kind == KindDebris || kind == KindSpawnBones;
+        }
 
         public struct Record
         {
@@ -135,7 +141,7 @@ namespace EtgMultiplayer
             for (int i = 0; i < count; i++)
             {
                 Record record = records[start + i];
-                if ((record.kind & ~KindMask) != 0) return null;
+                if (!IsValidKind(record.kind)) return null;
                 int off = HeaderSize + i * RecordSize;
                 ProjectileWire.WriteUInt16(packet, off, record.id);
                 packet[off + 2] = record.kind;
@@ -199,7 +205,7 @@ namespace EtgMultiplayer
             for (int i = 0; i < count; i++)
             {
                 int off = HeaderSize + i * RecordSize;
-                if ((data[packetOffset + off + 2] & ~KindMask) != 0) return false;
+                if (!IsValidKind(data[packetOffset + off + 2])) return false;
                 // 身份哈希是必填：没有它的记录等于「随便挑一个预制体」，不允许上线。
                 if (BitConverter.ToUInt32(data, packetOffset + off + 28) == 0u) return false;
             }

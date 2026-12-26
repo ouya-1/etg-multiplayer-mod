@@ -32,7 +32,9 @@ namespace EtgMultiplayer
     class PlayerOrbitalItem : PassiveItem { public PlayerOrbital OrbitalPrefab; }
     class PlayerOrbital { public T GetComponent<T>() { throw new Exception("orbital"); } }
     class BabyDragunController { public BabyDragunController HeadAnimator; public tk2dBaseSprite sprite; }
-    class tk2dBaseSprite { public object Collection; public int spriteId; public void SetSprite(object collection, int id) { throw new Exception("sprite"); } }
+    class tk2dBaseSprite { public object Collection; public int spriteId; public void SetSprite(object collection, int id) { throw new Exception("sprite"); }
+        public void SetSprite(string name) { throw new Exception("unexpected flask"); }
+    }
     class ChestTeleporterItem : PlayerItem { }
     static class AkSoundEngine { public static int events; public static void PostEvent(string name, GameObject target) { events++; } }
 

@@ -161,4 +161,91 @@ namespace EtgMultiplayer
             return creditedCoins.Add(coinId);
         }
     }
+
+    public struct PersonalCoinPitfallRespawnState
+    {
+        public bool Active;
+        public uint CoinId;
+        public int OldInstanceId;
+        public bool Rebound;
+    }
+
+    public struct PersonalCoinRespawnGuard
+    {
+        public bool Entered;
+        public PersonalCoinPitfallRespawnState Previous;
+    }
+
+    internal static class PersonalCoinPitfallRespawnScope
+    {
+        private const int RetiredRingCapacity = 256;
+        private static PersonalCoinPitfallRespawnState current;
+        private static readonly HashSet<int> retiredInstances = new HashSet<int>();
+        private static readonly int[] retiredRing = new int[RetiredRingCapacity];
+        private static int retiredRingCursor;
+
+        public static bool HasPending
+        {
+            get { return current.Active && !current.Rebound && current.CoinId != 0u; }
+        }
+
+        public static PersonalCoinPitfallRespawnState Enter(uint coinId, int oldInstanceId)
+        {
+            PersonalCoinPitfallRespawnState previous = current;
+            current = new PersonalCoinPitfallRespawnState
+            {
+                Active = coinId != 0u,
+                CoinId = coinId,
+                OldInstanceId = oldInstanceId,
+                Rebound = false
+            };
+            return previous;
+        }
+
+        public static bool TryTake(out uint coinId, out int oldInstanceId)
+        {
+            if (!current.Active || current.Rebound || current.CoinId == 0u)
+            {
+                coinId = 0u;
+                oldInstanceId = 0;
+                return false;
+            }
+            coinId = current.CoinId;
+            oldInstanceId = current.OldInstanceId;
+            current.Rebound = true;
+            return true;
+        }
+
+        public static void Leave(PersonalCoinPitfallRespawnState previous)
+        {
+            current = previous;
+        }
+
+        public static void NoteRetiredInstance(int instanceId)
+        {
+            if (instanceId == 0 || !retiredInstances.Add(instanceId)) return;
+            int evicted = retiredRing[retiredRingCursor];
+            if (evicted != 0 && evicted != instanceId) retiredInstances.Remove(evicted);
+            retiredRing[retiredRingCursor] = instanceId;
+            retiredRingCursor = (retiredRingCursor + 1) % RetiredRingCapacity;
+        }
+
+        public static void ClearRetiredInstance(int instanceId)
+        {
+            if (instanceId != 0) retiredInstances.Remove(instanceId);
+        }
+
+        public static bool IsRetiredInstance(int instanceId)
+        {
+            return instanceId != 0 && retiredInstances.Contains(instanceId);
+        }
+
+        public static void Reset()
+        {
+            current = default(PersonalCoinPitfallRespawnState);
+            retiredInstances.Clear();
+            Array.Clear(retiredRing, 0, retiredRing.Length);
+            retiredRingCursor = 0;
+        }
+    }
 }

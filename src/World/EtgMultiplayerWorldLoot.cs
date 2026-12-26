@@ -364,8 +364,17 @@ namespace EtgMultiplayer
             MethodInfo maybeRespawn = AccessTools.Method(typeof(DebrisObject), "MaybeRespawnIfImportant");
             if (maybeRespawn != null)
             {
-                InstallPatch(harmony, "DebrisObject.MaybeRespawnIfImportant", maybeRespawn,
-                    "ClientDebrisRespawnPrefix", null);
+                try
+                {
+                    harmony.Patch(maybeRespawn,
+                        prefix: new HarmonyMethod(hooks.GetMethod("ClientDebrisRespawnPrefix")),
+                        finalizer: new HarmonyMethod(hooks.GetMethod("ClientDebrisRespawnFinalizer")));
+                    InstallTrace("OK DebrisObject.MaybeRespawnIfImportant");
+                }
+                catch (Exception error)
+                {
+                    InstallTrace("ERR DebrisObject.MaybeRespawnIfImportant: " + error.GetType().Name + ": " + error.Message);
+                }
             }
             MethodInfo coinStart = AccessTools.Method(typeof(CurrencyPickup), "Start");
             if (coinStart != null)
@@ -1221,15 +1230,29 @@ namespace EtgMultiplayer
             return true;
         }
 
-        public static bool ClientDebrisRespawnPrefix(DebrisObject __instance)
+        public static bool ClientDebrisRespawnPrefix(DebrisObject __instance, out PersonalCoinRespawnGuard __state)
         {
+            __state = default(PersonalCoinRespawnGuard);
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || !plugin.sessionStarted || !plugin.IsClient || __instance == null)
+            if (plugin == null || !plugin.sessionStarted || __instance == null)
                 return true;
-            CurrencyPickup coin = __instance.GetComponent<CurrencyPickup>();
-            if (coin != null && !coin.IsMetaCurrency)
+            CurrencyPickup coin = __instance.GetComponentInChildren<CurrencyPickup>();
+            if (ReferenceEquals(coin, null))
+                return true;
+            if (coin == null)
+                return !PersonalCoinPitfallRespawnScope.IsRetiredInstance(coin.GetInstanceID());
+            if (coin.IsMetaCurrency)
+                return true;
+            if (plugin.IsClient)
                 return false;
-            return true;
+            return WorldCoinPresentation.BeginHostCoinPitfallRespawn(new WorldCoinViewPort(plugin), coin, out __state);
+        }
+
+        public static Exception ClientDebrisRespawnFinalizer(Exception __exception, PersonalCoinRespawnGuard __state)
+        {
+            if (__state.Entered)
+                PersonalCoinPitfallRespawnScope.Leave(__state.Previous);
+            return __exception;
         }
 
         public static Exception DeathRewardFinalizer(Exception __exception)
@@ -1495,6 +1518,7 @@ namespace EtgMultiplayer
             if (debris == null) return "no-debris";
             if (!debris.HasBeenTriggered) return "not-triggered";
             int instance = pickup.GetInstanceID();
+            if (PersonalCoinPitfallRespawnScope.IsRetiredInstance(instance)) return "retired-personal";
             if (currencyState.coinIdByObject.ContainsKey(instance) || netPickupsByObject.ContainsKey(instance)
                 || pendingLocalDrops.ContainsKey(instance) || ContainsAnnouncedCoin(instance))
                 return "already-known";
@@ -1594,7 +1618,7 @@ namespace EtgMultiplayer
                             worldLootTail.triggeredGroundLootCandidates.RemoveAt(i);
                             worldLootTail.triggeredGroundLootSeen.Remove(pid);
                         }
-                        else if (verdict == "already-known" || verdict == "npc-personal"
+                        else if (verdict == "already-known" || verdict == "npc-personal" || verdict == "retired-personal"
                             || verdict == "no-debris" || verdict == "not-equipment")
                         {
                             worldLootTail.triggeredGroundLootCandidates.RemoveAt(i);
@@ -2376,6 +2400,21 @@ namespace EtgMultiplayer
                 NPCCellKeyItem jailKey = pickup as NPCCellKeyItem;
                 if (jailKey != null && !player.additionalItems.Contains(jailKey)) jailKey.DropLogic();
                 if (jailKey != null) jailKey.enabled = false;
+                KeyBulletPickup key = pickup as KeyBulletPickup;
+                if (key != null && key.IsRatKey)
+                {
+                    // 727 grants a personal rat key. The numeric key HUD tracks the shared wallet.
+                    int before = player.carriedConsumables.ResourcefulRatKeys;
+                    key.Pickup(player);
+                    int after = player.carriedConsumables.ResourcefulRatKeys;
+                    if (after <= before)
+                    {
+                        if (created) DestroyGroundPickup(key);
+                        return false;
+                    }
+                    ShowLayoutNotice(MenuText("Your rat keys: ", "个人鼠钥匙数量：") + after, 2f);
+                    return true;
+                }
                 pickup.Pickup(player);
                 if (jailKey != null) return player.additionalItems.Contains(jailKey);
                 AmmoPickup ammo = pickup as AmmoPickup;

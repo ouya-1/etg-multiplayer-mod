@@ -23,5 +23,21 @@
                 || (kind == chestKind && status < 64 && (chestStatuses & (1UL << status)) != 0UL)
                 || (kind == trapKind && status == triggeredStatus);
         }
+
+        internal static bool IsBreakablePacket(byte[] packet)
+        {
+            return packet != null && packet.Length > 25 && packet[25] >= 1 && packet[25] <= 3;
+        }
+
+        internal static bool IsIdempotentBreakRequest(byte[] packet, int packetSize, byte damagedStatus,
+            byte minorKind, byte majorKind, byte objectKind)
+        {
+            if (packet == null || packet.Length != packetSize || packet[24] != damagedStatus) return false;
+            byte kind = packet[25];
+            if (kind == minorKind || kind == objectKind) return true;
+            if (kind == majorKind)
+                return (packet[27] & 4) != 0 && System.BitConverter.ToSingle(packet, 28) >= 100000f;
+            return false;
+        }
     }
 }

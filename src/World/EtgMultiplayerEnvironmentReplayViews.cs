@@ -438,6 +438,16 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || plugin.IsClient || !plugin.sessionStarted || __instance == null) return;
+            if (plugin.IsAuthoritativeDecoyMajor(__instance))
+            {
+                Decoy decoy = __instance.GetComponent<Decoy>();
+                if (decoy != null)
+                {
+                    plugin.PublishHostDecoyBreak(decoy);
+                    plugin.CompleteHostDecoyBreak(decoy);
+                }
+                return;
+            }
             if (plugin.IsExcludedMajorBreakable(__instance)) return;
             Chest chest = __instance.GetComponent<Chest>();
             if (chest != null && plugin.IsChestCarrySourceTerminal(EnvironmentId(EnvironmentChest, chest))) return;

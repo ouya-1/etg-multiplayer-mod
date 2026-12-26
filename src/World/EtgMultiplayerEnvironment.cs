@@ -1166,6 +1166,8 @@ namespace EtgMultiplayer
             }
         }
 
+        partial void ResetEnvironmentIdentityStorm();
+
         private void ClearEnvironmentState()
         {
             ClearBossLightHelpers();
@@ -1188,6 +1190,7 @@ namespace EtgMultiplayer
             ClearPressureDoorTerminals();
             ClearFireplaces();
             ClearKickables();
+            ClearDecoyEntities();
             ClearCrestDoorStates();
             environmentState.tablePushScratch.Clear();
             tableReplay.ResetPushClocks();
@@ -1203,6 +1206,7 @@ namespace EtgMultiplayer
             RefundChestKeyEscrows();
             environmentState.pendingEnvironmentRequests.Clear();
             environmentState.clientKnownUnknownBreakables.Clear();
+            ResetEnvironmentIdentityStorm();
             // Review P1-02: the deferred host queue and the queued client
             // replays are part of the world generation too; a request admitted
             // before a floor change must not be applied to the next floor.

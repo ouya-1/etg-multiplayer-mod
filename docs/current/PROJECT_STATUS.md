@@ -1,5 +1,9 @@
 # 当前项目状态
 
+[#3502 箱型、#3503 鼠钥匙](coldspot-fixes.md#实机反馈-20261226-1) 分支离线，实机未验。
+
+[P0/P1 六项](player-feedback-412.md#六项返修) 0.416.0/compat416/wire255，仅离线。
+
 ## 性能、架构、兼容
 
 [#3493 性能第二波](steam-stutter-audit-20261120.md) 6/7：候选 4b09b1d0c 的 P1/P2/D 三套 Affected 均为 808 PASS / 2 FAIL / 4 BLOCKED，退出 1。BuildOnly、Harmony 2692 对 0 错警、Core 11/11、Stage1.6/6.16 通过。196 B 与固定 4 全链正反序方向相反，命中不退化未证，暂缓合入，未实机。
@@ -36,6 +40,8 @@
 
 ## 检查点
 
+- #3504 药瓶转交定向过，未实机。
+
 - #1930/PR1931离线、固定房双开过；公网/部署未验。#2073改运动策略。
 
 - [兼容](mod-compat-roadmap.md) 10/24 合，C384/255。[#1951/PR1952](mod-compat-pr10-verification.md)三场双开过，未部署。#1915 留 `0x38–0x3A`。
@@ -59,7 +65,7 @@
 - [敌怪三轮](enemy-animation-review-r3-20261120.md)：PR1321/1411合；#1312 2/3、#332 8/33。[图像淡化](issue-displacer-image-fade-20261123.md)：#1406/PR1407合。
 - [Steam卡顿](steam-stutter-audit-20261120.md)：查表#1830/#1832；夹具#1834/1836/1846/1858，诊断#1839/1850/1851/1854。#377/#8开。[开放票](open-issue-review-20261120.md)。
 - [弹幕](issue23-projectile-motion-20261015.md)：#23仍0/0。#1818短记录、#1824遇阻12→1、#1826显示坐标、#1828缺证分列、#1866日志节流。380/wire255未发行。
-- 仅楼层边界恢复。
+- 主机仅楼层边界恢复。[#3494 主动道具](connection-resilience.md) 定向过，Affected 717 过、27 败、4 未准入，0/3，未实机。
 - [丢弃](player-drop-sharing-audit-20261117.md)12票合；[死亡](player-death-audit-20261117.md)#1212–#1219/#413合（3/6）；[PR1261–1264](issue1159-matter-antimatter-20261119.md)、[五项](player-five-sync-audit-20261119.md)PR1269/1271合。
 
 ## 专题验收

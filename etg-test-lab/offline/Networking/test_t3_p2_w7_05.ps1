@@ -130,7 +130,8 @@ public static class W705Scan {
             var ms=coordinator.Members.OfType<MethodDeclarationSyntax>();
             Refresh=Bind(ms.Single(x=>x.Identifier.ValueText=="RefreshSteamMembership").ToString());
             Cancel=Bind(ms.Single(x=>x.Identifier.ValueText=="CancelSteamDirectory").ToString());
-            Tick=Bind(ms.Single(x=>x.Identifier.ValueText=="TickSteamDirectory").ToString());
+            Tick=Bind(ms.Single(x=>x.Identifier.ValueText=="ExpireDirectoryJoin").ToString()+Environment.NewLine+
+                ms.Single(x=>x.Identifier.ValueText=="TickSteamDirectory").ToString());
             // Execute the real publication conditional and discovery-field row, not a copy of the classification rules.
             var pub=ms.Single(x=>x.Identifier.ValueText=="TickSteamRoomPublication");
             Announce=Bind(pub.DescendantNodes().OfType<IfStatementSyntax>().Single(x=>T(x.Condition)=="port.IsHostSide()").ToString());

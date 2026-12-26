@@ -145,6 +145,7 @@ function New-W1009Pair([string]$ns,[string]$copySrc,[string]$portSrc) {
     $hostStub=$fixture.Substring(0,$start).Replace('namespace EtgMultiplayer {',"namespace $ns {")
     $hostStub=[regex]::Replace($hostStub,'(?m)^    (?=class Opt|class ConfigStub|Opt<|ConfigStub Config|KeyCode PickupCycleKey|string log)','    internal ')
     $hostStub=$hostStub.Replace('    static class UiTheme{public const int BrassBright=5;}','')
+    $hostStub+='public static void CheckTemplateEdits(bool en) { DropInfoToggleBinding.CheckTemplateEdits(en); }'
     $hostStub+=$portSrc+[char]10+'internal DropInfoToggleBinding TestBinding {get{return DropInfoBinding;}} public static string[] W705Run(bool en){return DropInfoToggleBinding.W705Run(en);} public static int Check(){var a=new EtgMultiplayerPlugin();var b=new EtgMultiplayerPlugin();if(object.ReferenceEquals(a.DropInfoBinding,b.DropInfoBinding)||!object.ReferenceEquals(a.DropInfoBinding,a.DropInfoBinding))throw new Exception("binding ownership");if(a.DropInfoToggleKey!=KeyCode.F8||!a.DropInfoEnabled)throw new Exception("defaults");a.cfgDropInfoEnabled=new Opt<bool>();a.SetDropInfoPanelEnabled(true);if(!a.DropInfoEnabled||a.Config.saves!=1||b.Config.saves!=0)throw new Exception("save isolation");return 3;}} internal static class UiTheme {public const int BrassBright=5;} }'
     $probe=$fixture.Substring($start).TrimEnd()
     $probe=$probe.Substring(0,$probe.LastIndexOf('}')).TrimEnd()
@@ -153,6 +154,28 @@ function New-W1009Pair([string]$ns,[string]$copySrc,[string]$portSrc) {
     foreach($dep in 'PickupCycleKey','log','cfgDropInfoToggleKey','cfgDropInfoEnabled','Config'){
         $probe=$probe.Replace("p.$dep","p.owner.$dep").Replace("q.$dep","q.owner.$dep")
     }
+    $probe+=@'
+
+    public static void CheckTemplateEdits(bool english) {
+        var template = CreateDropInfoTextBuiltin(english);
+        if (!MatchesUnmodifiedDropInfoTemplate(template, english))
+            throw new Exception("fresh language template refused");
+        var lost = new List<string>();
+        foreach (var field in typeof(DropInfoTextDocument).GetFields()) {
+            var edited = CreateDropInfoTextBuiltin(english);
+            if (field.FieldType == typeof(string[])) {
+                var values = (string[])field.GetValue(edited);
+                if (values.Length == 0) values = new string[1];
+                else values = (string[])values.Clone();
+                values[values.Length - 1] = "custom";
+                field.SetValue(edited, values);
+            } else if (field.FieldType == typeof(string)) field.SetValue(edited, "custom");
+            else field.SetValue(edited, 2);
+            if (MatchesUnmodifiedDropInfoTemplate(edited, english)) lost.Add(field.Name);
+        }
+        if (lost.Count != 0) throw new Exception("custom fields treated as defaults: " + String.Join(", ", lost.ToArray()));
+    }
+'@
     $liveBind=$w1009.Live.TrimEnd();$at=$liveBind.LastIndexOf('}');$at=$liveBind.LastIndexOf('}',$at-1)
     $liveBind=$liveBind.Insert($at,$probe+[char]10)
     return (Unit $copySrc $ns)+[char]10+(Unit $liveBind $ns)+[char]10+$hostStub
@@ -176,6 +199,7 @@ catch { if($_.Exception.GetBaseException().Message -cne 'host toggle: True->Fals
 [void][EtgMultiplayer.EtgMultiplayerPlugin]::Check()
 $observations=0
 foreach($en in $false,$true) {
+    [EtgMultiplayer.EtgMultiplayerPlugin]::CheckTemplateEdits($en)
     $expected=[W705Before.EtgMultiplayerPlugin]::W705Run($en)
     $actual=[EtgMultiplayer.EtgMultiplayerPlugin]::W705Run($en)
     if ($actual.Length -ne $expected.Length -or $expected.Length -lt 135) {throw "Observation count: expected $($expected.Length); actual $($actual.Length)"}
