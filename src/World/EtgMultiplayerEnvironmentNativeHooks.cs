@@ -425,15 +425,16 @@ namespace EtgMultiplayer
                 // Keep the native prefab, but never advance its gameplay countdown on a network replay.
                 EnvironmentState state = plugin.environmentState.lightingClientChest;
                 if (state != null && state.fuseChest == __instance)
-                    __result = PlayClientChestFuse(state, __instance.extantFuse);
+                    __result = plugin.PlayClientChestFuse(state, __instance.extantFuse);
             }
             else if (!IsNpcPersonalReward(__instance))
                 __result = plugin.ObserveHostChestFuse(__instance, __result);
         }
 
-        private static System.Collections.IEnumerator PlayClientChestFuse(EnvironmentState state, ChestFuseController fuse)
+        private System.Collections.IEnumerator PlayClientChestFuse(EnvironmentState state, ChestFuseController fuse)
         {
             Chest chest = state.fuseChest;
+            bool extinguishRequested = false;
             float length = 0f;
             foreach (tk2dTiledSprite segment in fuse.fuseSegmentsInOrderOfAppearance)
                 length += segment.dimensions.x;
@@ -442,7 +443,7 @@ namespace EtgMultiplayer
             {
                 float remaining = state.fuseEndsAt - BraveTime.ScaledTimeSinceStartup;
                 float progress = Mathf.Clamp01(1f - remaining / ChestFuseDuration);
-                fuse.SetFuseCompletion(progress);
+                Vector2? spark = fuse.SetFuseCompletion(progress);
                 // A normal frame can cross a segment boundary just like a snapshot seek.
                 float left = (1f - progress) * length;
                 foreach (tk2dTiledSprite segment in fuse.fuseSegmentsInOrderOfAppearance)
@@ -452,6 +453,16 @@ namespace EtgMultiplayer
                     left -= width;
                 }
                 if (remaining <= 0f) yield break;
+                if (!extinguishRequested && spark.HasValue)
+                {
+                    IntVector2 cell = (spark.Value / DeadlyDeadlyGoopManager.GOOP_GRID_SIZE).ToIntVector2(VectorConversions.Floor);
+                    DeadlyDeadlyGoopManager goop;
+                    if (DeadlyDeadlyGoopManager.allGoopPositionMap.TryGetValue(cell, out goop) && !goop.goopDefinition.CanBeIgnited)
+                    {
+                        SendEnvironmentTrapRequest(chest, ChestFuseExtinguishTrapAction);
+                        extinguishRequested = true;
+                    }
+                }
                 yield return null;
             }
         }

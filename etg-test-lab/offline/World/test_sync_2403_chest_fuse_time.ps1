@@ -1,6 +1,12 @@
 # Issue 2403. Exercise the real packet builder, receive/duplicate paths, hooks and replay with offline Unity stubs.
 $ErrorActionPreference = 'Stop'
 $src = & (Join-Path $PSScriptRoot '../../../tools/extract_product_members.ps1') -Source (Join-Path $PSScriptRoot '../../../src') -Domain Environment
+. (Join-Path $PSScriptRoot '../../../tools/test_input_index.ps1')
+foreach ($file in Get-EtgmSourceFile (Join-Path $PSScriptRoot '../../../src')) {
+    if ($file.Name -in 'EtgMultiplayerEnvMechanisms.cs','EtgMultiplayerMasteryHiddenFloorRules.cs') {
+        $src += [Environment]::NewLine + [IO.File]::ReadAllText($file.FullName)
+    }
+}
 function Member([string]$signature) {
     $m = [regex]::Match($src, '(?ms)^        ' + [regex]::Escape($signature) + '.*?^        \}')
     if (!$m.Success) { throw "Missing source member: $signature" }
@@ -20,8 +26,13 @@ $members = @(
     Member 'internal sealed class EnvironmentLedger'
     Member 'public static void ChestTriggerCountdownPostfix('
     Member 'public static void ChestFuseCountdownPostfix('
-    Member 'private static System.Collections.IEnumerator PlayClientChestFuse('
+    Member 'private System.Collections.IEnumerator PlayClientChestFuse('
     Member 'private System.Collections.IEnumerator ObserveHostChestFuse('
+    Member 'private static void ClientObserveChestFusePostfix('
+    Member 'private System.Collections.IEnumerator ObserveClientChestFuse('
+    'static class MasteryHiddenFloorRules {'
+    Member 'public static bool ShouldSendClientChestFuseExtinguishRequest('
+    '}'
     Member 'public static bool ChestExplodeInSadnessPrefix('
     Member 'private void PublishChestFuseState('
     Member 'private bool TryReplayChestFuse('
@@ -78,6 +89,14 @@ class EtgMultiplayerPlugin
     internal readonly EtgMultiplayerEnvironmentState environmentState = new EtgMultiplayerEnvironmentState();
 
     bool IsClient, held, verboseLogs, sessionStarted = true;
+    $([regex]::Match($src,'private const byte ChestFuseExtinguishTrapAction = [^;]+;').Value)
+    readonly HashSet<int> clientChestFuseTimedOut = new HashSet<int>();
+    static readonly System.Reflection.FieldInfo ChestExtantFuseField = typeof(Chest).GetField("extantFuse");
+    int extinguishRequests;
+    void SendEnvironmentTrapRequest(Chest chest, byte action) {
+        Check(chest == target && action == 0xFD, "extinguish action and target");
+        extinguishRequests++;
+    }
 
     byte[] sent;
     Chest target = new Chest();
@@ -102,7 +121,23 @@ class EtgMultiplayerPlugin
     public struct Vector2 {
         public float x,y;
         public Vector2(float x,float y) { this.x=x; this.y=y; }
+        public static Vector2 operator /(Vector2 p,float scale) { return new Vector2(p.x/scale,p.y/scale); }
+        public IntVector2 ToIntVector2(VectorConversions mode) {
+            return new IntVector2((int)Math.Floor(x),(int)Math.Floor(y));
+        }
         public RoomHandler GetAbsoluteRoom() { return null; } public Vector2 WithX(float v) { return new Vector2(v,y); }
+    }
+    public enum VectorConversions { Floor }
+    public struct IntVector2 {
+        public int x,y;
+        public IntVector2(int x,int y) { this.x=x; this.y=y; }
+    }
+    class GoopDefinition { public bool CanBeIgnited; }
+    class DeadlyDeadlyGoopManager {
+        public const float GOOP_GRID_SIZE = 0.25f;
+        public static readonly Dictionary<IntVector2,DeadlyDeadlyGoopManager> allGoopPositionMap =
+            new Dictionary<IntVector2,DeadlyDeadlyGoopManager>();
+        public GoopDefinition goopDefinition = new GoopDefinition();
     }
     public class tk2dTiledSprite {
         public Vector2 dimensions;
@@ -112,13 +147,15 @@ class EtgMultiplayerPlugin
         public float progress;
         public tk2dTiledSprite[] fuseSegmentsInOrderOfAppearance = {
             new tk2dTiledSprite(15), new tk2dTiledSprite(50), new tk2dTiledSprite(35) };
-        public void SetFuseCompletion(float t) {
+        public Vector2? spark;
+        public Vector2? SetFuseCompletion(float t) {
             progress = t;
             float left = (1f-t)*100f;
             foreach (var s in fuseSegmentsInOrderOfAppearance) {
                 if (left > s.dimensions.x) left -= s.dimensions.x;
                 else s.dimensions = s.dimensions.WithX(left);
             }
+            return spark;
         }
     }
     public class Chest {
@@ -132,13 +169,16 @@ class EtgMultiplayerPlugin
         public ChestFuseController extantFuse;
         public IEnumerator timer;
         public int starts, nativeSteps, explosions, sounds;
+        public int GetInstanceID() { return 1; }
         public Chest transform { get { return this; } }
         public Chest gameObject { get { return this; } }
         public Vector2 position;
         IEnumerator Native() { nativeSteps++; yield return null; }
         public void TriggerCountdownTimer() {
             starts++; extantFuse = new ChestFuseController(); timer = Native();
-            ChestFuseCountdownPostfix(this, ref timer); timer.MoveNext();
+            ChestFuseCountdownPostfix(this, ref timer);
+            ClientObserveChestFusePostfix(this, ref timer);
+            timer.MoveNext();
             ChestTriggerCountdownPostfix(this);
         }
         public void ForceKillFuse() { extantFuse = null; }
@@ -229,6 +269,7 @@ class EtgMultiplayerPlugin
         BraveTime.ScaledTimeSinceStartup+=1;
         Check(!chest.timer.MoveNext() && chest.explosions==0 && !chest.IsBroken,"expiry waits for host");
         Near(fuse.progress,1,"visual expiry");
+        int dryRequests = c.extinguishRequests;
         host.PublishChestFuseState(host.target,EnvironmentChestFuseExploded);
         c.HandleEnvironmentState(host.sent); c.HandleEnvironmentState(host.sent); c.HandleEnvironmentState(late);
         Check(chest.explosions==1 && chest.starts==1,"one host terminal");
@@ -254,6 +295,32 @@ class EtgMultiplayerPlugin
         var killed=(byte[])late.Clone(); killed[24]=EnvironmentChestFuseKilled; ProjectileWire.WriteUInt32(killed,12,2);
         c.HandleEnvironmentState(killed); c.HandleEnvironmentState(late);
         Check(!c.target.timer.MoveNext() && c.target.extantFuse==null && c.target.explosions==0,"killed stays off");
+        Check(c.extinguishRequests == 0, "host kill is not a client extinguish");
+        c=Client(late);
+        var goop = new DeadlyDeadlyGoopManager();
+        DeadlyDeadlyGoopManager.allGoopPositionMap.Add(new IntVector2(-1,2),goop);
+        c.target.timer.MoveNext();
+        Check(c.extinguishRequests == 0,"no spark");
+        c.target.extantFuse.spark = new Vector2(0.1f,0.6f);
+        c.target.timer.MoveNext();
+        Check(c.extinguishRequests == 0,"nonflammable goop one cell away");
+        c.target.extantFuse.spark = new Vector2(-0.1f,0.6f);
+        goop.goopDefinition.CanBeIgnited = true;
+        c.target.timer.MoveNext();
+        Check(c.extinguishRequests == 0,"flammable goop");
+        goop.goopDefinition.CanBeIgnited = false;
+        c.target.timer.MoveNext();
+        Console.WriteLine("Extinguish requests: dry expiry={0}, wet spark={1}",dryRequests,c.extinguishRequests);
+        Check(dryRequests == 0 && c.extinguishRequests == 1,"only nonflammable contact requests extinguish");
+        c.HandleEnvironmentState(late);
+        c.target.timer.MoveNext();
+        Check(c.extinguishRequests == 1 && c.target.extantFuse != null && c.target.explosions == 0,"one request, await host");
+        c.HandleEnvironmentState(killed);
+        Check(!c.target.timer.MoveNext() && c.target.extantFuse == null && c.extinguishRequests == 1,"host confirms extinguish");
+        DeadlyDeadlyGoopManager.allGoopPositionMap.Clear();
+        c = Instance = new EtgMultiplayerPlugin { IsClient=true };
+        c.target.TriggerCountdownTimer();
+        Check(!c.target.timer.MoveNext() && c.extinguishRequests == 1,"native extinguish observer remains active");
         c=Client(Sample(late,1.5625f));
         var segments=c.target.extantFuse.fuseSegmentsInOrderOfAppearance;
         Near(segments[1].dimensions.x,0.625f,"second segment before crossing");

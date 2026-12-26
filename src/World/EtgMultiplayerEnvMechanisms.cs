@@ -433,6 +433,9 @@ namespace EtgMultiplayer
             {
                 return;
             }
+            // Network playback ends at the visual deadline without calling ExplodeInSadness.
+            EnvironmentState replay = plugin.environmentState.lightingClientChest;
+            if (replay != null && replay.fuseChest == __instance) return;
             plugin.clientChestFuseTimedOut.Remove(__instance.GetInstanceID());
             __result = plugin.ObserveClientChestFuse(__instance, __result);
         }
