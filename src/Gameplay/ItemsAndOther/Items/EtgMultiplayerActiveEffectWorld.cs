@@ -290,6 +290,7 @@ namespace EtgMultiplayer
             MarkActiveItemHealApplied(activeEffectsState, initiatorSlot, ordinal);
             activeEffectsState.activeItemHealApplied++;
             activeEffectsState.activeItemHealAmountLast = amount;
+            if (heal.healVFX != null) local.PlayEffectOnActor(heal.healVFX, Vector3.zero);
             host.AuthorityLogBoth("Authoritative heal " + heal.PickupObjectId + " from slot " + initiatorSlot + " ordinal "
                 + ordinal + " applied to this process's own body (+" + amount + ")");
             return true;
