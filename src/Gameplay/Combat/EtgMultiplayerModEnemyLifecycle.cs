@@ -2384,6 +2384,14 @@ namespace EtgMultiplayer
                 terminalToCollisionOffMaxMs = terminalToCollisionOffMs;
         }
 
+        private void DiscardPendingEnemyUpdates(int id)
+        {
+            pendingToadieEvents.Remove(id);
+            pendingEnemySpawnAt.Remove(id);
+            pendingEnemyPoses.Remove(id);
+            enemyHealthState.enemyHealthPending.Remove(id);
+        }
+
         private void HandleEnemyRemove(byte[] data)
         {
             long terminalStarted = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -2428,9 +2436,7 @@ namespace EtgMultiplayer
                 NoteClientRoomClearTerminal(id, (flags & CompanionAdmission.DeathFlagsSilentRetire) != 0);
                 RememberDeadEnemyGuid(id, spawnGuid);
                 pendingEnemySpawns.Remove(id);
-                pendingToadieEvents.Remove(id);
-                pendingEnemySpawnAt.Remove(id);
-                pendingEnemyPoses.Remove(id);
+                DiscardPendingEnemyUpdates(id);
                 if (string.IsNullOrEmpty(spawnGuid) && missingEnemyIds.Contains(id))
                 {
                     // No resource identity exists for this owner: stop asking
