@@ -736,10 +736,16 @@ namespace EtgMultiplayer
             float rightX = page.RightX + LobbyMetrics.LobbyGap, rightWidth = page.RightWidth - 2 * LobbyMetrics.LobbyGap;
             LobbyBoardPort.LobbyPlaceFrame(boardPort.menuDetailFrame, page.RightX, LobbyMetrics.LobbyHeader + LobbyMetrics.LobbyGap, page.RightWidth,
                 page.Bottom - LobbyMetrics.LobbyHeader - LobbyMetrics.LobbyGap, s);
-            LobbyBoardPort.LobbyPlace(boardPort.menuGateCaption, rightX, 118, rightWidth, 32, s);
-            boardPort.menuGateCaption.Text = LobbyBoardPort.MenuText("SQUAD", "小队席位");
-            LobbyBoardPort.LobbyHeading(boardPort.menuGateCaption, 22);
-            UpdateSteamBoardSlots(boardPort, page, s, entries);
+            string hoveredName = UpdateSteamBoardSlots(boardPort, page, s, entries);
+            dfLabel caption = boardPort.menuGateCaption;
+            LobbyBoardPort.LobbyPlace(caption, rightX, 118, rightWidth, 32, s);
+            caption.Text = hoveredName ?? LobbyBoardPort.MenuText("SQUAD", "小队席位");
+            LobbyBoardPort.LobbyHeading(caption, 22);
+            if (hoveredName != null && caption.Font != null && caption.Font.IsValid)
+            {
+                float widthNeeded = caption.GetAutosizeWidth();
+                if (widthNeeded > caption.Width) caption.TextScale *= caption.Width / widthNeeded;
+            }
             float toolsY = page.Bottom - LobbyMetrics.LobbyGap - LobbyMetrics.LobbyRow;
             float inviteWidth = boardPort.networkLanSwitchButton.IsVisible ? (rightWidth - LobbyMetrics.LobbyGap) / 2 : rightWidth;
             LobbyBoardPort.LobbyPlace(boardPort.networkSteamHostButton, rightX, toolsY, inviteWidth, LobbyMetrics.LobbyRow, s);
@@ -762,9 +768,10 @@ namespace EtgMultiplayer
         }
 
         // 右卡四席按卡片宽度伸缩，最下方为邀请 / 网卡操作保留一行。
-        private static void UpdateSteamBoardSlots(LobbyBoardPort boardPort, LobbyLayout page, float s, LobbyBoardEntry[] entries)
+        private static string UpdateSteamBoardSlots(LobbyBoardPort boardPort, LobbyLayout page, float s, LobbyBoardEntry[] entries)
         {
-            if (boardPort.networkMenu == null || !boardPort.steamBoardCache.HasSlots) return;
+            if (boardPort.networkMenu == null || !boardPort.steamBoardCache.HasSlots) return null;
+            string hoveredName = null;
             boardPort.lobbyPanelState.steamBoardUsingFallback = false;
             if (boardPort.networkSteamMembers != null) boardPort.networkSteamMembers.IsVisible = false;
             float cellW = (page.RightWidth - 2 * LobbyMetrics.LobbyGap) * s;
@@ -830,6 +837,13 @@ namespace EtgMultiplayer
                     if (entry.Present && displayName.Length == 0)
                         displayName = LobbyBoardPort.FitLobbyLabel(name, LobbyBoardPort.MenuText("SLOT ", "座位 ") + (slot + 1));
                     name.Text = displayName;
+                    // 非交互标签不参与 dfGUI 命中。只在当前大厅检查被省略的昵称，屏幕矩形以左上为原点。
+                    if (entry.Present && displayName != name.Tooltip && name.IsVisible && dfGUIManager.GetModalControl() == boardPort.networkMenu)
+                    {
+                        Vector3 mouse = Input.mousePosition;
+                        if (name.GetScreenRect().Contains(new Vector2(mouse.x, Screen.height - mouse.y)))
+                            hoveredName = name.Tooltip;
+                    }
                     name.Color = !entry.Present || entry.Reconnecting ? LobbyBoardPort.LobbyMuted
                         : entry.Self ? LobbyBoardPort.LobbyGreen : LobbyBoardPort.LobbyInk;
                 }
@@ -859,6 +873,7 @@ namespace EtgMultiplayer
                     icon.Color = sprite != null ? Color.white : (Color)UiTheme.Brass;
                 }
             }
+            return hoveredName;
         }
 
         internal string SteamBoardFallbackText(LobbyBoardPort boardPort, LobbyBoardEntry[] entries)
