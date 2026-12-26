@@ -25,6 +25,7 @@ namespace EtgMultiplayer
             public bool originalUsesOverrideMaterial;
             public Material originalSharedMaterial;
             public Shader originalOverrideShader;
+            public bool brightnessClampOn;
             public bool brightnessClampOff;
         }
 
@@ -170,6 +171,7 @@ namespace EtgMultiplayer
                 state.originalMaterial = sprite.renderer.sharedMaterial;
                 if (state.originalMaterial == null) return false;
                 state.originalShader = state.originalMaterial.shader;
+                state.brightnessClampOn = state.originalMaterial.IsKeywordEnabled("BRIGHTNESS_CLAMP_ON");
                 state.brightnessClampOff = state.originalMaterial.IsKeywordEnabled("BRIGHTNESS_CLAMP_OFF");
                 state.sprite = sprite;
                 state.actor = actor;
@@ -219,16 +221,10 @@ namespace EtgMultiplayer
                 }
                 if (state.originalSharedMaterial != null)
                 {
-                    if (state.brightnessClampOff)
-                    {
-                        state.originalSharedMaterial.EnableKeyword("BRIGHTNESS_CLAMP_OFF");
-                        state.originalSharedMaterial.DisableKeyword("BRIGHTNESS_CLAMP_ON");
-                    }
-                    else
-                    {
-                        state.originalSharedMaterial.DisableKeyword("BRIGHTNESS_CLAMP_OFF");
-                        state.originalSharedMaterial.EnableKeyword("BRIGHTNESS_CLAMP_ON");
-                    }
+                    if (state.brightnessClampOn) state.originalSharedMaterial.EnableKeyword("BRIGHTNESS_CLAMP_ON");
+                    else state.originalSharedMaterial.DisableKeyword("BRIGHTNESS_CLAMP_ON");
+                    if (state.brightnessClampOff) state.originalSharedMaterial.EnableKeyword("BRIGHTNESS_CLAMP_OFF");
+                    else state.originalSharedMaterial.DisableKeyword("BRIGHTNESS_CLAMP_OFF");
                 }
             }
             if (state.actor != null) state.actor.OverrideBlackPhantomShader = state.originalOverrideShader;
