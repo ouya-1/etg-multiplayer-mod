@@ -63,7 +63,7 @@ namespace EtgMultiplayer
         private const uint Magic = WireProtocol.Magic;
         private const byte ProtocolRevision = WireProtocol.Revision, MsgEnvironmentAck = 0x85;
         private const byte EnvironmentAckApplied = 1, EnvironmentAckTerminal = 2, EnvironmentAckUnknown = 3,
-            EnvironmentAckBusy = 4, BrazierActionBreak = 1;
+            EnvironmentAckBusy = 4, BrazierActionBreak = TrapAndFuseRules.BrazierActionBreak;
         private bool IsClient, hosting = true, sessionStarted = true;
         private int replies, lastAck, environmentAcksSent;
         private readonly EnvironmentAttributionCore environmentAttribution = new EnvironmentAttributionCore();
@@ -156,7 +156,8 @@ namespace EtgMultiplayer
         }
         private static bool TryBurstFlamePipe(ForgeFlamePipeController target) { throw new NotSupportedException(); }
         private void PublishFlamePipeBurst(ForgeFlamePipeController target) { throw new NotSupportedException(); }
-        private static bool TryDecodeBrazierAction(byte action, out bool broken, out float dx, out float dy) { throw new NotSupportedException(); }
+        private static bool TryDecodeBrazierAction(byte action, out bool broken, out float dx, out float dy)
+        { return TrapAndFuseRules.TryDecodeBrazierAction(action, out broken, out dx, out dy); }
         private static bool ApplyBrazierBreak(BrazierController target) { throw new NotSupportedException(); }
         private static bool ApplyBrazierFlip(BrazierController target, Vector2 direction, bool native) { throw new NotSupportedException(); }
         private static byte EncodeBrazierFlipVector(float dx, float dy) { throw new NotSupportedException(); }
@@ -357,6 +358,22 @@ namespace EtgMultiplayer
             routedSimple = null;
             routedDoor = null;
             routedBridge = null;
+            foreach (byte action in new[] { TrapAndFuseRules.BrazierActionFlipEast, BrazierActionBreak })
+            {
+                Time.unscaledTime = trapIndexRefreshAt;
+                bool active = action != BrazierActionBreak;
+                neighbor.gameObject.activeInHierarchy = active;
+                mover.IsUsingAlternateTargets = false;
+                host.publishedMineSwitch = null;
+                var missing = TrapRequest(100 + action, 40f);
+                missing.packet = host.BuildEnvironmentTrapRequestPacket(100 + action, new Vector2(40f, 0f), missing.txn, action);
+                bool done = host.ApplyAdmittedTrapRequest(missing);
+                Check(!done && missing.trapAck != EnvironmentAckApplied && neighbor.gameObject.activeInHierarchy == active
+                    && !mover.IsUsingAlternateTargets && host.publishedMineSwitch == null,
+                    String.Format("missing brazier action {0}: ack={1}, mine 42 active={2}, toggled={3}, published={4}",
+                        action, missing.trapAck, neighbor.gameObject.activeInHierarchy, mover.IsUsingAlternateTargets,
+                        host.publishedMineSwitch == neighbor));
+            }
         }
 
         private static void TestClientCrossTypeRouting()
