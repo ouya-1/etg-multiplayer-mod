@@ -1238,6 +1238,8 @@ namespace EtgMultiplayer
             if (local == null || local.healthHaver == null || !local.healthHaver.IsAlive) return false;
             Vector2 target = room.GetCenteredVisibleClearSpot(3, 3).ToCenterVector2();
             local.TeleportToPoint(target, true);
+            local.specRigidbody.Velocity = Vector2.zero;
+            local.knockbackDoer.TriggerTemporaryKnockbackInvulnerability(1f);
             activeEffectsState.activeItemRopeAppliedKeys.Add(key);
             if (activeEffectsState.activeItemRopeAppliedKeys.Count > EtgMultiplayerPlugin.ActiveWorldValues.ActiveItemHealKeyCapacity)
                 activeEffectsState.activeItemRopeAppliedKeys.RemoveAt(0);

@@ -310,7 +310,9 @@ public class PlayerController : Component {
  private RoomHandler GetPreviousRoom(RoomHandler current) { return previousRoom; }
  public enum EscapeSealedRoomStyle {TELEPORTER,ESCAPE_SPIN}
  public string ActorName; public RoomHandler CurrentRoom; public bool IsGhost; public HealthHaver healthHaver=new HealthHaver(); public PlayerStats stats=new PlayerStats();
- public List<StatModifier> ownerlessStatModifiers=new List<StatModifier>(); public SpeculativeRigidbody specRigidbody;
+ public List<StatModifier> ownerlessStatModifiers=new List<StatModifier>();
+ public SpeculativeRigidbody specRigidbody=new SpeculativeRigidbody();
+ public KnockbackDoer knockbackDoer=new KnockbackDoer();
  public int teleports; public void TeleportToPoint(Vector2 p,bool fx){teleports++;} public void EscapeRoom(EscapeSealedRoomStyle s,bool fx,RoomHandler r){teleports++;}
 }
 public class PlayerStats {public enum StatType {Health} public void RecalculateStats(PlayerController p){}}
@@ -339,7 +341,12 @@ public class tk2dBaseSprite:Component {public Vector2 WorldCenter;}
 public class Projectile:Component {public bool collidesWithPlayer,collidesWithEnemies; public int deaths; public SpeculativeRigidbody specRigidbody;
  public void SetOwnerSafe(PlayerController p,string n){} public void SetNewShooter(SpeculativeRigidbody b){} public void DieInAir(){deaths++;}
 }
-public class SpeculativeRigidbody { public bool CollideWithTileMap; public void AddCollisionLayerIgnoreOverride(int n){} }
+public class SpeculativeRigidbody { public Vector2 Velocity; public bool CollideWithTileMap; public void AddCollisionLayerIgnoreOverride(int n){} }
+public class KnockbackDoer {
+ public int calls;
+ public float seconds;
+ public void TriggerTemporaryKnockbackInvulnerability(float duration) { calls++; seconds=duration; }
+}
 public enum CollisionLayer {EnemyBulletBlocker} public static class CollisionMask { public static int LayerToMask(CollisionLayer l){return 0;} }
 public class AIBulletBank {public GameObject CreateProjectileFromBank(Vector3 pos,float dir,string name){return null;}}
 public static class BraveMathCollege {public static float Atan2Degrees(Vector2 dir){return 0;}}
@@ -434,9 +441,18 @@ namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {
   Check(a.Execute(rope,ActiveProfileEscapeRope,4,origin) && to.upstreamUnlocks==1 && from.upstreamUnlocks==0,
       "accepted rope unlocks only the explicit shop destination");
   Check(!a.Execute(rope,ActiveProfileEscapeRope,5,origin) && to.upstreamUnlocks==1,"missing route cannot reuse a shop unlock");
+  local.specRigidbody.Velocity=new Vector2(3f,-2f);
   Check(!b.ApplyEscapeRopeOnThisProcess(missing,1,7) && b.activeEffectsState.activeItemRopeAppliedKeys.Count==0,"no receipt for invalid room");
   Check(a.ApplyEscapeRopeOnThisProcess(dest,1,7) && local.teleports==0,"host never moves client body");
-  Check(b.ApplyEscapeRopeOnThisProcess(dest,1,7) && b.ApplyEscapeRopeOnThisProcess(dest,1,7) && local.teleports==1,"owner teleports once");
+  Check(b.ApplyEscapeRopeOnThisProcess(dest,2,7) && local.teleports==0,"another client's rope never moves this body");
+  Check(local.specRigidbody.Velocity.x==3f && local.specRigidbody.Velocity.y==-2f && local.knockbackDoer.calls==0,
+      "invalid and non-owner rope results leave motion and knockback alone");
+  Check(b.ApplyEscapeRopeOnThisProcess(dest,1,7) && local.teleports==1,"owner teleports once on retry");
+  Check(local.specRigidbody.Velocity.sqrMagnitude==0f,"rope clears owner velocity");
+  Check(local.knockbackDoer.calls==1 && local.knockbackDoer.seconds==1f,"rope protects owner from knockback for one second");
+  local.specRigidbody.Velocity=new Vector2(-1f,4f);
+  Check(b.ApplyEscapeRopeOnThisProcess(dest,1,7) && local.teleports==1 && local.knockbackDoer.calls==1
+      && local.specRigidbody.Velocity.x==-1f && local.specRigidbody.Velocity.y==4f,"replay preserves new movement and does not renew protection");
   Guid id=Guid.NewGuid(); Peer owner=a.Seat(id,11); Time.unscaledTime=10; a.seatPosition=origin;
   IEnumerator stale=a.HostRopeWorldHalf(from,to,1,11); Check(stale.MoveNext(),"waiting on departure");
   owner.originBinding=12; a.seatPosition=dest; Check(!stale.MoveNext() && from.resets==0 && from.sweeps==0,"old binding after wait");
