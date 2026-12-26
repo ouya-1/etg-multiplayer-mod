@@ -193,6 +193,7 @@ public class PlayerItem : PickupObject
 }
 public class HealPlayerItem : PlayerItem
 {
+    public GameObject healVFX;
     public float healingAmount = 1000f;
     public bool IsOrange;
 }
@@ -232,6 +233,7 @@ public class PlayerStatsComponent
 }
 public class PlayerController
 {
+    public GameObject PlayEffectOnActor(GameObject effect, Vector3 offset) { return effect; }
     public enum EscapeSealedRoomStyle { TELEPORTER }
     public GameObject gameObject = new GameObject();
     public HealthHaver healthHaver = new HealthHaver();
