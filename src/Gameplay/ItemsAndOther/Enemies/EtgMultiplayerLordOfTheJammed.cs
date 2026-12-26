@@ -235,8 +235,10 @@ namespace EtgMultiplayer
                 LordOfTheJammedDiagDecide("client-trigger", -1, clientCurse, false);
                 return false;
             }
-            int curseMean = LordOfTheJammedMeanCurse();
+            // 原生在属性重算内触发召唤，下一次生命上报尚未采到这次变化。
             int localCurse = LordOfTheJammedLocalCurse();
+            if (localCurse >= 0) NotePlayerCurse(0, (byte)Math.Min(localCurse, byte.MaxValue));
+            int curseMean = LordOfTheJammedMeanCurse();
             bool allow = LordOfTheJammedRules.ShouldSummon(curseMean);
             lotjDecisions++;
             if (allow) lotjHostSummons++;
