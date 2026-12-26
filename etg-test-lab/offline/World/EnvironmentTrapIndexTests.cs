@@ -76,6 +76,8 @@ namespace EtgMultiplayer
             public byte kind;
             public Vector2 position;
             public uint revision;
+            public uint moduleShotHash;
+            public int moduleTriggerFrame;
             public bool destroyed, terminalTrigger;
         }
         private sealed class Peer { public bool hasPos; public Vector3 netPos; }
@@ -129,8 +131,7 @@ namespace EtgMultiplayer
                 receivedAt = Time.unscaledTime, source = new PeerHandle { Value = packet[5] } });
         }
         private void LogBoth(string text) { }
-        private static bool TryStartCrushDoor(ForgeCrushDoorController target) { throw new NotSupportedException(); }
-        private void PublishTrapTriggered(BraveBehaviour target) { throw new NotSupportedException(); }
+        private bool verboseLogs = false;
         private MineCartSwitch publishedMineSwitch;
         private readonly EtgMultiplayerEnvTransactionCursor environmentRequestCursor = new EtgMultiplayerEnvTransactionCursor();
         private readonly Dictionary<Projectile, int> remoteProjectileIds = new Dictionary<Projectile, int>();
@@ -206,12 +207,12 @@ namespace EtgMultiplayer
             publishedBrazierTerminal = terminal;
         }
         private AlarmMushroom startedAlarm;
-        private int alarmPublications;
+        private int trapPublications;
         private void TryStartHostAlarmMushroom(AlarmMushroom target) { startedAlarm = target; }
         private void PublishEnvironmentState(EnvironmentState state, byte status)
         {
             if (state.kind != EnvironmentTrap || status != EnvironmentTriggered) throw new NotSupportedException();
-            alarmPublications++;
+            trapPublications++;
         }
         private void PublishSimpleSecretSwitch(SimpleSecretRoomTrigger target) { secretPublications++; }
         private bool replayingTrap = false;
@@ -305,7 +306,7 @@ namespace EtgMultiplayer
 
             bool done = host.ApplyAdmittedTrapRequest(late);
             Check(done && host.lastAck == EnvironmentAckApplied && host.testLedger.StatusOf(late.txn) == EnvironmentAckApplied
-                && host.replies == 1 && host.startedAlarm == null && host.alarmPublications == 1,
+                && host.replies == 1 && host.startedAlarm == null && host.trapPublications == 1,
                 String.Format("retired alarm: done={0} ack={1} startedNeighbor={2}", done, host.lastAck, host.startedAlarm == neighbor));
 
             host.startedAlarm = null;
@@ -313,6 +314,36 @@ namespace EtgMultiplayer
             direct.packet = host.BuildEnvironmentTrapRequestPacket(502, new Vector2(41f, 0f), direct.txn);
             Check(host.ApplyAdmittedTrapRequest(direct) && host.startedAlarm == neighbor && host.lastAck == EnvironmentAckApplied,
                 "the adjacent alarm still starts on its own request");
+        }
+
+        private static void TestCrushDoorRequests()
+        {
+            Scene scene = NewTrapFloor();
+            var root = new GameObject { scene = scene };
+            scene.Roots.Add(root);
+            var door = SpawnTrap<ForgeCrushDoorController>(root, 501, 40f);
+            var host = new EtgMultiplayerPlugin();
+            host.remotePlayers[2] = new Peer { hasPos = true, netPos = door.transform.position };
+            for (int attempt = 1; attempt <= 3; attempt++)
+            {
+                if (attempt == 3) door.m_isCrushing = false; // Native cooldown completed.
+                var request = TrapRequest(501, 40f);
+                request.txn = (uint)attempt;
+                request.packet = host.BuildEnvironmentTrapRequestPacket(501, new Vector2(40f, 0f), request.txn);
+                Check(host.ApplyAdmittedTrapRequest(request) && host.replies == attempt
+                    && host.testLedger.StatusOf(request.txn) == EnvironmentAckApplied,
+                    "each crush door request receives an Applied reply");
+                int cycles = attempt == 3 ? 2 : 1;
+                uint revision = host.environmentStates[501].revision;
+                Check(door.m_isCrushing && door.starts == cycles && host.trapPublications == cycles && revision == cycles,
+                    String.Format("crush request {0}: starts={1}, publications={2}, revision={3}",
+                        attempt, door.starts, host.trapPublications, revision));
+            }
+            var client = new EtgMultiplayerPlugin { IsClient = true, hosting = false };
+            var replica = new ForgeCrushDoorController();
+            Check(client.TryStartCrushDoor(replica) && client.TryStartCrushDoor(replica)
+                && replica.starts == 1 && client.trapPublications == 0 && client.environmentStates.Count == 0,
+                "client accepts duplicate replay without restarting or publishing");
         }
 
         private static void TestMineCartRequestWithoutMovers()
@@ -928,6 +959,7 @@ namespace EtgMultiplayer
                 "same ID still resolves to a surviving active candidate");
             TestHostTrapRefresh();
             TestLateAlarmRequest();
+            TestCrushDoorRequests();
             TestNewMineCartSwitchNearCachedSwitch();
             TestMineCartRequestWithoutMovers();
             TestMineCartVolley();

@@ -756,12 +756,13 @@ namespace EtgMultiplayer
             finally { environmentState.replayQueue.EndChestFuseReplay(); }
         }
 
-        private static bool TryStartCrushDoor(ForgeCrushDoorController door)
+        private bool TryStartCrushDoor(ForgeCrushDoorController door)
         {
             if (door == null) return false;
             if (door.m_isCrushing) return true;
             door.m_isCrushing = true;
             door.StartCoroutine(door.HandleCrush());
+            PublishTrapTriggered(door);
             return true;
         }
 

@@ -35,7 +35,7 @@ $members = @(
     Project $requests 'BuildEnvironmentTrapRequestPacket'
     Project ($environment+'SceneObjects') 'ApplyBrazierFlip ApplyBrazierBreak PublishBrazierState'
     Project $views 'PublishEnvironmentState BuildEnvironmentStatePacket'
-    Project $ports 'FindInvisibleBridge TryStartCrushDoor PublishTrapTriggered TryBurstFlamePipe PublishFlamePipeBurst AdvanceHostInvisibleBridge'
+    Project $ports 'FindInvisibleBridge TryBurstFlamePipe PublishFlamePipeBurst AdvanceHostInvisibleBridge'
     Project $ports 'IsNpcPersonalVariantPacket SettleChestKey LogChestDiagThrottled CompleteBigShotgun CompleteNpcPersonalVariant ApplyModuleRevisionAck ApplyChestAcquisition ClearPredictedCheeseEat RecordKnownUnknownBreakable ReplayRejectedModuleTrigger EnvironmentLogThrottled'
     Project 'World/EtgMultiplayerChestPreview' 'EnvironmentChestPreview'
     Project $ports 'HandleChestPreviewAck'
@@ -166,6 +166,7 @@ public class EtgMultiplayerPlugin {
     static bool ApplySimpleSecretSwitch(SimpleSecretRoomTrigger target) { throw new NotSupportedException(); }
     void PublishSimpleSecretSwitch(SimpleSecretRoomTrigger target) { throw new NotSupportedException(); }
     BasicTrapController cachedBasicTraps; ForgeCrushDoorController cachedCrushDoors; MineCartSwitch cachedMineCartSwitches;
+    bool TryStartCrushDoor(ForgeCrushDoorController door) { throw new NotSupportedException(); }
     ForgeFlamePipeController cachedFlamePipes; AlarmMushroom cachedAlarmMushrooms; BrazierController cachedBraziers;
     T FindFloorTrap<T>(T target,int id,Vector2 position,bool wake,float refresh,bool dedicatedAction=false) { return target; }
     int EnvironmentId(byte kind,BrazierController target) { return 501; }

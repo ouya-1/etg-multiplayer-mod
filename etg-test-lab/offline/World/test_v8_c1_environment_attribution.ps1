@@ -30,7 +30,7 @@ function Add-C1FloorTrapInputs([string[]]$Texts, [string]$SourceRoot) {
             'TryDecodeMineCartSwitchDirection','TryDecodeInvisibleBridgeGeneration')
         Get-C1Members $hooks @('MineCartSwitchCollisionPrefix','InteractableDoorIsOpen','InteractableDoorCanOpen','InteractableDoorInteractPrefix')
         Get-C1Members $scene @('FindSimpleSecretSwitch','ApplySimpleSecretSwitch','FindInteractableDoor','HasExactComplexTriggerOrBridge','HasExactSceneTrap',
-            'PublishAlarmMushroomTriggered')
+            'PublishAlarmMushroomTriggered','TryStartCrushDoor','PublishTrapTriggered')
         Get-C1Members $environment @('MsgEnvironmentState','EnvironmentTrapRequest','ResolveEnvironmentTransaction','EnvironmentAlive',
             'EnvironmentChest','EnvironmentTriggered','ClientEnvironmentRequest','EnvironmentSendBurst','EnvironmentSendRatePerSecond',
             'PendingEnvironmentSendsCapacity','EnvironmentRequestRetryInterval','EnvironmentRequestWait','EnvironmentRequestResend',

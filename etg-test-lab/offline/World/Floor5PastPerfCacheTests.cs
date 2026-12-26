@@ -95,6 +95,7 @@ namespace UnityEngine
     public static class Time
     {
         public static float unscaledTime;
+        public static int frameCount;
     }
 
     public static class Object
@@ -126,7 +127,13 @@ public class GameManager
 }
 
 public class BraveBehaviour : Component { public int EnvId; }
-public class ForgeCrushDoorController : BraveBehaviour { }
+public class ForgeCrushDoorController : BraveBehaviour
+{
+    public bool m_isCrushing;
+    public int starts;
+    public object HandleCrush() { return this; }
+    public void StartCoroutine(object routine) { starts++; }
+}
 public class ForgeFlamePipeController : BraveBehaviour { public bool m_hasBurst; }
 public class BrazierController : BraveBehaviour { public GameObjectBody specRigidbody; public bool m_flipped; public Vector2 m_cachedFlipVector; }
 public class GameObjectBody { public bool enabled; }
