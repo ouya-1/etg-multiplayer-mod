@@ -35,7 +35,7 @@ namespace EtgMultiplayer
         private sealed class MinimapDisplayState
         {
             internal readonly List<int> scratchMinimapLive = new List<int>();
-            internal readonly HashSet<RoomHandler> pendingPartyExploredMinimapRooms = new HashSet<RoomHandler>();
+            internal readonly Dictionary<RoomHandler, int> pendingPartyRevealFrames = new Dictionary<RoomHandler, int>();
             internal readonly List<RoomHandler> scratchPartyExploredRooms = new List<RoomHandler>();
             internal bool minimapCoopHooksInstalled;
             internal long minimapMarkersBuilt, minimapMarkersReleased, minimapMarkerFrames, minimapMarkerHiddenFrames, minimapMarkerNoIcon;
@@ -150,44 +150,47 @@ namespace EtgMultiplayer
                 __0.visibility == RoomHandler.VisibilityStatus.OBSCURED,
                 __0.IsSecretRoom))
             {
-                plugin.minimapDisplayState.pendingPartyExploredMinimapRooms.Add(__0);
+                plugin.minimapDisplayState.pendingPartyRevealFrames[__0] = Time.frameCount;
             }
         }
 
         private static void MinimapLateUpdatePartyFillPrefix(Minimap __instance)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || !plugin.sessionStarted || plugin.minimapDisplayState.pendingPartyExploredMinimapRooms.Count == 0) return;
+            if (plugin == null || !plugin.sessionStarted || plugin.minimapDisplayState.pendingPartyRevealFrames.Count == 0) return;
             if (__instance == null || __instance.tilemap == null || minimapShouldBuildTilemapField == null) return;
             bool shouldBuild;
             try { shouldBuild = (bool)minimapShouldBuildTilemapField.GetValue(__instance); }
             catch (Exception) { return; }
             if (!shouldBuild) return;
 
+            MinimapDisplayState state = plugin.minimapDisplayState;
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
             if (gm == null || gm.Dungeon == null || gm.Dungeon.data == null)
             {
-                plugin.minimapDisplayState.pendingPartyExploredMinimapRooms.Clear();
+                state.pendingPartyRevealFrames.Clear();
                 return;
             }
             PlayerController local = gm.PrimaryPlayer;
             RoomHandler localRoom = local != null ? local.CurrentRoom : null;
-            plugin.minimapDisplayState.scratchPartyExploredRooms.Clear();
-            foreach (RoomHandler room in plugin.minimapDisplayState.pendingPartyExploredMinimapRooms)
-                if (room != null) plugin.minimapDisplayState.scratchPartyExploredRooms.Add(room);
-            plugin.minimapDisplayState.pendingPartyExploredMinimapRooms.Clear();
+            // RevealMinimapRoomInternal 首次 yield 后才写地砖。同帧其他房间触发的全图构建不能提前消费它。
+            int frame = Time.frameCount;
+            state.scratchPartyExploredRooms.Clear();
+            foreach (KeyValuePair<RoomHandler, int> reveal in state.pendingPartyRevealFrames)
+                if (reveal.Value != frame) state.scratchPartyExploredRooms.Add(reveal.Key);
 
-            for (int i = 0; i < plugin.minimapDisplayState.scratchPartyExploredRooms.Count; i++)
+            for (int i = 0; i < state.scratchPartyExploredRooms.Count; i++)
             {
-                RoomHandler room = plugin.minimapDisplayState.scratchPartyExploredRooms[i];
-                if (room.visibility != RoomHandler.VisibilityStatus.OBSCURED || room == localRoom
+                RoomHandler room = state.scratchPartyExploredRooms[i];
+                state.pendingPartyRevealFrames.Remove(room);
+                if (room == null || room.visibility != RoomHandler.VisibilityStatus.OBSCURED || room == localRoom
                     || room.OverrideTilemap != null || room.IsSecretRoom)
                 {
                     continue;
                 }
                 PaintPartyExploredObscuredRoom(__instance, gm.Dungeon.data, room);
             }
-            plugin.minimapDisplayState.scratchPartyExploredRooms.Clear();
+            state.scratchPartyExploredRooms.Clear();
         }
 
         private static void PaintPartyExploredObscuredRoom(Minimap minimap, DungeonData data, RoomHandler room)
@@ -489,7 +492,7 @@ namespace EtgMultiplayer
 
         private void ReleaseMinimapMarkers()
         {
-            minimapDisplayState.pendingPartyExploredMinimapRooms.Clear();
+            minimapDisplayState.pendingPartyRevealFrames.Clear();
             minimapDisplayState.scratchPartyExploredRooms.Clear();
             ReleaseAbandonedBossIntroMinimap();
             if (minimapMarkers.Count == 0) return;

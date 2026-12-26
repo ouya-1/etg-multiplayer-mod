@@ -4504,6 +4504,11 @@
       "review": "Audio negotiation and retransmission"
     },
     {
+      "path": "offline/Presentation/test_minimap_party_reveal.ps1",
+      "capabilities": ["offline", "source", "compiler"],
+      "review": "Drives the production minimap reveal and build hooks against interleaved room updates and an in-memory tilemap."
+    },
+    {
       "path": "offline/Presentation/test_meduzi_projectile_replay.ps1",
       "capabilities": [
         "offline",
