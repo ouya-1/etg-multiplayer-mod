@@ -1905,15 +1905,23 @@ namespace EtgMultiplayer
             // Another player can change the same switch or bridge before our request arrives.
             bool repeatableTrigger = TryDecodeMineCartSwitchDirection(trapAction, out alternate)
                 || TryDecodeInvisibleBridgeGeneration(trapAction, out generation);
+            // A flip can arrive while the subsequent roll that broke the brazier is still in flight.
+            bool brazierFlip = trapAction >= TrapAndFuseRules.BrazierActionFlipNorth
+                && trapAction <= TrapAndFuseRules.BrazierActionFlipWest;
             List<uint> answered = environmentState.environmentAnsweredScratch;
             answered.Clear();
             foreach (KeyValuePair<uint, ClientEnvironmentRequest> request in environmentState.pendingEnvironmentRequests)
                 if (request.Value.id == id && !IsNpcPersonalVariantPacket(request.Value.packet)
-                    && !(repeatableTrigger && request.Value.packet[24] == EnvironmentTrapRequest && request.Value.packet[25] == EnvironmentTrap)
                     && request.Value.packet[25] != BigShotgunEnvironmentKind
                     && !HasChestKeyEscrow(request.Key)
                     && (status == 0 || request.Value.packet[24] == status))
                 {
+                    byte[] packet = request.Value.packet;
+                    if (packet[24] == EnvironmentTrapRequest && packet[25] == EnvironmentTrap)
+                    {
+                        if (repeatableTrigger) continue;
+                        if (brazierFlip && packet[EnvironmentFlipDirectionOffset] == TrapAndFuseRules.BrazierActionBreak) continue;
+                    }
                     answered.Add(request.Key);
                 }
             int clearedQueued = 0;
