@@ -734,6 +734,7 @@ namespace EtgMultiplayer
                 int flashCollider = BitConverter.ToInt32(data, off + EnemyStatusWire.FlashColliderOffset);
                 byte eliteKind = data[off + EnemyStatusWire.EliteKindOffset];
                 enemyStatusState.enemyStatusReceived++;
+                if (IsEnemyTombstoned(id)) continue;
                 uint seen;
                 if (enemyStatusSequenceSeen.TryGetValue(id, out seen)
                     && unchecked((int)(sequence - seen)) <= 0) continue;
