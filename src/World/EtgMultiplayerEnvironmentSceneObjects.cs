@@ -304,6 +304,19 @@ namespace EtgMultiplayer
             return true;
         }
 
+        private static bool HasExactHostSceneTrap(int id, Vector2 position)
+        {
+            if (!EnsureExtraTrapLookupCache()) return false;
+            // Probe the cache directly: the host finders can wake a nearby object's room.
+            SimpleSecretRoomTrigger sw = ExtraTrapLookupCache.Find(
+                ExtraTrapLookupCache.SimpleSecretSwitches, id, position, 4f, true, extraTrapNetworkId);
+            if (sw != null && extraTrapNetworkId(sw) == id) return true;
+            InteractableDoorController door = ExtraTrapLookupCache.Find(
+                ExtraTrapLookupCache.InteractableDoors, id, position, 4f, true, extraTrapNetworkId);
+            if (door != null && extraTrapNetworkId(door) == id) return true;
+            return HasExactComplexTriggerOrBridge(id, position);
+        }
+
         private static SimpleSecretRoomTrigger FindSimpleSecretSwitch(int id, Vector2 position)
         {
             if (!EnsureExtraTrapLookupCache()) return null;
