@@ -160,8 +160,17 @@ internal static class SharedKeysTests
         Check(!restored.HasShopPurchase(retry), "new floor clears receipts");
         other = retry; other.Amount = 2;
         Check(!SharedKeySettlement.ShopCredit(other), "invalid credit");
-        other = retry; other.Category = SharedKeyCategory.Direct; other.Reason = SharedKeyReason.Direct;
-        Check(SharedKeySettlement.Expired(other, A, 1, B, false, 45f, 5f), "bottle still times out");
+        other = new SharedKeyPacket {
+            MessageCode = SharedKeyWire.Request, RunId = A, FloorGeneration = 1, PlayerId = B,
+            Reason = SharedKeyReason.Direct, Category = SharedKeyCategory.Direct, Phase = SharedKeyPhase.Credit,
+            TargetId = SharedKeyBottleBook.Source(1, 19), Amount = 1, TxId = 52
+        };
+        Check(!SharedKeySettlement.Expired(other, A, 1, B, false, 45f, 5f), "pending fill survives late reply");
+        Check(SharedKeySettlement.Expired(other, B, 1, B, false, 45f, 5f)
+            && SharedKeySettlement.Expired(other, A, 2, B, false, 45f, 5f)
+            && SharedKeySettlement.Expired(other, A, 1, A, false, 45f, 5f), "fill scoped to run, floor and holder");
+        other.Flags = SharedKeyBottleBook.Drink;
+        Check(SharedKeySettlement.Expired(other, A, 1, B, false, 45f, 5f), "key drink still times out");
         other = retry; other.Phase = SharedKeyPhase.Reserve; other.Category = SharedKeyCategory.Lock;
         Check(SharedKeySettlement.Expired(other, A, 1, B, false, 5f, 5f), "Flynt reservation still expires");
     }

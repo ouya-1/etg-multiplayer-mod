@@ -267,7 +267,7 @@ $source += Get-T3Members SharedKeys 'SharedKeyShopHooks SharedKeyStealing Shared
     sharedKeyReplaying VerifySharedKeyStock CreditSharedKeyShop SettleSharedKeys ReserveSharedKeys'
 $source += Get-T3Members SharedKeys 'GroundBottleContents SharedKeyBottleFillPrefix BottleOrderPending CompleteBottleOrder SharedKeyOrder SharedKeyTransactionIdCore
     sharedKeyTransactionIds QueueSharedKeyOrder sharedKeyOrders TryHandleSharedKeyPacketFromClient TryHandleSharedKeyPacketFromHost
-    SharedKeyLease sharedKeyLeases SharedKeyPaid SharedKeyCheckStock SharedKeyAvailability SharedKeyShelf'
+    SharedKeyLease sharedKeyLeases SharedKeyPaid SharedKeyCheckStock SharedKeyAvailability SharedKeyShelf TickSharedKeys'
 $source += Get-T3Members HeartStorageDrops 'HeartStorageDropSource IsHeartStorageDrop'
 $source += Get-T3Members HeartStorage 'CurrentHeartOrDropReceipt HeartDepositDecision'
 $source += Get-T3Members World 'WrapWithScope WrapRunPacket SendRunPacket'

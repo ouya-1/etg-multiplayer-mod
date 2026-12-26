@@ -34,11 +34,18 @@ namespace EtgMultiplayer
                 && ValidShopAmounts(false, packet.Cost, packet.Amount);
         }
 
+        internal static bool BottleFill(SharedKeyPacket packet)
+        {
+            return packet.Phase == SharedKeyPhase.Credit && (packet.Reason == SharedKeyReason.Pickup
+                || (packet.Reason == SharedKeyReason.Direct && packet.Flags == 0));
+        }
+
         internal static bool Expired(SharedKeyPacket packet, Guid run, int floor, Guid player,
             bool replay, float now, float deadline)
         {
             if (packet.RunId != run || packet.FloorGeneration != floor) return true;
-            if (ShopCredit(packet)) return packet.PlayerId != player;
+            // The host may already have retired the pickup. Retry the same transaction until it replies.
+            if (ShopCredit(packet) || BottleFill(packet)) return packet.PlayerId != player;
             return (packet.Phase == SharedKeyPhase.Reserve && now >= deadline)
                 || (!replay && now > deadline + 15f);
         }
@@ -1196,7 +1203,8 @@ namespace EtgMultiplayer
                     ShowLayoutNotice(MenuText("Key purchase pending. Return to the shop shelf.",
                         "钥匙购买待确认，请回到货架附近。"), 4f);
                 }
-                order.retry = now + (credit && now >= order.deadline ? 2f : .5f);
+                bool slowRetry = now >= order.deadline && (credit || SharedKeySettlement.BottleFill(order.packet));
+                order.retry = now + (slowRetry ? 2f : .5f);
                 SendWorldPacket(SharedKeyWire.Encode(order.packet), manualPeer);
             }
         }
