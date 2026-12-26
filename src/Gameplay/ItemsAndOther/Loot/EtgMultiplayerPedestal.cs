@@ -62,10 +62,50 @@ namespace EtgMultiplayer
             return found;
         }
 
+        // The reward room already owns these shells on both peers. The spawn identifies
+        // a native pedestal by position, not an index in ChestsForBosses.
+        private const byte RatKeyPedestal = byte.MaxValue;
+        private RewardPedestal[] ratRewardPedestals;
+
+        private void RegisterRatKeyPedestals(RewardPedestal[] views)
+        {
+            ratRewardPedestals = views;
+            foreach (RewardPedestal view in views)
+            {
+                if (view == null || view.pickedUp || !IsOrdinarySharedKey(view.contents)
+                    || view.contents.PickupObjectId != 67) continue;
+                if (IsClient)
+                {
+                    // A late join receives definitions only for keys still available.
+                    view.pickedUp = true;
+                    view.m_itemDisplaySprite.gameObject.SetActive(false);
+                }
+                else
+                {
+                    CreatePedestalPickup(pickupGrantAndIdentity.TakePickupNetId(), CapturePickupState(view.contents),
+                        view.transform.position, Guid.Empty, RatKeyPedestal, view);
+                }
+            }
+        }
+
         private NetPickup CreatePedestalPickup(int id, PickupState state, Vector2 position, Guid owner,
             byte variant, RewardPedestal native)
         {
             if (id <= 0 || variant == 0 || state == null || !IsFinite(position.x) || !IsFinite(position.y)) return null;
+            if (variant == RatKeyPedestal && native == null)
+            {
+                if (ratRewardPedestals == null || state.pickupId != 67) return null;
+                foreach (RewardPedestal view in ratRewardPedestals)
+                {
+                    if (view == null || view.contents == null || view.contents.PickupObjectId != state.pickupId
+                        || (Vector2)view.transform.position != position) continue;
+                    native = view;
+                    native.pickedUp = false;
+                    native.m_itemDisplaySprite.gameObject.SetActive(true);
+                    break;
+                }
+                if (native == null) return null;
+            }
             NetPickup entry = new NetPickup { netId = id, pickupObjectId = state.pickupId, state = state,
                 position = position, owner = owner, pedestalVariant = variant, pedestal = native };
             netPickupsById[id] = entry;
@@ -316,7 +356,7 @@ namespace EtgMultiplayer
             }
             else if (entry.state.pedestalMimic)
                 __instance.DoMimicTransformation(__instance.contents);
-            else if (plugin.TryAcquireSharedPickup(entry.state, null, player))
+            else if (entry.pedestalVariant == RatKeyPedestal || plugin.TryAcquireSharedPickup(entry.state, null, player))
             {
                 plugin.CommitHostPickup(entry, 0);
                 PickupOutcome committed;
@@ -512,6 +552,7 @@ namespace EtgMultiplayer
         private void ClearPedestalViews()
         {
             // #319：每个清扫周期从 0 起算；[diag] pdRet= 不会被上一局/上一层累计误导。
+            ratRewardPedestals = null;
             pedestalRetireRoomMissing = 0;
             foreach (NetPickup entry in new List<NetPickup>(pedestalPickups.Values)) RetirePedestalView(entry);
             foreach (RewardPedestal view in replicaPedestals)

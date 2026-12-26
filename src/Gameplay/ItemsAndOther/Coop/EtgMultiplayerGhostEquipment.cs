@@ -262,6 +262,9 @@ namespace EtgMultiplayer
             public PlayerCosmicWire.Frame playerCosmicLast;
             public uint playerCosmicSequence;
             public float playerCosmicNextSend;
+            public PlayerController eevee;
+            public CharacterAnimationRandomizer randomizer;
+            public tk2dSpriteAnimation beforeRat;
         }
 
         private readonly PlayerCosmicTailState playerCosmicTailState = new PlayerCosmicTailState();

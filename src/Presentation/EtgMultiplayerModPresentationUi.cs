@@ -480,6 +480,11 @@ namespace EtgMultiplayer
                     UnityEngine.Object.Destroy(c.gameObject);
                 }
 
+                // CharacterAnimationRandomizer.Start will be stripped from this replica.
+                if (!shipForm && body != null && p.charIdentity == (byte)PlayableCharacters.Eevee)
+                    PlayerCosmicReplication.BindEeveeBody(body.GetComponent<tk2dBaseSprite>(),
+                        prefab.GetComponent<PlayerController>(), prefab.GetComponent<CharacterAnimationRandomizer>(), true);
+
                 // strip every remaining logic component; keep the tk2d visual stack
                 MonoBehaviour[] comps = go.GetComponentsInChildren<MonoBehaviour>(true);
                 for (int i = 0; i < comps.Length; i++)
