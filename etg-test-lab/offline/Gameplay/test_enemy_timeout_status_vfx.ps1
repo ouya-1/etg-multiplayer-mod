@@ -1,5 +1,5 @@
 #requires -Version 7.0
-# Enemy timeout retirement must use the same status-VFX cleanup as an explicit remove.
+# Exercise flash baselines and status VFX retirement across enemy replica lifetimes.
 $ErrorActionPreference = 'Stop'
 
 foreach ($dll in 'Microsoft.CodeAnalysis', 'Microsoft.CodeAnalysis.CSharp') {
@@ -27,21 +27,66 @@ $cleanup = @($ghost[0].Body.DescendantNodes() |
     })
 if ($cleanup.Count -ne 1) { throw "expected one stale-enemy cleanup loop, found $($cleanup.Count)" }
 
-$cleanupText = $cleanup[0].ToFullString()
-$statusCleanup = 'DropEnemyStatusVfx(gone[i]);'
-$stateRemoval = 'RemoveEnemyState(gone[i]);'
-$statusIndex = $cleanupText.IndexOf($statusCleanup, [StringComparison]::Ordinal)
-$stateIndex = $cleanupText.IndexOf($stateRemoval, [StringComparison]::Ordinal)
-if ($statusIndex -lt 0) {
-    throw 'RED: stale enemy timeout cleanup does not remove enemy status VFX'
-}
-if ($stateIndex -lt 0 -or $statusIndex -gt $stateIndex) {
-    throw 'status VFX cleanup must run before stale enemy state removal'
-}
-
 $explicitRemove = $remove[0].Body.ToFullString()
 if (!$explicitRemove.Contains('DropEnemyStatusVfx(id);')) {
     throw 'explicit enemy removal no longer uses status VFX cleanup'
 }
 
-'ENEMY-TIMEOUT-STATUS-VFX PASS: timeout retirement clears status VFX before state removal; explicit removal remains covered'
+$statusPath = Join-Path (Split-Path $sourcePath) 'EtgMultiplayerEnemyStatus.cs'
+$status = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText((Get-Content $statusPath -Raw), $options)
+$flashMethods = $status.GetRoot().DescendantNodes() | Where-Object {
+    $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and
+    $_.Identifier.ValueText -in 'ReceiveEnemyFlashSequence', 'DropEnemyFlash'
+}
+
+# Run the production retirement loop and flash logic, substituting only their surroundings.
+Add-Type -CompilerOptions '/langversion:5' -TypeDefinition @"
+using System;
+using System.Collections.Generic;
+public class EnemyStatusRetirement {
+    class AIActor {}
+    class EnemyFlashState {
+        public float elapsed;
+        public bool firstFrame;
+        public int hitCollider;
+    }
+    class Counters { public int enemyStatusFlashStarted; }
+    readonly Counters enemyStatusState = new Counters();
+    readonly Dictionary<int, byte> enemyFlashSeqSeen = new Dictionary<int, byte>();
+    readonly Dictionary<int, EnemyFlashState> enemyFlashByEntity = new Dictionary<int, EnemyFlashState>();
+    readonly HashSet<int> vfx = new HashSet<int> { 1, 2, 3 };
+    readonly HashSet<int> live = new HashSet<int> { 1, 2, 3 };
+    int restored;
+    void RestoreEnemyFlash(AIActor actor, EnemyFlashState flash) { restored++; }
+    void DropEnemyStatusVfx(int id) { vfx.Remove(id); }
+    void DropEnemyLaser(int id) {}
+    void DropReplicaBodyParts(int id) {}
+    void DropClientSpecialEnemyReplica(int id) {}
+    void RemoveEnemyState(int id) {
+        if (vfx.Contains(id)) throw new Exception("status VFX still present at state removal");
+        live.Remove(id);
+    }
+    $($flashMethods -join "`n")
+    public void Run() {
+        ReceiveEnemyFlashSequence(1, 7); // Baseline only, no animation for TickEnemyFlash to visit.
+        ReceiveEnemyFlashSequence(2, 4);
+        ReceiveEnemyFlashSequence(2, 5);
+        ReceiveEnemyFlashSequence(3, 255);
+        var gone = new List<int> { 1, 2 };
+        $($cleanup[0].ToString())
+        if (!live.SetEquals(new[] { 3 }) || !vfx.SetEquals(live))
+            throw new Exception("retirement affected the wrong enemies");
+        ReceiveEnemyFlashSequence(1, 10);
+        if (enemyStatusState.enemyStatusFlashStarted != 1)
+            throw new Exception("first snapshot after timeout replayed historical hits");
+        if (restored != 1 || enemyFlashByEntity.ContainsKey(2))
+            throw new Exception("active flash was not released");
+        ReceiveEnemyFlashSequence(1, 11);
+        ReceiveEnemyFlashSequence(3, 0);
+        if (enemyStatusState.enemyStatusFlashStarted != 3)
+            throw new Exception("new hit or surviving enemy sequence wrap was lost");
+    }
+}
+"@
+[EnemyStatusRetirement]::new().Run()
+'ENEMY-TIMEOUT-STATUS-VFX PASS: retirement order, flash release, fresh baseline and surviving enemy wrap'
