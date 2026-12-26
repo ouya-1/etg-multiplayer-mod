@@ -46,6 +46,41 @@ namespace EtgMultiplayer {
         private void LogBoth(string line){} private string DescribeMeterAuthority(){return "";}
         private static int checks;
         private static void C(bool ok,string name){if(!ok)throw new Exception(name);checks++;}
+        private static void CheckDepartedSeat(){
+            var client = new EtgMultiplayerPlugin { IsClient = true };
+            var host = new EtgMultiplayerPlugin { hosting = true };
+            client.TickPlayerStats(0f);
+            host.AcceptPlayerStats(1, client.report);
+            int charge = PlayerStatsWire.ChargeAmountPosition;
+            var values = new float[PlayerStatsWire.StatIndexCount];
+            values[charge] = 2f;
+            host.AcceptPlayerStats(2, client.StatsReportForTest(2, values));
+            host.TickPlayerStats(0f);
+            byte[] beforeLeave = host.snapshot;
+            client.HandlePlayerStatsSnapshot(beforeLeave);
+            C(client.statsTable.ValueFor(2, charge, 1f) == 2f, "remote charge rate received");
+
+            host.statsTable.Remove(2);
+            host.TickPlayerStats(.2f);
+            byte[] afterLeave = host.snapshot;
+            client.HandlePlayerStatsSnapshot(afterLeave);
+            C(!client.statsTable.Has(2) && client.statsTable.ValueFor(2, charge, 1f) == 1f,
+                "departed seat still supplies old charge rate");
+            C(client.statsTable.Has(0) && client.statsTable.Has(1), "present seats retained");
+            client.HandlePlayerStatsSnapshot(beforeLeave);
+            C(!client.statsTable.Has(2), "stale snapshot restored departed seat");
+
+            values[charge] = .5f;
+            host.AcceptPlayerStats(2, client.StatsReportForTest(2, values));
+            host.statsTable.Remove(1);
+            host.TickPlayerStats(.2f);
+            client.HandlePlayerStatsSnapshot(host.snapshot);
+            client.HandlePlayerStatsSnapshot(afterLeave);
+            C(client.statsTable.ValueFor(2, charge, 1f) == .5f, "reused seat gets new charge rate");
+            C(client.statsTable.ValueFor(1, charge, 1f) == 3f, "missing self row preserves local authority");
+            client.TickPlayerStats(.25f);
+            C(client.attempts == 2, "missing self row requests fresh baseline");
+        }
         public static int Run(){
             var c=new EtgMultiplayerPlugin();c.IsClient=true;c.ResetPlayerStatsSession();c.NoteLocalStatDirty();
             c.outcome=SendResult.WouldBlock;c.TickPlayerStats(0f);
@@ -72,6 +107,7 @@ namespace EtgMultiplayer {
             C(c.statsLocalState.statsDirty&&!c.statsLocalState.statsBaselineSent,"repair pending");
             C(!Object.ReferenceEquals(h.statsLocalState,c.statsLocalState)&&h.statsLocalState.statsSelfDrift==0,"instance isolation");
             C(c.StatsReportForTest(1,row).Length==PlayerStatsWire.PacketSize&&h.StatsSnapshotForTest().Length==h.snapshot.Length&&c.StatsAuthorityForTest().Length>0&&c.StatsValuesForTest(2).StartsWith("41100000"),"public probe contract");
+            CheckDepartedSeat();
             return checks;
         }
 '@
