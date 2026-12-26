@@ -29,6 +29,7 @@ namespace EtgMultiplayer
     {
         private RuleSlider[] ruleSliders;
         private string copiedRoomId; // 复制 LAN 地址时为 null。
+        private string copiedClientHostAddress;
         private int copiedLanIndex;
 
         private sealed class RuleSlider
@@ -483,6 +484,7 @@ namespace EtgMultiplayer
                 if (address.Length > 0 && ClipboardBridge.SetText(address))
                 {
                     copiedRoomId = boardPort.SteamHasLobby ? address : null;
+                    copiedClientHostAddress = !boardPort.SteamHasLobby && boardPort.IsClient ? address : null;
                     copiedLanIndex = boardPort.foyerLanIndex;
                     boardPort.lobbyPanelState.lanCopyFeedbackUntil = 0f;
                     boardPort.steamBoardCopyFeedbackUntil = Time.unscaledTime + 2f;
@@ -622,9 +624,10 @@ namespace EtgMultiplayer
             bool dualStackHost = !boardPort.IsClient && boardPort.SteamHasLobby && boardPort.UsesUdpTransport;
             if (Time.unscaledTime < boardPort.steamBoardCopyFeedbackUntil)
             {
-                bool sameTarget = boardPort.SteamHasLobby
-                    ? copiedRoomId == boardPort.steamLobby.CurrentLobbyId
-                    : copiedRoomId == null && (boardPort.IsClient || copiedLanIndex == boardPort.foyerLanIndex);
+                bool sameTarget;
+                if (boardPort.SteamHasLobby) sameTarget = copiedRoomId == boardPort.steamLobby.CurrentLobbyId;
+                else if (boardPort.IsClient) sameTarget = copiedClientHostAddress == boardPort.ipField;
+                else sameTarget = copiedRoomId == null && copiedClientHostAddress == null && copiedLanIndex == boardPort.foyerLanIndex;
                 if (!sameTarget) boardPort.steamBoardCopyFeedbackUntil = 0f;
             }
             if (boardPort.networkSteamCopyButton != null)
