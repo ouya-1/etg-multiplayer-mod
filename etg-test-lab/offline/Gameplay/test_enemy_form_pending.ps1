@@ -16,6 +16,7 @@ $writers = foreach ($name in 'WriteUInt16','WriteUInt32') {
 $members = @(
     Source "T:$plugin.EnemyFormState"
     Source "F:$plugin.enemyFormState"
+    Source "F:$plugin.pendingTransmogrifiedIds"
     Source "T:$plugin.EnemyFormDiagnosticBudgetCore"
     Source "F:$plugin.enemyFormDiagnosticBudget"
     Source "M:$plugin.DiscardPendingEnemyUpdates(System.Int32)"
@@ -29,7 +30,7 @@ $owner = $index.Compilation.GetTypeByMetadataName($plugin)
 $lookup = [Microsoft.CodeAnalysis.INamespaceOrTypeSymbol].GetMethod('GetMembers', [type[]]@([string]))
 $method = $lookup.Invoke($owner, [object[]]@('MaterializeEnemySpawn'))[0]
 $spawn = $method.DeclaringSyntaxReferences[0].GetSyntax([Threading.CancellationToken]::None)
-$binding = $spawn.Body.Statements | Where-Object { $_.ToString() -cmatch 'BindEnemyState|ApplyEnemyTerminal|EnemyForm|enemyFormState' }
+$binding = $spawn.Body.Statements | Where-Object { $_.ToString() -cmatch 'BindEnemyState|ApplyEnemyTerminal|EnemyForm|enemyFormState|pendingTransmogrifiedIds' }
 $method = $lookup.Invoke($owner, [object[]]@('SwapOrMaterializeTransmogrifiedReplica'))[0]
 $transmogrify = $method.DeclaringSyntaxReferences[0].GetSyntax([Threading.CancellationToken]::None)
 # Only the direct creation path binds a new state. The existing-actor path configures its own collider.
@@ -66,7 +67,7 @@ namespace EtgMultiplayer {
         }
         class AIActor {
             public object gameObject = new object();
-            public bool IsGone;
+            public bool IsGone, IsTransmogrified;
             public SpeculativeRigidbody specRigidbody = new SpeculativeRigidbody();
         }
         class Replica { public bool engaged; public ushort wireId; }
@@ -176,9 +177,12 @@ namespace EtgMultiplayer {
             // Leave two slots for live births. Exercise both packet orders in one frame.
             for (ushort id = 1; id <= 510; id++) Send(id, 1, true);
             Send(511, 1, true);
+            pendingTransmogrifiedIds.Add(510);
+            pendingTransmogrifiedIds.Add(511);
             DiscardPendingEnemyUpdates(511);
             exactDeadEnemyIds.Add(511);
             DiscardPendingEnemyUpdates(511);
+            Check(!pendingTransmogrifiedIds.Contains(511), "retired birth kept its transmogrify marker");
             Send(511, 1, true);
             removedEnemyIds[512] = Time.unscaledTime;
             Send(512, 1, true);
@@ -189,7 +193,10 @@ namespace EtgMultiplayer {
             Check(first.IsGone && second.IsGone && enemyFormState.Received == 515 && enemyFormState.Unknown == 0,
                 "retired forms displaced live births: hidden=" + first.IsGone + "/" + second.IsGone +
                 " unknown=" + enemyFormState.Unknown);
-            Check(Spawn(1).IsGone && Spawn(510).IsGone, "retirement discarded another pending form");
+            var live = Spawn(510);
+            Check(Spawn(1).IsGone && live.IsGone, "retirement discarded another pending form");
+            Check(live.IsTransmogrified && !pendingTransmogrifiedIds.Contains(510),
+                "surviving birth did not consume its transmogrify marker");
         }
         void Exercise() {
             Time.unscaledTime = 10f;

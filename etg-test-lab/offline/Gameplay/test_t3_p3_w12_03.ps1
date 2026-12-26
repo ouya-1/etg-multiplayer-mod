@@ -61,6 +61,7 @@ public sealed class HealthHaver {
 '@
 $driver = @'
     readonly HashSet<int> pendingToadieEvents = new HashSet<int>();
+    readonly HashSet<int> pendingTransmogrifiedIds = new HashSet<int>();
     readonly HashSet<int> pendingEnemySpawnAt = new HashSet<int>();
     readonly HashSet<int> pendingEnemyPoses = new HashSet<int>();
     sealed class FormState { public readonly HashSet<int> Pending = new HashSet<int>(); }

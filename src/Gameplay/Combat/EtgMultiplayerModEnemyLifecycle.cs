@@ -2388,6 +2388,7 @@ namespace EtgMultiplayer
         private void DiscardPendingEnemyUpdates(int id)
         {
             pendingToadieEvents.Remove(id);
+            pendingTransmogrifiedIds.Remove(id);
             pendingEnemySpawnAt.Remove(id);
             pendingEnemyPoses.Remove(id);
             enemyHealthState.enemyHealthPending.Remove(id);
