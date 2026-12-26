@@ -366,6 +366,17 @@ $fixture = @'
         TickSteamBoardPage(this);
         LayoutBoard(new LobbyLayout(1280,720),1280,new Vector2(1280,720),1);
     }
+    void CheckLeaveConfirmation(string action){
+        teamLeaveConfirmUntil=Time.unscaledTime+3f;
+        TickSteamBoardPage(this);
+        Check(networkSteamJoinButton.Text=="CONFIRM LEAVE",action+" confirmation armed");
+        Time.unscaledTime=teamLeaveConfirmUntil;
+        TickSteamBoardPage(this);
+        Check(networkSteamJoinButton.Text=="CONFIRM LEAVE",action+" at inclusive deadline: "+networkSteamJoinButton.Text);
+        Time.unscaledTime+=0.25f;
+        TickSteamBoardPage(this);
+        Check(networkSteamJoinButton.Text==action,action+" after expiry");
+    }
     void ReopenHostBoard(string roomId){
         foyerLanScanned=false;
         foyerLanAddresses.Clear();
@@ -450,9 +461,11 @@ $fixture = @'
         Check(networkSteamCopyButton.IsEnabled,"guest uses the host address without a local IPv4");
         networkSteamCopyButton.Click();
         Check(ClipboardBridge.Text=="server:7777","guest copies the remote host");
+        CheckLeaveConfirmation("LEAVE TEAM");
         hosting=true;IsClient=false;
         TickAndLayout();
         Check(!networkSteamCopyButton.IsEnabled,"host still has no local address");
+        CheckLeaveConfirmation("DISBAND TEAM");
         foyerLanScanned=false;
         TickAndLayout();
         Check(networkSteamCopyButton.IsEnabled,"LAN host copy available after address discovery");

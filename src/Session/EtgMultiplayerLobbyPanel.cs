@@ -670,7 +670,7 @@ namespace EtgMultiplayer
                 ? LobbyBoardPort.MenuText("INVITE", "邀请好友") : LobbyBoardPort.MenuText("SWITCH LAN IP", "切换局域网地址");
             boardPort.networkSteamHostButton.IsEnabled = boardPort.SteamHasLobby || boardPort.foyerLanAddresses.Count > 1;
             boardPort.networkSteamHostButton.IsVisible = boardPort.SteamHasLobby || !boardPort.IsClient;
-            boardPort.networkSteamJoinButton.Text = Time.unscaledTime < boardPort.teamLeaveConfirmUntil
+            boardPort.networkSteamJoinButton.Text = Time.unscaledTime <= boardPort.teamLeaveConfirmUntil
                 ? LobbyBoardPort.MenuText("CONFIRM LEAVE", "确认退出")
                 : boardPort.hosting && !boardPort.IsClient ? LobbyBoardPort.MenuText("DISBAND TEAM", "解散队伍") : LobbyBoardPort.MenuText("LEAVE TEAM", "离开队伍");
         }
