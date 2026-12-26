@@ -44,6 +44,8 @@ public partial class PastLoadoutFixture
     void RecordArkFactoryReset() { Check(clientRecoveryApplied, "reset during pending recovery"); }
     void Cleanup(EtgCleanupReason reason)
     {
+        if (GameManager.Instance.CurrentLevelOverrideState == GameManager.LevelOverrideState.END_TIMES)
+            Check(preArkLoadoutSnapshot != null, "client cleared Ark scene before saving inventory");
         GameManager.Instance.CurrentLevelOverrideState = GameManager.LevelOverrideState.NONE;
         clears++;
     }
@@ -371,6 +373,7 @@ public partial class PastLoadoutFixture
             player.activeItems.Add(new PlayerItem { PickupObjectId = 558 });
             player.inventory.AddGunToInventory(new Gun { PickupObjectId = 4 }, true);
             if (client) Instance.AcceptFloor(new FloorDescriptor { generation = 9, arkReset = 2 });
+            else Instance.CapturePreArkLoadoutSnapshot();
         }
         kept.CurrentRoomCooldown = 4;
         player.carriedConsumables.KeyBullets = 13;

@@ -2,7 +2,7 @@
 
 ## 实机反馈 20261226-2
 
-[#3509 连续过去](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/3509) 0/1。v0.414.0 同机 UDP，主机 19080 猎人、客机 1380 枪手。对照主线 d8667bb88（0.416.0）。行号取自各自的 etgm_pid 日志。仅分析既有记录，未用 WINDOW。
+[#3509 连续过去](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/3509) 0/1。v0.414.0 同机 UDP，主机 19080 猎人、客机 1380 枪手。修复基线 9991de443（0.416.0）。行号取自各自的 etgm_pid 日志。仅离线，未用 WINDOW。
 
 ### 客机错过保存装备的时机
 
@@ -10,7 +10,13 @@
 2. 客机接受新楼层时先清理旧场景，`ClearEnemies → ClearBossState → ClearPastScene` 还原临时的 `IsEndTimes`。稍后加载前才按当前状态判断能否保存，因而跳过快照。普通过去重置装备，切到枪手过去时缺快照会直接返回。主线仍有此顺序。见 [楼层切换](../../src/World/EtgMultiplayerFloors.cs#L1416)、[场景清理](../../src/Gameplay/ItemsAndOther/Coop/EtgMultiplayerPastScene.cs#L2655)、[保存条件](../../src/World/EtgMultiplayerFloors.cs#L2259)、[恢复入口](../../src/Gameplay/ItemsAndOther/Coop/EtgMultiplayerSequentialPasts.cs#L350)。
 3. 主机 11331–11337 将第 8 层爆炸弩（物品 4，网络编号 195）共享并判给客机。客机 12177–12179 确认发放。主机 11476–11480 转入枪手过去前恢复快照。客机 12342、12428–12437 进第 9 层并就绪，全程缺保存和恢复记录。客机沿用猎人过去装备来自玩家观察，日志缺逐件背包清单。
 
-修复方向是客机在首段过去清场前保存自己的方舟装备，后续沿用同一份。现有[离线用例](../../etg-test-lab/offline/World/SequentialPastLoadoutTests.cs#L326)直接调用保存，跳过了这段时序。复验需经过真实描述符接收、清场、清装和恢复。
+客机现在接受首个有效方舟描述符就保存装备，后续过去复用同一份。[离线用例](../../etg-test-lab/offline/World/SequentialPastLoadoutTests.cs)从生产方法提取描述符和跟随加载的方舟分支，模拟清场还原 END_TIMES。基线在恢复放行后漏存，修复后主客机直进枪手和清装后再进枪手共 12 组通过，含爆炸弩换回原枪与弹药、瓶内物和主动冷却。新会话、旧楼层、续局及恢复未完成时跳过。未验证原生背包。
+
+### UDP 收包分配 #3512
+
+客机离场累计接收 1,146,169 包。97 个长帧中 19 个插件耗时过半且伴 GC。按每个 ALLOC-ATTR 窗口帧数加权，客机插件段 2.48 KB/帧，其他段 21.28 KB/帧。游戏所用 Mono 的 ReceiveFrom 通过 EndPoint.Create 返回发送者，适配器现在复用 IPv4 模板，排队包仍各自持有发送者。
+
+[分配回归](../../etg-test-lab/offline/Networking/test_udp_receive_alloc.ps1)交替两个来源并持有首包，暖态 16,384 包从 524,288 B 降至 0 B。独立 .NET 本机 UDP 回环每包 128 B，预热后各三轮 4,096 包，收包每次从 176 B 降至 144 B。#2363 积压回归通过。实机 GC 和长帧变化待复测。
 
 ### 同局其他观察
 

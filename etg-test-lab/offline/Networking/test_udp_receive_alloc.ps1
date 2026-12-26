@@ -61,6 +61,9 @@ namespace EtgMultiplayer
                 var second = Read(udp, b, 22);
                 if (held.peer.id == second.peer.id) throw new Exception("mixed peers");
                 second.Release();
+                var samePeer = Read(udp, new IPEndPoint(a.Address, a.Port), 33);
+                if (held.peer.id != samePeer.peer.id) throw new Exception("same source received a new handle");
+                samePeer.Release();
                 const int count = 16384;
                 for (int i = 0; i < count; i++) Read(udp, a, 33).Release();
                 long start = GC.GetAllocatedBytesForCurrentThread();
@@ -68,7 +71,7 @@ namespace EtgMultiplayer
                 long bytes = GC.GetAllocatedBytesForCurrentThread() - start;
                 Console.WriteLine("UDP adapter: {0} packets, {1} bytes", count, bytes);
                 if (held.buffer[0] != 11 || !held.sender.Equals(a) || held.peer.id != udp.HandleFor(a).id
-                    || udp.PhysicalReceives != 2 + 2 * count) throw new Exception("retained packet or receive count changed");
+                    || udp.PhysicalReceives != 3 + 2 * count) throw new Exception("retained packet or receive count changed");
                 held.Release();
                 if (bytes != 0) throw new Exception("steady receive allocated");
             }
