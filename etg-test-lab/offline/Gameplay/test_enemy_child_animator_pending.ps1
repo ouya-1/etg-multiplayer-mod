@@ -1,0 +1,97 @@
+#requires -Version 7.0
+# Exercise 0xD2 reception and retries up to the point where the renderer takes the actor.
+$ErrorActionPreference = 'Stop'
+$root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
+. "$root/tools/test_input_index.ps1"
+$index = New-TestInputIndex -SourceFiles @(
+    "$root/src/Gameplay/Combat/EtgMultiplayerEnemyChildAnimator.cs",
+    "$root/src/Networking/EtgMultiplayerEnemyChildAnimatorWire.cs",
+    "$root/src/Networking/EtgMultiplayerProjectileWire.cs",
+    "$root/src/Networking/EtgMultiplayerProtocol.cs")
+function Source([string]$id) { (Get-TestMember -Index $index -Id $id).Source }
+$protocol = foreach ($field in 'Magic','Revision','DatagramBudget','EnvelopeSize','MaxInnerPayload') {
+    Source "F:EtgMultiplayer.WireProtocol.$field"
+}
+$codec = foreach ($method in 'WriteUInt16(System.Byte[],System.Int32,System.UInt16)',
+    'WriteUInt32(System.Byte[],System.Int32,System.UInt32)', 'WriteSingle(System.Byte[],System.Int32,System.Single)',
+    'ReadSingle(System.Byte[],System.Int32)') { Source "M:EtgMultiplayer.ProjectileWire.$method" }
+$owner = 'EtgMultiplayer.EtgMultiplayerPlugin'
+$apply = Source "M:$owner.ApplyEnemyChildRecord(EtgMultiplayer.EnemyChildAnimatorWire.Record)"
+$render = $apply.IndexOf('EnemyChildEntity entity = EnemyChildEntityFor(')
+$receive = $apply.Substring(0, $render) + 'presented.Add(actor); return true; }'
+Add-Type -CompilerOptions '/langversion:5' -TypeDefinition @"
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Runtime.InteropServices;
+namespace EtgMultiplayer {
+static class WireProtocol { $protocol }
+static class ProjectileWire {
+    $(Source 'T:EtgMultiplayer.ProjectileWire.FloatBits')
+    $codec
+}
+$(Source 'T:EtgMultiplayer.EnemyChildAnimatorWire')
+public class ChildPendingProbe {
+    $(Source "F:$owner.EnemyChildPendingSeconds")
+    $(Source "F:$owner.EnemyChildPendingMax")
+    $(Source "T:$owner.EnemyChildPending")
+    static class Time { public static float unscaledTime = 0; public static int frameCount = 0; }
+    class AIActor { public string EnemyGuid = "enemy"; }
+    class EnemyState { public AIActor actor; public string guid = "enemy"; }
+    class EnemyChildEntity { public AIActor actor = null; }
+    class State {
+        public readonly Dictionary<int,EnemyChildPending> enemyChildPending = new Dictionary<int,EnemyChildPending>();
+        public readonly List<int> enemyChildPendingKeys = new List<int>();
+        public readonly List<ushort> enemyChildStale = new List<ushort>();
+        public readonly Dictionary<ushort,EnemyChildEntity> enemyChildEntities = new Dictionary<ushort,EnemyChildEntity>();
+        public int enemyChildReceived, enemyChildRejected, enemyChildPendingExpired, enemyChildQueuedPending, enemyChildPendingOverflow;
+    }
+    readonly State childAnimState = new State();
+    readonly Dictionary<int,EnemyState> enemyStates = new Dictionary<int,EnemyState>();
+    readonly HashSet<int> tombstones = new HashSet<int>();
+    readonly AIActor dying = new AIActor();
+    readonly List<AIActor> presented = new List<AIActor>();
+    const byte ProtocolRevision = WireProtocol.Revision;
+    bool IsClient = true;
+    bool IsEnemyTombstoned(int id) { return tombstones.Contains(id); }
+    AIActor EnemyVfxDyingBodyFor(ushort id) { return id == 1 ? dying : null; }
+    bool EnemyChildTraceOn() { return false; }
+    void EnemyChildTrace(string line) {}
+    void RemoveEnemyChildEntity(ushort id) { throw new Exception("unexpected view removal"); }
+    void ObserveEnemyChildren(int frame) {}
+    void LogEnemyChildSummary() {}
+    $(Source "M:$owner.EnemyChildClientActor(System.UInt16,System.String@)")
+    $receive
+    $(Source "M:$owner.HandleEnemyChildAnimator(System.Byte[])")
+    $(Source "M:$owner.QueueEnemyChildRecord(EtgMultiplayer.EnemyChildAnimatorWire.Record)")
+    $(Source "M:$owner.TickEnemyChildAnimatorClient")
+    void Receive(ushort id) {
+        var record = new EnemyChildAnimatorWire.Record { id = id, pathHash = 1, seq = 1 };
+        HandleEnemyChildAnimator(EnemyChildAnimatorWire.Build(new[] { record }, 0, 1, ProtocolRevision));
+    }
+    public void Run() {
+        tombstones.Add(1);
+        Receive(1);
+        if (presented.Count != 1 || presented[0] != dying) throw new Exception("dying actor lost its animation");
+        for (ushort id = 2; id < EnemyChildPendingMax + 2; id++) {
+            tombstones.Add(id);
+            Receive(id);
+        }
+        Receive(500);
+        Receive(501);
+        if (childAnimState.enemyChildReceived != EnemyChildPendingMax + 3 || childAnimState.enemyChildQueuedPending != 2 ||
+            childAnimState.enemyChildPending.Count != 2 || childAnimState.enemyChildPendingOverflow != 0)
+            throw new Exception("bodyless tombstones displaced live animation: queued=" + childAnimState.enemyChildQueuedPending +
+                " overflow=" + childAnimState.enemyChildPendingOverflow);
+        tombstones.Add(500);
+        var live = new AIActor();
+        enemyStates[501] = new EnemyState { actor = live };
+        TickEnemyChildAnimatorClient();
+        if (presented.Count != 2 || presented[1] != live || childAnimState.enemyChildPending.Count != 0 ||
+            childAnimState.enemyChildPendingExpired != 0) throw new Exception("retry must release tombstone and present live actor");
+    }
+}
+}
+"@
+[EtgMultiplayer.ChildPendingProbe]::new().Run()
+'PASS 0xD2 bodyless tombstone, dying body, capacity, retirement during retry and live replay'
