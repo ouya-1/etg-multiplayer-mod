@@ -169,7 +169,10 @@ namespace EtgMultiplayer {
 public partial class EtgMultiplayerPlugin {
     $start
     $stop
-    sealed class Config { public int Reads; public int Value { get { Reads++; return 41000; } } }
+    sealed class Config {
+        public int Reads, Port = 41000;
+        public int Value { get { Reads++; return Port; } }
+    }
     sealed class Selection {
         public int Calls;
         public void SelectUdp(EtgMultiplayerPlugin p) { Calls++; p.selected = p.udpTransport; }
@@ -225,6 +228,31 @@ public partial class EtgMultiplayerPlugin {
         Check(a.udpTransport==null && lan.disposals==1 && b.udpTransport==other && other.disposals==0,"failed dispose still clears, repeated close is a no-op");
         UdpTransport.Disposing=delegate(UdpTransport t) { Check(b.udpTransport==t && t==other,"still published during normal dispose"); };
         b.ProbeStop(); Check(b.udpTransport==null && other.disposals==1,"normal dispose clears after callback");
+
+        int binds = 0;
+        UdpTransport.Binding = delegate { binds++; };
+        foreach (int configured in new[] { -1, 0, 65536 }) {
+            var plugin = new EtgMultiplayerPlugin();
+            plugin.cfgListenPort.Port = configured;
+            plugin.ProbeStart();
+            Check(!plugin.success && plugin.port == 0 && binds == 0 && plugin.hostTransportSelection.Calls == 0,
+                "invalid ListenPort must not bind or select UDP: " + configured);
+            Check(plugin.error == SocketError.InvalidArgument && plugin.note.Contains("ListenPort") && plugin.note.Contains("1-65535"),
+                "missing ListenPort error and range: " + configured);
+        }
+        foreach (int configured in new[] { 1, 65535 }) {
+            var plugin = new EtgMultiplayerPlugin();
+            plugin.cfgListenPort.Port = configured;
+            plugin.ProbeStart();
+            Check(plugin.success && plugin.port == configured && plugin.selected == plugin.udpTransport,
+                "valid ListenPort boundary: " + configured);
+        }
+        var overridden = new EtgMultiplayerPlugin();
+        overridden.cfgListenPort.Port = -1;
+        overridden.requestedListenPort = 42000;
+        overridden.ProbeStart();
+        Check(overridden.success && overridden.port == 42000 && overridden.cfgListenPort.Reads == 0,
+            "explicit listener bypasses invalid configuration");
         return checks;
     }
 }}
