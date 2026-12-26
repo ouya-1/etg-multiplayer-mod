@@ -145,12 +145,14 @@ public static class SteamBoardAudit2667
         summary="src="+files.Length+" fields=6->1 owner (net -5); core=6 private; writes=12 fields+4 slots all inside; external reads/writes/ref/out/arrayEscapes=0; negatives=6; capacity="+cap.Declaration.Variables.Single().Initializer.Value;
         // Keep the production cache outside the projection; place the join view where it lives in this checkout.
         bool peerJoin=join.Parent is NamespaceDeclarationSyntax;
+        var boardFields=panel.Members.OfType<FieldDeclarationSyntax>().Where(f=>f.Declaration.Type is PredefinedTypeSyntax);
         var entry=panel.SyntaxTree.GetRoot().DescendantNodes().OfType<StructDeclarationSyntax>().Single(node=>node.Identifier.ValueText=="LobbyBoardEntry");
         var member=session.SyntaxTree.GetRoot().DescendantNodes().OfType<StructDeclarationSyntax>().Single(node=>node.Identifier.ValueText=="SteamRosterMember");
         return metrics+"\nnamespace EtgMultiplayer {\nclass SteamLobbySession {"+cap+"}\n"+origin+"\n"+entry+"\n"+member+"\n"+core+"\n"+navigation+"\n"+(peerJoin?join.ToString():"")+
             "\nstatic class SteamRoster { public static string CleanName(string text){return text;}\n"+Methods(roster,"FitDisplayWidth","DisplayWidth")+"}\n"+
             "static class SteamRoomText {"+Methods(roomText,"Clean")+"}\n"+
-            "\npublic class SteamBoardProjection2667 {\n"+M(chrome,"FitLobbyLabel")+"\n"+holder+"\n"+(peerJoin?"":join.ToString())+"\n"+BoardFixture(build.ToString().Replace("internal void EnsureSteamBoardControls(LobbyBoardPort boardPort)","private void EnsureSteamBoardControls()"))+"\n"+clear+
+            "\npublic class SteamBoardProjection2667 {\n"+string.Join("\n",boardFields)+"\n"+
+            M(chrome,"FitLobbyLabel")+"\n"+holder+"\n"+(peerJoin?"":join.ToString())+"\n"+BoardFixture(build.ToString().Replace("internal void EnsureSteamBoardControls(LobbyBoardPort boardPort)","private void EnsureSteamBoardControls()"))+"\n"+clear+
             "\n"+preview+"\n"+M(panel,"TickSteamBoardPage")+"\n"+M(panel,"LayoutSteamBoard")+"\n"+M(panel,"BoardSubtitle")+"\n"+M(panel,"UpdateSteamBoardSlots");
     }
 }
@@ -343,6 +345,24 @@ $fixture = @'
         Time.unscaledTime+=2f;
         TickSteamBoardPage(this);
         Check(networkSteamCopyButton.Text=="COPY ROOM ID" && networkLanCopyButton.Text=="COPY LAN IP", "copy feedback expires");
+        networkSteamCopyButton.Click();
+        SteamHasLobby=false;
+        Refresh(KeyCode.None,"LAN lan-a:1234  0/4 · Mid-Run:OFF","OPEN SEAT",true);
+        Check(ClipboardBridge.Text=="42" && networkSteamCopyButton.Text=="COPY ADDRESS",
+            "Steam to LAN kept room feedback: "+ClipboardBridge.Text+" / "+networkSteamCopyButton.Text);
+        networkSteamCopyButton.Click();
+        TickSteamBoardPage(this);
+        Check(ClipboardBridge.Text=="lan-a:1234" && networkSteamCopyButton.Text=="COPIED", "copy LAN after Steam leaves");
+        SteamHasLobby=true;
+        TickSteamBoardPage(this);
+        Check(ClipboardBridge.Text=="lan-a:1234" && networkSteamCopyButton.Text=="COPY ROOM ID", "LAN to Steam resets address feedback");
+        networkSteamCopyButton.Click();
+        steamLobby.CurrentLobbyId="43";
+        TickSteamBoardPage(this);
+        Check(ClipboardBridge.Text=="42" && networkSteamCopyButton.Text=="COPY ROOM ID", "room change resets feedback");
+        steamLobby.CurrentLobbyId="42";
+        TickSteamBoardPage(this);
+        Check(networkSteamCopyButton.Text=="COPY ROOM ID", "old feedback does not return when rejoining");
         UsesUdpTransport=false;allowMidRunJoin=true;
         Refresh(KeyCode.F7,"ROOM 42  2/4 · Mid-Run:ON","PLAYER",true);
         cfgDebugFakeJoin.Value=false;
