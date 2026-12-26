@@ -187,6 +187,7 @@ namespace EtgMultiplayer
             public readonly List<EnemyFormWire.Record> Batch = new List<EnemyFormWire.Record>();
             public readonly Dictionary<int, EnemyFormWire.Record> LastSent = new Dictionary<int, EnemyFormWire.Record>();
             public readonly Dictionary<int, byte> SeqSeen = new Dictionary<int, byte>();
+            public readonly EnemyFormPendingCore Pending = new EnemyFormPendingCore();
             public readonly List<int> ScratchIds = new List<int>();
             public readonly HashSet<int> Skipped = new HashSet<int>();
             public readonly Dictionary<int, Material> DisplacerOutlineMaterials = new Dictionary<int, Material>();
@@ -333,7 +334,7 @@ namespace EtgMultiplayer
                 EnemyState state;
                 if (!enemyStates.TryGetValue(record.id, out state) || state == null || state.actor == null)
                 {
-                    enemyFormState.Unknown++;
+                    if (!enemyFormState.Pending.Put(record, Time.unscaledTime)) enemyFormState.Unknown++;
                     continue;
                 }
                 byte previous;
@@ -343,6 +344,15 @@ namespace EtgMultiplayer
                 }
                 ApplyEnemyForm(state, record);
             }
+        }
+
+        private void ApplyPendingEnemyForm(int id)
+        {
+            EnemyFormWire.Record record;
+            if (!enemyFormState.Pending.TryTake(id, out record)) return;
+            EnemyState state;
+            if (!enemyStates.TryGetValue(id, out state) || state == null || state.actor == null) return;
+            ApplyEnemyForm(state, record);
         }
 
         private void ApplyEnemyForm(EnemyState enemy, EnemyFormWire.Record record)
@@ -581,6 +591,7 @@ namespace EtgMultiplayer
 
         private void TickEnemyFormClient()
         {
+            enemyFormState.Pending.Expire(Time.unscaledTime);
             LogEnemyFormClient();
         }
 
@@ -589,6 +600,7 @@ namespace EtgMultiplayer
             enemyFormState.Batch.Clear();
             enemyFormState.LastSent.Clear();
             enemyFormState.SeqSeen.Clear();
+            enemyFormState.Pending.Clear();
             enemyFormState.ScratchIds.Clear();
             enemyFormState.Skipped.Clear();
             enemyFormState.DisplacerOutlineMaterials.Clear();

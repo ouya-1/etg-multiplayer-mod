@@ -1219,6 +1219,7 @@ namespace EtgMultiplayer
             // 状态记录可能比定义先到（新生成实体的定义晚一个往返）：建出镜像的这一刻把它落上去，
             // 否则那条记录在接收端会被丢掉，稳态状态就永远不显示（`EtgMultiplayerEnemyStatus.cs`）。
             ApplyPendingEnemyStatus(id, st.actor);
+            ApplyPendingEnemyForm(id);
             // #240：血量读数可能比定义先到（新实体的定义晚一个往返）——建出镜像的这一刻落上去，
             // 否则这一具会一直停在 prefab 的满血值上（实测 B 端 key=33 恒 90/90 的成因之一）。
             ApplyPendingEnemyHealth(id, st.actor);
