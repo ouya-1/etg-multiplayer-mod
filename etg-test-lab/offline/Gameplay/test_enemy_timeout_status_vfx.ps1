@@ -60,7 +60,15 @@ public class EnemyStatusRetirement {
     void RestoreEnemyFlash(AIActor actor, EnemyFlashState flash) { restored++; }
     void DropEnemyStatusVfx(int id) { vfx.Remove(id); }
     void DropEnemyLaser(int id) {}
+    void DropMeduziRoot(int id) {}
+    void DropBossActorVisual(int id) {}
+    void RestoreLichCosmic(int id) {}
     void DropMimicBeam(int id) {}
+    void DropDaggerReticles(int id) {}
+    void DropTreadnaughtPresentation(int id) {}
+    void DropBeholsterCharge(int id) {}
+    void DropBossChildren(int id, bool dropFrame) {}
+    void RemoveSpectreView(int id) {}
     void DropReplicaBodyParts(int id) {}
     void DropClientSpecialEnemyReplica(int id) {}
     void RemoveEnemyState(int id) {
