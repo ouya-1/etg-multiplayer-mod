@@ -363,7 +363,8 @@ namespace EtgMultiplayer
                     if (!enemy.clientTerminal)
                     {
                         bool hidden = (record.flags & EnemyFormWire.FlagHidden) != 0;
-                        bool collides = (record.flags & EnemyFormWire.FlagNoCollision) == 0;
+                        // A form refresh can precede the first snapshot that makes this replica hittable.
+                        bool collides = enemy.hittable && (record.flags & EnemyFormWire.FlagNoCollision) == 0;
                         if (actor.IsGone != hidden) actor.IsGone = hidden;
                         if (actor.specRigidbody != null && actor.specRigidbody.CollideWithOthers != collides)
                             actor.specRigidbody.CollideWithOthers = collides;
