@@ -18,7 +18,7 @@ $members = @(
     Source "F:$plugin.enemyFormState"
     Source "T:$plugin.EnemyFormDiagnosticBudgetCore"
     Source "F:$plugin.enemyFormDiagnosticBudget"
-    foreach ($name in 'HandleEnemyForm','ApplyEnemyForm','TickEnemyFormClient','ClearEnemyForm') {
+    foreach ($name in 'HandleEnemyForm','ApplyEnemyForm','TickEnemyFormClient','ClearEnemyForm','ApplyEnemyTerminal') {
         (Get-TestMember -Index $index -TypeName $plugin -Kind Method -Name $name).Source
     }
 )
@@ -27,7 +27,7 @@ $owner = $index.Compilation.GetTypeByMetadataName($plugin)
 $lookup = [Microsoft.CodeAnalysis.INamespaceOrTypeSymbol].GetMethod('GetMembers', [type[]]@([string]))
 $method = $lookup.Invoke($owner, [object[]]@('MaterializeEnemySpawn'))[0]
 $spawn = $method.DeclaringSyntaxReferences[0].GetSyntax([Threading.CancellationToken]::None)
-$binding = $spawn.Body.Statements | Where-Object { $_.ToString() -cmatch 'BindEnemyState|EnemyForm|enemyFormState' }
+$binding = $spawn.Body.Statements | Where-Object { $_.ToString() -cmatch 'BindEnemyState|ApplyEnemyTerminal|EnemyForm|enemyFormState' }
 $pending = if ($index.Compilation.GetTypeByMetadataName('EtgMultiplayer.EnemyFormPendingCore')) {
     Source 'T:EtgMultiplayer.EnemyFormPendingCore'
 }
@@ -49,17 +49,29 @@ namespace EtgMultiplayer {
         static class Time { public static float unscaledTime; }
         class Material {}
         class Collider { public bool Enabled; }
-        class Body { public bool CollideWithOthers = true; public Collider[] PixelColliders = new Collider[3]; }
+        struct Vector2 { public static Vector2 zero; }
+        class SpeculativeRigidbody {
+            public bool enabled = true, CollideWithOthers = true, CollideWithTileMap;
+            public Vector2 Velocity;
+            public Collider[] PixelColliders = new Collider[3];
+        }
         class AIActor {
             public object gameObject = new object();
             public bool IsGone;
-            public Body specRigidbody = new Body();
+            public SpeculativeRigidbody specRigidbody = new SpeculativeRigidbody();
         }
+        class Replica { public bool engaged; public ushort wireId; }
         class EnemyState {
             public AIActor actor = new AIActor();
+            public Replica replica = new Replica();
+            public ushort wireId;
+            public bool clientTerminal, hittable, gone, engaged;
             public bool displacerImage, wizardSpinCharmed;
             public byte wizardSpinPhase;
         }
+        float terminalToCollisionOffMs, terminalToCollisionOffMaxMs;
+        readonly Dictionary<int, object> pendingDeathDescriptors = new Dictionary<int, object>();
+        void HideTerminalMuleShadow(EnemyState state) {}
         void LogEnemyFormClient() {}
         void LogBoth(string message) { throw new Exception(message); }
         bool EnemyFormTraceAll() { return false; }
@@ -73,19 +85,39 @@ namespace EtgMultiplayer {
         readonly Dictionary<int, EnemyState> enemyStates = new Dictionary<int, EnemyState>();
         void BindEnemyState(int id, EnemyState st) { enemyStates[id] = st; }
         AIActor Spawn(int id) {
-            EnemyState st = new EnemyState();
+            EnemyState st = new EnemyState { wireId = (ushort)id };
             $($binding -join "`n")
             return st.actor;
         }
-        void Send(ushort id, byte seq, bool hidden, byte state = 1) {
+        void Send(ushort id, byte seq, bool hidden, byte state = 1, byte adapter = EnemyFormWire.AdapterBloodbulon) {
             var record = new EnemyFormWire.Record {
-                id = id, seq = seq, state = state, adapter = EnemyFormWire.AdapterBloodbulon,
+                id = id, seq = seq, state = state, adapter = adapter,
                 flags = hidden ? (byte)(EnemyFormWire.FlagHidden | EnemyFormWire.FlagNoCollision) : (byte)0
             };
             HandleEnemyForm(EnemyFormWire.Build(ProtocolRevision, new[] { record }, 0, 1));
         }
         static void Check(bool ok, string reason) {
             if (!ok) throw new InvalidOperationException(reason);
+        }
+        static bool TerminalIntact(AIActor actor) {
+            return actor.IsGone && !actor.specRigidbody.CollideWithOthers && !actor.specRigidbody.enabled;
+        }
+        void ExerciseTerminal() {
+            var bound = Spawn(22);
+            Send(22, 1, false);
+            ApplyEnemyTerminal(enemyStates[22], 0L);
+            Check(TerminalIntact(bound), "terminal transition failed before form refresh");
+            Send(22, 1, false);
+
+            Send(23, 1, false, 1, EnemyFormWire.AdapterWizardSpin);
+            pendingDeathDescriptors.Add(23, new object());
+            var deferred = Spawn(23);
+            Check(enemyStates[23].wizardSpinPhase == 1, "pending wizard presentation was dropped");
+            Check(TerminalIntact(bound) && TerminalIntact(deferred),
+                "terminal gone/collides/enabled after 0xD4: direct=" + bound.IsGone + "/" +
+                bound.specRigidbody.CollideWithOthers + "/" + bound.specRigidbody.enabled +
+                " pending=" + deferred.IsGone + "/" + deferred.specRigidbody.CollideWithOthers +
+                "/" + deferred.specRigidbody.enabled);
         }
         void Exercise() {
             Time.unscaledTime = 10f;
@@ -119,6 +151,7 @@ namespace EtgMultiplayer {
             Send(21, 4, true);
             ClearEnemyForm();
             Check(!Spawn(21).IsGone, "pending record crossed floor boundary");
+            ExerciseTerminal();
         }
         public static void Run() { new FormReceiver().Exercise(); }
     }
@@ -126,4 +159,4 @@ namespace EtgMultiplayer {
 "@
 Add-Type -TypeDefinition $fixture -CompilerOptions '/langversion:5','/nowarn:0649'
 [EtgMultiplayer.FormReceiver]::Run()
-'PASS enemy form receive, bind, sequence wrap, refresh, expiry and reset'
+'PASS enemy form receive, bind, sequence wrap, refresh, expiry, reset and terminal ordering'

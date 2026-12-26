@@ -359,11 +359,15 @@ namespace EtgMultiplayer
                 }
                 else
                 {
-                    bool hidden = (record.flags & EnemyFormWire.FlagHidden) != 0;
-                    bool collides = (record.flags & EnemyFormWire.FlagNoCollision) == 0;
-                    if (actor.IsGone != hidden) actor.IsGone = hidden;
-                    if (actor.specRigidbody != null && actor.specRigidbody.CollideWithOthers != collides)
-                        actor.specRigidbody.CollideWithOthers = collides;
+                    // A pre-death form can arrive after the death descriptor, including at spawn.
+                    if (!enemy.clientTerminal)
+                    {
+                        bool hidden = (record.flags & EnemyFormWire.FlagHidden) != 0;
+                        bool collides = (record.flags & EnemyFormWire.FlagNoCollision) == 0;
+                        if (actor.IsGone != hidden) actor.IsGone = hidden;
+                        if (actor.specRigidbody != null && actor.specRigidbody.CollideWithOthers != collides)
+                            actor.specRigidbody.CollideWithOthers = collides;
+                    }
                     ApplyKeybulletFade(actor, record.adapter, record.state);
                     if (record.adapter == EnemyFormWire.AdapterShelleton && (record.flags & EnemyFormWire.FlagShelletonHitboxes) != 0)
                     {
