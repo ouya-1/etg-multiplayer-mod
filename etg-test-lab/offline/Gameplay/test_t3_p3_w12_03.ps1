@@ -64,6 +64,7 @@ $driver = @'
     readonly HashSet<int> pendingTransmogrifiedIds = new HashSet<int>();
     readonly HashSet<int> pendingEnemySpawnAt = new HashSet<int>();
     readonly HashSet<int> pendingEnemyPoses = new HashSet<int>();
+    readonly Dictionary<int, uint> enemyStatusSequenceSeen = new Dictionary<int, uint>();
     sealed class FormState {
         public readonly HashSet<int> Pending = new HashSet<int>();
         public readonly Dictionary<int, byte> SeqSeen = new Dictionary<int, byte>();
