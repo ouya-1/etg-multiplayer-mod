@@ -168,7 +168,7 @@ public class RewardPedestal : Component { }
 public class Chest : Component { public string overrideOpenAnimName; }
 public class DraGunRoomPlaceable { }
 public class ShrineChestResult { public byte prefab, lootKind, chestType, identifier; public ushort flags; public float x, y, z; }
-static class BraveTime { public static float ScaledTimeSinceStartup; }
+static class BraveTime { public static float ScaledTimeSinceStartup, DeltaTime; }
 
 // Unity callbacks are modeled at the native boundary. A rejected break cannot
 // notify the group, while a successful one can trigger an adjacent member.
@@ -735,22 +735,25 @@ namespace EtgMultiplayer
                 UnknownBreakableKey(EnvironmentObject, id)), "floor reset clears tracking and first-failure diagnostics");
         }
 
-        static void FlamePipeSnapshots()
+        static void FlamePipeSnapshots(float firstFrame)
         {
             var host = new EtgMultiplayerPlugin();
             var pipe = Prop<ForgeFlamePipeController>(36f);
             pipe.TimeToSpew = 7.5f;
-            BraveTime.ScaledTimeSinceStartup = 40f;
+            BraveTime.DeltaTime = firstFrame;
+            BraveTime.ScaledTimeSinceStartup = 40f + firstFrame;
             host.PublishFlamePipeBurst(pipe);
+            BraveTime.DeltaTime = 0f;
             var initial = host.broadcasts[0];
             int id = BitConverter.ToInt32(initial, 8);
             var source = host.environmentState.environmentStates[id];
-            Check(initial[27] == 1 && BitConverter.ToSingle(initial, 32) == 7.5f, "host publishes actual pipe duration");
+            Check(initial[27] == 1 && BitConverter.ToSingle(initial, 32) == 7.5f - firstFrame,
+                "published duration excludes the first HandleBurst step");
             BraveTime.ScaledTimeSinceStartup = 46f;
             host.PublishFlamePipeBurst(pipe);
             var active = host.BuildEnvironmentStatePacket(source, EnvironmentTriggered);
             Check(host.broadcasts.Count == 1 && BitConverter.ToSingle(active, 32) == 1.5f, "republication cannot extend burst");
-            BraveTime.ScaledTimeSinceStartup = 48f;
+            BraveTime.ScaledTimeSinceStartup = 47.5f;
             var spent = host.BuildEnvironmentStatePacket(source, EnvironmentTriggered);
             Check(spent[27] == 1 && BitConverter.ToSingle(spent, 32) == 0f, "spent pipe advertises zero");
             var client = new EtgMultiplayerPlugin { IsClient = true, missingPipeId = id };
@@ -781,7 +784,8 @@ namespace EtgMultiplayer
             MissingMajorUnderContinuousDamage();
             DeferredMajorHits();
             QueuedObjectAndStart();
-            FlamePipeSnapshots();
+            FlamePipeSnapshots(0f);
+            FlamePipeSnapshots(0.0625f);
             return "ENV_IDENTITY_STORM_PASS checks=" + checks;
         }
     }
