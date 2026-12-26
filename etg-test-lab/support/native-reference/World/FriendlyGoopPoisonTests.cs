@@ -39,6 +39,9 @@ partial class GameActor : ActorBase
     protected GoopDefinition m_currentGoop;
     protected bool m_currentGoopFrozen;
     public bool IsFlying;
+    public int speedApplied, speedRemoved;
+    public void ApplyEffect(object effect) { speedApplied++; }
+    public void RemoveEffect(object effect) { speedRemoved++; }
     public GameActor healthHaver { get { return this; } }
     public float GetDamageModifierForType(CoreDamageTypes type) { return 1f; }
 }
@@ -70,6 +73,8 @@ partial class PlayerController : GameActor
 class GoopDefinition
 {
     public bool damagesPlayers = true, playerStepsChangeLifetime, DrainsAmmo;
+    public bool AppliesSpeedModifier;
+    public object SpeedModifierEffect = new object();
     public float delayBeforeDamageToPlayers = 1f, fadePeriod, playerStepsLifetime, PercentAmmoDrainPerSecond;
 }
 partial class DeadlyDeadlyGoopManager
@@ -84,10 +89,7 @@ partial class DeadlyDeadlyGoopManager
     public GoopDefinition goopDefinition = new GoopDefinition();
     public Dictionary<IntVector2, GoopPositionData> m_goopedCells = new Dictionary<IntVector2, GoopPositionData>();
     public Dictionary<GameActor, float> m_containedActors = new Dictionary<GameActor, float>();
-    public bool IsPositionInGoop(Vector2 point) { return m_goopedCells.ContainsKey(point); }
     public bool IsPositionFrozen(Vector2 point) { return false; }
-    public void InitialGoopEffect(GameActor actor) { }
-    void EndGoopEffect(GameActor actor) { }
     void DoTimelessGoopEffect(GameActor actor, IntVector2 cell) { }
     public int damageCalls;
     void DoGoopEffect(GameActor actor, IntVector2 cell) { damageCalls++; }
@@ -111,6 +113,33 @@ namespace EtgMultiplayer
             if (player.CurrentPoisonMeterValue == expected) return;
             failures++;
             Console.WriteLine("FAIL {0} {1}: expected {2}, got {3}", hosting ? "host" : "client", step, expected, player.CurrentPoisonMeterValue);
+        }
+
+        void ExerciseExpiry(DeadlyDeadlyGoopManager pool, IntVector2 cell, IntVector2 next, string source)
+        {
+            var player = GameManager.Instance.PrimaryPlayer = new PlayerController();
+            string label = (hosting ? "host " : "client ") + source;
+            if (player.Tick(cell) != pool.goopDefinition || player.speedApplied != 1)
+                throw new Exception(label + " missing initial contact");
+
+            // Replay can exhaust the timer before native LateUpdate removes the cell.
+            pool.m_goopedCells[cell].remainingLifespan = 0f;
+            player.CurrentPoisonMeterValue = 1f;
+            int damageBefore = pool.damageCalls;
+            if (player.Tick(cell) != null || pool.m_containedActors.ContainsKey(player) || player.speedRemoved != 1)
+            {
+                failures++;
+                Console.WriteLine("FAIL {0} expired: contained={1}, speed removals={2}", label,
+                    pool.m_containedActors.ContainsKey(player), player.speedRemoved);
+            }
+            if (player.Tick(cell) != null || player.speedRemoved > 1 || pool.damageCalls != damageBefore)
+                throw new Exception(label + " repeated exit or damage on expired cell");
+            if (player.Tick(next) != pool.goopDefinition || player.speedApplied != 2)
+            {
+                failures++;
+                Console.WriteLine("FAIL {0} re-entry: speed applications={1}", label, player.speedApplied);
+            }
+            pool.m_goopedCells[cell].remainingLifespan = 10f;
         }
 
         void Exercise()
@@ -161,6 +190,11 @@ namespace EtgMultiplayer
             sessionStarted = false;
             player.Tick(friendly);
             Expect(player, 0.75f, "offline");
+
+            sessionStarted = true;
+            pool.goopDefinition.AppliesSpeedModifier = true;
+            ExerciseExpiry(pool, hostile, friendly, "hostile");
+            ExerciseExpiry(pool, friendly, hostile, "friendly");
         }
 
         public static int Run()
