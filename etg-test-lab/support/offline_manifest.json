@@ -6774,6 +6774,11 @@
       "review": "Checks the one-frame-delayed GGV Optimize Goop Updates warning, exact static-field ABI, disabled and unrelated-assembly controls, and no per-frame hook."
     },
     {
+      "path": "offline/Gameplay/test_reload_shield_lifetime.ps1",
+      "capabilities": ["offline", "source", "compiler"],
+      "review": "In-memory C# 5 replay of placed shield expiry, repeat reloads, owner rebinding and amp replacement."
+    },
+    {
       "path": "offline/Gameplay/test_duel_blank_destruction.ps1",
       "capabilities": ["offline", "source", "compiler", "scratch"],
       "review": "Framework dictionary removal on synchronous duel projectile destruction, immunity, range and owner exclusions."

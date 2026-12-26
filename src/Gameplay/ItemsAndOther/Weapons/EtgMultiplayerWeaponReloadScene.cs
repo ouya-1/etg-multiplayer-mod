@@ -124,6 +124,7 @@ namespace EtgMultiplayer
             public int slot;
             public bool placed;               // Amp/Shield copy (kept across a gun switch)
             public bool shield;               // BreakableShieldController copy: kept while alive
+            public float shieldDuration;
             public bool pooled;               // spawned through SpawnManager (despawn, not destroy)
             public GameObject holder;
             public GameObject prefab;
@@ -345,7 +346,8 @@ namespace EtgMultiplayer
             if (prefab == null) return;
             // Native CreateAmp (:3714-3743): a live BreakableShieldController copy is kept, a
             // ShootProjectileOnGunfireDoer copy is deactivated and rebuilt on every reload.
-            bool shield = prefab.GetComponent<BreakableShieldController>() != null;
+            BreakableShieldController shieldTemplate = prefab.GetComponent<BreakableShieldController>();
+            bool shield = shieldTemplate != null;
             if (shield && FindRemoteReloadScenePlaced(slot, template.PickupObjectId, true) != null)
             {
                 weaponsState.reloadSceneKept++;
@@ -366,7 +368,7 @@ namespace EtgMultiplayer
             GameObject holder = null;
             try
             {
-                holder = CreateRemoteReloadSceneClone(prefab, position, shield,
+                holder = CreateRemoteReloadSceneClone(prefab, position, shieldTemplate,
                     out introClip, out idleClip);
             }
             catch (Exception e)
@@ -382,6 +384,7 @@ namespace EtgMultiplayer
             entry.slot = slot;
             entry.placed = true;
             entry.shield = shield;
+            if (shield) entry.shieldDuration = shieldTemplate.maxDuration;
             entry.pooled = false;
             entry.holder = holder;
             entry.prefab = prefab;
@@ -648,9 +651,12 @@ namespace EtgMultiplayer
                 }
             }
             catch (Exception) { }
+            // The visual clone has no BreakableShieldController to expire it during Update.
+            float elapsed = 0f;
             while (entry != null && entry.holder != null)
             {
-                if (!ReloadSceneIdentityCurrent(entry))
+                elapsed += BraveTime.DeltaTime;
+                if (!ReloadSceneIdentityCurrent(entry) || (entry.shield && elapsed > entry.shieldDuration))
                 {
                     RetireRemoteReloadSceneEntry(entry.slot, entry);
                     yield break;
@@ -699,24 +705,27 @@ namespace EtgMultiplayer
         }
 
         private GameObject CreateRemoteReloadSceneClone(GameObject prefab, Vector3 position,
-            bool shield, out string introClip, out string idleClip)
+            BreakableShieldController shieldTemplate, out string introClip, out string idleClip)
         {
             introClip = null;
             idleClip = null;
             // The clone is a pure visual: only rendering/animation components survive.  The
             // template prefab's own controller supplies the clip names; Initialize is never
             // called (RF-8(iii): intro/Deactivate animation semantics stay UNCOVERED).
-            BreakableShieldController shieldTemplate = prefab.GetComponent<BreakableShieldController>();
-            ShootProjectileOnGunfireDoer ampTemplate = prefab.GetComponent<ShootProjectileOnGunfireDoer>();
-            if (shield && shieldTemplate != null)
+            bool shield = shieldTemplate != null;
+            if (shield)
             {
                 introClip = shieldTemplate.introAnimation;
                 idleClip = shieldTemplate.idleAnimation;
             }
-            else if (ampTemplate != null)
+            else
             {
-                introClip = ampTemplate.inAnimation;
-                idleClip = ampTemplate.idleAnimation;
+                ShootProjectileOnGunfireDoer ampTemplate = prefab.GetComponent<ShootProjectileOnGunfireDoer>();
+                if (ampTemplate != null)
+                {
+                    introClip = ampTemplate.inAnimation;
+                    idleClip = ampTemplate.idleAnimation;
+                }
             }
             GameObject holder = new GameObject("EtgmRemoteReloadScene_" + (shield ? "shield" : "amp"));
             holder.SetActive(false);
