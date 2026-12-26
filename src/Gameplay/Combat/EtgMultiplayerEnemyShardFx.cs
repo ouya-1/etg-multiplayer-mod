@@ -437,6 +437,14 @@ namespace EtgMultiplayer
             objectIndex = 0;
             if (owner.shardClusters == null || clusterOffset < 0) return false;
             string debrisName = debris.gameObject.name;
+            // 只去掉 Unity 的 (Clone) 和其后的池编号；预制体名本身也可能以数字结尾。
+            const string clone = "(Clone)";
+            int suffixEnd = debrisName.Length;
+            while (suffixEnd > 0 && debrisName[suffixEnd - 1] >= '0' && debrisName[suffixEnd - 1] <= '9')
+                suffixEnd--;
+            int nameLength = debrisName.Length;
+            if (suffixEnd >= clone.Length && string.CompareOrdinal(debrisName, suffixEnd - clone.Length, clone, 0, clone.Length) == 0)
+                nameLength = suffixEnd - clone.Length;
             for (int c = 0; c < owner.shardClusters.Length; c++)
             {
                 ShardCluster cluster = owner.shardClusters[c];
@@ -447,8 +455,8 @@ namespace EtgMultiplayer
                 {
                     DebrisObject prefab = cluster.clusterObjects[o];
                     if (prefab == null || prefab.gameObject == null) continue;
-                    if (!String.Equals(prefab.gameObject.name + "(Clone)", debrisName, StringComparison.Ordinal)
-                        && !debrisName.StartsWith(prefab.gameObject.name, StringComparison.Ordinal)) continue;
+                    string prefabName = prefab.gameObject.name;
+                    if (prefabName.Length != nameLength || !debrisName.StartsWith(prefabName, StringComparison.Ordinal)) continue;
                     if (o > Byte.MaxValue) continue;
                     clusterIndex = (byte)flatCluster;
                     objectIndex = (byte)o;
