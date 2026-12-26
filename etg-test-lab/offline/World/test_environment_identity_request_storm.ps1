@@ -49,6 +49,7 @@ $members = @(
         'SuppressBreakableHit', 'BreakableInBackoff', 'TryStartBreakableSend', 'IsBreakableEnvironmentKind',
         'UnknownBreakableKey', 'BuildEnvironmentTrapRequestPacket',
         'ClassifyEnvironmentRequest', 'TickEnvironmentRequests', 'ClearPendingEnvironmentRequestsForObject',
+        'TryDecodeMineCartSwitchDirection', 'TryDecodeInvisibleBridgeGeneration',
         'EnvironmentRequestAnswersWithoutWork', 'BuildEnvironmentRequestPacket', 'EnvironmentChestFuseLit',
         'EnvironmentChestFuseKilled', 'EnvironmentChestFuseExploded', 'EnvironmentChestMimicTransformed', 'IsChestFuseStatus'
     )
@@ -329,7 +330,6 @@ namespace EtgMultiplayer
         byte OpenChestForClient(int id, Vector2 pos, bool paid, int slot, uint txn, PeerHandle source, out int resolvedId,
             out ChestRejectReason reason) { throw new NotSupportedException(); }
         bool HasChestKeyEscrow(uint txn) { return false; }
-        bool TryDecodeMineCartSwitchDirection(byte action, out bool alternate) { alternate = false; return false; }
         bool BossRewardChestSpawning(Chest chest) { return false; }
         ChestEnd CurrentChestEnd(Chest chest, int id) { throw new NotSupportedException(); }
         bool TryReplayBossRewardChestBirth(int id) { throw new NotSupportedException(); }
