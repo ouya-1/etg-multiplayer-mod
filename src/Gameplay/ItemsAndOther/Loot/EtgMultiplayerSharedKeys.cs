@@ -818,11 +818,16 @@ namespace EtgMultiplayer
                 BaseShopController shop = SharedKeyShopParent.GetValue(__instance) as BaseShopController;
                 if (shop == null) return true;
                 bool forced = __originalMethod.Name == "ForceSteal";
+                bool stealing = SharedKeyStealing(shop, __0);
+                SharedKeyOrder replay = p.sharedKeyReplaying;
+                // Interact would now attempt theft. Let TickSharedKeys release the unpaid reservation.
+                if (!forced && stealing && replay != null && replay.view == __instance && replay.buyer == __0)
+                    return false;
                 // Only a paid Flynt sale may reserve keys. Theft and free grants
                 // still need a receipt when the item itself is an ordinary key.
                 bool flynt = __instance.CurrencyType == ShopItemController.ShopCurrencyType.KEYS
                     && shop.baseShopType == BaseShopController.AdditionalShopType.KEY
-                    && !forced && !SharedKeyStealing(shop, __0) && __instance.ModifiedPrice > 0;
+                    && !forced && !stealing && __instance.ModifiedPrice > 0;
                 if (!flynt && !IsOrdinarySharedKey(__instance.item)) return true;
                 if (p.sharedKeysLocalState.sharedKeyBuying != null || __instance.Locked || !p.CanUseLocalNpc(__0)) return false;
                 SharedKeyOrder order;
@@ -838,9 +843,9 @@ namespace EtgMultiplayer
                     if (shelf.item != __instance || p.SharedKeyStockGen(shelf) != order.packet.StockGeneration) return false;
                     order.packet.Flags = SharedKeySettlement.GrappleDelivery;
                 }
-                else if (flynt && p.sharedKeyReplaying != null)
+                else if (flynt && replay != null)
                 {
-                    order = p.sharedKeyReplaying;
+                    order = replay;
                     if (order.view != __instance || order.buyer != __0 || order.packet.Cost != __instance.ModifiedPrice
                         || order.packet.Token == 0 || order.packet.Phase != SharedKeyPhase.Reserved) return false;
                 }
@@ -848,7 +853,7 @@ namespace EtgMultiplayer
                 {
                     if (!p.IsClient && !p.SharedKeyHostReady()) return false;
                     if (p.IsClient && !forced && __instance.CurrencyType == ShopItemController.ShopCurrencyType.COINS
-                        && !SharedKeyStealing(shop, __0) && (!p.ClientShopCreditReady() || !p.IncomeApplicationReady()))
+                        && !stealing && (!p.ClientShopCreditReady() || !p.IncomeApplicationReady()))
                     {
                         p.ShowLayoutNotice(MenuText("Reconnecting. Try buying the key again in a moment.",
                             "正在同步，请稍后再购买钥匙。"), 2f);
