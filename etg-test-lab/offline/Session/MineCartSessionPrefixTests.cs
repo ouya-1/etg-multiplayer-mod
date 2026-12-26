@@ -464,6 +464,47 @@ namespace EtgMultiplayer
                 && !driver.mineCartHandles[7].mover.Paused, "reboard/old-empty-cannot-undo-new-board");
         }
 
+        private static void SwapBeforeOldCartUpdate()
+        {
+            var host = Endpoint(0);
+            var client = Endpoint(1);
+            host.Board(1);
+            host.Board(2);
+            host.Deliver(client);
+            client.Tick(0f);
+            client.vehicle.EvacuateSpecificPlayer(client.player, false);
+            client.Tick(.02f);
+            var next = client.mineCartHandles[8].cart;
+            client.SendOrApplyCartBoard(next, 8, client.player);
+            host.SendCartState(7, true);
+            client.Deliver(host);
+            Check(host.sent.Count == 3 && host.cartDrivers[7] == 2 && host.cartDrivers[8] == 1,
+                "swap/old-heartbeat-transfer-and-new-board");
+
+            // Deliver the new board before both the old heartbeat and the driver transfer.
+            client.Select();
+            client.HandleMineCartState(host.sent[2]);
+            client.Tick(.05f);
+            Check(client.LocalCartKey() == 8 && client.player.currentMineCart == next,
+                "swap/new-seat-before-old-transfer");
+            client.HandleMineCartState(host.sent[0]);
+            client.Tick(.1f);
+            Check(client.player.currentMineCart == next && client.cartDrivers[7] == 2
+                && client.cartRiders[7].Count == 1 && client.cartRiders[7][0] == 2,
+                "swap/delayed-heartbeat-keeps-other-rider-only");
+            client.HandleMineCartState(host.sent[1]);
+            client.Tick(.15f);
+            Check(client.player.currentMineCart == next && next.boards == 1 && client.vehicle.boards == 1,
+                "swap/no-reboarding-old-driver");
+
+            host.sent.Clear();
+            host.Board(1, 7);
+            host.Deliver(client);
+            client.Tick(.2f);
+            Check(client.LocalCartKey() == 7 && client.cartDrivers[7] == 2 && client.player.FallingProhibited,
+                "swap/return-as-passenger");
+        }
+
         private static void Passenger(byte slot, object key)
         {
             var host = Endpoint(0);
@@ -593,6 +634,7 @@ namespace EtgMultiplayer
             EmptyBursts("two");
             EmptyBursts("late");
             Reboard();
+            SwapBeforeOldCartUpdate();
             Passenger(0, Key.E);
             Passenger(1, InputControlType.Action1);
             foreach (float speed in new[] { 2f, 6f }) {
