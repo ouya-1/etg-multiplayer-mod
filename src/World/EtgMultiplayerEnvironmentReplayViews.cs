@@ -978,7 +978,7 @@ namespace EtgMultiplayer
                     || (kind == EnvironmentPedestal && status == EnvironmentBroken)
                     || kind == EnvironmentChest && (hasBirth || status == EnvironmentOpened
                         || status == EnvironmentChestCarried || (packet[27] & 4) != 0
-                        || status == EnvironmentBroken || status == EnvironmentChestFuseExploded
+                        || status == EnvironmentBroken || IsChestFuseStatus(status)
                         || status == EnvironmentChestMimicTransformed);
                 if (!affected) return;
                 if (old != null && (old.kind != kind || unchecked((int)(revision - old.revision)) <= 0)) return;
