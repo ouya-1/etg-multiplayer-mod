@@ -173,7 +173,13 @@ class EtgMultiplayerPlugin
         public Chest transform { get { return this; } }
         public Chest gameObject { get { return this; } }
         public Vector2 position;
-        IEnumerator Native() { nativeSteps++; yield return null; }
+        public bool extinguishOnFirstStep;
+        IEnumerator Native() {
+            nativeSteps++;
+            // Native water contact ends the iterator without clearing extantFuse.
+            if (extinguishOnFirstStep) yield break;
+            yield return null;
+        }
         public void TriggerCountdownTimer() {
             starts++; extantFuse = new ChestFuseController(); timer = Native();
             ChestFuseCountdownPostfix(this, ref timer);
@@ -198,8 +204,10 @@ class EtgMultiplayerPlugin
     static class AkSoundEngine { public static void PostEvent(string s,Chest c) { if (s.StartsWith("Play")) c.sounds++; } }
     static bool IsFinite(float x) { return !float.IsNaN(x) && !float.IsInfinity(x); }
     static bool IsNpcPersonalReward(Chest c) { return false; }
-    static bool IsChestFuseStatus(byte s) { return s>=9 && s<=11; }
-    static bool ShouldApplyChestFuseTransition(bool broken,bool open,byte old,byte next) { return !broken && !open; }
+    static bool IsChestFuseStatus(byte s) { return EtgMultiplayer.TrapAndFuseRules.IsChestFuseStatus(s); }
+    static bool ShouldApplyChestFuseTransition(bool broken,bool open,byte old,byte next) {
+        return EtgMultiplayer.TrapAndFuseRules.ShouldApplyChestFuseTransition(broken,open,old,next);
+    }
     static bool IsChestCarrySourceTerminal(int id) { return false; }
     int ResolveChestIdAlias(int id) { return id; }
     int EnvironmentId(byte kind,Chest c) { return 1; }
@@ -214,8 +222,10 @@ class EtgMultiplayerPlugin
     void ClearPendingEnvironmentRequestsForObject(int id) {}
     void ClearPendingEnvironmentReplay(int id) { environmentState.pendingEnvironmentReplays.Remove(id); }
     void DeferEnvironmentReplay(int id, byte[] p, bool readyForUpdate=false) { environmentState.pendingEnvironmentReplays[id]=p; }
+    readonly List<byte[]> published = new List<byte[]>();
     void PublishEnvironmentState(EnvironmentState s,byte status) {
         sent = BuildEnvironmentStatePacket(s,status); s.lastStatus=status;
+        published.Add(sent);
     }
 
     static void Check(bool ok, string what) { if (!ok) throw new Exception(what); }
@@ -231,10 +241,28 @@ class EtgMultiplayerPlugin
         byte[] p=(byte[])template.Clone(); ProjectileWire.WriteSingle(p,36,seconds); return p;
     }
     static void Main() {
-        var host = Instance = new EtgMultiplayerPlugin();
         BraveTime.ScaledTimeSinceStartup = BraveTime.DeltaTime = 0.1f;
+        var wet = Instance = new EtgMultiplayerPlugin();
+        wet.target.extinguishOnFirstStep = true;
+        wet.target.TriggerCountdownTimer();
+        var peer = Instance = new EtgMultiplayerPlugin { IsClient=true };
+        foreach (var packet in wet.published) peer.HandleEnvironmentState(packet);
+        Console.WriteLine("First-step extinguish: statuses={0}, client starts={1}",
+            string.Join(",", wet.published.ConvertAll(packet => packet[24])), peer.target.starts);
+        Check(wet.target.nativeSteps == 1 && wet.target.extantFuse != null, "native fuse retained on contact");
+        Check(wet.published.Count == 1 && wet.sent[24] == EnvironmentChestFuseKilled && peer.target.starts == 0,
+            "first-step extinguish cannot relight the client fuse");
+
+        var delayed = Instance = new EtgMultiplayerPlugin();
+        delayed.target.TriggerCountdownTimer();
+        Check(!delayed.target.timer.MoveNext() && delayed.published.Count == 2
+            && delayed.published[0][24] == EnvironmentChestFuseLit && delayed.sent[24] == EnvironmentChestFuseKilled,
+            "extinguish after a live first frame");
+
+        var host = Instance = new EtgMultiplayerPlugin();
         host.target.TriggerCountdownTimer();
         Check(host.target.nativeSteps==1, "host native countdown");
+        Check(host.published.Count == 1 && host.sent[24] == EnvironmentChestFuseLit, "host lights once");
         Near(BitConverter.ToSingle(host.sent,36),9.9f,"first frame");
         var s = host.environmentState.environmentStates[1];
         Time.unscaledTime=200f;
@@ -346,7 +374,8 @@ $exe = Join-Path $dir 'Fuse.exe'
 $null = New-Item -ItemType Directory -Path $dir
 try {
     [IO.File]::WriteAllText($cs, $harness, [Text.Encoding]::UTF8)
-    & $csc /nologo /langversion:5 /nowarn:0649 /target:exe "/out:$exe" $cs (Join-Path $PSScriptRoot '../../../src/Networking/EnvironmentWire.cs')
+    $rules = Join-Path $PSScriptRoot '../../../src/World/EtgMultiplayerTrapAndFuseRules.cs'
+    & $csc /nologo /langversion:5 /nowarn:0649 /target:exe "/out:$exe" $cs $rules (Join-Path $PSScriptRoot '../../../src/Networking/EnvironmentWire.cs')
     if ($LASTEXITCODE) { throw "csc failed: $LASTEXITCODE" }
     & $exe
     if ($LASTEXITCODE) { throw "Fuse regression failed: $LASTEXITCODE" }
