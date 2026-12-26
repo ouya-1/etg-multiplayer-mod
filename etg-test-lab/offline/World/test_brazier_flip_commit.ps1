@@ -149,7 +149,8 @@ public class EtgMultiplayerPlugin {
     Dictionary<int,Peer> remotePlayers=new Dictionary<int,Peer>(); Peer peer=new Peer();
     static SimpleSecretRoomTrigger FindSimpleSecretSwitch(int id, Vector2 position) { return null; }
     static InteractableDoorController FindInteractableDoor(int id, Vector2 position) { return null; }
-    static int routedSimpleApplications, routedDoorApplications;
+    static InvisibleBridgeMaker routedBridge;
+    static int routedSimpleApplications, routedDoorApplications, routedBridgeApplications;
     BasicTrapController cachedBasicTraps; ForgeCrushDoorController cachedCrushDoors; MineCartSwitch cachedMineCartSwitches;
     ForgeFlamePipeController cachedFlamePipes; AlarmMushroom cachedAlarmMushrooms; BrazierController cachedBraziers;
     T FindFloorTrap<T>(T target,int id,Vector2 position,bool wake,float refresh) { return target; }

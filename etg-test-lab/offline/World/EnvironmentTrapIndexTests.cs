@@ -34,7 +34,7 @@ namespace EtgMultiplayer
     public class SecretRoom { public bool IsOpen; }
     public class InteractableDoorController : BraveBehaviour { }
     public class ComplexSecretRoomTrigger : BraveBehaviour { }
-    public class InvisibleBridgeMaker : Component { }
+    public class InvisibleBridgeMaker : BraveBehaviour { }
 
 #endif
 
@@ -69,20 +69,21 @@ namespace EtgMultiplayer
         private readonly EnvironmentAttributionCore environmentAttribution = new EnvironmentAttributionCore();
         private static SimpleSecretRoomTrigger routedSimple;
         private static InteractableDoorController routedDoor;
-        private static int routedSimpleApplications, routedDoorApplications;
+        private static InvisibleBridgeMaker routedBridge;
+        private static int routedSimpleApplications, routedDoorApplications, routedBridgeApplications;
         private static bool EnsureExtraTrapLookupCache() { return true; }
         private static readonly Func<Component, int> extraTrapNetworkId = item => EnvironmentId(EnvironmentTrap, item);
         private static class ExtraTrapLookupCache
         {
             internal static SimpleSecretRoomTrigger SimpleSecretSwitches { get { return routedSimple; } }
-            internal static InvisibleBridgeMaker InvisibleBridges { get { return null; } }
+            internal static InteractableDoorController InteractableDoors { get { return routedDoor; } }
+            internal static InvisibleBridgeMaker InvisibleBridges { get { return routedBridge; } }
             internal static T Find<T>(T candidate, int id, Vector2 position,
                 float maxSq, bool includeSleeping, Func<Component, int> networkId) { return candidate; }
         }
-        private static InteractableDoorController FindInteractableDoor(int id, Vector2 position) { return routedDoor; }
         private static ComplexSecretRoomTrigger FindComplexSecretTrigger(int id, Vector2 position)
         { throw new Exception("Host requests must not look up a complex trigger"); }
-        private static InvisibleBridgeMaker FindInvisibleBridge(int id, Vector2 position) { return null; }
+        private static InvisibleBridgeMaker FindInvisibleBridge(int id, Vector2 position) { return routedBridge; }
         private byte ReplyEnvironmentTerminalState(int id, uint txn, PeerHandle source)
         {
             byte answer = environmentStates.ContainsKey(id) ? EnvironmentAckTerminal : EnvironmentAckBusy;
@@ -165,7 +166,7 @@ namespace EtgMultiplayer
         private static bool ApplyInteractableDoor(InteractableDoorController target)
         { routedDoorApplications++; return true; }
         private void PublishInteractableDoor(InteractableDoorController target) { }
-        private void AdvanceHostInvisibleBridge(InvisibleBridgeMaker target) { throw new NotSupportedException(); }
+        private void AdvanceHostInvisibleBridge(InvisibleBridgeMaker target) { routedBridgeApplications++; }
 
         private static PendingEnvironmentRequest TrapRequest(int id, float x)
         {
@@ -311,27 +312,47 @@ namespace EtgMultiplayer
 
         private static void TestHostCrossTypeRouting()
         {
-            NewTrapFloor();
-            var host = new EtgMultiplayerPlugin();
-            host.remotePlayers[2] = new Peer { hasPos = true, netPos = new Vector3(40f, 0f, 0f) };
-            routedSimpleApplications = 0;
-            routedDoorApplications = 0;
+            Scene scene = NewTrapFloor();
+            var root = new GameObject { scene = scene };
+            scene.Roots.Add(root);
+            var neighbor = SpawnTrap<MineCartSwitch>(root, 42, 39f);
+            var mover = new PathMover();
+            neighbor.room = new RoomHandler { components = new List<PathMover> { mover } };
             routedSimple = new SimpleSecretRoomTrigger { EnvId = 31, transform = new Transform { position = new Vector3(41f, 0f, 0f) } };
             routedDoor = new InteractableDoorController { EnvId = 40, transform = new Transform { position = new Vector3(40f, 0f, 0f) } };
-            Check(host.ApplyAdmittedTrapRequest(TrapRequest(40, 40f)) && routedDoorApplications == 1
-                && routedSimpleApplications == 0,
-                "host exact door outranks nearby simple switch fallback");
-            routedDoorApplications = 0;
-            routedSimpleApplications = 0;
-            routedSimple.EnvId = 40;
-            routedDoor.EnvId = 41;
-            Check(host.ApplyAdmittedTrapRequest(TrapRequest(40, 40f)) && routedSimpleApplications == 1
-                && routedDoorApplications == 0,
-                "host exact simple switch remains before door");
-            Check(host.ApplyAdmittedTrapRequest(TrapRequest(99, 40f)) && routedSimpleApplications == 2
-                && routedDoorApplications == 0, "host falls back to the nearby switch when both IDs differ");
+            routedBridge = new InvisibleBridgeMaker { EnvId = 81, transform = new Transform { position = new Vector3(40f, 0f, 0f) } };
+            var host = new EtgMultiplayerPlugin();
+            host.remotePlayers[2] = new Peer { hasPos = true, netPos = new Vector3(40f, 0f, 0f) };
+            foreach (int id in new[] { 40, 31, 81 })
+            {
+                Time.unscaledTime = trapIndexRefreshAt;
+                bool active = id != 31;
+                neighbor.gameObject.activeInHierarchy = active;
+                mover.IsUsingAlternateTargets = false;
+                host.publishedMineSwitch = null;
+                routedDoorApplications = routedSimpleApplications = routedBridgeApplications = 0;
+                bool applied = host.ApplyAdmittedTrapRequest(TrapRequest(id, 40f));
+                Check(applied && host.lastAck == EnvironmentAckApplied
+                    && routedDoorApplications == (id == 40 ? 1 : 0) && routedSimpleApplications == (id == 31 ? 1 : 0)
+                    && routedBridgeApplications == (id == 81 ? 1 : 0) && neighbor.gameObject.activeInHierarchy == active
+                    && !mover.IsUsingAlternateTargets && host.publishedMineSwitch == null,
+                    String.Format("target {0}: door={1}, simple={2}, bridge={3}, mine 42 active={4}, toggled={5}, published={6}",
+                        id, routedDoorApplications, routedSimpleApplications, routedBridgeApplications,
+                        neighbor.gameObject.activeInHierarchy, mover.IsUsingAlternateTargets, host.publishedMineSwitch == neighbor));
+            }
+            mover.IsUsingAlternateTargets = false;
+            host.publishedMineSwitch = null;
+            Check(host.ApplyAdmittedTrapRequest(TrapRequest(99, 40f)) && routedSimpleApplications == 1
+                && routedDoorApplications == 0, "warm host falls back to the nearby simple switch");
+            Check(host.ApplyAdmittedTrapRequest(TrapRequest(42, 40f)) && mover.IsUsingAlternateTargets
+                && host.publishedMineSwitch == neighbor, "exact floor switch still wins");
+            Time.unscaledTime = trapIndexRefreshAt;
+            host.publishedMineSwitch = null;
+            Check(host.ApplyAdmittedTrapRequest(TrapRequest(98, 40f)) && !mover.IsUsingAlternateTargets
+                && host.publishedMineSwitch == neighbor, "fresh floor proximity wins when no ID matches");
             routedSimple = null;
             routedDoor = null;
+            routedBridge = null;
         }
 
         private static void TestInvisibleBridgeRetry()

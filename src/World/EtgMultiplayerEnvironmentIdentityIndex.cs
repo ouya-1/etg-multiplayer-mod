@@ -468,8 +468,11 @@ namespace EtgMultiplayer
             if (match == null && lookupRefreshAt != trapIndexRefreshAt && !IsFloorTrapIdIndexed(id))
             {
                 match = targets.FindNearest(position, true);
-                if (match != null) return match;
-                if (wakeSleeping) match = targets.FindNearest(position, false);
+                bool active = match != null;
+                if (!active && wakeSleeping) match = targets.FindNearest(position, false);
+                // Host requests also address scene objects outside the floor index.
+                if (match != null && wakeSleeping && HasExactHostSceneTrap(id, position)) return null;
+                if (active) return match;
             }
             if (match == null && !IsFloorTrapIdIndexed(id) && FloorTrapIndexBackoff.MissStreak >= 2)
                 FloorTrapIndexBackoff.RecordMiss(id, now);
