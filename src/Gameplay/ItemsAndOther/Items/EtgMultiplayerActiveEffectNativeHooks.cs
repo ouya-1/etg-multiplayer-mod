@@ -95,6 +95,8 @@ namespace EtgMultiplayer
             PlayerController owner = plugin == null ? null : plugin.LocalOwnerForActiveItem(__instance);
             if (owner == null) return true;
             if (!plugin.IsManagedActiveProfile(__instance, ActiveProfileRadialControl)) return true;
+            if (__instance.FlashScreen)
+                Pixelator.Instance.FadeToColor(0.1f, Color.white, true, 0.1f);
             plugin.SubmitActiveProfile(__instance, ActiveProfileRadialControl, owner.CenterPosition,
                 true, 0, 0, StartRadialOwnerClock);
             return false;

@@ -363,7 +363,7 @@ public class Projectile {
     public void DieInAir(){throw new NotSupportedException("native projectile destruction");}
 }
 public class AIBulletBank { public GameObject CreateProjectileFromBank(Vector3 at,float d,string n){throw new NotSupportedException("native bullet bank");} }
-public sealed class SpeculativeRigidbody { public bool CollideWithTileMap; public void AddCollisionLayerIgnoreOverride(int mask){throw new NotSupportedException("native collision");} }
+public sealed class SpeculativeRigidbody { public bool CollideWithTileMap; public Vector2 Velocity; public void AddCollisionLayerIgnoreOverride(int mask){throw new NotSupportedException("native collision");} }
 public enum CollisionLayer { EnemyBulletBlocker }
 public static class CollisionMask { public static int LayerToMask(CollisionLayer layer){return 1 << (int)layer;} }
 public static class BraveMathCollege { public static float Atan2Degrees(Vector2 dir){return (float)(Math.Atan2(dir.y,dir.x)*180/Math.PI);} }
@@ -397,7 +397,7 @@ public static class SpawnManager {
 }
 public class EnemyDatabaseEntry { public bool isNormalEnemy,isInBossTab; public T GetPrefab<T>() where T:new(){return new T();} }
 public class EnemyDatabase { public static AIActor GetOrLoadByGuid(string id){throw new NotSupportedException("native enemy lookup");} public static EnemyDatabase Instance=new EnemyDatabase(); public List<EnemyDatabaseEntry> Entries=new List<EnemyDatabaseEntry>(); }
-public class AffectEnemiesInRadiusItem : PlayerItem {}
+public class AffectEnemiesInRadiusItem : PlayerItem { public bool FlashScreen; }
 public class tk2dBaseSprite { public Transform transform=new Transform(); public Vector2 WorldCenter { get{return transform.position;} } }
 public class RoutineSink {
     public int applied;
@@ -445,7 +445,7 @@ public class Projectile {
     public void DieInAir(){throw new NotSupportedException("native projectile destruction");}
 }
 public class AIBulletBank { public GameObject CreateProjectileFromBank(Vector3 at,float d,string n){throw new NotSupportedException("native bullet bank");} }
-public sealed class SpeculativeRigidbody { public bool CollideWithTileMap; public void AddCollisionLayerIgnoreOverride(int mask){throw new NotSupportedException("native collision");} }
+public sealed class SpeculativeRigidbody { public bool CollideWithTileMap; public Vector2 Velocity; public void AddCollisionLayerIgnoreOverride(int mask){throw new NotSupportedException("native collision");} }
 public enum CollisionLayer { EnemyBulletBlocker }
 public static class CollisionMask { public static int LayerToMask(CollisionLayer layer){return 1 << (int)layer;} }
 public static class BraveMathCollege { public static float Atan2Degrees(Vector2 dir){return (float)(Math.Atan2(dir.y,dir.x)*180/Math.PI);} }
@@ -656,7 +656,11 @@ $checks = @'
             && missing.behaviorSpeculator.applied==0 && disabled.applied==0 && hammer.applied==0,"breakable-only no gate");
         StaticReferenceManager.AllProjectileTraps.Add(trap);
         hammer.sprite.transform.position=new Vector2(3,4);
+        slow.FlashScreen=true; Pixelator.Instance.FadeToColorCalls=0;
         ActiveItemRadialControlPrefix(slow,owner);ActiveItemUsePostfix(slow,false);
+        Assert(Pixelator.Instance.FadeToColorCalls==1 && Pixelator.Instance.LastFadeDuration==.1f
+            && Pixelator.Instance.LastFadeHold==.1f && Pixelator.Instance.LastFadeReverse
+            && slow.FlashScreen,"managed radial client flashes once before submission");
         request=c.TestLastRequestBytes;
         h.TestHostRequest(request);h.TestHostRequest(request);
         byte[] answer=h.TestAnswerAt(h.TestBroadcastAnswers-1);
@@ -665,7 +669,8 @@ $checks = @'
         Close(c,h,answer);
         Assert(slow.starts==1 && slow.IsCurrentlyActive,"native owner gate only after acceptance");
         slow.IsCurrentlyActive=false;c.TestReceive(answer);
-        Assert(slow.starts==1 && hammer.applied==1,"retry does not restart clock or world");
+        Assert(slow.starts==1 && hammer.applied==1 && Pixelator.Instance.FadeToColorCalls==1,
+            "retry and result replay do not flash again");
         StaticReferenceManager.AllProjectileTraps.Clear();StaticReferenceManager.AllForgeHammers.Clear();
         var shop=new BaseShopController();StaticReferenceManager.AllShops.Add(shop);
         slow.AllowStealing=true;

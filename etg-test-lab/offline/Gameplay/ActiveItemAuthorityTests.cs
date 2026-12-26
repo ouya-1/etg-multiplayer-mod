@@ -162,8 +162,16 @@ public class GameStatsManager
 public class Pixelator
 {
     public static Pixelator Instance = new Pixelator();
+    public int FadeToColorCalls;
+    public float LastFadeDuration, LastFadeHold;
+    public Color LastFadeColor;
+    public bool LastFadeReverse;
     public void FadeToBlack(float duration) { }
     public void FadeToColor(float duration, Color color, bool reverse) { }
+    public void FadeToColor(float duration, Color color, bool reverse, float hold)
+    {
+        FadeToColorCalls++; LastFadeDuration=duration; LastFadeColor=color; LastFadeReverse=reverse; LastFadeHold=hold;
+    }
 }
 public class SecretDoor { public void BreakOpen() { } }
 public class SecretRoomManager
@@ -231,6 +239,10 @@ public class PlayerStatsComponent
     public int recalculations;
     public void RecalculateStats(PlayerController player) { recalculations++; }
 }
+public class KnockbackDoer
+{
+    public void TriggerTemporaryKnockbackInvulnerability(float seconds) { }
+}
 public class PlayerController
 {
     public GameObject PlayEffectOnActor(GameObject effect, Vector3 offset) { return effect; }
@@ -246,6 +258,7 @@ public class PlayerController
     public List<StatModifier> ownerlessStatModifiers = new List<StatModifier>();
     public PlayerStatsComponent stats = new PlayerStatsComponent();
     public Vector2 CenterPosition;
+    public KnockbackDoer knockbackDoer = new KnockbackDoer();
     // Native boundary: the real teleport is the game's; the stand-in only records that the product's
     // own helper decided to move this body, and where.
     public int teleports;

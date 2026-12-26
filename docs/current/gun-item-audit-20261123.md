@@ -41,3 +41,11 @@
 房内有尸体时，客机接管使用会跳过原版的本地音效。现在每次提交尸爆请求后，向道具自身发送一次 `Play_OBJ_dead_again_01`。主机与空房放行原生逻辑。#6 的远端爆炸声仍待核实。
 
 [R29-B](../../etg-test-lab/offline/Gameplay/test_r29_b_playerexplosiondam.ps1) 在旧版四次使用均复现漏发。修复后核对了事件名、调用次数、发声对象、原生放行和重复回执。共用夹具的 R32-C、BuildOnly 与单并发 Core 通过。实机听感未验，未用 WINDOW。
+
+## [#3609 客机 Aged Bell 本地闪白反馈](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/3609)（2026-12-26）
+
+基线 4fa8181ca。Aged Bell 的实际资源 FlashScreen=1，原版 AffectEnemiesInRadiusItem.DoEffect 在 FlashScreen 分支以 0.1f, Color.white, reverse=true, hold=0.1f 调用白闪。客户端 managed radial 前缀在提交请求后跳过该基类，客机因此缺少本地反馈。
+
+ActiveItemRadialControlPrefix 现在在客户端发起 managed radial use 时按实例的 FlashScreen 只调用一次原版参数。主机原生路径继续由基类处理，结果回放与重试不再触发白闪。
+
+[定向回归](../../etg-test-lab/offline/Gameplay/test_r3_active_remaining_sync.ps1) 在旧源码夹具中复现 FAIL managed radial client flashes once before submission，修复后 SUMMARY checks=443 failures=0 wire=255 nativeUnityExecution=false。BuildOnly、单并发 Core 与本轮定向回归均已通过。仅离线，实机画面未验，未用 WINDOW。
