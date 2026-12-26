@@ -58,8 +58,12 @@ namespace EtgMultiplayer
         private void ApplySharedKeyMirror(int balance, long version) { sharedKeyBalance = balance; sharedKeyVersion = version; }
         private void ReceiveSharedKeyShrineReceipt(SharedKeyPacket packet, Peer peer) { throw new Exception("shrine"); }
         private bool SharedKeysActive = true, HasManualPeer = true;
+        static bool SharedKeyCastle() { return false; }
+        bool LocalShopHasAffordableKey() { throw new Exception("shop probe"); }
+        void DoorLog(string tag, string message) { throw new Exception(message); }
         private class BottleState
         {
+            public float sharedKeyNextSnapshot;
             public SharedKeyOrder sharedKeyBuying;
             public SharedKeyOrder grappleOrder;
             public readonly Dictionary<SharedKeyPurchase, long> grappleHits = new Dictionary<SharedKeyPurchase, long>();
@@ -99,8 +103,7 @@ namespace EtgMultiplayer
         {
             Instance = this;
             Check(TryHandleSharedKeyPacketFromHost(receipt, 0, receipt.Length), "client route");
-            foreach (SharedKeyOrder order in new List<SharedKeyOrder>(sharedKeyOrders.Values))
-                if (order.bottleConfirmed) CompleteBottleOrder(order);
+            TickSharedKeys();
         }
 
         private static void TestBottlePickups()
@@ -184,6 +187,48 @@ namespace EtgMultiplayer
             StaticReferenceManager.AllDebris.Add(ground.debris);
             Check(!SharedKeyBottleFillPrefix(bottle, player) && bottle.Contents == Contents.BLANK && ground.claimed, "host bottle retires synchronously");
             Console.WriteLine("PASS bottle ground: public/private, priority, full health/ammo, strict reach, holder, race and replay");
+            TestDelayedBottleFill<SilencerItem>(224, Contents.BLANK);
+            TestDelayedBottleFill<KeyBulletPickup>(67, Contents.KEY);
+        }
+
+        private static void TestDelayedBottleFill<T>(int id, Contents expected) where T : PickupObject, new()
+        {
+            var player = GameManager.Instance.PrimaryPlayer;
+            StaticReferenceManager.AllDebris.Clear();
+            player.activeItems.Clear();
+            var bottle = new EmptyBottleItem { PickupObjectId = 558 };
+            player.activeItems.Add(bottle);
+            var client = new EtgMultiplayerPlugin { IsClient = true };
+            var host = new EtgMultiplayerPlugin { hosting = true };
+            host.peers[host.manualPeer] = new Peer { participantId = client.participantId };
+            host.sharedKeyLedger.ResetForNewRun(wireSessionId, 0);
+            var source = host.Ground(51, new T { PickupObjectId = id }, Guid.Empty, 3);
+            client.Ground(51, new T { PickupObjectId = id }, Guid.Empty, 3);
+            Check(!SharedKeyBottleFillPrefix(bottle, player) && client.claim != null, "requested ground fill");
+            byte[] delayed = host.ProcessRequest(client.claim, true);
+            Check(source.claimed && host.pickupOutcomes[51].slot == 255, "source retired before confirmation");
+
+            // Only the fill reply is delayed. The same client is still on this floor.
+            Time.unscaledTime += 21f;
+            Instance = client;
+            client.claim = null;
+            client.TickSharedKeys();
+            Check(bottle.Contents == Contents.NONE, "no speculative fill");
+            byte[] retry = client.claim;
+            client.claim = null;
+            Time.unscaledTime += 1f;
+            client.TickSharedKeys();
+            Check(client.claim == null, "slow retry while confirmation is delayed");
+            client.Confirm(delayed);
+            Check(bottle.Contents == expected, "late confirmation lost retired pickup " + id);
+            Check(retry != null && !client.BottleOrderPending(bottle), "retry until confirmation");
+            byte[] replay = host.ProcessRequest(retry, true);
+            bottle.Contents = Contents.NONE;
+            client.Confirm(replay);
+            Check(bottle.Contents == Contents.NONE && client.recoveryWrites == 1
+                && host.pickupOutcomes.Count == 1 && host.sharedKeyLedger.SharedKeyCount == 0,
+                "replayed fill cannot grant twice or spend a bottled key");
+            Console.WriteLine("PASS late bottle confirmation after retirement: " + expected + ", retry and duplicate reply");
         }
 
         private static EmptyBottleItem RestoreBottle(EtgMultiplayerPlugin client, EmptyBottleItem bottle, EtgMultiplayerPlugin original = null)
