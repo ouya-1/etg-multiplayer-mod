@@ -32,6 +32,7 @@ public class DeathDropProbe {
     long deathDropDropped, deathDropInvalid;
     static class Time { public static float unscaledTime; }
     readonly HashSet<ushort> ready = new HashSet<ushort>();
+    int missingIndex = -1;
     readonly List<byte> replayed = new List<byte>();
     int firstAttempts;
     bool CanTraceDeathDrop() { return false; }
@@ -42,12 +43,13 @@ public class DeathDropProbe {
     void LogEnemyDeathDropClient() {}
     bool ReplayDeathDrop(EnemyDeathDropWire.Record record, bool countMissing) {
         if (countMissing) firstAttempts++;
-        if (!ready.Contains(record.id)) return false;
+        if (!ready.Contains(record.id) || record.index == missingIndex) return false;
         replayed.Add(record.index);
         return true;
     }
     $(Source "M:$owner.HandleEnemyDeathDrop(System.Byte[])")
     $(Source "M:$owner.TickEnemyDeathDrop")
+    $(Source "M:$owner.RetryPendingDeathDrops(System.Int32)")
 
     static EnemyDeathDropWire.Record Drop(ushort id, byte index) {
         return new EnemyDeathDropWire.Record {
@@ -73,9 +75,26 @@ public class DeathDropProbe {
         Receive(Drop(2, 2));
         Expect("2");
         Receive(Drop(1, 3));
+        Expect("2,0,1,3");
         TickEnemyDeathDrop();
         TickEnemyDeathDrop();
         Expect("2,0,1,3");
+    }
+    public void MissingPrefab() {
+        Time.unscaledTime = 0;
+        Receive(Drop(1, 0), Drop(1, 1));
+        ready.Add(1);
+        missingIndex = 0;
+        Time.unscaledTime = 6;
+        Receive(Drop(1, 2), Drop(1, 3));
+        Expect("1,2,3");
+        missingIndex = -1;
+        Time.unscaledTime = 6.25f;
+        Receive(Drop(1, 4));
+        TickEnemyDeathDrop();
+        Expect("1,2,3,4");
+        if (deathDropDropped != 1 || firstAttempts != 5)
+            throw new Exception("retry changed the original expiry or first-attempt count");
     }
     public void Run() {
         Time.unscaledTime = 0;
@@ -106,4 +125,5 @@ public class DeathDropProbe {
 "@
 [EtgMultiplayer.DeathDropProbe]::new().Run()
 [EtgMultiplayer.DeathDropProbe]::new().ReceiveAfterBinding()
-'PASS 0xD3 immediate replay, pending order across batches, independent bodies and six-second expiry'
+[EtgMultiplayer.DeathDropProbe]::new().MissingPrefab()
+'PASS 0xD3 immediate replay, binding and pending order across batches, independent bodies, missing prefab and six-second expiry'
