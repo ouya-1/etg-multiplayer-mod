@@ -825,6 +825,9 @@ namespace EtgMultiplayer
                     applied = false;
                     return origin;
                 }
+                // EscapeRoom unlocks only an explicit target. The rope passes null for both fallbacks.
+                if (activeEffectsState.activeItemRopeRule == "shop")
+                    to.EnsureUpstreamLocksUnlocked();
                 activeEffectsState.activeItemRopeAccepted++;
                 activeEffectsState.activeItemRopeAuthorityRoom = new Vector2(to.area.basePosition.x, to.area.basePosition.y);
                 activeEffectsState.activeItemRopeDestination = "slot=" + slot + " from=" + from.area.basePosition
