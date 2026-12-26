@@ -244,6 +244,7 @@ namespace EtgMultiplayer
             if (!plugin.IsManagedActiveProfile(__instance, ActiveProfileRoomObject)) return true;
             plugin.SubmitActiveProfile(__instance, ActiveProfileRoomObject,
                 plugin.RoomObjectPlacementPoint(owner));
+            AkSoundEngine.PostEvent("Play_ITM_Folding_Table_Use_01", __instance.gameObject);
             return false;
         }
 

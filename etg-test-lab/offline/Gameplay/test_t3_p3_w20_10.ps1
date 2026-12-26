@@ -106,7 +106,8 @@ $actual = @(
     Double ($W+'EtgMultiplayerChestPreview.cs') HandleChestPreviewRequest
     Pick $proj 'projectilesState'
     Pick ($T+'EtgMultiplayerDrillParticipants.cs') 'drillRequest'
-    Pick 'src/Runtime/EtgMultiplayerMod.cs' 'Magic MaxPeers'
+    Pick 'src/Runtime/EtgMultiplayerMod.cs' 'Magic MaxPeers Instance'
+    Pick ($I+'EtgMultiplayerActiveEffectNativeHooks.cs') 'ActiveItemRoomObjectPrefix RoomObjectPlacementPoint'
     Pick ($S+'EtgMultiplayerSessionAuthorityAccess.cs') 'ProtocolRevision'
     Double 'src/Diagnostics/EtgMultiplayerPerfSwitches.cs' LogBoth 'logs.Add(msg);'
     Double $protocolHost SendActiveItemRequest 'sentRequests++;'
@@ -250,6 +251,7 @@ namespace UnityEngine {
  public struct Vector2 {
   public float x,y; public Vector2(float x,float y){this.x=x;this.y=y;} public static Vector2 zero;
   public float sqrMagnitude {get{return x*x+y*y;}} public float magnitude {get{return (float)Math.Sqrt(sqrMagnitude);}}
+  public Vector2 normalized { get { return this / magnitude; } }
   public static Vector2 operator +(Vector2 a,Vector2 b){return new Vector2(a.x+b.x,a.y+b.y);}
   public static Vector2 operator -(Vector2 a,Vector2 b){return new Vector2(a.x-b.x,a.y-b.y);}
   public static Vector2 operator *(Vector2 a,float b){return new Vector2(a.x*b,a.y*b);}
@@ -264,6 +266,7 @@ namespace UnityEngine {
   public static Vector3 zero { get { return new Vector3(); } }
   public float x,y,z; public Vector3(float x,float y,float z){this.x=x;this.y=y;this.z=z;}
   public static implicit operator Vector2(Vector3 v){return new Vector2(v.x,v.y);}
+  public Vector2 XY() { return new Vector2(x,y); }
   public IntVector2 IntXY(){return new IntVector2((int)x,(int)y);}
   public RoomHandler GetAbsoluteRoom(){return GameManager.Instance.Dungeon.data.GetAbsoluteRoomFromPosition(IntXY());}
  }
@@ -297,6 +300,8 @@ public class GlobalDungeonData {public enum ValidTilesets {NORMAL,RATGEON,HELLGE
 public class GameManager {public static GameManager Instance; public static bool HasInstance {get{return Instance!=null;}} public Dungeon Dungeon=new Dungeon(); public PlayerController PrimaryPlayer;}
 public class PunchoutGunController : Component {}
 public class PlayerController : Component {
+ public Vector2 CenterPosition;
+ public Vector3 unadjustedAimPoint;
  public int effectCount;
  public GameObject lastEffect;
  public Vector3 effectOffset;
@@ -359,7 +364,16 @@ public class DeadlyDeadlyGoopManager {public static DeadlyDeadlyGoopManager GetG
 }
 public class PortableTurretController {public float maxDuration;} public class FlippableCover:Component {} public class BaseShopController:Component {}
 public enum GungeonFlags {ITEMSPECIFIC_YELLOW_CHAMBER,BOSSKILLED_DEMONWALL} public class GameStatsManager {public static GameStatsManager Instance=new GameStatsManager(); public void SetFlag(GungeonFlags g,bool b){}}
-public static class AkSoundEngine {public static void PostEvent(string s,GameObject go){}}
+public static class AkSoundEngine {
+ public static int calls;
+ public static string lastEvent;
+ public static GameObject lastTarget;
+ public static void PostEvent(string name, GameObject target) {
+  calls++;
+  lastEvent = name;
+  lastTarget = target;
+ }
+}
 public class RadialSlowInterface {} public class InstantlyDamageAllProjectile {} public class LifeOrbGunModifier {} public class Chest {}
 '@
 $checks = @'
@@ -391,6 +405,22 @@ namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {
   GameManager.Instance=new GameManager{PrimaryPlayer=new PlayerController()}; PlayerController local=GameManager.Instance.PrimaryPlayer;
   EtgMultiplayerPlugin a=Fixture(false,5), b=Fixture(true,5), other=Fixture(false,6);
   Check(!ReferenceEquals(a.activeEffectsState,other.activeEffectsState),"distinct owners");
+  FoldingTableItem table = new FoldingTableItem { LastOwner = local, TableToSpawn = new GameObject() };
+  Instance = a;
+  Check(ActiveItemRoomObjectPrefix(table,local),"host keeps native table use");
+  Instance = Fixture(true,5);
+  Check(ActiveItemRoomObjectPrefix(table,new PlayerController()),"other user keeps native table use");
+  Check(ActiveItemRoomObjectPrefix(new FoldingTableItem { LastOwner = local },local),"missing table prefab keeps native use");
+  Check(a.sentRequests == 0 && Instance.sentRequests == 0 && AkSoundEngine.calls == 0,
+      "native table paths have no extra request or sound");
+  local.unadjustedAimPoint = new Vector3(3,0,0);
+  Check(!ActiveItemRoomObjectPrefix(table,local),"client replaces native table use");
+  Check(Instance.sentRequests == 1 && Instance.activeEffectsState.activeItemPending.Count == 1
+      && Instance.activeEffectsState.activeItemPending[0].profile == ActiveProfileRoomObject
+      && Instance.activeEffectsState.activeItemPending[0].point == new Vector2(1,0),"single aimed table request");
+  Check(AkSoundEngine.calls == 1 && AkSoundEngine.lastEvent == "Play_ITM_Folding_Table_Use_01"
+      && AkSoundEngine.lastTarget == table.gameObject,"client plays folding table use once on the item");
+  Instance = null;
   HealPlayerItem heal=new HealPlayerItem{healingAmount=2f,HealsBothPlayers=true,IsOrange=true,PickupObjectId=12,LastOwner=local};
   Check(a.LocalOwnerForActiveItem(heal)==null && b.LocalOwnerForActiveItem(heal)==local,"only local client intercepts use");
   heal.LastOwner=new PlayerController(); Check(b.LocalOwnerForActiveItem(heal)==null,"reject non-primary owner"); heal.LastOwner=local;
