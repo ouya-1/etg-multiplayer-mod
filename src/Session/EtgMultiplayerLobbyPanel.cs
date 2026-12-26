@@ -808,7 +808,11 @@ namespace EtgMultiplayer
                     string label = entry.Present
                         ? entry.Name
                         : LobbyBoardPort.MenuText("WAITING FOR PLAYER", "等待玩家加入");
-                    name.Text = LobbyBoardPort.FitLobbyLabel(name, label);
+                    string displayName = LobbyBoardPort.FitLobbyLabel(name, label);
+                    // 纯表情昵称可能在标签清洗后变空，用看板席位号区分玩家。
+                    if (entry.Present && displayName.Length == 0)
+                        displayName = LobbyBoardPort.FitLobbyLabel(name, LobbyBoardPort.MenuText("SLOT ", "座位 ") + (slot + 1));
+                    name.Text = displayName;
                     name.Color = !entry.Present || entry.Reconnecting ? LobbyBoardPort.LobbyMuted
                         : entry.Self ? LobbyBoardPort.LobbyGreen : LobbyBoardPort.LobbyInk;
                 }
