@@ -1502,10 +1502,10 @@ namespace EtgMultiplayer
 
         private static Vector3 InterpEnemyHistory(EnemyState state, float interval)
         {
-            // Cadence compensation spaces velocity samples, not receiver age.
-            // The player's independently mapped render clock stays unchanged.
+            // TrySampleFromAge holds the latest position until two continuous
+            // segments establish velocity. A single spawn correction can be a teleport.
             float x, y, vx, vy;
-            if (state.history != null && state.history.Count >= 3
+            if (state.history != null
                 && state.history.TrySampleFromAge(Time.unscaledTime - state.positionReceivedAt,
                     out x, out y, out vx, out vy))
                 return new Vector3(x, y, state.net.z);
