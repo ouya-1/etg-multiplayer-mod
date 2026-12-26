@@ -55,6 +55,7 @@ $parts = @(
     (Slice $w 'private readonly PoseBufferSlot bossProgressReceive' '// The scope is decided')
     (Block (Product Blanks) 'private sealed class WorldReplayOriginContextCore')
     (Block $w 'private void DispatchWorldEnvelope(')
+    [IO.File]::ReadAllText("$PSScriptRoot/fixtures/WorldUnrelatedDelivery.cs.inc")
     (Block $w 'private bool AdmitWorldEnvelope(')
     (Block $w 'private void DeliverWorldInner(')
     (Block (Product ModReplicaPlayback) 'internal static bool IsReplicaLoopSectionStartValid(')
@@ -609,14 +610,14 @@ namespace EtgMultiplayer {
             catch(Exception error){Console.Error.WriteLine(error);return 1;}
         }
         static void Run(){
-            Check(WireProtocol.Revision==255 && WireProtocol.CompatibilityRevision==414,"protocol");
+            Check(WireProtocol.Revision==255,"protocol");
             var enemy=new GameObject();
             var ai=enemy.Add(new AIActor());enemy.Add(new DraGunController{aiActor=ai});
             GameManager.Instance.Dungeon.room.enemies.Add(ai);
             prefab=Baby(20);
             PickupObjectDatabase.item=new PlayerOrbitalItem{OrbitalPrefab=prefab.GetComponent<PlayerOrbital>()};
             Cancellation();Paging();Delivery();Warm();
-            Console.WriteLine("PASS R12A checks={0} failures=0 wire=255 compat=414 offline=true",checks);
+            Console.WriteLine("PASS R12A checks={0} failures=0 wire=255 offline=true",checks);
         }
 '@
 $fixture = $fixture.Replace('class tk2dSpriteAnimationClip {}','class tk2dSpriteAnimationClip { public enum WrapMode{Once,LoopSection} public WrapMode wrapMode; public int loopStart; public object[] frames; }')

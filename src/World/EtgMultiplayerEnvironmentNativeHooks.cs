@@ -63,16 +63,7 @@ namespace EtgMultiplayer
 
         private bool IsPointNearDownedTeammate(Vector2 pos)
         {
-            if (!sessionStarted) return false;
-            const float SuppressRadiusSq = 2.6f * 2.6f;
-            for (int slot = 0; slot <= MaxPeers; slot++)
-            {
-                if (!IsCoopDown(slot)) continue;
-                Vector2 downPos;
-                if (TryCoopPosition(slot, out downPos) && (downPos - pos).sqrMagnitude <= SuppressRadiusSq)
-                    return true;
-            }
-            return false;
+            return IsSegmentNearDownedTeammate(pos, pos);
         }
 
         private bool IsTrapNearDownedTeammate(Vector2 trapPos)
@@ -86,11 +77,12 @@ namespace EtgMultiplayer
             const float SuppressRadiusSq = 2.6f * 2.6f;
             Vector2 seg = end - start;
             float segLenSq = seg.sqrMagnitude;
-            for (int slot = 0; slot <= MaxPeers; slot++)
+            foreach (KeyValuePair<int, CoopLife> pair in coopLives)
             {
-                if (!IsCoopDown(slot)) continue;
+                CoopLife life = pair.Value;
                 Vector2 downPos;
-                if (!TryCoopPosition(slot, out downPos)) continue;
+                if (life.reason == LifeReasonMidRunWait || life.identity == Guid.Empty
+                    || !TryCoopAnchor(pair.Key, out downPos) || life.identity != ParticipantForSlot(pair.Key)) continue;
                 float t = segLenSq > 0.0001f ? Mathf.Clamp01(Vector2.Dot(downPos - start, seg) / segLenSq) : 0f;
                 Vector2 closest = start + seg * t;
                 if ((downPos - closest).sqrMagnitude <= SuppressRadiusSq)
@@ -128,14 +120,17 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.sessionStarted || __instance == null) return true;
-            if (plugin.IsTrapNearDownedTeammate((Vector2)__instance.transform.position))
-                return false;
             Vector2 origin = __instance.shootPoint != null
                 ? (Vector2)__instance.shootPoint.position
                 : (Vector2)__instance.transform.position;
             Vector2 dir = DungeonData.GetIntVector2FromDirection(__instance.shootDirection).ToVector2();
-            if (plugin.IsSegmentNearDownedTeammate(origin, origin + dir * 24f))
+            if (plugin.IsTrapNearDownedTeammate((Vector2)__instance.transform.position)
+                || plugin.IsSegmentNearDownedTeammate(origin, origin + dir * 24f))
+            {
+                if (__instance.triggerMethod == BasicTrapController.TriggerMethod.Timer && __instance.m_triggerTimer < 0f)
+                    __instance.m_triggerTimer = Mathf.Max(0f, __instance.m_triggerTimer + __instance.GetNextTriggerTimerDelay());
                 return false;
+            }
             if (__instance.triggerMethod == BasicTrapController.TriggerMethod.Timer
                 || plugin.challengeFlameTraps.ContainsKey(__instance)) return true;
             // The derived implementation shoots even if its base rejects a busy trigger.

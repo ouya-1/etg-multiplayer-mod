@@ -150,6 +150,11 @@ public class StatModifier {
 class PassiveItem : PickupObject { public bool picked; public StatModifier[] passiveStatModifiers; }
 class CompanionItem : PassiveItem { public string CompanionGuid; }
 class SpawnItemOnRoomClearItem : PassiveItem { public int spawnItemId; }
+class EstusFlaskItem : PlayerItem {
+    public int numDrinksPerFloor = 2, m_remainingDrinksThisFloor;
+    public int RemainingDrinks { get { return m_remainingDrinksThisFloor; } }
+    public string HasDrinkSprite, NoDrinkSprite;
+}
 class MetronomeItem : PassiveItem {}
 class PlatinumBulletsItem : PassiveItem {}
 public class PlayerItem : PickupObject { public bool picked,ForceAsExtant; public PlayerController LastOwner; public float CurrentTimeCooldown, CurrentDamageCooldown; public int CurrentRoomCooldown, numberOfUses; public StatModifier[] passiveStatModifiers; }

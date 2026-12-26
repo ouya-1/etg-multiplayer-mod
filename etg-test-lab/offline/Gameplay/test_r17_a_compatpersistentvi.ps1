@@ -4,85 +4,23 @@
 param([switch]$HeadProducer)
 $ErrorActionPreference = 'Stop'
 
-function Resolve-EtgmSrc([string]$Root, [string]$FileName) {
-    $hits = @(Get-ChildItem -LiteralPath (Join-Path $Root 'src') -Recurse -File -Force -Filter $FileName |
-        Where-Object Name -eq $FileName)
-    if ($hits.Count -ne 1) { throw "Expected one $FileName under src, found $($hits.Count)" }
-    $hits[0].FullName
-}
-
-function Resolve-EtgmGitSrc([string]$Root, [string]$Revision, [string]$FileName) {
-    $hits = @(git --no-pager --no-optional-locks --no-lazy-fetch -c core.quotePath=false -C $Root ls-tree -r --name-only --end-of-options $Revision -- src |
-        Where-Object { [IO.Path]::GetFileName($_) -ceq $FileName })
-    if ($LASTEXITCODE -or $hits.Count -ne 1) { throw "Expected one $FileName under src at $Revision, found $($hits.Count)" }
-    "${Revision}:$($hits[0])"
-}
-
-$root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
-function Read([string]$name) {
-    $path = if ([IO.Path]::GetDirectoryName($name)) { Join-Path $root $name } else { Resolve-EtgmSrc $root $name }
-    $item = Get-Item -LiteralPath $path
-    if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Link: $name" }
-    [IO.File]::ReadAllText($item.FullName).Replace([string][char]13,'')
-}
-function Slice($source, $start, $stop) {
-    $a = $source.IndexOf($start, [StringComparison]::Ordinal)
-    if ($a -lt 0) { throw "Missing $start" }
-    $b = $source.IndexOf($stop, $a + $start.Length, [StringComparison]::Ordinal)
-    if ($b -lt 0) { throw "Missing $stop" }
-    $source.Substring($a, $b - $a)
-}
-function Member($source, $start) {
-    (Slice $source $start ([char]10 + '        }')) + [char]10 + '        }' + [char]10
-}
-$s = Read 'EtgMultiplayerPlayerShots.cs'
-$l = Read 'EtgMultiplayerPlayerShotLease.cs'
-$r = Read 'EtgMultiplayerReconnect.cs'
-$wire = Read 'EtgMultiplayerProtocol.cs'
-$clock = Read 'EtgMultiplayerProjectileMotion.cs'
-$production = Read 'EtgMultiplayerPlayerShotProduction.cs'
-$stub = Read 'etg-test-lab/offline/Gameplay/PlayerShotProductionTests.cs'
+. (Join-Path $PSScriptRoot 'PlayerShotProductionFixture.ps1') -Model -HeadProducer:$HeadProducer `
+    -Protocol 'EtgMultiplayerProtocol.cs' -Recovery 'EtgMultiplayerReconnect.cs' `
+    -NetworkUnits 'EtgMultiplayerProjectileWire.cs','PlayerShotShapeWire.cs','EtgMultiplayerCompatShotShellWire.cs'
 $floor = Read 'EtgMultiplayerFloors.cs'
 $mod = Read 'EtgMultiplayerMod.cs'
 . (Join-Path $PSScriptRoot '../Session/test_reconnect_wait.ps1') -B09Projection
 $index = New-PacketDomainIndex
 $world = Read 'EtgMultiplayerWorld.cs'
-$unity = Read 'EtgMultiplayerCompatPersistentVisualUnity.cs'
-$null = Read 'EtgMultiplayerCompatPersistentVisual.cs'
-$null = Read 'EtgMultiplayerProjectileWire.cs'
-if ($HeadProducer) {
-    $env:GIT_NO_LAZY_FETCH = '1'
-    $lines = git --no-optional-locks -C $root show (Resolve-EtgmGitSrc $root 'HEAD' 'EtgMultiplayerPlayerShotProduction.cs')
-    if ($LASTEXITCODE) { throw 'No baseline producer' }
-    $production = $lines -join [char]10
-}
-if (!$s.Contains('AdvanceSilence(BraveTime.DeltaTime, Time.frameCount) > 0.75f')) { throw 'Review receiver lease' }
+$units += $shotInputs['EtgMultiplayerCompatPersistentVisual.cs'], $shotInputs['EtgMultiplayerPacketSlice.cs']
 # Ready is extensible: exercise both real validators on legacy, current and
 # longer tails and on short packets, including a non-zero borrowed offset.
 $readyShape = Get-B09PacketProjection $index @{ B05='MsgFloorReady' }
 
-$cs = 'using System.Text;' + [char]10 + (Slice $stub 'using System;' 'private SendResult TrySendTo(')
-$cs = $cs.Replace('ClientRecoveryBlocked, clientTransportReady', 'clientTransportReady')
-# Add fixture-only fields after assembling all source slices.
-$cs = $cs.Replace('float unscaledTime =', 'float timeScale = 1f, unscaledTime =')
-$cs = $cs.Replace('public class Projectile : Component' + [char]10 + '{', 'public class Projectile : Component { public void GetComponents<T>(List<T> result) { result.Clear(); }')
-$cs += Slice $stub 'private static Peer Member(' 'private static Projectile Shot('
-$cs += Member $r 'private bool ClientRecoveryBlocked'
-$cs += Slice $s 'private const byte MsgPlayerShots' 'private void MarkTeammateShotEnded('
-$cs += (Get-TestMember -Index $index -Id 'F:EtgMultiplayer.EtgMultiplayerPlugin.pendingTransportRecovery').Source + [char]10
-$cs += Slice $s 'private const float PlayerShotReplayWindow' 'private float playerShotModelDiagAt'
-$cs += Slice $s 'private const float PlayerShotModelKeepaliveSeconds' 'private static class PlayerShotModel'
-$cs += Slice $s 'private enum PlayerShotSendDecision' 'private bool PlayerShotModelModuleCharged('
-foreach ($m in @('private static ulong PlayerShotKey(', 'private static tk2dBaseSprite PlayerShotSprite(',
-        'private static void ReadLocalPlayerShot(', 'private byte[] BuildPlayerShotPacket(', 'private void ForgetLocalPlayerShot(')) {
-    $cs += Member $s $m
-}
-$cs += Slice $l 'private const int PlayerShotHeaderSize' 'private bool TryPlayerShotOwner('
-$cs += Slice $l 'private bool PrepareLocalPlayerShotOwner(' 'private const int SourceClockTraceCapacity'
 # Reuse only C# fixture text, never execute the R15C script. Supply moving model-eligible samples
 # and keep its real packed-packet decoder, per-ID / per-destination accounting and stress assertions.
 $old = Read 'etg-test-lab/offline/Gameplay/test_r15_c_playershotproducti.ps1'
-$fixture = Slice $old 'private sealed partial class Peer {' 'public static int Run()'
+$fixture = Slice $old 'internal sealed partial class Peer {' 'public static int Run()'
 $fixture = $fixture.Replace((Slice $fixture 'Projectile ResolvePlayerShotPrefab(' 'static void Check('), @'
 static bool linear;
         static readonly Projectile prefab = new Projectile();
@@ -112,14 +50,28 @@ $cs += $fixture
 $cs += Slice $floor '[System.Runtime.InteropServices.StructLayout(' 'partial void CheckClientPlayerReadyForFloorLoad('
 $cs += Slice $floor 'private const uint VisualReadyTag' '// #12-D3：席位保留掩码'
 $cs += Member $floor 'private bool LobbySeatReadyBindingMatches('
+$cs += (Slice $floor 'private const byte MsgFloorReady =' ';') + ';'
+$cs += (Slice $mod 'private const int PacketSize =' ';') + ';'
 $cs += Member $mod 'private static void WritePacketHeader('
-$cs += Slice $world 'private readonly uint[] compatVisualBindings' 'private void HandleClientWorldPacket('
-$cs += Member $unity 'private void ClearCompatPersistentVisualSlot('
-$cs += Slice $unity 'private void HandleCompatPersistentVisualUplink(' 'private void TickCompatPersistentVisuals('
+$cs += Slice $world 'private readonly uint[] compatVisualBindings' 'private sealed class PersistentVisualUnityContext'
+$cs += Member $world 'private void ClearCompatPersistentVisualSlot('
+$cs += Slice $world 'private void HandleCompatPersistentVisualUplink(' 'private void TickCompatPersistentVisuals('
+$cs += Slice $world 'private bool AcceptCompatVisualOrigin(' 'private void HandleClientWorldPacket('
+$cs += 'sealed class PersistentVisualUnityContext : ICompatPersistentVisualOrigins, ICompatPersistentVisualHost {'
+$cs += Slice $world 'private readonly EtgMultiplayerPlugin plugin;' 'public Transform ResolveAttachParent('
+$cs += @'
+            public bool AttachOrUpdateVisual(byte slot, uint id, object asset, ref CompatPersistentVisualRecord record) { return true; }
+            public void DetachVisual(byte slot, uint id) {}
+            public void ClearSlotVisuals(byte slot) {}
+            public void ClearAllVisuals() {}
+        }
+        uint localOriginBinding { get { return localBinding; } }
+'@
 $cs += 'void TickReady() {' + (Slice $floor 'byte[] ready = BuildVisualFloorReady();' 'if (mySlot != 0 && !clientRecoveryRequired') + '}' + [char]10
 $cs += (Get-B09Wire403) + [char]10 + $readyShape + [char]10
 $cs += @'
         static void ReadyShape() {
+            Check(PacketSize == 24 && MsgFloorReady == 12, "Ready wire");
             foreach (int size in new int[] { 8, 23, 24, 25, 31, 32, 33, 1164, 1200, 1201 }) {
                 byte[] p = new byte[size], wrapped = new byte[size + 17];
                 Array.Copy(BitConverter.GetBytes(WireProtocol.Magic), p, 4);
@@ -131,9 +83,7 @@ $cs += @'
                     && valid == (size >= PacketSize), "Review Ready compatibility");
             }
         }
-        const int PacketSize = 24;
-        const byte MsgFloorReady = 12;
-        private sealed partial class Peer {
+        internal sealed partial class Peer {
             public int loadedFloor, floorReplayedFloor;
             public float lastRx;
             public uint layoutHash;
@@ -347,12 +297,14 @@ $cs += @'
         static void ReadyAndRepair() {
             Time.unscaledTime=1;
             var h=Host(); var c=Client(1); var observer=Client(2);
+            foreach (var node in new[] {h,c,observer})
+                node.compatPersistentVisualController=Controller(new PersistentVisualUnityContext(node));
             h.link=c; c.link=h; observer.link=h;
             var own=c.EnsureCompatPersistentVisualController();
             var p=h.remotePlayers[1];
             Local(own,1,1); // drop the original uplink
             var ready = c.BuildVisualFloorReady();
-            Check(ready.Length==32 && ready[5]==1 && BitConverter.ToUInt32(ready,16)==12345
+            Check(ready.Length==32 && ready[5]==1 && ready[7]==6 && BitConverter.ToUInt32(ready,16)==12345
                 && BitConverter.ToUInt32(ready,20)==0 && BitConverter.ToUInt32(ready,28)==11, "Ready capability");
             foreach(int offset in new int[]{5,8,12,16,28}) {
                 byte[] wrong=(byte[])ready.Clone(); wrong[offset]++;
@@ -364,7 +316,12 @@ $cs += @'
                 && h.lastKind==4 && c.lastKind==5 && h.relays==0 && own.PagedHost && Has(h.compatPersistentVisualController,1,1),"lost first uplink");
             h.link=observer; observer.TickReady();
             var view=observer.compatPersistentVisualController;
-            Check(Has(view,1,1) && h.chest==2 && h.cart==2,"observer baseline");
+            Check(Has(view,1,1) && h.chest==2 && h.cart==2 && h.lastKind==6
+                && observer.compatVisualBindings[1]==11,"observer bound baseline");
+            var delayed=Pages(h.compatPersistentVisualController);
+            observer.remotePlayers[1].originBinding=21;
+            Check(!view.ApplyFromHost(delayed[0],2,255),"stale bound page");
+            observer.remotePlayers[1].originBinding=11;
             byte[] drop; Check(own.TryLocalDetach(1,1,255,out drop),"lost final detach");
             h.link=c; c.TickReady();
             Check(c.visualSends==1 && Has(h.compatPersistentVisualController,1,1),"throttled");
@@ -451,13 +408,13 @@ $cs += @'
             h.blocked=0;
             for(int i=0;i<3 && e.GetTarget(2).lastFrameSentAt<anchor;i++) h.Render(20);
             Check(e.GetTarget(2).lastFrameSentAt > anchor && e.GetTarget(0).lastFrameSentAt==anchor
-                && e.sendDecision == PlayerShotSendDecision.None && h.firstSlot==3 && h.packets==1,"shared anchor starved retry");
+                && e.sendDecision == (byte)PlayerShotSendDecision.None && h.firstSlot==3 && h.packets==1,"shared anchor starved retry");
             Check(Time.unscaledTime-anchor < .25f,"late retry");
             Console.WriteLine("MODEL asymmetric WouldBlock / no false renewal / shared decision=None / independent retry PASS");
         }
         public static int Run() {
             Check(Wire403.Revision == 255 && Wire403.CompatibilityRevision == 403, "ad05db88 protocol");
-            Check(WireProtocol.Revision == 255 && WireProtocol.CompatibilityRevision == 410
+            Check(WireProtocol.Revision == 255 && WireProtocol.CompatibilityRevision == 415
                 && PlayerShotProductionScanBudget == 256 && PlayerShotSendBudget == 12 && Warm >= 5000,"protocol/budget");
             registry.Register(LongKey,new object()); registry.Register(MidKey,new object()); registry.Register("v:q",new object());
             int tests=0, failures=0;
@@ -481,35 +438,6 @@ $cs += @'
             return failures;
         }
     }
-    static class SourceClock {
-'@
-$cs += [char]10 + (Member $clock 'internal static uint ToMillis(') + (Member $clock 'internal static float ToSeconds(')
-$cs += '}}' + [char]10
-$cs += Slice $wire 'namespace EtgMultiplayer' 'public struct WireSessionKey'
-$cs += (Slice $wire 'public struct WireEnvelope' 'public sealed class RemotePoseGate') + '}' + [char]10
-$cs += $production.Substring($production.IndexOf('namespace EtgMultiplayer'))
-
-$cs = $cs -creplace '((?:class|struct) PlayerShot\b[^{]*\{)', '$1 public bool derivedVisual;'
-$csc = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
-$dir = Join-Path ([IO.Path]::GetTempPath()) ('.r17a-' + [guid]::NewGuid().ToString('N'))
-$source = Join-Path $dir 'Fixture.cs'
-$dll = Join-Path $dir 'Fixture.dll'
-$oldTemp, $oldTmp = $env:TEMP, $env:TMP
-New-Item -ItemType Directory -Path $dir -ErrorAction Stop | Out-Null
-try {
-    $env:TEMP = $env:TMP = $dir
-    [IO.File]::WriteAllText($source,$cs,[Text.UTF8Encoding]::new($true))
-    & $csc /nologo /langversion:5 /utf8output /target:library /optimize+ '/nowarn:0649,0414,0169' "/out:$dll" $source (Resolve-EtgmSrc $root 'EtgMultiplayerProjectileWire.cs') (Resolve-EtgmSrc $root 'EtgMultiplayerCompatPersistentVisual.cs') (Resolve-EtgmSrc $root 'EtgMultiplayerPacketSlice.cs')
-    if ($LASTEXITCODE) { throw "csc exit $LASTEXITCODE" }
-    $assembly = [Reflection.Assembly]::Load([IO.File]::ReadAllBytes($dll))
-    $type = $assembly.GetType('EtgMultiplayer.EtgMultiplayerPlugin', $true)
-    $failures = $type::Run()
-    if ($failures) { throw "R17A failures=$failures" }
-} finally {
-    $env:TEMP, $env:TMP = $oldTemp, $oldTmp
-    if ((Get-Item -LiteralPath $dir -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'scratch replaced' }
-    foreach ($item in @($source,$dll)) {
-        if ([IO.File]::Exists($item)) { [IO.File]::Delete($item) }
-    }
-    [IO.Directory]::Delete($dir)
 }
+'@
+Invoke-ShotFixture 'R17A'

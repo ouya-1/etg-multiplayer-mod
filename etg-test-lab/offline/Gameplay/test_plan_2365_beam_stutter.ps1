@@ -20,9 +20,8 @@ CheckPath $relay
 CheckPath $meshes
 CheckPath $proto
 $protocol = [IO.File]::ReadAllText($proto)
-if ($protocol -notmatch '(?m)^\s*public const byte Revision\s*=\s*255;' -or
-    $protocol -notmatch '(?m)^\s*public const int CompatibilityRevision\s*=\s*414;') {
-    throw 'Expected wire 255 / compatibility 414'
+if ($protocol -notmatch '(?m)^\s*public const byte Revision\s*=\s*255;') {
+    throw 'Expected wire 255'
 }
 $mesh = [IO.File]::ReadAllText($meshes)
 function Slice([string]$from, [string]$until) {
@@ -96,6 +95,7 @@ class BeamTest {
     class Mathf { public static float Abs(float x) { return Math.Abs(x); } }
     static bool IsFinite(float x) { return CompatBeamMeshCodec.IsFinite(x); }
     class GameObject { public int layer=6; public bool activeInHierarchy=true; }
+    class Projectile {}
     class Shader {
         public int reads;
         public string name { get { reads++; return "Brave/LitTk2dCustomFalloffTintableTiltedCutoutEmissive"; } }
@@ -260,7 +260,7 @@ class BeamTest {
         acceptOwner=false;
         Check(!Receive(lastStraight),"missing owner");
         acceptOwner=true; mySlot=1;
-        Console.WriteLine("PASS wire 255/414: straight/generic parity, ownership, stale and malformed input");
+            Console.WriteLine("PASS wire 255: straight/generic parity, ownership, stale and malformed input");
         Hot(256);
         PlayerMeshFrame frame=local.frame;
         Vector3[] v=frame.vertices; Vector2[] uv=frame.uv; Color32[] c=frame.colors;

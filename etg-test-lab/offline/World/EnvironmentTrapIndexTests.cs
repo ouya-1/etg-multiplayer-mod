@@ -121,7 +121,7 @@ namespace EtgMultiplayer
         private void ApplyModuleRevisionAck(ClientEnvironmentRequest request, byte[] packet) { }
         private void ApplyChestAcquisition(byte[] packet, uint txn) { throw new InvalidOperationException("trap sent chest action"); }
         private void ClearPredictedCheeseEat(byte[] packet, int id) { }
-        private void RecordKnownUnknownBreakable(byte[] packet, int id) { throw new NotSupportedException(); }
+        private void RecordKnownUnknownBreakable(byte[] packet, int id, bool timedOut = false) { throw new NotSupportedException(); }
         private void ReplayRejectedModuleTrigger(ClientEnvironmentRequest request) { throw new NotSupportedException(); }
         private void EnvironmentLogThrottled(string key, string message) { }
         private int switchPublications;

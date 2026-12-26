@@ -5,16 +5,30 @@ namespace UnityEngine
 {
     public class Object
     {
-        public bool destroyed; public static bool ThrowInstantiate;
-        public static GameObject Instantiate(GameObject source) { if(ThrowInstantiate)throw new InvalidOperationException("native boundary");return source; }
+        public bool destroyed; public static bool ThrowInstantiate, instantiatedActive;
+        public static GameObject Instantiate(GameObject source) { instantiatedActive=source.activeSelf;if(ThrowInstantiate)throw new InvalidOperationException("native boundary");return source; }
         public static void Destroy(Object obj) { obj.destroyed=true; }
+        public static void DestroyImmediate(Object obj) { obj.destroyed=true; }
     }
     public class MonoBehaviour : Object { public bool enabled=true; }
-    public class Transform { public Quaternion localRotation; public Vector3 position; }
-    public struct Vector3 { public float x,y,z;public Vector3(float x,float y,float z){this.x=x;this.y=y;this.z=z;} }
+    public class Transform { public Quaternion localRotation,rotation; public Vector3 position; public Transform parent; }
+    public struct Vector3
+    {
+        public float x,y,z;public Vector3(float x,float y,float z){this.x=x;this.y=y;this.z=z;}
+        public Vector2 XY() { return new Vector2(x,y); }
+        public static implicit operator Vector2(Vector3 value) { return value.XY(); }
+        public static Vector3 operator +(Vector3 first,Vector3 second) { return new Vector3(first.x+second.x,first.y+second.y,first.z+second.z); }
+        public Vector3 Quantize(float quantum) { throw new NotSupportedException(); }
+    }
+    public class Renderer : Object { public bool enabled; public Material material; }
+    public class Material : Object { public Shader shader; }
+    public class Shader : Object { public string name; }
     public class GameObject : Object
     {
         public string name;public Transform transform = new Transform();public List<Object> components=new List<Object>();
+        public bool activeSelf=true;
+        public bool activeInHierarchy { get { return activeSelf; } }
+        public void SetActive(bool active) { activeSelf=active; }
         public T GetComponent<T>() where T:class { return GetComponentInChildren<T>(true); }
         public T GetComponentInChildren<T>(bool include) where T:class { foreach(Object o in components)if(o is T)return o as T;return null; }
         public T[] GetComponentsInChildren<T>(bool include) where T:class { var result=new List<T>();foreach(Object o in components)if(o is T)result.Add(o as T);return result.ToArray(); }
@@ -23,12 +37,18 @@ namespace UnityEngine
     public class Collider2D : Object { public bool enabled=true; }
     public class Rigidbody : Object { public bool isKinematic,detectCollisions=true; }
     public class Rigidbody2D : Object { public bool isKinematic,simulated=true; }
-    public struct Quaternion { public static Quaternion Euler(float x,float y,float z) { return new Quaternion(); } }
+    public struct Quaternion
+    {
+        public float degrees;
+        public static Quaternion identity;
+        public static Quaternion Euler(float x,float y,float z) { return new Quaternion { degrees=z }; }
+    }
     public static class Time { public static float unscaledTime, time; }
     public struct Vector2
     {
         public float x,y; public Vector2(float x,float y) { this.x=x;this.y=y; }
         public static Vector2 zero { get { return new Vector2(); } }
+        public Vector3 ToVector3ZisY() { return new Vector3(x,y,y); }
         public float sqrMagnitude { get { return x*x+y*y; } }
         public float magnitude { get { return (float)Math.Sqrt(sqrMagnitude); } }
         public Vector2 normalized { get { return this / magnitude; } }
@@ -48,17 +68,45 @@ namespace UnityEngine
         public static float Min(float a,float b) { return Math.Min(a,b); }
         public static int Min(int a,int b) { return Math.Min(a,b); }
         public static int Max(int a,int b) { return Math.Max(a,b); }
+        public static int Clamp(int value,int low,int high) { return Math.Max(low,Math.Min(value,high)); }
         public static int Abs(int a) { return Math.Abs(a); }
         public static float Lerp(float a,float b,float f) { return a+(b-a)*Math.Max(0,Math.Min(1,f)); }
     }
 }
 public static class BraveTime { public static float ScaledTimeSinceStartup; }
-public class tk2dBaseSprite : MonoBehaviour { }
+public class tk2dSpriteCollectionData { public object[] spriteDefinitions; }
+public class tk2dBaseSprite : MonoBehaviour
+{
+    public tk2dSpriteCollectionData Collection;
+    public int spriteId;
+    public bool FlipX,FlipY;
+    public float HeightOffGround;
+    public Vector2 WorldCenter;
+    public GameObject gameObject;
+    public Transform transform;
+    public Renderer renderer;
+    public void SetSprite(int id) { spriteId=id; }
+    public void SetSprite(tk2dSpriteCollectionData atlas,int id) { Collection=atlas;spriteId=id; }
+    public void UpdateZDepth() { }
+    public void AttachRenderer(tk2dBaseSprite other) { throw new NotSupportedException(); }
+}
+public class AIShooter : MonoBehaviour { }
+public class BabyDragunController { }
+public class HoveringGunController { }
+public class KageBunshinController : MonoBehaviour { public PlayerController Owner; public tk2dBaseSprite sprite; }
+public static class ResourceCache { public static object Acquire(string key) { throw new NotSupportedException(); } }
+public class SpawnManager
+{
+    public static bool HasInstance;
+    public static SpawnManager Instance;
+    public static List<Transform> PoolManager;
+    public static GameObject SpawnVFX(GameObject prefab) { throw new NotSupportedException(); }
+}
 public class tk2dSpriteAnimator : MonoBehaviour { public tk2dSpriteAnimation Library; }
 public class tk2dSpriteAnimation { public tk2dSpriteAnimationClip[] clips; }
 public class SpeculativeRigidbody : MonoBehaviour { public bool CollideWithOthers=true,CollideWithTileMap=true; }
 public class PhysicsEngine { public static bool HasInstance=true;public static PhysicsEngine Instance=new PhysicsEngine();public void Deregister(SpeculativeRigidbody b){} }
-public class tk2dSpriteAnimationFrame { }
+public class tk2dSpriteAnimationFrame { public tk2dSpriteCollectionData spriteCollection; public int spriteId; }
 public class tk2dSpriteAnimationClip
 {
     public enum WrapMode { Loop,Once,Single,RandomFrame,PingPong,LoopSection }
@@ -73,6 +121,8 @@ public class PickupObject : MonoBehaviour
     public List<UnityEngine.Object> components=new List<UnityEngine.Object>();
     public T[] GetComponents<T>() where T:class
     { var found=new List<T>();foreach(UnityEngine.Object o in components)if(o is T)found.Add(o as T);return found.ToArray(); }
+    public void GetComponents<T>(List<T> results) where T:class
+    { results.Clear();foreach(UnityEngine.Object component in components)if(component is T)results.Add((T)(object)component); }
 }
 public class PassiveItem : PickupObject { }
 public class Gun : PickupObject { }
@@ -81,6 +131,9 @@ public class PlayerOrbitalItem : PassiveItem
 {
     public PlayerOrbital OrbitalPrefab;
     public GameObject UpgradeOrbitalPrefab;
+    public PlayerOrbitalFollower OrbitalFollowerPrefab;
+    public GameObject UpgradeOrbitalFollowerPrefab;
+    public bool HasUpgradeSynergy;
     protected GameObject m_extantOrbital;
     protected bool m_synergyUpgradeActive;
     public PlayerOrbitalItem() { PickupObjectId=10; }
@@ -96,7 +149,7 @@ public class CompanionItem : PassiveItem
     public PlayerOrbitalItem OverridePlayerOrbitalItem;
     public GameObject ExtantCompanion;
 }
-public class PlayerOrbitalFollower : MonoBehaviour { }
+public class PlayerOrbitalFollower : MonoBehaviour { public GameObject gameObject; }
 public class OrbitalSynergyProcessor : MonoBehaviour
 {
     public PlayerOrbital OrbitalPrefab;
@@ -107,6 +160,9 @@ public class OrbitalSynergyProcessor : MonoBehaviour
 public class PlayerController
 {
     public List<IPlayerOrbital> orbitals=new List<IPlayerOrbital>();
+    public List<PlayerOrbitalFollower> trailOrbitals=new List<PlayerOrbitalFollower>();
+    public bool IsGhost;
+    public tk2dBaseSprite sprite;
     public List<AIActor> companions=new List<AIActor>();
     public List<PassiveItem> passiveItems=new List<PassiveItem>();
     public GunInventory inventory=new GunInventory();
@@ -125,86 +181,77 @@ public static class PickupObjectDatabase
 }
 namespace EtgMultiplayer
 {
+    internal sealed partial class CompatPickupWireMap
+    {
+        internal CompatPickupWireMap()
+        {
+            foreach(int id in new[]{10,42,43,44,45,51,52,60,61,62,63,64,70,71})
+            { toWire.Add(id,id);fromWire.Add(id,id); }
+        }
+    }
+    internal sealed class RemotePresentation { internal Material ghostMaterial; }
+    internal sealed class GhostBody { internal tk2dBaseSprite sprite; }
+    internal sealed partial class PlayerPresentationRuntime
+    {
+        private static void ReleaseRemoteHollowPresentation(RemotePresentation state) { }
+        internal void CheckOwnerRelease(Action<int> release,Action<bool,string> check)
+        {
+            foreach(int slot in new[]{2,3})
+            {
+                hideSince[slot]=slot;
+                remotePresentations[slot]=new RemotePresentation();
+                lastFlashDamage[slot]=7;
+            }
+            release(2);
+            check(!hideSince.ContainsKey(2),"reconnect releases old hide hysteresis");
+            check(hideSince.ContainsKey(3)&&remotePresentations.ContainsKey(3)&&lastFlashDamage.ContainsKey(3),"presentation release preserves other owners");
+            check(!remotePresentations.ContainsKey(2)&&!lastFlashDamage.ContainsKey(2),"release body and flash");
+        }
+    }
     public struct PeerHandle : IEquatable<PeerHandle>
     {
         public int id; public bool Equals(PeerHandle other) { return id==other.id; }
     }
     public partial class EtgMultiplayerPlugin
     {
-        // Pinned by the runner against src/EtgMultiplayerProtocol.cs (`WireProtocol.Revision`,
-        // read through src/EtgMultiplayerIdentity.cs:24).  The product reads the revision at
-        // runtime; this stub only has to agree with it, and the runner FAILS when it does not.
-        // 2026-10-13: the shared tree moved Revision 131 -> 132 for the companion creator-slot
-        // suffix; 2026-10-20 the #207 batch moved it 132 -> 133 (new additive 0xC4 channel), so this
-        // constant was re-frozen to 133.
         private const byte ProtocolRevision = 133;
         private const uint Magic = 1;
         private class Peer { public int assignedSlot; public uint originBinding=77; public PeerHandle handle; public float lastRx; public int floor=1; }
         private bool IsClient = true, sessionStarted = true;
-        private sealed class BabyHandoff { public byte ownerSlot; public uint companionKey; }
-        private BabyHandoff babyDragunHost, babyDragunView;
+        private readonly CompatPickupWireMap pickupWireMap = new CompatPickupWireMap();
         private byte mySlot = 1;
         private int myFloor=1, hostFloorCounter=1;
         private uint localOriginBinding=88, sessionEpoch=1;
-        // #226/07352da：产品同伴包头改走 LocalOriginBinding()，本夹具补 client 语义 stand-in；#260 解除 133 门后暴露。
         private uint LocalOriginBinding() { return localOriginBinding; }
         private Guid wireSessionId=Guid.NewGuid();
         private PeerHandle manualPeer;
         private readonly Dictionary<int,Peer> remotePlayers = new Dictionary<int,Peer>();
         private readonly Dictionary<PeerHandle,Peer> peers = new Dictionary<PeerHandle,Peer>();
-        private readonly Dictionary<int,Dictionary<uint,CompanionProxy>> companionProxies = new Dictionary<int,Dictionary<uint,CompanionProxy>>();
-        private readonly Dictionary<string,GameObject> companionPrefabs = new Dictionary<string,GameObject>();
-        private readonly HashSet<string> companionPrefabMissing = new HashSet<string>();
-        private readonly List<LocalCompanion> companionLocalLive = new List<LocalCompanion>();
-        private readonly List<LocalCompanion> companionLocalPool = new List<LocalCompanion>();
-        private readonly List<LocalCompanion> companionPublishable = new List<LocalCompanion>();
-        private readonly List<uint> companionRemovedKeys = new List<uint>();
-        private uint nextCompanionKey,companionSequence;
-        private long companionTick,companionSkippedKind,companionSkippedUnidentified;
-        private float companionNextDefinitionAt,companionStateTimer;
-        private bool companionEmptyFollowup;
-        private string companionLastEvent;
-        private long companionStateRejected,companionStateReceived,companionEndsReceived,companionRelayed,
-            companionDefinitionPending,companionPrefabUnresolved,companionEntryOverflow,
-            companionEntriesSent,companionStatesSent,companionEndsSent,companionVariantUnpublishable;
         private List<byte[]> sent = new List<byte[]>();
-        private bool spawningDummy,anchorAvailable=true;
-        private int companionProxiesLive;
-        private long companionSpawned;
-        private readonly List<int> companionScratchSlots=new List<int>();
-        private readonly List<uint> companionScratchKeys=new List<uint>();
-        private readonly Dictionary<int,object> remotePresentations=new Dictionary<int,object>();
-        private readonly Dictionary<int,long> lastFlashDamage=new Dictionary<int,long>();
-        private readonly Dictionary<int,float> hideSince=new Dictionary<int,float>();
-        private int outlineReleases;
-        private void ReleaseRemoteOutline(int slot,string reason,bool force) { outlineReleases++; }
-        // Body material/scarf state is outside the companion projection.
-        private readonly Dictionary<int,bool> metalSkinLast=new Dictionary<int,bool>();
-        private readonly Dictionary<int,object> metalSkinOriginalShader=new Dictionary<int,object>();
-        private void ReleaseScarfMesh(int slot) { }
-        private void SendWorldPacket(byte[] data,PeerHandle h) { sent.Add(data); }
-        private void BroadcastWorldPacket(byte[] data) { sent.Add(data); }
+        private bool anchorAvailable=true;
+        private static void RestoreRemoteGhostFormMaterial(RemotePresentation state) { state.ghostMaterial=null; }
+        private readonly List<string> releases=new List<string>();
+        private void ReleaseRemoteOutline(int slot,string reason,bool count) { releases.Add("outline:"+slot+":"+reason+":"+count); }
+        private void ReleaseScarfMesh(int slot) { releases.Add("scarf:"+slot); }
+        private void SendWorldPacket(byte[] data,PeerHandle h) { sent.Add((byte[])data.Clone()); }
+        private void BroadcastWorldPacket(byte[] data) { sent.Add((byte[])data.Clone()); }
         private void LogBoth(string message) { }
-        private int CompanionOwnerSlot() { return IsClient?mySlot:0; }
-        private static string CompanionKindName(byte k) { return k.ToString(); }
-        private static string CompanionIdentity(LocalCompanion c) { return c.guid; }
         private void LogCompanionEntry(LocalCompanion e,bool s) { }
         private void ReadLocalCompanionState(LocalCompanion e,byte k) { }
         private bool TryCompanionAnchor(int slot,out Vector2 anchor) { anchor=Vector2.zero;return anchorAvailable; }
-        private void SetCompanionProxyVisible(CompanionProxy p,bool v) { p.visible=v; }
         private void ReadCompanionProxySettings(CompanionProxy p,GameObject g) {}
         private void LogCompanionProxy(CompanionProxy p) {}
         private System.Collections.IEnumerator RemoveCompanionBodiesAfterScripts(SpeculativeRigidbody[] bodies) { yield return null; }
         private void StartCoroutine(System.Collections.IEnumerator e) {}
-        private void DriveCompanionProxy(CompanionProxy p,Vector2 v,float dt) {}
+        private static bool IsShadowPlayer(PlayerController owner) { throw new NotSupportedException(); }
+        private void BuildKnifeProxy(CompanionProxy proxy,int spriteId) { throw new NotSupportedException(); }
+        private void DriveClone820(CompanionProxy proxy) { throw new NotSupportedException(); }
+        private void RefreshKnifeShields(PlayerController player,long stamp) { }
         private void RefreshCompanionHoverRegistrations(PlayerController player,long stamp) {}
-        private void ApplyCompanionHoverRecord(CompanionProxy proxy,byte flags,byte[] data,int defOffset,int defLength) {}
+        private void ApplyCompanionHoverRecord(CompanionProxy proxy,byte flags,int gun,int sprite,float aim,float relX,float relY,byte index,byte kind) { throw new NotSupportedException(); }
         private bool TryCompanionHoverAnchor(int slot,out Vector2 root) { root=Vector2.zero;return anchorAvailable; }
         private void DriveCompanionHoverProxy(CompanionProxy proxy,Vector2 root,float dt) {}
-        private void DestroyCompanionProxy(Dictionary<uint,CompanionProxy> map,uint key,CompanionProxy p,string why)
-        { p.go=null; if(map!=null)map.Remove(key); }
-        private void ClearCompanionSlot(int slot,string why) { companionProxies.Remove(slot); }
-        private void ReleasePlayerCosmicBody(int slot) { }
+        private void ReleasePlayerCosmicBody(int slot) { releases.Add("cosmic:"+slot); }
         private static int checks,failures;
         private static void Check(bool okay,string name) { checks++;if(!okay)failures++;Console.WriteLine((okay?"PASS ":"FAIL ")+name); }
         private static void Case(string name,Action body) { try{body();}catch(Exception e){Check(false,name+" "+e.GetType().Name+": "+e.Message);} }
@@ -280,11 +327,26 @@ namespace EtgMultiplayer
                 Check(!CompanionsWire.IsStateShape(d,ProtocolRevision),"truncated actor record rejected without exception");
             });
             Case("baby handoff ownership",delegate {
-                var p=Client();p.babyDragunView=new BabyHandoff{ownerSlot=0,companionKey=1};
-                p.HandleCompanionState(State(1,1,1,77));Check(!p.Has(),"F4 view does not recreate the transferred companion");
-                p.HandleCompanionState(State(2,1,1,77,2));Check(p.Has(2),"another companion key is unaffected by F4");
-                p=Client();p.babyDragunHost=new BabyHandoff{ownerSlot=0,companionKey=1};
-                p.HandleCompanionState(State(1,1,1,77));Check(!p.Has(),"F4 host identity suppresses the same old companion key");
+                foreach(bool client in new[]{true,false})
+                {
+                    var peer=Client();peer.IsClient=client;peer.mySlot=(byte)(client?1:0);
+                    peer.remotePlayers[2]=new Peer();
+                    peer.babyDragunState.babyDragunSession=peer.wireSessionId;
+                    peer.babyDragunState.babyDragunEpoch=peer.sessionEpoch;
+                    peer.babyDragunState.babyDragunFloor=1;
+                    peer.babyDragunState.babyDragunClient=client;
+                    peer.babyDragunLives.Add(new BabyDragunLife{ownerSlot=2,ownerBinding=77,companionKey=1});
+                    byte[] converted=State(1,1,1,77);converted[5]=2;
+                    peer.HandleCompanionState(converted);
+                    Check(peer.companionCursors.ContainsKey(2)&&!peer.companionProxies.ContainsKey(2),"F4 transferred key stays retired client="+client);
+                    byte[] other=State(2,1,1,77,2);other[5]=2;
+                    peer.HandleCompanionState(other);
+                    Check(peer.companionProxies[2].ContainsKey(2),"another companion key is unaffected by F4");
+                    peer.remotePlayers[2]=new Peer{originBinding=99};
+                    byte[] replacement=State(1,1,1,99);replacement[5]=2;
+                    peer.HandleCompanionState(replacement);
+                    Check(peer.companionProxies[2].ContainsKey(1),"old F4 ownership never suppresses a replacement binding");
+                }
             });
             Case("first and duplicate",delegate {
                 var p=Client();p.HandleCompanionState(State(2,2,1,77));Check(p.Has(),"first identity applied");
@@ -592,8 +654,6 @@ namespace EtgMultiplayer
                 PickupObjectDatabase.byId.Clear();
             });
             // 合法 "p1" 的**完整接收链**正控：模板/live 独立，走产品**默认**开关
-            // （`companionExtendedVariantWireEnabled = ProtocolRevision >= CompanionVariantWireRevision`，
-            // 本夹具把 `ProtocolRevision` 钉在 133），**不经任何手工置位**。链路必须真的经过
             // `RefreshLocalCompanions -> SendCompanionState -> HandleCompanionState` 才构造代理，
             // 而不是拿变体直接调解析器；构造出来的对象必须是**第二槽**那一具，第一槽不得顶替。
             Case("legal p1 survives the full receive chain on the product default",delegate {
@@ -610,7 +670,7 @@ namespace EtgMultiplayer
                 LiveProcessor(gun,1).Bind(orbital.gameObject,t1.OrbitalPrefab);
                 owner.inventory.AllGuns.Add(gun);owner.orbitals.Add(orbital);
                 Check(EtgMultiplayerPlugin.companionExtendedVariantWireEnabled,
-                    "the product default enables the extended form at protocol 133");
+                    "the product default enables the extended form at protocol "+ProtocolRevision);
                 host.RefreshLocalCompanions();
                 Check(host.companionLocalLive.Count==1&&host.companionLocalLive[0].itemId==60
                     &&host.companionLocalLive[0].guid=="p1",
@@ -636,6 +696,16 @@ namespace EtgMultiplayer
                 receiver.HandleCompanionState(host.sent[host.sent.Count-1]);
                 Check(receiver.companionProxies[2][key].lastStateAt==11,
                     "renewal refreshes the legal p1 proxy without rebuilding identity");
+                var current=receiver.companionProxies[2][key];
+                byte[] invalid=CompanionsForTest.BuildStateForTest(2,ProtocolRevision,1,new[]{key},new byte[]{2},
+                    new byte[]{0},new byte[]{0},new byte[]{0},new bool[]{true},new string[]{""},new int[]{999});
+                ProjectileWire.WriteUInt32(invalid,8,++host.companionSequence);
+                ProjectileWire.WriteUInt32(invalid,16,host.localOriginBinding);
+                Check(CompanionsWire.IsStateShape(invalid,ProtocolRevision),"unknown pickup is structurally valid");
+                receiver.HandleCompanionState(invalid);
+                Check(receiver.companionStateRejected==1&&ReferenceEquals(current,receiver.companionProxies[2][key])
+                    &&current.itemId==60&&ReferenceEquals(current.go,t1.OrbitalPrefab.gameObject)&&!current.go.destroyed,
+                    "unknown pickup cannot replace or destroy a live owner");
                 host.companionRemovedKeys.Add(key);host.SendCompanionEnds();
                 receiver.HandleCompanionEnds(host.sent[host.sent.Count-1]);
                 Check(!receiver.companionProxies.ContainsKey(2),
@@ -659,7 +729,6 @@ namespace EtgMultiplayer
                 // 旧 4 字节形式在这件物品上解出的是**第一个**非空 processor，而命中的是第二个
                 // ⇒ 两者不是同一具 ⇒ 旧形式会画错。放行开关没开时，这条身份的唯一正确处置是
                 // **不上线**（计数可见），而不是退回旧形式让对端挑一个别的可见对象顶上。
-                // 131 语义必须**显式**关掉扩展形式：产品默认由协议号派生（本夹具 133 ⇒ 默认开），
                 // 不能再依赖别处泄漏下来的 false 来冒充"默认关闭"。
                 bool extendedWasEnabled=EtgMultiplayerPlugin.companionExtendedVariantWireEnabled;
                 EtgMultiplayerPlugin.companionExtendedVariantWireEnabled=false;
@@ -879,10 +948,23 @@ namespace EtgMultiplayer
                 Check(q.frame==3,"once clip holds last frame");
             });
             Case("orbital clock",delegate {
-                var p=Client();var q=new CompanionProxy{go=new GameObject(),kind=2,orbitRadius=3,orbitSpeed=90,wireAngle=0};
-                BraveTime.ScaledTimeSinceStartup=0;p.DriveCompanionOrbital(q,Vector2.zero,0);
-                for(int i=1;i<=60;i++){BraveTime.ScaledTimeSinceStartup=i/60f;p.DriveCompanionOrbital(q,Vector2.zero,1f/60);}
-                Check(Math.Abs(q.pos.x)<.2&&q.pos.y>2.8,"one sample free-runs orbit without perframe phase drag");
+                var owner=Client();
+                BraveTime.ScaledTimeSinceStartup=0;
+                RegisterTemplate(new PlayerOrbitalItem{OrbitalPrefab=new PlayerOrbital()},10);
+                byte[] sample=CompanionsForTest.BuildStateForTest(0,ProtocolRevision,1,new uint[]{1},new byte[]{2},
+                    new byte[]{0},new byte[]{0},new byte[]{0},new bool[]{true},new string[]{""},new int[]{10});
+                ProjectileWire.WriteSingle(sample,CompanionsWire.StateHeader+10,3f);
+                ProjectileWire.WriteSingle(sample,CompanionsWire.StateHeader+14,4f);
+                owner.HandleCompanionState(sample);
+                var proxy=owner.Proxy();proxy.orbitSpeed=90;
+                for(int tick=1;tick<=60;tick++)
+                {
+                    BraveTime.ScaledTimeSinceStartup=tick/60f;
+                    Time.unscaledTime=10f+tick/60f;
+                    owner.TickCompanionProxies(1f/60);
+                }
+                Check(Math.Abs(proxy.go.transform.localRotation.degrees-90)<.01,"one sample free-runs orbit without perframe phase drag");
+                Check(proxy.go.transform.position.x==3&&proxy.go.transform.position.y==4,"rotation does not invent a new owner position");
             });
             Case("sender namespace",delegate {
                 var p=Client();p.companionLocalLive.Add(new LocalCompanion { key=1, kind=CompanionKindActor });
@@ -900,17 +982,20 @@ namespace EtgMultiplayer
                 var collider=new Collider();var collider2=new Collider2D();var rigidbody=new Rigidbody();var rigidbody2=new Rigidbody2D();
                 var gameplay=new MonoBehaviour();var body=new SpeculativeRigidbody();
                 go.components.AddRange(new UnityEngine.Object[]{a,child,collider,collider2,rigidbody,rigidbody2,gameplay,body});
-                p.spawningDummy=true;p.BuildCompanionProxy(new CompanionProxy(),go);
+                p.enemyReplicaAdmission.BeginDummySpawn();p.BuildCompanionProxy(new CompanionProxy(),go);
+                Check(!UnityEngine.Object.instantiatedActive&&go.activeSelf,"instantiate inactive and restore prefab");
                 Check(!a.enabled&&!child.enabled,"all descendant animators disabled");
                 Check(!collider.enabled&&!collider2.enabled,"all colliders disabled before deferred destruction");
                 Check(!rigidbody.detectCollisions&&!rigidbody2.simulated,"rigidbodies cannot participate before destruction");
                 Check(!gameplay.enabled&&!body.enabled&&!body.CollideWithOthers&&!body.CollideWithTileMap,"native gameplay and speculative collisions disabled");
-                Check(p.spawningDummy,"nested construction restores previous scope");
-                p.spawningDummy=true;
+                Check(p.enemyReplicaAdmission.IsSpawningDummy,"nested construction restores previous scope");
                 UnityEngine.Object.ThrowInstantiate=true;bool threw=false;
                 try{p.BuildCompanionProxy(new CompanionProxy(),go);}catch(InvalidOperationException){threw=true;}
                 finally{UnityEngine.Object.ThrowInstantiate=false;}
-                Check(threw&&p.spawningDummy,"exception preserves caller scope and propagates");
+                Check(threw&&p.enemyReplicaAdmission.IsSpawningDummy&&go.activeSelf,"exception preserves caller scope and propagates");
+                p.enemyReplicaAdmission.EndDummySpawn();
+                p.BuildCompanionProxy(new CompanionProxy(),new GameObject());
+                Check(!p.enemyReplicaAdmission.IsSpawningDummy,"outer construction closes its own scope");
             });
             Case("lifetime",delegate {
                 var p=Client();p.HandleCompanionState(State(1,1,1,77));Time.unscaledTime=12;p.TickCompanionProxies(.1f);
@@ -923,11 +1008,9 @@ namespace EtgMultiplayer
                 Check(!p.Has(),"floor boundary removes prior namespace immediately");
             });
             Case("presentation release",delegate {
-                var p=Client();p.hideSince[2]=1;p.hideSince[3]=2;p.remotePresentations[2]=new object();p.lastFlashDamage[2]=7;
-                p.ReleasePresentation(2);
-                Check(!p.hideSince.ContainsKey(2),"reconnect releases old hide hysteresis");
-                Check(p.hideSince.ContainsKey(3),"presentation release preserves other owners");
-                Check(!p.remotePresentations.ContainsKey(2)&&!p.lastFlashDamage.ContainsKey(2)&&p.outlineReleases==1,"release body flash and outline");
+                var owner=Client();
+                owner.playerPresentationRuntime.CheckOwnerRelease(owner.ReleasePresentation,Check);
+                Check(string.Join(",",owner.releases)=="cosmic:2,scarf:2,outline:2:peer-gone:True","release only the selected owner's body, scarf and outline once");
             });
             Console.WriteLine("OWNED checks="+checks+" failures="+failures+" nativeUnityExecution=false");
             return failures==0?0:1;

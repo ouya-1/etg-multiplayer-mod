@@ -14,7 +14,7 @@
 #     the phase/frame-table/attack evidence this ticket needs;
 #   * the analyzer carries the frozen rule and the four window names.
 [CmdletBinding()]
-param([Parameter(Mandatory)][string]$Out)
+param([string]$Out)
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required' }
 $script:checks = 0
@@ -31,19 +31,21 @@ function Get-Parsed([string]$Path) {
     return $ast
 }
 $project = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
-$Out = [IO.Path]::GetFullPath($Out)
-$buildRoot = [IO.Path]::GetFullPath((Join-Path $project 'build')) + '\'
-if (-not $Out.StartsWith($buildRoot, [StringComparison]::OrdinalIgnoreCase) -or (Test-Path -LiteralPath $Out)) {
-    throw 'Options output must be a fresh build child.'
-}
-$ancestor = [IO.DirectoryInfo]::new([IO.Path]::GetDirectoryName($Out))
-while ($null -ne $ancestor) {
-    if ($ancestor.Exists -and ($ancestor.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-        throw 'Options output has a reparse ancestor.'
+if ($Out) {
+    if ($env:ETGM_TEST_TEMP_OUTPUT -eq '1') { throw 'Isolated options checks run in memory without -Out.' }
+    $buildRoot = [IO.Path]::GetFullPath((Join-Path $project 'build')) + '\'
+    $Out = [IO.Path]::GetFullPath($Out)
+    if (-not $Out.StartsWith($buildRoot, [StringComparison]::OrdinalIgnoreCase) -or (Test-Path -LiteralPath $Out)) {
+        throw 'Options output must be a fresh build child.'
     }
-    $ancestor = $ancestor.Parent
+    $ancestor = [IO.DirectoryInfo]::new([IO.Path]::GetDirectoryName($Out))
+    while ($null -ne $ancestor) {
+        if ($ancestor.Exists -and ($ancestor.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw 'Options output has a reparse ancestor.'
+        }
+        $ancestor = $ancestor.Parent
+    }
 }
-$null = New-Item -ItemType Directory -Path $Out
 $instance = 'chaingunner-chain-spin'
 $fileToken = $instance.Replace('-', '_')
 $issue = 238
@@ -52,11 +54,11 @@ $wrapperPath = Join-Path $PSScriptRoot ('../../probes/test_' + $fileToken + '_na
 $optionsPath = Join-Path $PSScriptRoot ('test_' + $fileToken + '_options.ps1')
 $runnerPath = Join-Path $PSScriptRoot '../../probes/run_real_play_probe.ps1'
 $probePath = Join-Path $PSScriptRoot '../../probes/RealPlayProbe.cs'
-$arenaPath = Join-Path $PSScriptRoot 'RealPlayProjectileInstanceArena.cs'
-$driverPath = Join-Path $PSScriptRoot 'RealPlayChainGunnerInstance.cs'
+$arenaPath = Join-Path $PSScriptRoot '../../probes/RealPlayProjectileInstanceArena.cs'
+$driverPath = Join-Path $PSScriptRoot '../../probes/RealPlayChainGunnerInstance.cs'
 $analyzerPath = Join-Path $PSScriptRoot 'analyze_chaingunner_frames.py'
 $recordPath = Join-Path $PSScriptRoot ('../../fixtures/projectile-instances/' + $instance + '.json')
-foreach ($required in @($wrapperPath, $optionsPath, $runnerPath, $probePath, $arenaPath, $driverPath, $analyzerPath, $recordPath)) {
+foreach ($required in @($wrapperPath, $optionsPath, $runnerPath, $probePath, $arenaPath, $driverPath, $analyzerPath)) {
     Check (Test-Path -LiteralPath $required -PathType Leaf) ("required entry file exists: " + [IO.Path]::GetFileName($required))
 }
 $wrapperAst = Get-Parsed $wrapperPath
@@ -70,29 +72,13 @@ $arenaText = [string](Get-Content -LiteralPath $arenaPath -Raw)
 $driverText = [string](Get-Content -LiteralPath $driverPath -Raw)
 $analyzerText = [string](Get-Content -LiteralPath $analyzerPath -Raw)
 $optionsText = [string](Get-Content -LiteralPath $optionsPath -Raw)
-$record = Get-Content -LiteralPath $recordPath -Raw | ConvertFrom-Json
-
-# --- 1. Instance record: admitted, bound to #238 and to this wrapper/options/driver/runner.
-Check ($record.schema -eq 1) 'instance record is schema 1'
-Check ($record.issue_id -eq $issue -and $record.native_entry.issue_id -eq $issue) 'instance record is bound to issue 238'
-Check ($record.test_id -ceq $instance -and $record.projectile_id -ceq $projectileId) 'instance record carries this test/projectile identity'
-Check ($record.native_entry.admitted -eq $true -and $record.native_entry.instance -ceq $instance) 'instance record admits this instance'
-Check ($record.native_entry.script -ceq 'etg-test-lab/offline/Gameplay/RealPlayChainGunnerInstance.cs') 'native entry names the chain-gunner driver'
-Check ($record.native_entry.wrapper -ceq ('etg-test-lab/probes/test_' + $fileToken + '_native.ps1')) 'native entry names this wrapper'
-Check ($record.native_entry.options_test -ceq ('etg-test-lab/offline/Gameplay/test_' + $fileToken + '_options.ps1')) 'native entry names these options'
-Check ($record.native_entry.runner -ceq 'etg-test-lab/probes/run_real_play_probe.ps1') 'native entry names the existing real-play runner'
-Check ($record.native_entry.mode_parameter -ceq ('-etgm-projectile-instance ' + $instance)) 'native entry names the exact launch switch'
-Check ([double]$record.native_entry.fixture_health -eq 100.0) 'native entry freezes the fixture health at 100'
-$groups = @($record.native_entry.groups)
-foreach ($group in @('objectExists', 'screenVisible', 'peersSync', 'performance')) {
-    Check ($groups -contains $group) "native entry declares the $group conclusion group"
+$bind = [scriptblock]::Create($wrapperAst.ParamBlock.Extent.Text + "`n`$Attacks")
+Check ((& $bind -ProductPath 'not-read.dll' -Out 'not-created') -eq 10) 'the real wrapper defaults bind without running its body'
+foreach ($invalid in @(@{Attacks=0}, @{Attacks=65}, @{Seconds=2}, @{Seconds=91}, @{TimeoutSeconds=59}, @{Instance='other'})) {
+    $rejected = $false
+    try { $null = & $bind -ProductPath 'not-read.dll' -Out 'not-created' @invalid } catch [Management.Automation.ParameterBindingException] { $rejected = $true }
+    Check $rejected "invalid binding rejected: $($invalid.Keys)=$($invalid.Values)"
 }
-Check ($record.native_entry.attacks -eq 10) 'native entry freezes the N=10 attack count'
-Check ($record.native_entry.seconds -eq 90) 'native entry freezes the 90 s attack window'
-Check ($record.native_entry.status -ceq 'wired_not_run') 'native entry claims no native result'
-Check (-not [string]::IsNullOrEmpty($record.native_entry.player_staging)) 'native entry states the player staging'
-Check (-not [string]::IsNullOrEmpty($record.native_entry.client_window_rule)) 'native entry states the client window rule'
-Check ($record.native_status -ceq 'wired_not_run' -and -not $record.close_eligible) 'the record claims no native pass and is not close eligible'
 
 # --- 2. Wrapper parameter surface and runner argv.
 $parameters = $wrapperAst.ParamBlock.Parameters
@@ -132,12 +118,13 @@ foreach ($pair in $expectedPairs) {
 }
 Check (@($realArgv | Where-Object { $_ -ceq '-ProjectileInstanceArena' }).Count -eq 1) 'the real argv requests the deterministic arena'
 Check (@($realArgv | Where-Object { $_ -ceq '-LaunchGame' }).Count -eq 1 -and
-    @($realArgv | Where-Object { $_ -ceq '-UserAuthorizedLive' }).Count -eq 1) 'the real argv is an authorized live launch'
+    @($realArgv | Where-Object { $_ -ceq '-UserAuthorizedLive' }).Count -eq 1 -and
+    @($realArgv | Where-Object { $_ -ceq '-SaveProtectionWaived' }).Count -eq 1) 'the real argv requires explicit authorization and save waiver'
 Check (@($realArgv | Where-Object { $_ -eq '-ProjectileMotionTrace' }).Count -eq 0) 'the wrapper does not enable motion tracing'
 Check ($wrapperText.Contains('ETGM_FIXTURE_HEALTH') -and $wrapperText.Contains("ETGM_FIXTURE_HEALTH = '100'")) 'the wrapper sets ETGM_FIXTURE_HEALTH=100 for the runner child'
 
 # --- 3. Wrapper product manifest/frozen-input checks and the frozen measurement rule.
-foreach ($marker in @('$manifest.ok', '$manifest.stage', 'RETAINED', 'retained.sha256', 'identityFence.sources.digest', 'identityFence.sources.count')) {
+foreach ($marker in @('$manifest.ok', '$manifest.stage', 'RETAINED', 'retained.path', 'identityFence.sources.count')) {
     Check ($wrapperText.Contains($marker)) "the wrapper validates the manifest field $marker"
 }
 Check ($wrapperText.Contains('fixtureHealthMaximum') -and $wrapperText.Contains('fixtureHealthRestored')) 'the wrapper validates the raised/restored fixture health'
@@ -151,18 +138,29 @@ foreach ($phase in @('prep_load', 'first_attack', 'repeat_attacks', 'tail')) {
 Check ($wrapperText.Contains('gc0') -and $wrapperText.Contains('gc1') -and $wrapperText.Contains('gc2')) 'the wrapper validates the gc0/gc1/gc2 columns'
 Check ($wrapperText.Contains('PSObject.Properties') -and $wrapperText.Contains('conclusion group')) 'the wrapper validates the four conclusion groups by structure'
 Check ($wrapperText.Contains('arenaIdentityOk') -and $wrapperText.Contains('arenaLayoutHash') -and $wrapperText.Contains('arenaEntrance')) 'the wrapper validates the deterministic fixture arena identity'
-Check ($wrapperText.Contains('source-hashes.json') -and $wrapperText.Contains('RealPlayChainGunnerInstance.cs')) 'the wrapper checks the driver/instance record in the run source fence'
+Check ($wrapperText.Contains("'RealPlayChainGunnerInstance.cs'") -and $wrapperText.Contains("'projectile-instance.json'")) 'the wrapper requires both driver and instance inputs'
 
 # --- 4. The wrapper refuses an existing output directory before any product access.
-$existing = Join-Path $Out 'must-not-exist'
-$null = New-Item -ItemType Directory -Path $existing
-$refused = $false
-try {
-    & $wrapperPath -ProductPath 'not-read.dll' -Out $existing
-} catch {
-    $refused = $_.Exception.Message -ceq 'Output must be a fresh build child.'
+$statements = $wrapperAst.EndBlock.Statements
+$gate = @($statements | Where-Object { $_ -is [Management.Automation.Language.IfStatementAst] -and $_.Extent.Text -match '\$Out\.StartsWith' })
+Check ($gate.Count -eq 1 -and $gate[0].Extent.StartOffset -lt $wrapperText.IndexOf('Get-Process -Name EtG') -and
+    $gate[0].Extent.StartOffset -lt $wrapperText.IndexOf('Resolve-Path -LiteralPath $ProductPath') -and
+    $gate[0].Extent.StartOffset -lt $wrapperText.IndexOf('New-Item -ItemType Directory')) 'the output gate precedes process, product and creation operations'
+$admit = [scriptblock]::Create($gate[0].Extent.Text)
+foreach ($candidate in @(
+    @{path='C:\options\build\fresh'; exists=$false; reject=$false},
+    @{path='C:\options\build\existing'; exists=$true; reject=$true},
+    @{path='C:\options\build-other\outside'; exists=$false; reject=$true}
+)) {
+    & {
+        $build = 'C:\options\build\'
+        $Out = $candidate.path
+        function Test-Path([string]$LiteralPath) { return $candidate.exists }
+        $refused = $false
+        try { & $admit } catch { $refused = $_.Exception.Message -ceq 'Output must be a fresh build child.' }
+        Check ($refused -eq $candidate.reject) "wrapper output admission: $Out"
+    }
 }
-Check ($refused -and -not (Test-Path -LiteralPath (Join-Path $existing 'native'))) 'an existing output directory is refused before product access or file creation'
 
 # --- 5. Runner wired the instance into every sibling admission list and froze the driver.
 Check ($runnerText.Contains("'RealPlayChainGunnerInstance.cs'")) 'runner freezes RealPlayChainGunnerInstance.cs in its source list'
@@ -213,11 +211,36 @@ foreach ($marker in @('238-chain-gunner-v1', 'frame-times.tsv', 'chaingunner-fra
 Check ($analyzerText -notmatch 'EtG\.exe' -and $analyzerText -notmatch 'Start-Process') 'the analyzer never launches the game'
 Check ($optionsText.Contains('gameLaunched = $false') -and $optionsText.Contains('offline-options-only')) 'the options test declares itself offline-only and launches no game'
 
+Check (Test-Path -LiteralPath $recordPath -PathType Leaf) "required instance record exists: $instance.json"
+$record = Get-Content -LiteralPath $recordPath -Raw | ConvertFrom-Json
+Check ($record.schema -eq 1) 'instance record is schema 1'
+Check ($record.issue_id -eq $issue -and $record.native_entry.issue_id -eq $issue) 'instance record is bound to issue 238'
+Check ($record.test_id -ceq $instance -and $record.projectile_id -ceq $projectileId) 'instance record carries this test/projectile identity'
+Check ($record.native_entry.admitted -eq $true -and $record.native_entry.instance -ceq $instance) 'instance record admits this instance'
+Check ($record.native_entry.script -ceq 'etg-test-lab/offline/Gameplay/RealPlayChainGunnerInstance.cs') 'native entry names the chain-gunner driver'
+Check ($record.native_entry.wrapper -ceq ('etg-test-lab/probes/test_' + $fileToken + '_native.ps1')) 'native entry names this wrapper'
+Check ($record.native_entry.options_test -ceq ('etg-test-lab/offline/Gameplay/test_' + $fileToken + '_options.ps1')) 'native entry names these options'
+Check ($record.native_entry.runner -ceq 'etg-test-lab/probes/run_real_play_probe.ps1') 'native entry names the existing real-play runner'
+Check ($record.native_entry.mode_parameter -ceq ('-etgm-projectile-instance ' + $instance)) 'native entry names the exact launch switch'
+Check ([double]$record.native_entry.fixture_health -eq 100.0) 'native entry freezes the fixture health at 100'
+$groups = @($record.native_entry.groups)
+foreach ($group in @('objectExists', 'screenVisible', 'peersSync', 'performance')) {
+    Check ($groups -contains $group) "native entry declares the $group conclusion group"
+}
+Check ($record.native_entry.attacks -eq 10) 'native entry freezes the N=10 attack count'
+Check ($record.native_entry.seconds -eq 90) 'native entry freezes the 90 s attack window'
+Check ($record.native_entry.status -ceq 'wired_not_run') 'native entry claims no native result'
+Check (-not [string]::IsNullOrEmpty($record.native_entry.player_staging)) 'native entry states the player staging'
+Check (-not [string]::IsNullOrEmpty($record.native_entry.client_window_rule)) 'native entry states the client window rule'
+Check ($record.native_status -ceq 'wired_not_run' -and -not $record.close_eligible) 'the record claims no native pass and is not close eligible'
 $result = [ordered]@{
     kind = 'offline-options-only'; checks = $script:checks; failures = 0; gameLaunched = $false
     nativeAcceptance = $false; instance = $instance; issue = $issue
     whitelistOccurrences = $instanceOccurrences
     frozenPhaseRule = '238-chain-gunner-v1'
 }
-$result | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $Out 'result.json') -Encoding utf8NoBOM
+if ($Out) {
+    $null = New-Item -ItemType Directory -Path $Out
+    $result | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $Out 'result.json') -Encoding utf8NoBOM
+}
 Write-Output ("CHAINGUNNER-OPTIONS checks=$($script:checks) failures=0")

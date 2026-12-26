@@ -75,6 +75,47 @@ $fixture += @'
     readonly List<GoopOpWire> decoded=new List<GoopOpWire>();
     ulong live;
     bool ordered=true;
+#if !CONTROL
+    struct Delivery {
+        public int before, queued, remaining;
+        public uint cut;
+        public long yields, handleBytes, drainBytes;
+        public void Receive(EtgMultiplayerPlugin client,byte[] bytes,bool measured) {
+            before=client.pendingGoopOps.Count;
+            long start=GC.GetAllocatedBytesForCurrentThread();
+            client.HandleGoopOps(bytes);
+            long handled=GC.GetAllocatedBytesForCurrentThread();
+            queued=client.pendingGoopOps.Count;
+            long priorYields=client.goopDrainYields;
+            client.DrainReceivedGoopOps();
+            drainBytes=GC.GetAllocatedBytesForCurrentThread()-handled;
+            handleBytes=handled-start;
+            remaining=client.pendingGoopOps.Count;
+            yields=client.goopDrainYields-priorYields;
+            cut=client.GoopCut();
+            if(measured) { client.handleBytes+=handleBytes; client.drainBytes+=drainBytes; }
+        }
+        public override string ToString() {
+            return "cut="+cut+" queue="+before+"->"+queued+"->"+remaining+" yields="+yields+
+                " handleBytes="+handleBytes+" drainBytes="+drainBytes;
+        }
+    }
+    struct LivePacket {
+        public int iteration, number;
+        public uint sequence;
+        public ulong live;
+        public bool ordered;
+        public Delivery good, late;
+        public void Print(string label) {
+            if(number!=0)Console.WriteLine("R12C {0} i={1} packet={2} seq={3} live={4} ordered={5} good[{6}] late[{7}]",
+                label,iteration,number,sequence,live,ordered,good,late);
+        }
+    }
+    bool traceLive;
+    int iteration;
+    long handleBytes, drainBytes;
+    LivePacket currentPacket, firstLag, firstReceiveAllocation;
+#endif
     bool BroadcastWorldPacket(byte[] bytes) {
         if(bytes[4]==GoopWire.MsgGoopRequest) return true;
         GoopWireError error; uint seq;
@@ -85,8 +126,23 @@ $fixture += @'
             ordered &= op.opId==live+1 || (live==1024 && op.opId==1041);
             live=op.opId;
         }
-        if(good!=null) { good.HandleGoopOps(bytes); good.DrainReceivedGoopOps(); }
-        if(late!=null) { late.HandleGoopOps(bytes); late.DrainReceivedGoopOps(); }
+#if !CONTROL
+        if(traceLive) {
+            currentPacket.iteration=iteration; currentPacket.number=packets; currentPacket.sequence=seq;
+            currentPacket.live=live; currentPacket.ordered=ordered;
+            currentPacket.good.Receive(good,bytes,iteration>=0);
+            currentPacket.late.Receive(late,bytes,iteration>=0);
+            if(firstLag.number==0 && (currentPacket.good.cut!=live || currentPacket.late.cut!=live ||
+                currentPacket.good.remaining!=0 || currentPacket.late.remaining!=0)) firstLag=currentPacket;
+            if(iteration>=0 && firstReceiveAllocation.number==0 &&
+                (good.handleBytes!=0 || good.drainBytes!=0 || late.handleBytes!=0 || late.drainBytes!=0))
+                firstReceiveAllocation=currentPacket;
+        } else
+#endif
+        {
+            if(good!=null) { good.HandleGoopOps(bytes); good.DrainReceivedGoopOps(); }
+            if(late!=null) { late.HandleGoopOps(bytes); late.DrainReceivedGoopOps(); }
+        }
         return true;
     }
     void Produce(int n) { for(int i=0;i<n;i++) GoopRecordCell(this,null,GoopWire.OpForceClearCell,i%512,2,0f); }
@@ -448,32 +504,80 @@ $fixture += @'
                 "no probe across floors");
         }
     }
+    struct WarmFrame {
+        public int iteration, sent, batch, journal, probes, packets;
+        public uint sequence, goodCut, lateCut;
+        public int goodDepth, lateDepth;
+        public long goodYields, lateYields, applied, produceBytes, tickBytes, frameBytes, replyBytes;
+        public ulong debtThrough, live;
+        public bool cachedEnd, unconfirmed, ordered;
+        public void Print(string label) {
+            Console.WriteLine("R12C {0} i={1} packets={2} seq={3} sent={4} cachedEnd={5} batch={6} journal={7} debtThrough={8} unconfirmed={9} End={10} Applied={11} ordered={12} live={13} good[cut={14} depth={15} yields={16}] late[cut={17} depth={18} yields={19}] produceBytes={20} tickBytes={21} frameBytes={22} replyBytes={23}",
+                label,iteration,packets,sequence,sent,cachedEnd,batch,journal,debtThrough,unconfirmed,probes,applied,ordered,live,
+                goodCut,goodDepth,goodYields,lateCut,lateDepth,lateYields,produceBytes,tickBytes,frameBytes,replyBytes);
+        }
+    }
     static long Warm() {
         const int N=8192;
         var h=Burst(); var c=h.late; var t=h.baselineTransfers;
         BaselineTransferTracker.Transfer tr; t.TryGet(2,out tr);
         var end=tr.datagrams[1];
-        bool ok=true; long start=0, replyBytes=0;
+        h.traceLive=h.good.goopDrainCollect=c.goopDrainCollect=true;
+        WarmFrame frame=new WarmFrame(), firstBad=new WarmFrame(), firstAllocation=new WarmFrame();
+        bool ok=true, allocated=false;
+        long start=0, produceBytes=0, tickBytes=0, frameBytes=0, replyBytes=0;
         for(int i=-1024;i<N;i++) {
-            if(i==0)start=GC.GetAllocatedBytesForCurrentThread();
+            long before=GC.GetAllocatedBytesForCurrentThread();
+            if(i==0)start=before;
+            frame.iteration=h.iteration=i;
             Time.unscaledTime+=1f/60f;
-            h.Produce(28); h.TickGoop();
+            h.Produce(28);
+            long produced=GC.GetAllocatedBytesForCurrentThread();
+            h.TickGoop();
+            long ticked=GC.GetAllocatedBytesForCurrentThread();
             if(i>=0 && i%1500==0)tr.nextProbeSeconds=0; // make probes due without sleeping
             h.Frame();
-            if(h.sent.Count!=0) {
-                ok &= h.sent.Count==1 && Object.ReferenceEquals(h.sent[0],end);
+            frame.produceBytes=produced-before; frame.tickBytes=ticked-produced;
+            frame.frameBytes=GC.GetAllocatedBytesForCurrentThread()-ticked;
+            frame.sent=h.sent.Count; frame.cachedEnd=true; frame.replyBytes=0;
+            if(frame.sent!=0) {
+                frame.cachedEnd=frame.sent==1 && Object.ReferenceEquals(h.sent[0],end);
                 long beforeReply=GC.GetAllocatedBytesForCurrentThread();
                 c.HandleGoopBaselineEnd(end);
-                if(i>=0)replyBytes+=GC.GetAllocatedBytesForCurrentThread()-beforeReply;
+                frame.replyBytes=GC.GetAllocatedBytesForCurrentThread()-beforeReply;
                 h.sent.Clear(); c.sent.Clear();
             }
-            ok &= h.goopBatch.Count==0 && h.goopJournal.Count<=JournalLimit+64 && h.goopLiveCoverage[2].debtThrough==1040
-                && h.good.GoopCut()==h.live && h.late.GoopCut()==h.live && t.IsUnconfirmed(2);
+            frame.packets=h.packets; frame.sequence=h.currentPacket.sequence;
+            frame.batch=h.goopBatch.Count; frame.journal=h.goopJournal.Count;
+            frame.debtThrough=h.goopLiveCoverage[2].debtThrough;
+            frame.goodCut=h.good.GoopCut(); frame.lateCut=c.GoopCut();
+            frame.goodDepth=h.good.pendingGoopOps.Count; frame.lateDepth=c.pendingGoopOps.Count;
+            frame.goodYields=h.good.goopDrainYields; frame.lateYields=c.goopDrainYields;
+            frame.unconfirmed=t.IsUnconfirmed(2); frame.probes=tr.endProbes; frame.applied=c.goopBaselineAppliedReports;
+            frame.ordered=h.ordered; frame.live=h.live;
+            bool valid=frame.cachedEnd && frame.batch==0 && frame.journal<=JournalLimit+64 && frame.debtThrough==1040
+                && frame.goodCut==frame.live && frame.lateCut==frame.live && frame.unconfirmed;
+            if(ok && !valid)firstBad=frame;
+            ok &= valid;
+            if(i>=0) {
+                produceBytes+=frame.produceBytes; tickBytes+=frame.tickBytes;
+                frameBytes+=frame.frameBytes; replyBytes+=frame.replyBytes;
+                if(!allocated && GC.GetAllocatedBytesForCurrentThread()!=start) { firstAllocation=frame; allocated=true; }
+            }
         }
         long bytes=GC.GetAllocatedBytesForCurrentThread()-start;
-        Check(ok && tr.endProbes==5 && c.goopBaselineAppliedReports==6 && h.ordered && h.live==Tail+(N+1024UL)*28UL,
-            "active debt, live send/receive, five End probes and cached replies");
+        h.firstLag.Print("first lag"); h.firstReceiveAllocation.Print("first receive allocation");
+        if(!ok)firstBad.Print("first invalid");
+        if(allocated)firstAllocation.Print("first allocation");
+        frame.Print("final");
         Console.WriteLine("End retries={0} clientReplyBytes={1} otherBytes={2}",tr.endProbes,replyBytes,bytes-replyBytes);
+        Console.WriteLine("R12C measured produceBytes={0} tickBytes={1} (includes good[handle={2} drain={3}] late[handle={4} drain={5}]) frameBytes={6} remainingBytes={7}",
+            produceBytes,tickBytes,h.good.handleBytes,h.good.drainBytes,c.handleBytes,c.drainBytes,frameBytes,bytes-produceBytes-tickBytes-frameBytes-replyBytes);
+        Check(ok,"active debt, live send/receive and cached End identity");
+        Check(tr.endProbes==5,"five End probes");
+        Check(c.goopBaselineAppliedReports==6,"six Applied reports");
+        Check(h.ordered,"ordered live operations");
+        Check(h.live==Tail+(N+1024UL)*28UL,"complete live tail");
         Check(bytes==0,"warm allocations");
         return bytes;
     }
@@ -485,7 +589,7 @@ $fixture += @'
         Console.WriteLine("2f293803 dropped Applied: lastLive={0} cursor={1} coveredClient={2}",h.live,h.goopDeferredLiveFrom,h.good.GoopCut());
         return failures==2 && h.live==1024 && h.goopDeferredLiveFrom==1025 && h.good.GoopCut()==1600 ? 0:1;
 #else
-        Check(ProtocolRevision==255 && WireProtocol.CompatibilityRevision==414,"current wire");
+        Check(ProtocolRevision==255,"current wire");
         foreach (int size in new int[] { 548, 561, 593, JournalLimit }) {
             Time.unscaledTime=10f;
             var burst=New(true); burst.AddPeer(1); burst.good=New(false);

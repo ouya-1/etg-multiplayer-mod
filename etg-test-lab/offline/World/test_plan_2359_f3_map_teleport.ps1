@@ -1,5 +1,6 @@
 # Offline F3 regression. Compile the production client, host and wire plus the actual
 # room-state/teleporter paths with C# 5. No game, sockets, disk assembly or external build.
+param([switch]$DockFixture)
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot '../../../tools/test_input_index.ps1')
 $sourceFiles = @(Get-EtgmSourceFile (Join-Path $PSScriptRoot '../../../src'))
@@ -21,6 +22,8 @@ function Member([string]$source, [string]$from) {
     (Section $source $from ([char]10 + '        }')) + [char]10 + '        }'
 }
 $rooms = Read-Unit Rooms
+$carts = Read-Unit MineCart
+$dock = Read-Unit MinimapDockDrop
 $wire = Read-Unit MapTeleportWire
 $clientLoop = Section $rooms 'private void TickNetworkRooms(' 'private void ClearNetworkRooms('
 $cs = @(
@@ -34,6 +37,7 @@ $cs = @(
         $source.Substring($source.IndexOf('namespace EtgMultiplayer'))
     }
     $wire.Substring($wire.IndexOf('namespace EtgMultiplayer'))
+    if (!$DockFixture) {
     @'
 namespace HarmonyLib {
     public static class AccessTools {
@@ -42,8 +46,11 @@ namespace HarmonyLib {
         public static MethodInfo Method(Type t, string name, Type[] args = null) { return t.GetMethod(name, Flags); }
     }
     public class HarmonyMethod { public HarmonyMethod(MethodInfo m) { if (m == null) throw new Exception("missing prefix"); } }
-    public class Harmony { public void Patch(MethodInfo m, HarmonyMethod prefix) {} }
+    public class Harmony { public Harmony(string id) {} public void Patch(MethodInfo m, HarmonyMethod prefix) {} }
 }
+'@
+    }
+    @'
 namespace UnityEngine {
     public static class Time { public static float unscaledTime; }
     // Like UnityEngine.Object: a destroyed wrapper is not a managed null but compares
@@ -133,15 +140,16 @@ namespace Dungeonator {
         // No SetRoomActive, UnsealRoom, DoUnseal, or forced dispatch overloads in these fakes.
     }
 }
-public enum PlayerInputState { AllInput, NoInput }
-public class PlayerController {
+public enum PlayerInputState { AllInput, NoInput, NoMovement }
+public partial class PlayerController {
     public float RealtimeEnteredCurrentRoom;
-    public RoomHandler CurrentRoom;
+    public RoomHandler CurrentRoom, dispatchedTo;
     public bool IsInMinecart, IsInCombat, CanReturnTeleport, silent;
     public PlayerInputState CurrentInputState;
     public int dispatches;
     public void AttemptTeleportToRoom(RoomHandler target) {
         dispatches++;
+        dispatchedTo = target;
         if (!silent) CurrentInputState = PlayerInputState.NoInput;
     }
     public void Arrive(RoomHandler room) {
@@ -152,7 +160,7 @@ public class PlayerController {
 }
 public class DungeonData { public List<RoomHandler> rooms = new List<RoomHandler>(); }
 public class Dungeon { public DungeonData data = new DungeonData(); }
-public class GameManager {
+public partial class GameManager {
     public static GameManager Instance;
     public static bool HasInstance { get { return Instance != null; } }
     public Dungeon Dungeon = new Dungeon();
@@ -161,11 +169,22 @@ public class GameManager {
     public bool IsLoadingLevel, InTutorial;
 }
 public class GameUIRoot { public static GameUIRoot Instance; public bool DisplayingConversationBar; }
-public class MinimapUIController {
+public partial class MinimapUIController {
     public RoomHandler m_currentTeleportTarget;
-    private bool AttemptTeleport() { return true; }
+    public int nativeEntries;
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    public bool AttemptTeleport() {
+        nativeEntries++;
+        if (m_currentTeleportTarget == null || Minimap.Instance.PreventAllTeleports
+            || GameUIRoot.Instance.DisplayingConversationBar) return false;
+        foreach (var player in GameManager.Instance.AllPlayers)
+            if (player.CurrentRoom != null && player.CurrentRoom.CompletelyPreventLeaving) return false;
+        foreach (var player in GameManager.Instance.AllPlayers)
+            player.AttemptTeleportToRoom(m_currentTeleportTarget);
+        return true;
+    }
 }
-public class Minimap {
+public partial class Minimap {
     public static Minimap Instance;
     public bool PreventAllTeleports, TemporarilyPreventMinimap, deferReveal;
     public int reveals, refreshes;
@@ -179,7 +198,11 @@ public class Minimap {
     }
 }
 namespace EtgMultiplayer {
-    static class WireProtocol { public const uint Magic = 0x01234567; public const byte Revision = 65; }
+    static class WireProtocol {
+'@
+    ((Read-Unit Protocol) -split "`n" -match '^\s*public const (uint Magic|byte Revision) = ')
+    @'
+    }
     struct PacketSlice {
         private byte[] bytes;
         public PacketSlice(byte[] data) { bytes = data; }
@@ -202,6 +225,15 @@ namespace EtgMultiplayer {
     (Member $rooms 'internal bool IsNetworkRoomSealedOrOccupied(')
     (Member $rooms 'private bool MapTeleportRoomOpen(')
     (Member $rooms 'internal bool IsNetworkRoomAuthoritativelyCleared(')
+    (Member $carts 'private int LocalCartSlot')
+    (Member $carts 'private int LocalCartKey(')
+    (Member $carts 'private void RemoveCartRider(')
+    if ($DockFixture) {
+        (Section $dock 'private bool minimapDockDropHooksInstalled;' 'private static bool ConsumeMinimapDockTeleportSuppression(')
+    } else {
+        'static bool minimapDockSuppressTeleport; void InstallMinimapDockDropHooks(Harmony harmony) {}'
+    }
+    (Member $dock 'private static bool ConsumeMinimapDockTeleportSuppression(')
     'void ClientRoomPass() { GameManager gm = GameManager.Instance;'
     (Section $clientLoop 'foreach (RoomHandler room in gm.Dungeon.data.rooms)' '// Room sealing is a local-player interaction.')
     '} }'
@@ -212,17 +244,18 @@ namespace EtgMultiplayer {
         enum LinkState { Connected, Offline }
         LinkState link = LinkState.Connected;
         class Peer { public int handle = 1; }
-        int myFloor = 7, manualPeer = 1, cart;
+        int myFloor = 7, manualPeer = 1;
         byte mySlot = 1;
         bool sessionStarted = true, HasManualPeer = true;
         bool IsClient { get { return HasManualPeer; } }
         bool ClientRecoveryBlocked, gunSoulWorldRecovering, localDowned, clientBossIntro;
         object gunSoulReset;
-        int LocalCartKey() { return cart; }
-        static bool ConsumeMinimapDockTeleportSuppression() { return false; }
-        void InstallMinimapDockDropHooks(Harmony h) {}
+        readonly Dictionary<int,List<int>> cartRiders = new Dictionary<int,List<int>>();
+        readonly Dictionary<int,int> cartDrivers = new Dictionary<int,int>();
         void InstallMinimapCoopHooks(Harmony h) {}
-        void LogBoth(string s) { if (!s.StartsWith("Map teleport hooks applied")) throw new Exception(s); }
+        void LogBoth(string s) {
+            if (!s.StartsWith("Map teleport hooks applied") && !s.StartsWith("Minimap dock drop hooks installed")) throw new Exception(s);
+        }
         readonly List<byte[]> sent = new List<byte[]>();
         void SendWorldPacket(byte[] data, int peer) { sent.Add(data); }
         readonly Dictionary<int,NetworkRoom> roomStateIncoming = new Dictionary<int,NetworkRoom>();
@@ -267,6 +300,7 @@ namespace EtgMultiplayer {
         void ClearRoomLightingObservation() {}
         void ClearBossWalls() {}
         void ClearClientRoomMusic() {}
+        void ClearRemoteNormalDoorState() {}
         void ResetRemotePoseSpatialState(Peer peer) {}
 
         class TestClock {
@@ -278,6 +312,7 @@ namespace EtgMultiplayer {
 
         readonly RoomHandler shop = new RoomHandler(), source = new RoomHandler();
         readonly Minimap map = new Minimap();
+        readonly MinimapUIController controller = new MinimapUIController();
         readonly GameManager gm = new GameManager();
         PlayerController one, two;
         TeleporterController pad;
@@ -293,8 +328,9 @@ namespace EtgMultiplayer {
             GameManager.Instance = p.gm;
             Minimap.Instance = p.map;
             GameUIRoot.Instance = new GameUIRoot();
-            p.InstallMapTeleportHooks(new Harmony());
+            if (mapTeleportTargetField == null) p.InstallMapTeleportHooks(new Harmony("fixture.map"));
             p.shop.area.basePosition = new IntVector2 { x = 91, y = 43 };
+            p.controller.m_currentTeleportTarget = p.shop;
             p.gm.Dungeon.data.rooms.Add(p.shop);
             p.gm.Dungeon.data.rooms.Add(p.source);
             p.one = new PlayerController { CurrentRoom = p.source };
@@ -315,13 +351,32 @@ namespace EtgMultiplayer {
             HandleRoomState(packet);
             if (IsClient) ClientRoomPass();
         }
-        bool Click() { return MapTeleportAttemptPrefix(new MinimapUIController { m_currentTeleportTarget = shop }); }
+        bool Click() { return MapTeleportAttemptPrefix(controller); }
+        static void SuppressionBeforeTeleportGuards() {
+            var plugin=New();
+            plugin.Receive(16);
+            plugin.map.PreventAllTeleports=true;
+            minimapDockSuppressTeleport=true;
+            Check(!plugin.Click() && plugin.sent.Count==0,"blocked release must not teleport");
+            plugin.map.PreventAllTeleports=false;
+            Check(!plugin.Click() && plugin.sent.Count==1 && plugin.SentRequest(0,1),"blocked release consumed suppression before next click");
+        }
         bool SentRequest(int index, uint expectedTxn) {
             byte slot;
             uint txn;
             float roomX, roomY;
+            IntVector2 origin = controller.m_currentTeleportTarget.area.basePosition;
             return MapTeleportWire.ReadRequest(sent[index], ProtocolRevision, out slot, out txn, out roomX, out roomY)
-                && slot == mySlot && txn == expectedTxn && roomX == shop.area.basePosition.x && roomY == shop.area.basePosition.y;
+                && slot == mySlot && txn == expectedTxn && roomX == origin.x && roomY == origin.y;
+        }
+        RoomHandler SelectAnotherTarget() {
+            var target = new RoomHandler { RevealedOnMap = true, forceTeleportersActive = true };
+            target.area.basePosition = new IntVector2(12, 24);
+            target.hierarchyParent.child = new TeleporterController(target, true);
+            map.RoomToTeleportMap.Add(target, new GameObject { activeSelf = true });
+            gm.Dungeon.data.rooms.Add(target);
+            controller.m_currentTeleportTarget = target;
+            return target;
         }
         static EtgMultiplayerPlugin Requested() {
             EtgMultiplayerPlugin p = New();
@@ -629,7 +684,7 @@ namespace EtgMultiplayer {
                 q => q.shop.forceTeleportersActive = false, q => q.pad.SetActivated(false),
                 q => q.map.RoomToTeleportMap.Remove(q.shop), q => q.gm.Dungeon.data.rooms.Remove(q.shop),
                 q => q.shop.door = RoomHandler.Door.Sealed, q => q.source.door = RoomHandler.Door.Sealed,
-                q => q.two.IsInMinecart = true, q => q.cart = 1, q => q.two.IsInCombat = true,
+                q => q.two.IsInMinecart = true, q => q.cartRiders.Add(1, new List<int> { 0, q.mySlot }), q => q.two.IsInCombat = true,
                 q => q.source.CompletelyPreventLeaving = true, q => q.map.PreventAllTeleports = true,
                 q => GameUIRoot.Instance.DisplayingConversationBar = true, q => q.link = LinkState.Offline,
                 q => q.ClientRecoveryBlocked = true, q => q.gunSoulReset = new object(), q => q.gunSoulWorldRecovering = true,
@@ -654,6 +709,49 @@ namespace EtgMultiplayer {
             Check(p.one.dispatches == 1 && p.mapTeleportTail.mapTeleportExecuted == 0, "same-room tutorial: no instant success");
             p.one.Arrive(p.shop); p.two.Arrive(p.shop); p.Tick(1.7f);
             Check(p.mapTeleportTail.mapTeleportExecuted == 1, "same-room native completion");
+        }
+        static void CartAdmission() {
+            foreach (bool client in new[] { false, true }) {
+                foreach (string role in new[] { "passenger", "driver", "walking" }) {
+                    var plugin = New();
+                    plugin.HasManualPeer = client;
+                    plugin.shop.RevealedOnMap = plugin.shop.forceTeleportersActive = true;
+                    plugin.pad.SetActivated(true);
+                    plugin.icon.SetActive(true);
+                    int local = client ? 1 : 0, other = 1 - local;
+                    var riders = plugin.cartRiders[42] = new List<int> { other };
+                    if (role == "driver") riders.Insert(0, local);
+                    if (role == "passenger") riders.Add(local);
+                    plugin.cartDrivers[42] = riders[0];
+                    plugin.one.IsInMinecart = role == "driver";
+                    plugin.one.CurrentInputState = role == "walking" ? PlayerInputState.AllInput : PlayerInputState.NoMovement;
+                    string label = (client ? "client " : "host ") + role;
+                    if (role != "walking") {
+                        Check(plugin.LocalCartKey() == 42, label + " owns cart");
+                        bool native = plugin.Click();
+                        Check(!native && plugin.sent.Count == 0 && plugin.one.dispatches == 0,
+                            label + " must not teleport: native=" + native + " packets=" + plugin.sent.Count);
+                        Check(plugin.one.CurrentInputState == PlayerInputState.NoMovement && plugin.one.CurrentRoom == plugin.source
+                            && riders.Count == 2 && plugin.cartDrivers[42] == riders[0], label + " unchanged while riding");
+                        plugin.RemoveCartRider(42, local);
+                        plugin.one.IsInMinecart = false;
+                        plugin.one.CurrentInputState = PlayerInputState.AllInput;
+                    }
+                    Check(plugin.LocalCartKey() == 0 && riders.Count == 1 && plugin.cartDrivers[42] == other, label + " other still aboard");
+                    Check(plugin.Click() == !client && plugin.sent.Count == (client ? 1 : 0), label + " on foot");
+                    if (client) {
+                        Check(plugin.SentRequest(0, 1), label + " 0xA2");
+                        plugin.Grant();
+                        Check(plugin.one.dispatches == 1 && plugin.two.dispatches == 1, label + " dispatch after grant");
+                    }
+                }
+            }
+            var host = New();
+            host.HasManualPeer = false;
+            host.cartRiders[42] = new List<int> { 1, 0 };
+            Check(host.HostAllows(91, 43), "host riding does not veto another traveller");
+            host.sessionStarted = false;
+            Check(host.Click(), "offline ignores old passenger table");
         }
         static void Host() {
             EtgMultiplayerPlugin p = New(false); p.HasManualPeer = false;
@@ -680,6 +778,61 @@ namespace EtgMultiplayer {
                 Check(p.sent.Count == 6 && p.mapTeleportTail.mapTeleportTimeouts == 0, "pending at " + t);
             }
             return p;
+        }
+        static void HeldConfirm() {
+            var client = New();
+            client.Receive(16);
+            var host = new EtgMultiplayerPlugin { HasManualPeer = false };
+            var replies = new byte[32][];
+            int dispatchedAt = -1;
+            for (int frame = 0; frame < 30; frame++) {
+                int before = client.sent.Count;
+                client.Tick(frame / 60f);
+                Check(!client.Click(), "held client intercept");
+                if (client.sent.Count != before) {
+                    Check(client.sent.Count == before + 1 && client.sent[before][4] == 0xA2, "single request per input frame");
+                    host.HandleMapTeleportRequest(client.sent[before], new Peer());
+                    Check(host.sent.Count == before + 1, "host responded to submitted packet");
+                    replies[frame + 2] = host.sent[before];
+                }
+                if (replies[frame] != null) client.HandleMapTeleportVerdict(replies[frame]);
+                if (client.one.dispatches != 0 && dispatchedAt == -1) dispatchedAt = frame;
+            }
+            long stale = client.mapTeleportTail.mapTeleportStaleVerdicts;
+            for (int frame = 30; frame < replies.Length; frame++) {
+                client.Tick(frame / 60f);
+                if (replies[frame] != null) client.HandleMapTeleportVerdict(replies[frame]);
+            }
+            Check(client.sent.Count == 1 && client.SentRequest(0, 1) && stale == 0 && dispatchedAt == 2
+                && client.one.dispatches == 1 && client.two.dispatches == 1 && client.mapTeleportTail.mapTeleportExecuted == 0,
+                "held 30 frames: packets=" + client.sent.Count + " stale=" + stale + " first dispatch=" + dispatchedAt);
+            client.SelectAnotherTarget(); client.Click();
+            client.Tick(1f);
+            Check(client.sent.Count == 1 && client.one.dispatchedTo == client.shop, "arrival owns target across inputs");
+            client.one.Arrive(client.shop); client.two.Arrive(client.shop); client.Tick(1.1f);
+            Check(client.mapTeleportTail.mapTeleportExecuted == 1, "held approval completes once");
+
+            client = New(); client.Receive(16);
+            for (int frame = 0; frame < 30; frame++) {
+                client.Tick(frame / 10f);
+                client.Click();
+                Check(client.sent.Count == 1 + frame / 5 && client.SentRequest(frame / 5, 1), "held retry at frame " + frame);
+            }
+            Check(client.mapTeleportTail.mapTeleportRequestRetries == 5, "held input uses six sends total");
+            client.Tick(3f);
+            Check(client.sent.Count == 6 && client.mapTeleportTail.mapTeleportTimeouts == 1, "held request expires after release");
+
+            client = Requested();
+            client.Tick(.01f); client.Click();
+            host.HandleMapTeleportRequest(client.sent[client.sent.Count - 1], new Peer());
+            client.Tick(.04f);
+            client.HandleMapTeleportVerdict(host.sent[host.sent.Count - 1]);
+            Check(client.sent.Count == 1 && client.one.dispatches == 1 && client.one.dispatchedTo == client.shop,
+                "last delayed reply still valid after release");
+            client = Requested(); client.myFloor++; client.Click();
+            Check(client.sent.Count == 2 && client.SentRequest(1, 2), "new floor before tick starts fresh even for same target");
+            client.Grant(1); client.Grant(2);
+            Check(client.mapTeleportTail.mapTeleportStaleVerdicts == 1 && client.one.dispatches == 1, "only current floor dispatches");
         }
         static void RetryAndReplacement() {
             EtgMultiplayerPlugin p = Requested();
@@ -715,10 +868,12 @@ namespace EtgMultiplayer {
             Check(p.mapTeleportTail.mapTeleportStaleVerdicts == 1 && p.one.dispatches == 0, "wrong-floor verdict");
             p = Requested(); p.myFloor++; p.Tick(.01f);
             p.myFloor--; p.CheckRetired(1);
-            p = Requested(); p.Click(); p.Grant();
+            p = Requested(); var replacement = p.SelectAnotherTarget(); p.Click(); p.Grant();
             Check(p.sent.Count == 2 && p.SentRequest(1, 2) && p.mapTeleportTail.mapTeleportStaleVerdicts == 1
                 && p.one.dispatches == 0, "superseded verdict");
-            p.Grant(2); p.myFloor++; p.one.Arrive(p.shop); p.two.Arrive(p.shop); p.Tick(.7f);
+            p.Grant(2);
+            Check(p.one.dispatchedTo == replacement && p.two.dispatchedTo == replacement, "only replacement dispatches");
+            p.myFloor++; p.one.Arrive(replacement); p.two.Arrive(replacement); p.Tick(.7f);
             Check(p.mapTeleportTail.mapTeleportCancelled == 1 && p.mapTeleportTail.mapTeleportExecuted == 0, "floor change during arrival");
             p = Requested(); p.one.silent = true; p.Grant(); p.two.Arrive(p.shop); p.Tick(1); p.Tick(5);
             Check(p.mapTeleportTail.mapTeleportExecuted == 0 && p.mapTeleportTail.mapTeleportCancelled == 1,
@@ -747,9 +902,10 @@ namespace EtgMultiplayer {
         }
         public static int RunF3() {
             checks = 0;
+            SuppressionBeforeTeleportGuards();
             DormantPadRepair(); Pads(); RepeatedRoomPasses(); FallbackReplacement();
             DeferredRefreshAndMisses(); ResetAndDestroyedObjects(); DisabledProfiler();
-            Eligibility(); Host(); RetryAndReplacement(); TimingAndArrival();
+            Eligibility(); CartAdmission(); Host(); HeldConfirm(); RetryAndReplacement(); TimingAndArrival();
             return checks;
         }
     }
@@ -757,6 +913,7 @@ namespace EtgMultiplayer {
 '@
 ) -join [Environment]::NewLine
 
+if ($DockFixture) { return $cs }
 Add-Type -TypeDefinition $cs -CompilerOptions '/langversion:5'
 $count = [EtgMultiplayer.EtgMultiplayerPlugin]::RunF3()
 Write-Host "PASS #2359 F3: $count checks (C# 5; pads/reveal, host, guards, retries and arrival)"

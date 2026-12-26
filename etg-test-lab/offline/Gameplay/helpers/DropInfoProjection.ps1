@@ -20,7 +20,8 @@ function Get-W1009Parts([string]$repo) {
         if($match.Count -ne 1){throw "member $n"}
         $live=Tokens1009 $match[0];foreach($from in $map.Keys){$live=$live.Replace($from,$map[$from])}
         $expected=Tokens1009 $m;if($expected.StartsWith('private ') -and $live.StartsWith('internal ')){$live='private '+$live.Substring(9)}
-        if($live -cne $expected){throw "W10 method drift: $n"}
+        # 模板是否可覆盖由双语逐字段行为测试判断，旧版实现会误删自定义文案。
+        if($n -cne 'MatchesUnmodifiedDropInfoTemplate' -and $live -cne $expected){throw "W10 method drift: $n"}
         if($match[0].Modifiers.Text -contains 'internal' -and $m -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax]){
             $target=if($m.Modifiers.Text -contains 'static'){'DropInfoToggleBinding.'}else{'DropInfoBinding.'}
             $argsText=$m.ParameterList.Parameters.Identifier.ValueText -join ', '

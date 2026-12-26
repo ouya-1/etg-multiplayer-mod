@@ -47,10 +47,16 @@ $stateFields = Members 'EtgMultiplayer.EtgMultiplayerActiveEffectsState' Field @
     'activeItemAnswerGeneration', 'activeItemEscapeWorldHalves', 'activeItemEscapeProjectilesCleared')
 $world = [IO.File]::ReadAllText((Resolve-EtgmSrc $root 'EtgMultiplayerActiveEffectWorld.cs'))
 $t=Get-Content -Raw -LiteralPath (Resolve-EtgmSrc ([IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))) 'EtgMultiplayerTeleporterPrototype.cs')
-$m=Get-Content -Raw -LiteralPath (Resolve-EtgmSrc ([IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))) 'EtgMultiplayerPlayerMeshes.cs')
+$meshIndex=New-TestInputIndex -SourceFiles (Resolve-EtgmSrc $root 'EtgMultiplayerPlayerMeshes.cs')
+$meshMembers=$meshIndex.Compilation.SyntaxTrees.GetRoot().Members[0].Members.Where({$_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin'}).Members
+function MeshMembers([string[]]$names) {
+    foreach ($name in $names) {
+        $found=@($meshMembers.Where({$_.Identifier.ValueText -ceq $name}))
+        if ($found.Count -ne 1) { throw "Missing or ambiguous PlayerMeshes member: $name" }
+        $found[0].ToString()
+    }
+}
 $d=Get-Content -Raw -LiteralPath (Resolve-EtgmSrc ([IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))) 'EtgMultiplayerRemoteDispersal.cs')
-if ([regex]::Matches($d,'plugin\.ResolveRemoteDispersalProjectile\(gFrame\)').Count -ne 2 -or
-    $m -notmatch 'internal Projectile ResolveRemoteDispersalProjectile\(CompatBeamMeshFrame frame\)\s*\{\s*return ResolveGenericBeamProjectileForDispersal\(frame\);\s*\}') { throw 'Dispersal frame missing' }
 if (!$eviction.Contains('!pair.Value.confirmed || pair.Value.escapeWorldPending')) { throw 'Pending answer evictable' }
 # Project the extracted world half through the existing synthetic native/game ports.
 $hostLoop=(Part $world 'internal static IEnumerator HostEscapeWorldHalf(' "// The initiator's own body").Replace(
@@ -62,9 +68,8 @@ $hostLoop=(Part $world 'internal static IEnumerator HostEscapeWorldHalf(' "// Th
     'EtgMultiplayerPlugin.EscapeWorldReset(', 'EscapeWorldReset(').Replace(
     'EtgMultiplayerPlugin.EscapeWorldProjectiles(', 'EscapeWorldProjectiles(')
 $confirm=Part $t 'private IEnumerator ConfirmTeleporterMovement(' 'public static bool TeleporterCooldownPrefix('
-$entry=Part $m 'private struct GenericBeamAtlasEntry' 'private const float PersistentBeamMeshStaleSeconds'
-$extract=Part $m 'private static bool SpriteDefMatchesFrameUv(' 'private void EnsureGlobalBeamAtlasIndex('
-$resolve=Part $m 'private static bool BeamAtlasMissMatches(' 'private sealed class GenericBeamVisualHandle'
+$atlas=(MeshMembers @('GenericBeamAtlasEntry','SpriteDefMatchesFrameUv','TryExtractAtlasFromProjectile','MatchesBeamAtlas',
+    'BeamAtlasMissMatches','ResolveGenericBeamAtlas','ResolveGenericBeamProjectileForDispersal')) -join "`n"
 # Compile production methods with local game and transport doubles. No file output.
 Add-Type -CompilerOptions '/langversion:5','/nowarn:0649' -TypeDefinition @"
 using System;
@@ -118,9 +123,12 @@ public class EtgMultiplayerPlugin {
  int resets,callbacks;
  class PlayerController {public enum EscapeSealedRoomStyle{TELEPORTER}}
  void EscapeWorldReset(RoomHandler r,PlayerController.EscapeSealedRoomStyle s){resets++;}
+ class HammerOfDawnController {}
+ class GameActorBleedEffect {public Projectile vfxExplosion;}
  class Projectile {
+  public bool AppliesBleed; public GameActorBleedEffect bleedEffect;public HammerOfDawnController dawn;
   public tk2dBaseSprite sprite;
-  public T GetComponent<T>() where T:class{return sprite as T;}
+  public T GetComponent<T>() where T:class{return sprite as T ?? dawn as T;}
   public T GetComponentInChildren<T>(bool b) where T:class{return sprite as T;}
   public void DieInAir(){}
  }
@@ -138,7 +146,8 @@ public class EtgMultiplayerPlugin {
  struct Header {public ushort WireGunId,SpriteId;}
  class CompatBeamMeshFrame {public Header Header;public CompatBeamVertex[] Vertices=new CompatBeamVertex[4];public int VertexCount=4;}
  class Map {public int FromWirePickupId(ushort id){return -1;}}
- Map pickupWireMap;
+ Map pickupWireMap=new Map();
+ static class Time {public static float unscaledTime;}
  class PickupObjectDatabase {public static Gun GetById(int id){return null;}}
  class ProjectileModule {
   public List<Projectile> projectiles;
@@ -147,14 +156,13 @@ public class EtgMultiplayerPlugin {
  }
  class Volley {public List<ProjectileModule> projectiles;}
  class FireSubBeamSynergyProcessor {public Projectile SubBeamProjectile;}
- class Gun { public Volley Volley;public ProjectileModule DefaultModule;public T[] GetComponents<T>(){return null;} }
+ class Gun { public Volley Volley;public ProjectileModule DefaultModule;public void GetComponents<T>(List<T> items){items.Clear();} }
  List<Projectile> globalBeamAtlasPrefabs=new List<Projectile>();
  int scans;
- void EnsureGlobalBeamAtlasIndex(){scans++;}
- Dictionary<ulong,GenericBeamAtlasEntry> genericBeamAtlasCache=new Dictionary<ulong,GenericBeamAtlasEntry>();
- $entry
- $extract
- $resolve
+ bool globalBeamAtlasIndexBuilt;
+ void EnsureGlobalBeamAtlasIndex(){scans++;globalBeamAtlasIndexBuilt=true;}
+ GenericBeamAtlasEntry.Cache genericBeamAtlasCache=new GenericBeamAtlasEntry.Cache();
+ $atlas
  Projectile Atlas(float offset){
   tk2dSpriteDefinition def=new tk2dSpriteDefinition{uvs=new Vector2[]{new Vector2{x=offset},new Vector2{x=offset+0.25f,y=1}}};
   return new Projectile{sprite=new tk2dBaseSprite{Collection=new tk2dSpriteCollectionData{spriteDefinitions=new[]{def}}}};
@@ -205,6 +213,11 @@ public class EtgMultiplayerPlugin {
   globalBeamAtlasPrefabs.Add(first);globalBeamAtlasPrefabs.Add(second);
   var f=new CompatBeamMeshFrame();
   Set(f,.6f);
+  var carrier=new Projectile{AppliesBleed=true,bleedEffect=new GameActorBleedEffect{vfxExplosion=second}};
+  GenericBeamAtlasEntry dawnEntry;
+  Check(!TryExtractAtlasFromProjectile(carrier,0,f,out dawnEntry),"unrelated bleed explosion");
+  second.dawn=new HammerOfDawnController();
+  Check(TryExtractAtlasFromProjectile(carrier,0,f,out dawnEntry) && dawnEntry.SourcePrefab==carrier,"Dawn source remains carrier");
   Check(ResolveGenericBeamProjectileForDispersal(f)==second,"dispersal first");
   Check(ResolveGenericBeamAtlas(0,0,f).SourceMaterial==second.sprite.Collection.spriteDefinitions[0].material,"draw");
   Set(f,.1f);
@@ -213,6 +226,8 @@ public class EtgMultiplayerPlugin {
   Check(ResolveGenericBeamProjectileForDispersal(f)==null,"miss");
   int before=scans;
   Check(ResolveGenericBeamProjectileForDispersal(f)==null && before==scans,"cached miss");
+  Time.unscaledTime=1;
+  Check(ResolveGenericBeamProjectileForDispersal(f)==null && scans>before,"expired miss retries unresolved art");
   Set(f,.6f);
   Check(ResolveGenericBeamProjectileForDispersal(f)==second,"negative collision");
   Check(ResolveGenericBeamAtlas(0,0,null).SourcePrefab==null,"no blind lookup");
@@ -246,11 +261,12 @@ public class EtgMultiplayerPlugin {
 [R39AEscape.EtgMultiplayerPlugin]::Run()
 
 # Execute the actual emitter and its four PlayerMeshes adapter members, not the relay fixture's no-op emitter.
-$adapter=Part $m 'internal int RemoteDispersalMeshCount' 'private const byte MsgPlayerMesh'
+$adapter=(MeshMembers @('RemoteDispersalMeshCount','CanEmitRemoteDispersal','ResolveRemoteDispersalProjectile','TryEmitStandardDispersal')) -join "`n"
 Add-Type -CompilerOptions '/langversion:5','/nowarn:0649,0414' -TypeDefinition @"
 $d
 namespace UnityEngine {
  public struct Vector3 {
+  public static Vector3 back {get{return new Vector3(0,0,-1);}}
   public float x,y,z; public Vector3(float a,float b,float c){x=a;y=b;z=c;}
   public static Vector3 operator +(Vector3 a,Vector3 b){return new Vector3(a.x+b.x,a.y+b.y,a.z+b.z);}
   public static Vector3 operator *(Vector3 a,float s){return new Vector3(a.x*s,a.y*s,a.z*s);}
@@ -279,6 +295,7 @@ namespace EtgMultiplayer {
  static class GameManager {public static bool HasInstance=true;public static GameOptions Options=new GameOptions();}
  class BasicBeamController {public bool UsesDispersalParticles;public GameObject DispersalParticleSystemPrefab;public float DispersalDensity,DispersalMinCoherency,DispersalMaxCoherency;}
  class ReverseBeamController : BasicBeamController {public bool OnlyParticlesOnDestruction;}
+ class TrailController : BasicBeamController {}
  class Projectile { public BasicBeamController basic;public ReverseBeamController reverse;
   public T GetComponent<T>() where T:class {return typeof(T)==typeof(BasicBeamController) ? basic as T : reverse as T;} }
  static class GlobalDispersalParticleManager {
@@ -295,8 +312,9 @@ namespace EtgMultiplayer {
   public void CollectActiveFrames(List<CompatBeamMeshFrame> frames){collects++;if(current!=null)frames.Add(current);} }
  class EtgMultiplayerPlugin {
   class Shot {public Vector3 position;public Projectile prefab;} class Renderer {public bool enabled;}
-  private sealed class PlayerMeshFrame {public Shot shot;public byte part;public Vector3[] vertices=new Vector3[4];public int vertexCount=4;}
-  private sealed class RemotePlayerMesh {public PlayerMeshFrame frame;public Renderer renderer;}
+  private sealed class PlayerMeshFrame {public Shot shot;public Projectile sourcePrefab;public byte part;public Vector3[] vertices=new Vector3[4];public int vertexCount=4;}
+  private sealed class RemotePlayerMesh {public PlayerMeshFrame frame;public Renderer renderer;public TrailController trailParticles;
+   public int generation,uploadedGeneration,trailLimit,trailEmitted;}
   readonly List<KeyValuePair<ulong,RemotePlayerMesh>> scratchTeammateMeshSnapshot=new List<KeyValuePair<ulong,RemotePlayerMesh>>();
   readonly RemoteDispersalParticleEmitter emitter=new RemoteDispersalParticleEmitter(); readonly GameObject electric=new GameObject();
   Projectile generic;CompatBeamMeshFrame lastGeneric; bool allowed=true;
@@ -320,9 +338,14 @@ namespace EtgMultiplayer {
    Check(receiver.collects==0 && systems.Count==0,"dispersal admission");
    emitter.Tick(this,receiver);Check(systems[standard].count==8 && systems[electric].count==8 && systems[gp].count==8
     && !systems.ContainsKey(end) && lastGeneric==g && systems[standard].last.x==11 && systems[gp].last.x==19,"mixed budget, visibility, origins");
-   generic=rev;emitter.TryEmitGenericDestructionBurst(this,g,.36f);emitter.TryEmitDestructionBurst(this,rev,new Vector3(),new Vector3[4],4,-.1f);
+   lastGeneric=null;generic=rev;emitter.TryEmitGenericDestructionBurst(this,g,.36f);emitter.TryEmitDestructionBurst(this,rev,new Vector3(),new Vector3[4],4,-.1f);
    Check(!systems.ContainsKey(end),"burst age");emitter.TryEmitGenericDestructionBurst(this,g,.35f);emitter.TryEmitDestructionBurst(this,rev,new Vector3(),new Vector3[4],4,0f);
-   Check(systems[end].count==4,"inclusive burst boundaries");
+   Check(lastGeneric==g && systems[end].count==4,"generic frame and inclusive burst boundaries");
+   var hidden=scratchTeammateMeshSnapshot[2].Value;var trail=new GameObject();
+   hidden.trailParticles=new TrailController{DispersalParticleSystemPrefab=trail};hidden.generation=1;hidden.trailLimit=3;
+   Check(!TryEmitStandardDispersal(emitter,2,8,true) && !systems.ContainsKey(trail),"stale trail generation");
+   hidden.uploadedGeneration=1;
+   Check(TryEmitStandardDispersal(emitter,2,8,true) && !TryEmitStandardDispersal(emitter,2,8,true) && systems[trail].count==3,"trail emission limit");
    var bad=new EtgMultiplayerPlugin();var trap=new GameObject();bad.Add(1,new Projectile{basic=new BasicBeamController{UsesDispersalParticles=true,DispersalParticleSystemPrefab=trap}},true);
    GlobalDispersalParticleManager.fail=trap;for(int i=0;i<6;i++)bad.emitter.Tick(bad,null);
    Check(GlobalDispersalParticleManager.errors==5,"breaker threshold");emitter.Tick(this,receiver);Check(systems[standard].count==16,"independent emitter");

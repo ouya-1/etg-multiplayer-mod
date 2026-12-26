@@ -88,12 +88,12 @@ private static byte[] Packet(byte opcode, int length, byte count)
 
 private static void AddSamples(List<Sample> raw)
 {
-    foreach (int length in new[] { 8, 123, 124, 125 })
+    foreach (int length in new[] { 8, 123, 124, 125, 127, 128, 129 })
     {
-        raw.Add(new Sample("report " + length, Packet(0x34, length, 0), length == 124));
+        raw.Add(new Sample("report " + length, Packet(0x34, length, 0), length == 128));
         byte[] reserved = Packet(0x34, length, 0xFF);
         reserved[7] = 0x4B;
-        raw.Add(new Sample("report reserved " + length, reserved, length == 124));
+        raw.Add(new Sample("report reserved " + length, reserved, length == 128));
     }
     foreach (byte count in new byte[] { 0, 1, 2, 3, 4, 5 })
     {

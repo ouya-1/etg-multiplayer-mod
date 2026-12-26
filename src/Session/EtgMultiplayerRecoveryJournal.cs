@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Net;
+using System.Runtime.InteropServices;
 using System.Text;
 using UnityEngine;
 
@@ -37,7 +38,7 @@ namespace EtgMultiplayer
         {
             void Validate(T journal);
             T Create();
-            byte[] EncodeInventory(T journal, RecoveryPickupRefs refs);
+            void WriteInventory(BinaryWriter writer, T journal, RecoveryPickupRefs refs);
             void DecodeInventory(T journal, byte[] data, RecoveryPickupRefs refs);
             void WriteBody(BinaryWriter writer, T journal, RecoveryPickupRefs refs);
             void ReadBody(BinaryReader reader, T journal, RecoveryPickupRefs refs);
@@ -80,35 +81,76 @@ namespace EtgMultiplayer
                 "Invalid recovery damage credit watermark.");
         }
 
-        internal static byte[] Encode<T>(T journal, int maxBytes, IPort<T> port) where T : class, IWire
+        [StructLayout(LayoutKind.Explicit)]
+        private struct JournalGuid
+        {
+            [FieldOffset(0)] public Guid value;
+            [FieldOffset(0)] private ulong first;
+            [FieldOffset(8)] private ulong last;
+
+            public void Write(BinaryWriter writer)
+            {
+                writer.Write(first);
+                writer.Write(last);
+            }
+        }
+
+        private sealed class EncodingBuffer
+        {
+            internal readonly MemoryStream stream = new MemoryStream();
+            internal readonly BinaryWriter writer;
+            internal readonly byte[] address = new byte[64];
+
+            internal EncodingBuffer() { writer = new BinaryWriter(stream, Encoding.UTF8); }
+        }
+
+        [ThreadStatic] private static EncodingBuffer spare;
+
+        internal static byte[] Encode<T, TPort>(T journal, int maxBytes, TPort port, byte[] previous = null)
+            where T : class, IWire where TPort : IPort<T>
         {
             port.Validate(journal);
-            byte[] address = Encoding.ASCII.GetBytes(journal.address);
-            using (MemoryStream stream = new MemoryStream())
-            using (BinaryWriter writer = new BinaryWriter(stream, Encoding.UTF8))
+            EncodingBuffer buffer = spare ?? new EncodingBuffer();
+            spare = null;
+            try
             {
+                MemoryStream stream = buffer.stream;
+                BinaryWriter writer = buffer.writer;
+                stream.SetLength(0);
+                int addressLength = Encoding.ASCII.GetBytes(journal.address, 0, journal.address.Length, buffer.address, 0);
                 RecoveryPickupRefs refs = RecoveryPickupRefs.WriteHeader(writer);
-                byte[] inventory = port.EncodeInventory(journal, refs);
-                writer.Write(journal.identity.ToByteArray()); writer.Write(journal.host.ToByteArray());
+                new JournalGuid { value = journal.identity }.Write(writer);
+                new JournalGuid { value = journal.host }.Write(writer);
                 writer.Write(journal.slot); writer.Write((byte)journal.nativeSaveSlot); writer.Write(journal.ended);
                 writer.Write(journal.epoch); writer.Write(journal.floor);
                 writer.Write(journal.position.x); writer.Write(journal.position.y);
                 writer.Write(journal.hitSequence); writer.Write(journal.nextDrop);
-                writer.Write(journal.incomeBranch.ToByteArray());
+                new JournalGuid { value = journal.incomeBranch }.Write(writer);
                 writer.Write(journal.incomeCommit); writer.Write(journal.incomeCumulative);
-                writer.Write((byte)address.Length); writer.Write(address);
-                writer.Write(inventory.Length); writer.Write(inventory);
+                writer.Write((byte)addressLength); writer.Write(buffer.address, 0, addressLength);
+                long sizeOffset = stream.Position;
+                writer.Write(0);
+                port.WriteInventory(writer, journal, refs);
+                long bodyOffset = stream.Position;
+                stream.Position = sizeOffset;
+                writer.Write((int)(bodyOffset - sizeOffset - 4));
+                stream.Position = bodyOffset;
                 port.WriteBody(writer, journal, refs);
                 writer.Write(0x314F4941u);
                 writer.Write(journal.activeItemUseOrdinal);
                 writer.Write(0x31524344u); // DCR1, scoped by this journal's epoch, floor and seat
-                writer.Write(journal.damageWire.ToByteArray());
+                new JournalGuid { value = journal.damageWire }.Write(writer);
                 writer.Write(journal.damageGeneration);
                 writer.Write(journal.damageApplied);
                 writer.Write(journal.damageSequence);
                 RequireRecovery(stream.Length <= maxBytes, "Client recovery journal is too large.");
-                return stream.ToArray();
+                if (previous == null || previous.Length != stream.Length) return stream.ToArray();
+                byte[] bytes = stream.GetBuffer();
+                for (int index = 0; index < previous.Length; index++)
+                    if (previous[index] != bytes[index]) return stream.ToArray();
+                return previous;
             }
+            finally { spare = buffer; }
         }
 
         internal static T Decode<T>(byte[] payload, int maxBytes, IPort<T> port) where T : class, IWire

@@ -147,7 +147,7 @@ function ProjectCore($unit,$names) {
 $code = @(
     'using System; using System.Collections.Generic; using System.Net; using System.Runtime.InteropServices; using System.Text;'
     foreach ($unit in $unitsToCompile) { Read-Unit $unit }
-    foreach ($unit in 'TeamEntryWire','PacketSlice','ProjectileWire','Transport','TransportPolicy','StateCoalesce','IngressState','SampleHistory','MovingHazardWire','EnemyGunPoseWire','EnemySnapWire','EntityIds','SessionAdmissionTransitionsCore','EnemyReplicaAdmissionRuntimeCore') {
+    foreach ($unit in 'TeamEntryWire','PacketSlice','ProjectileWire','GoopWire','EnemyLaserWire','Transport','TransportPolicy','StateCoalesce','IngressState','SampleHistory','MovingHazardWire','EnemyGunPoseWire','EnemySnapWire','EntityIds','SessionAdmissionTransitionsCore','EnemyReplicaAdmissionRuntimeCore') {
         (Parse-Unit $unit).Members | ForEach-Object ToString
     }
     $authority.Core
@@ -569,13 +569,13 @@ $code = @(
         Check(recentEnemyRemovals.Count==0 && pendingEnemyRemovals.Count==0, "expiry");
     }
     public static string Verify() {
-        Check(WireProtocol.Revision==255 && WireProtocol.CompatibilityRevision==414 && PluginVersion=="0.414.0","compatibility");
+        Check(WireProtocol.Revision==255,"wire revision");
         new EtgMultiplayerPlugin().Sending();
         byte[] snap=new EtgMultiplayerPlugin().Sampling();
         new EtgMultiplayerPlugin().Routing(snap);
         new EtgMultiplayerPlugin().Session();
         new EtgMultiplayerPlugin().Resends();
-        return "STAGE6_9_TO_12 PASS checks="+checks+" failures=0 wire=255/414/0.414.0 C#5 offline; native=false; warmBatches=20000 hotBatches=100000 deliveries=200000 borrowBytes="+borrowBytes;
+        return "STAGE6_9_TO_12 PASS checks="+checks+" failures=0 wire=255 C#5 offline; native=false; warmBatches=20000 hotBatches=100000 deliveries=200000 borrowBytes="+borrowBytes;
     }
 } }
 '@

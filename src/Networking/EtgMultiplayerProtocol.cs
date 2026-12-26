@@ -730,7 +730,8 @@ namespace EtgMultiplayer
         // Compatibility 409: Iron Key (pickup 147) now settles through the team key ledger.
         // v0.410.0: M6 client goop intents; reject 409 in Hello and SlotAssign before entry.
         // v0.411.0: generic enemy impact 0x3C appends the actual gun projectile selector.
-        public const int CompatibilityRevision = 414;
+        // 416: Decoy cast flags at +32 and authoritative spawn/break actions with metadata at +36.
+        public const int CompatibilityRevision = 416;
         internal const int MaxPeers = 3;
         internal const int BasePacketSize = 24;
         public const int EnvelopeSize = 36;

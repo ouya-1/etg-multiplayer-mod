@@ -183,7 +183,7 @@ if (-not $EmitFixture) {
     exit 0
 }
 
-@'
+$nativeSupport = @'
 namespace HarmonyLib
 {
     public static class AccessTools
@@ -304,6 +304,13 @@ namespace EtgMultiplayer
             return IsClient ? GameManager.Instance.PrimaryPlayer : null;
         }
 
+'@
+
+if ($SyncStress -and $Label -ceq 'quota-window') {
+    return $nativeSupport + [Environment]::NewLine + (& (Join-Path $PSScriptRoot '../Networking/test_r4_active_quota_window.ps1') -EmitFixture)
+}
+
+$nativeSupport + [Environment]::NewLine + @'
         private static readonly HealPlayerItem Heal = new HealPlayerItem { PickupObjectId = 447, healingAmount = 2f };
         private static readonly Vector2 Point = new Vector2(2f, 3f);
         private static readonly string[] Owners = {

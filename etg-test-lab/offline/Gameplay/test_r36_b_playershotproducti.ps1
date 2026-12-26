@@ -2,7 +2,7 @@
 # Real 0x77/78 production, local sampling, 0x87/89 logic and envelopes. In-memory links only.
 param([switch]$Baseline)
 $ErrorActionPreference='Stop'
-$root=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
+. (Join-Path $PSScriptRoot 'PlayerShotModelFixture.ps1')
 function Plain($path) {
     for($p=Get-Item -LiteralPath $path -Force; $p;) {
         if($p.LinkType -or ($p.Attributes -band [IO.FileAttributes]::ReparsePoint)){throw "Link: $path"}
@@ -10,38 +10,6 @@ function Plain($path) {
     }
 }
 Plain $PSCommandPath
-$sourceFiles = @(Get-ChildItem -LiteralPath (Join-Path $root 'src') -Recurse -File -Force)
-function Unit($name) {
-    $leaf = "EtgMultiplayer$name.cs"
-    $found = $sourceFiles.Where({ $_.Name -ieq $leaf })
-    if ($found.Count -ne 1) { throw "Expected one $leaf under src, found $($found.Count)" }
-    $p = $found[0].FullName
-    Plain $p
-    $p
-}
-function Read($path) {
-    Plain $path
-    [IO.File]::ReadAllText($path).Replace([string][char]13,'')
-}
-function Candidate($name) {
-    if(!$Baseline){return Read (Unit $name)}
-    $env:GIT_NO_LAZY_FETCH='1'
-    $leaf = "EtgMultiplayer$name.cs"
-    $paths = git --no-pager --no-optional-locks -c core.fsmonitor=false -c core.quotePath=false -C $root ls-tree -r --name-only HEAD -- src/
-    if ($LASTEXITCODE) { throw 'Cannot list HEAD:src' }
-    $found = @($paths | Where-Object { [IO.Path]::GetFileName($_) -ieq $leaf })
-    if ($found.Count -ne 1) { throw "Expected one $leaf under HEAD:src, found $($found.Count)" }
-    $s=git --no-pager --no-optional-locks -c core.fsmonitor=false -C $root show --no-ext-diff --no-textconv "HEAD:$($found[0])"
-    if($LASTEXITCODE){throw "Cannot read HEAD: $name"}
-    $s -join [char]10
-}
-function Slice($s,$a,$b) {
-    $i=$s.IndexOf($a,[StringComparison]::Ordinal)
-    if($i -lt 0){throw "Missing $a"}
-    $j=$s.IndexOf($b,$i+$a.Length,[StringComparison]::Ordinal)
-    if($j -lt 0){throw "Missing $b"}
-    $s.Substring($i,$j-$i)
-}
 function Member($s,$prefix) {
     $m=[regex]::Matches($s,'(?ms)^        '+[regex]::Escape($prefix)+'.*?^        \}$')
     if($m.Count -ne 1){throw "Missing or ambiguous: $prefix"}
@@ -52,33 +20,15 @@ function Probe($name,$code,$units) {
     $exe=Join-Path $dir "$name.exe"
     [IO.File]::WriteAllText($source,($code -join [Environment]::NewLine),[Text.UTF8Encoding]::new($true))
     Plain $source
-    & "$fw\csc.exe" /nologo /noconfig /target:exe /langversion:5 /optimize+ /codepage:65001 /nowarn:0649,0414,0169 /r:"$fw\System.dll" /r:"$fw\System.Core.dll" "/out:$exe" $source @units
+    & "$fw\csc.exe" /nologo /noconfig /target:exe /langversion:5 /optimize+ /codepage:65001 /utf8output /nowarn:0649,0414,0169 /r:"$fw\System.dll" /r:"$fw\System.Core.dll" "/out:$exe" $source @units
     if($LASTEXITCODE){throw "$name Framework C# 5 compile failed: $LASTEXITCODE"}
     Plain $exe
     & $exe
     if($LASTEXITCODE){$script:failed++}
 }
 # Borrow fixture C# text only; do not execute earlier runners.
-$stub=Read (Join-Path $PSScriptRoot 'PlayerShotModelTests.cs')
 $prior=Read (Join-Path $PSScriptRoot 'test_r31_b_playershots.ps1')
-$mod=Read (Unit ModSendCoalesce)
-$net=Read (Unit ProjectileNativeCapture)
-$shots=Read (Unit PlayerShots)
-$wire=Read (Unit Protocol)
-$producer=Candidate PlayerShotProduction
-$cs='using System.Text;' + [char]10 + (Slice $stub 'using System;' 'internal static class CompatShotShell')
-$cs=$cs.Replace('public class Collection {','public class Collection { public int GetInstanceID() { return GetHashCode(); }')
-$cs+=Slice $stub 'public enum ChannelId' 'private static bool ProjectileMatches('
-$cs+=Slice $net 'private static bool ProjectileMatches(' 'private void RegisterHostProjectile('
-$cs+=Slice $stub 'private static tk2dSprite CreateRocketSprite(' 'private SendResult TrySendTo('
-$cs+=Slice $stub 'private void LogBoth(' 'private void Step('
-$cs+=(Slice $mod 'private readonly Dictionary<PeerHandle, Peer> pendingTransportRecovery' ';')+';'
-$cs+=Slice $shots 'private const byte MsgPlayerShots' 'private void InstallPlayerShotHooks('
-$cs+=Slice $shots 'private static ulong PlayerShotKey(' 'private struct RemoteCasingTrigger'
-$cs+=$shots.Substring($shots.IndexOf('private void RelayPlayerShotPacket('))
-$cs+=Slice $wire 'namespace EtgMultiplayer' 'public struct WireSessionKey'
-$cs+=(Slice $wire 'public struct WireEnvelope' 'public sealed class RemotePoseGate')+'}'+[char]10
-$cs+=$producer.Substring($producer.IndexOf('namespace EtgMultiplayer'))+[char]10
+$cs=New-ShotModelFixture (Read (Unit PlayerShots)) (Candidate PlayerShotProduction)
 $cs+='namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {'
 $cs+=Slice $prior 'const int Warm = 8192;' 'SendResult TrySendTo('
 $cs+=Slice $prior 'static byte[] Pose(' 'void Expire('
@@ -90,6 +40,7 @@ $cs+=@'
     readonly PlayerShot[] replica=new PlayerShot[3*N];
     readonly int[] last=new int[3*N];
     readonly bool[] hidden=new bool[3*N];
+    ICollection scanWindow;
     int frame, packets, rows, peak, worst, missed, groups, first, failedEnd, blocked, firstPose;
     void Enqueue(int slot) {
         int id=++groups;
@@ -108,7 +59,7 @@ $cs+=@'
         WireEnvelope e;string why;
         Require(EnvelopeCodec.TryRead(data,data.Length,out e,out why)&&++packets<=12&&data.Length<=1200
             &&d>=1&&d<=3&&e.SessionEpoch==sessionEpoch&&e.WireSessionId==wireSessionId&&e.Floor==4
-            &&playerShotWindowScratch.Count<=256,"bad envelope or budget");
+            &&scanWindow.Count<=256,"bad envelope or budget");
         int at=e.InnerOffset;
         if(data[at+4]==MsgPlayerShotEnds){
             int id=BitConverter.ToInt32(data,at+PlayerShotHeaderSize);
@@ -156,6 +107,8 @@ $cs+=@'
     }
     static EtgMultiplayerPlugin Seed(){
         var p=Host();
+        p.scanWindow=(ICollection)typeof(PlayerShotProductionFlow).GetField("playerShotWindowScratch",
+            BindingFlags.Instance|BindingFlags.NonPublic).GetValue(p.ShotProduction);
         for(int i=0;i<3*N;i++)p.replica[i]=new PlayerShot{frame=new NetworkProjectile()};
         for(int i=1;i<=N;i++){
             if(i%120==1)Advance(.0625f);
@@ -193,7 +146,7 @@ $cs+=@'
         Require(p.failedEnd<=32&&p.failedEnd>0&&p.retry[1]>0&&p.retry[2]>0,"failure not isolated");
         p.blocked=0;
         for(int i=0;i<80;i++)p.StepAt(1);
-        Console.WriteLine("blocked attempts={0} first={1}/{2} worstMs={3} hidden={4}",p.failedEnd,p.first,2*p.groups,p.worst*50,p.missed);
+        Console.WriteLine("R36B simulated destination backpressure: blocked attempts={0} first={1}/{2} worstMs={3} hidden={4}",p.failedEnd,p.first,2*p.groups,p.worst*50,p.missed);
         Require(p.first==2*p.groups&&p.retry[3]>0&&p.missed==0,"drain or lease");
     }
     static void Oldest(){
@@ -211,7 +164,7 @@ $cs+=@'
         Require(p.firstPose==3,"old success behind new births");
     }
     public static int Main(){
-        Require(PlayerShotSendBudget==12&&MaxPeers==3&&WireProtocol.Revision==255&&WireProtocol.CompatibilityRevision==403,"contract");
+        Require(PlayerShotSendBudget==12&&MaxPeers==3&&WireProtocol.Revision==255&&WireProtocol.CompatibilityRevision==ShotCompatibility,"contract");
         Case("continuous distinct end sequences",delegate{Stream(1,Warm);});
         Case("two distinct end sequences/tick",delegate{Stream(2,512);});
         Case("isolated blocked destination",Blocked);
@@ -226,7 +179,10 @@ $vfx=Read (Unit EnemyVfx)
 $f=Read (Join-Path $PSScriptRoot '../Networking/test_r29_c_corpses.ps1')
 $r34=Read (Join-Path $PSScriptRoot '../Networking/test_r34_b_corpses.ps1')
 $body=@(
-    Slice $f 'using System;' '    const string DeathFxDisplacerGuid'
+    (Slice $f 'using System;' '    const string DeathFxDisplacerGuid') -creplace '(?m)^    (class Peer |const int MaxPeers=)', '    internal $1'
+    $shotCompatibility
+    Slice (Read (Unit NativeCorpseCapture)) 'internal const byte MsgCorpseState' "`n    }`n}"
+    ShotMembers World 'enemyReplicaRecovery'
     Member $world 'private byte[] WrapWithScope('
     Member $world 'private byte[] WrapWorldPacket('
     Member $world 'private bool IsWorldSessionEnvelopeReady('
@@ -326,6 +282,22 @@ $body=@(
         p.Step(2);
         return ok;
     }
+    static void Envelopes(){
+        var pair=new Pair();
+        pair.Push(); pair.Move(1);
+        foreach(var inner in new byte[][] {pair.up.last,pair.down.last}){
+            var sender=inner==pair.up.last ? pair.c : pair.h;
+            var packet=sender.WrapWorldPacket(inner);
+            WireEnvelope envelope; string reason;
+            Check(EnvelopeCodec.TryRead(packet,packet.Length,out envelope,out reason)
+                &&packet[envelope.InnerOffset+4]==(sender.hosting?0x87:0x89)
+                &&envelope.OriginBindingId==sender.LocalOriginBinding(),"corpse envelope identity");
+            packet[WireProtocol.OffsetScope]=WireProtocol.ScopeRun;
+            Check(!EnvelopeCodec.TryRead(packet,packet.Length,out envelope,out reason)&&reason=="scope-mismatch","run-scoped corpse");
+            packet[WireProtocol.OffsetScope]=WireProtocol.ScopeFloor;
+            Check(!EnvelopeCodec.TryRead(packet,packet.Length-1,out envelope,out reason)&&reason=="inner-length-mismatch","truncated corpse");
+        }
+    }
     static void Correlation(){
         var p=new Pair();
         int other=p.other.rows;
@@ -391,8 +363,8 @@ $body=@(
         Check(bytes==0,"warm allocation");
     }
     public static int Main(){
-        Check(WireProtocol.Revision==255&&WireProtocol.CompatibilityRevision==403,"protocol");
-        Correlation();Delivery();Legacy(false);Legacy(true);Measure();
+        Check(WireProtocol.Revision==255&&WireProtocol.CompatibilityRevision==ShotCompatibility,"protocol");
+        Envelopes();Correlation();Delivery();Legacy(false);Legacy(true);Measure();
         Console.WriteLine("R36B corpses checks={0} failures={1} wire={2} compat={3} nativeUnity=false transport=fixture",
             checks,failures,WireProtocol.Revision,WireProtocol.CompatibilityRevision);
         return failures==0?0:1;
@@ -409,9 +381,8 @@ $created=(New-Item -Path $dir -ItemType Directory).CreationTimeUtc
 try {
     Plain $dir
     $env:TEMP=$env:TMP=$dir
-    if($Baseline){Write-Host 'NEGATIVE CONTROL: HEAD'}
-    Probe Shots $cs @(foreach($n in 'PlayerShotLease','ProjectileMotion','ProjectileWire','CompatShotShellWire','AllocA1Pilot'){Unit $n})
-    Probe Bodies $body @(foreach($n in 'ProjectileWire','Transport','TransportPolicy','Protocol','ReliableStream'){Unit $n})
+    Probe Shots $cs $shotUnits
+    Probe Bodies $body @(foreach($n in 'ProjectileWire','Transport','TransportPolicy','Protocol','ReliableStream','EnemyReplicaRecoveryCore'){Unit $n})
     if($script:failed){throw "R36B failed probes: $script:failed"}
 } finally {
     $env:TEMP,$env:TMP=$oldTemp,$oldTmp

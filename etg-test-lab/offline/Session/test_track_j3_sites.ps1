@@ -109,11 +109,16 @@ $accepted = @([Linq.Enumerable]::OfType[Microsoft.CodeAnalysis.CSharp.Syntax.Met
     Where-Object { $_.Identifier.ValueText -ceq 'DirectoryJoinAccepted' -and $_.Parent.Identifier.ValueText -ceq 'SteamDirectoryHost' })
 if (@($callback).Count -ne 1 -or $accepted.Count -ne 1 -or @($callback.DescendantTokens().Text -ceq 'joinClock').Count -ne 0 -or
     @($callback.DescendantTokens().Text -ceq 'DirectoryJoinAccepted').Count -ne 1) { throw 'Unexpected directory join forwarding' }
-$uses = foreach ($method in $begin,$accepted[0],$tick) { @($method.DescendantTokens().Text -ceq 'joinClock').Count }
-if (($uses -join ',') -ne '2,1,9') { throw "Unexpected join clock references: $uses" }
+$direct = (Get-TestMember -Index $index -TypeName $pluginName -Kind Method -Name JoinDirect).Node
+foreach ($method in $begin,$accepted[0],$direct) {
+    $starts = @($method.DescendantNodes() | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax] -and $_.Expression.ToString().EndsWith('joinClock.BeginAttempt')
+    })
+    if ($starts.Count -ne 1) { throw "Expected one start on acceptance: $($method.Identifier)" }
+}
 $start = 'joinClock.BeginAttempt(Time.unscaledTime); SetNetworkMenuView(NetworkMenuView.Connecting);'
 Require-Site $begin "networkMenuJoinView.SteamJoinAccepted(target); $start"
-Require-Site $begin "networkMenuJoinView.DirectJoinAccepted(); $start"
+Require-Site $direct "if (!fromMenu) yield break; networkMenuJoinView.DirectJoinAccepted(); $start"
 Require-Site $callback 'if (!port.Join(id)) { directoryError = port.Disposition.Error; return; } port.DirectoryJoinAccepted(id); return;'
 Require-Site $accepted[0] 'owner.networkMenuJoinView.SteamJoinAccepted(id); owner.networkMenuJoinView.MarkDirectoryOrigin(); owner.joinClock.BeginAttempt(UnityEngine.Time.unscaledTime); owner.SetNetworkMenuView(NetworkMenuView.Connecting);'
 $join = (Get-TestMember -Index $index -Id 'T:EtgMultiplayer.NetworkMenuJoinViewCore').Node

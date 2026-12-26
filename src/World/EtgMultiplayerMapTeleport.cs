@@ -23,10 +23,18 @@ namespace EtgMultiplayer
     //   （遗留 1 的另一半"传送到已访问房间" = 上面第 2 步的授权语义本身，同一入口完成。）
     public partial class EtgMultiplayerPlugin
     {
-        private static readonly FieldInfo MasteryTeleporterRoomField =
-            AccessTools.Field(typeof(TeleporterController), "m_room");
-        private static readonly FieldInfo MasteryTeleporterActivatedField =
-            AccessTools.Field(typeof(TeleporterController), "m_activated");
+        private static readonly Func<TeleporterController, RoomHandler> MapPadRoom = MapPadGetter<RoomHandler>("m_room");
+        private static readonly Func<TeleporterController, bool> MapPadActivated = MapPadGetter<bool>("m_activated");
+
+        private static Func<TeleporterController, T> MapPadGetter<T>(string name)
+        {
+            FieldInfo field = AccessTools.Field(typeof(TeleporterController), name);
+            if (field == null || field.FieldType != typeof(T)) return null;
+            var pad = System.Linq.Expressions.Expression.Parameter(typeof(TeleporterController), "pad");
+            var value = System.Linq.Expressions.Expression.Field(pad, field);
+            return System.Linq.Expressions.Expression.Lambda<Func<TeleporterController, T>>(value, pad).Compile();
+        }
+
         private static readonly MethodInfo MasteryTeleporterActivateMethod =
             AccessTools.Method(typeof(TeleporterController), "Activate");
         private static readonly MethodInfo MasteryMinimapUpdateTeleporterIconMethod =
@@ -92,9 +100,8 @@ namespace EtgMultiplayer
             if (target == null) return false;
 
             EtgMultiplayerPlugin plugin = Instance;
-            // 无会话 / 主机：本地语义与原生一致（主机是权威，自己传自己；单机零变化）。
             if (plugin == null || !plugin.sessionStarted) return true;
-            if (!plugin.IsClient) return true;
+            if (!plugin.IsClient) return plugin.LocalCartKey() == 0;
             plugin.RequestMapTeleport(target);
             return false;
         }
@@ -112,6 +119,7 @@ namespace EtgMultiplayer
         {
             PlayerController[] players;
             if (mapTeleportArrival != null) return;
+            if (mapTeleportPendingRoom == target && mapTeleportRequest.IsPendingOn(myFloor)) return;
             if (!CanDispatchMapTeleport(target, out players))
             {
                 if (target != null && (!target.RevealedOnMap || !target.TeleportersActive))
@@ -432,10 +440,10 @@ namespace EtgMultiplayer
         private static void TeleporterTeammateActivatePostfix(TeleporterController __instance)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || !plugin.sessionStarted || __instance == null || MasteryTeleporterRoomField == null)
+            if (plugin == null || !plugin.sessionStarted || __instance == null || MapPadRoom == null)
                 return;
             // The updating controller can be the old fallback, not the hierarchy's current pad.
-            plugin.ReconcileMapTeleporter(MasteryTeleporterRoomField.GetValue(__instance) as RoomHandler);
+            plugin.ReconcileMapTeleporter(MapPadRoom(__instance));
         }
 
         private sealed class MapPadLookupMetricsCore
@@ -482,21 +490,22 @@ namespace EtgMultiplayer
         private readonly Dictionary<RoomHandler, MapPadBinding> mapPadBindings =
             new Dictionary<RoomHandler, MapPadBinding>();
 
-        private static int MapPadChildCount(RoomHandler room)
+        private static int MapPadChildCount(Transform hierarchy)
         {
-            return room.hierarchyParent == null ? -1 : room.hierarchyParent.childCount;
+            return hierarchy == null ? -1 : hierarchy.childCount;
         }
 
         private MapPadBinding CachedMapPad(RoomHandler room)
         {
             MapPadBinding binding;
-            if (!mapPadBindings.TryGetValue(room, out binding)
-                || room.hierarchyParent != binding.hierarchy || MapPadChildCount(room) != binding.childCount)
+            if (!mapPadBindings.TryGetValue(room, out binding)) return null;
+            bool miss = ReferenceEquals(binding.pad, null);
+            if (miss && Time.unscaledTime >= binding.retryAt) return null;
+            if (room.hierarchyParent != binding.hierarchy || MapPadChildCount(binding.hierarchy) != binding.childCount)
                 return null;
-            if (ReferenceEquals(binding.pad, null))
-                return Time.unscaledTime < binding.retryAt ? binding : null;
+            if (miss) return binding;
             if (binding.pad == null || binding.pad.transform.parent != binding.parent
-                || MasteryTeleporterRoomField.GetValue(binding.pad) != room) return null;
+                || MapPadRoom(binding.pad) != room) return null;
             return binding;
         }
 
@@ -514,8 +523,7 @@ namespace EtgMultiplayer
                 if (pads != null && pads.Count > 0) pad = pads[0];
             }
             if (profile) mapPadLookupMetrics.FinishLookup(started, profileClock.ElapsedTicks);
-            if (pad == null || MasteryTeleporterRoomField == null
-                || MasteryTeleporterRoomField.GetValue(pad) != room) pad = null;
+            if (pad == null || MapPadRoom == null || MapPadRoom(pad) != room) pad = null;
 
             Transform parent = pad == null ? null : pad.transform.parent;
             MapPadBinding binding;
@@ -526,7 +534,7 @@ namespace EtgMultiplayer
                 mapPadBindings[room] = binding;
             }
             binding.hierarchy = room.hierarchyParent;
-            binding.childCount = MapPadChildCount(room);
+            binding.childCount = MapPadChildCount(binding.hierarchy);
             if (pad == null) binding.retryAt = Time.unscaledTime + MapPadMissRetrySeconds;
             return binding;
         }
@@ -537,12 +545,11 @@ namespace EtgMultiplayer
             Minimap map = Minimap.Instance;
             GameObject icon;
             if (map == null || !map.RoomToTeleportMap.TryGetValue(room, out icon) || icon == null
-                || MasteryTeleporterActivatedField == null) return false;
+                || MapPadActivated == null) return false;
             // Always revalidate selection and dispatch. A nested or count-neutral attachment
             // can escape the cheap hierarchy stamp; publish it for the next eligible repair.
             TeleporterController pad = DiscoverMapPad(room).pad;
-            return pad != null && (tutorial || (room.TeleportersActive
-                && (bool)MasteryTeleporterActivatedField.GetValue(pad)));
+            return pad != null && (tutorial || (room.TeleportersActive && MapPadActivated(pad)));
         }
 
         // Dormant pads never run Update. Reconcile the icon independently of the activation
@@ -550,16 +557,16 @@ namespace EtgMultiplayer
         private void ReconcileMapTeleporter(RoomHandler room)
         {
             if (!sessionStarted || room == null || !room.RevealedOnMap || room.IsSecretRoom
-                || MasteryTeleporterActivatedField == null || MasteryTeleporterActivateMethod == null
+                || MapPadActivated == null || MasteryTeleporterActivateMethod == null
                 || MasteryMinimapUpdateTeleporterIconMethod == null) return;
             Minimap map = Minimap.Instance;
             GameObject icon;
             if (map == null || !map.RoomToTeleportMap.TryGetValue(room, out icon) || icon == null) return;
 
             MapPadBinding binding = CachedMapPad(room);
-            if (binding != null && (binding.pad == null || (binding.refreshedIcon == icon
-                && room.forceTeleportersActive && icon.activeSelf
-                && (bool)MasteryTeleporterActivatedField.GetValue(binding.pad)))) return;
+            if (binding != null && ReferenceEquals(binding.pad, null)) return;
+            if (binding != null && binding.refreshedIcon == icon
+                && room.forceTeleportersActive && icon.activeSelf && MapPadActivated(binding.pad)) return;
 
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
             if (gm == null || gm.IsLoadingLevel || gm.Dungeon == null || gm.Dungeon.data == null
@@ -576,10 +583,10 @@ namespace EtgMultiplayer
                 if (pad == null) return;
                 // Even an already visible icon needs its pending refresh after a UI block.
                 binding.refreshedIcon = null;
-                if (!(bool)MasteryTeleporterActivatedField.GetValue(pad))
+                if (!MapPadActivated(pad))
                 {
                     MasteryTeleporterActivateMethod.Invoke(pad, null);
-                    if (!(bool)MasteryTeleporterActivatedField.GetValue(pad)) return;
+                    if (!MapPadActivated(pad)) return;
                 }
 
                 room.forceTeleportersActive = true;

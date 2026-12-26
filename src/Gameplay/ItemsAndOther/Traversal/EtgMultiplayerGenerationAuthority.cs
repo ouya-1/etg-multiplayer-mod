@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Reflection;
+using System.Reflection.Emit;
 using System.Text;
 using HarmonyLib;
 using UnityEngine;
@@ -430,6 +431,65 @@ namespace EtgMultiplayer
         }
 
         // ---- 快照键：与 EtgMultiplayerLayoutBarrier 的 GenDiagXxx 记录键形完全一致 ----
+        // Both games still consume their native rolls. Use the original placement cell,
+        // before A/S and synergy chests move their transforms by different amounts.
+        private static int GenerationChestChoice(int local, IntVector2 position, Dungeonator.RoomHandler room, bool synergy)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !genDiagOpen || !plugin.generationAssemblyOpen) return local;
+            IntVector2 cell = room.area.basePosition + position;
+            string key = (synergy ? "ChestSynergy:" : "ChestQuality:") + cell.x + "," + cell.y;
+            if (!plugin.IsClient)
+            {
+                genDiagSeen[key] = local.ToString(CultureInfo.InvariantCulture);
+                return local;
+            }
+            string value;
+            int choice;
+            if (!plugin.GenAuthorityTryOverride(key, out value) || !int.TryParse(value, out choice)) return local;
+            if (synergy) return choice == 0 || choice == 1 ? choice : local;
+            return choice >= (int)PickupObject.ItemQuality.D && choice <= (int)PickupObject.ItemQuality.S ? choice : local;
+        }
+
+        private static void ApplyGenerationChestQuality(ref PickupObject.ItemQuality? quality, IntVector2 position,
+            Dungeonator.RoomHandler room)
+        {
+            quality = (PickupObject.ItemQuality)GenerationChestChoice((int)quality.Value, position, room, false);
+        }
+
+        private static IEnumerable<CodeInstruction> GenerationChestTranspiler(IEnumerable<CodeInstruction> instructions)
+        {
+            MethodInfo zero = AccessTools.PropertyGetter(typeof(Vector2), "zero");
+            FieldInfo chance = AccessTools.Field(typeof(RewardManager), "GlobalSynerchestChance");
+            List<CodeInstruction> code = new List<CodeInstruction>(instructions);
+            for (int i = 0; i < code.Count; i++)
+            {
+                CodeInstruction instruction = code[i];
+                yield return instruction;
+                if (instruction.Calls(zero))
+                {
+                    // The D-to-C adjustment has finished; the native offset and prefab reads follow.
+                    yield return new CodeInstruction(OpCodes.Ldarga_S, (byte)3);
+                    yield return new CodeInstruction(OpCodes.Ldarg_1);
+                    yield return new CodeInstruction(OpCodes.Ldarg_2);
+                    yield return new CodeInstruction(OpCodes.Call, AccessTools.Method(typeof(EtgMultiplayerPlugin), "ApplyGenerationChestQuality"));
+                }
+                if (instruction.LoadsField(chance))
+                {
+                    // Keep the native unlock/tileset gates and replace only roll < chance.
+                    CodeInstruction skip = code[++i];
+                    if (skip.opcode != OpCodes.Bge_Un && skip.opcode != OpCodes.Bge_Un_S)
+                        throw new InvalidOperationException("Unexpected synergy chest comparison");
+                    yield return new CodeInstruction(OpCodes.Clt);
+                    yield return new CodeInstruction(OpCodes.Ldarg_1);
+                    yield return new CodeInstruction(OpCodes.Ldarg_2);
+                    yield return new CodeInstruction(OpCodes.Ldc_I4_1);
+                    yield return new CodeInstruction(OpCodes.Call, AccessTools.Method(typeof(EtgMultiplayerPlugin), "GenerationChestChoice"));
+                    yield return new CodeInstruction(OpCodes.Brfalse, skip.operand);
+                }
+            }
+        }
+
         private static string GenAuthorityKeyFlag(GungeonFlags flag) { return "F:" + flag; }
         private static string GenAuthorityKeyStat(TrackedStats stat) { return "S:" + stat; }
         private static string GenAuthorityKeyMax(TrackedMaximums stat) { return "M:" + stat; }
@@ -614,6 +674,8 @@ namespace EtgMultiplayer
             PatchGenAuth(harmony, AccessTools.Method(stats, "QueryEncounterable", new Type[] { typeof(EncounterTrackable) }), self, "GenAuthOverrideEncounterTrackable");
             PatchGenAuth(harmony, AccessTools.Method(stats, "QueryRoomEncountered", new Type[] { typeof(string) }), self, "GenAuthOverrideRoomGuid");
             PatchGenAuth(harmony, AccessTools.Method(stats, "QueryRoomEncountered", new Type[] { typeof(PrototypeDungeonRoom) }), self, "GenAuthOverrideRoomProto");
+            harmony.Patch(AccessTools.Method(typeof(RewardManager), "GenerationSpawnRewardChestAt"),
+                transpiler: new HarmonyMethod(self, "GenerationChestTranspiler"));
         }
 
         private void PatchGenAuth(Harmony harmony, MethodInfo target, Type self, string hook)

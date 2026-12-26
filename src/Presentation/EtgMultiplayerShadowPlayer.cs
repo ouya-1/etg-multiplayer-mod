@@ -683,8 +683,9 @@ namespace EtgMultiplayer
 
             // Batch 2 (#12): dynamically scan all non-abstract BeamController subclasses across
             // loaded assemblies so custom/third-party mod beam controllers get full shadow suppression.
-            MethodInfo beamEnter = typeof(EtgMultiplayerPlugin).GetMethod("ShadowBeamEffectEnter");
-            MethodInfo beamExit = typeof(EtgMultiplayerPlugin).GetMethod("ShadowBeamEffectExit");
+            MethodInfo beamEnter = typeof(ShadowBeamHooks).GetMethod("ShadowBeamEffectEnter");
+            MethodInfo beamExit = typeof(ShadowBeamHooks).GetMethod("ShadowBeamEffectExit");
+            int beamFailures = 0;
             List<Type> beamControllers = CollectConcreteBeamControllerTypes();
             string[] beamMethods = new string[] {
                 "Update", "LateUpdatePosition", "FrameUpdate", "HandleBeamFrame" };
@@ -692,18 +693,24 @@ namespace EtgMultiplayer
             {
                 for (int m = 0; m < beamMethods.Length; m++)
                 {
-                    MethodInfo beamMethod = AccessTools.DeclaredMethod(beamControllers[c], beamMethods[m]);
-                    if (beamMethod == null || beamMethod.IsAbstract || beamMethod.ContainsGenericParameters) continue;
                     try
                     {
+                        MethodInfo beamMethod = AccessTools.DeclaredMethod(beamControllers[c], beamMethods[m]);
+                        if (beamMethod == null || beamMethod.IsAbstract || beamMethod.ContainsGenericParameters) continue;
                         harmony.Patch(beamMethod,
                             prefix: new HarmonyMethod(beamEnter),
                             finalizer: new HarmonyMethod(beamExit));
                         count++;
                     }
-                    catch (Exception) { }
+                    catch (Exception error)
+                    {
+                        if (++beamFailures <= 3)
+                            LogCritical("Shadow beam prefix/finalizer failed: " + beamControllers[c].FullName
+                                + "." + beamMethods[m] + ": " + error);
+                    }
                 }
             }
+            if (beamFailures > 3) LogCritical("Shadow beam hook failures: " + beamFailures + " (first 3 shown)");
 
             // Batch 2 (#10): block shadow projectiles from running ChainLightningModifier updates/links
             // (eliminates ghost damage and double-drawn links when 0x79 part=33 is authoritative).
@@ -1703,42 +1710,43 @@ namespace EtgMultiplayer
             }
         }
 
-        // Batch 2 (#12/#10): flattened top-level finalizer with out bool __state (no shadowEffectFrames
-        // list scan) and immutable source gun ID lookup from shadowBeamSourceGunIds.
-        public static bool ShadowBeamEffectEnter(BeamController __instance, out bool __state)
+        private static class ShadowBeamHooks
         {
-            __state = false;
-            bool shadowOwned = IsShadowBeam(__instance)
-                || (__instance != null && (IsShadowPlayer(__instance.Owner)
-                    || (__instance.Gun != null && IsShadowPlayer(__instance.Gun.CurrentOwner))));
-            if (shadowOwned)
+            public static bool ShadowBeamEffectEnter(BeamController __instance, out bool __state)
             {
-                int beamGunId = -1;
-                if (__instance != null)
+                __state = false;
+                bool shadowOwned = IsShadowBeam(__instance)
+                    || (__instance != null && (IsShadowPlayer(__instance.Owner)
+                        || (__instance.Gun != null && IsShadowPlayer(__instance.Gun.CurrentOwner))));
+                if (shadowOwned)
                 {
-                    shadowBeams.Add(__instance);
-                    if (!shadowBeamSourceGunIds.TryGetValue(__instance, out beamGunId))
+                    int beamGunId = -1;
+                    if (__instance != null)
                     {
-                        beamGunId = __instance.Gun != null ? __instance.Gun.PickupObjectId : -1;
-                        shadowBeamSourceGunIds[__instance] = beamGunId;
+                        shadowBeams.Add(__instance);
+                        if (!shadowBeamSourceGunIds.TryGetValue(__instance, out beamGunId))
+                        {
+                            beamGunId = __instance.Gun != null ? __instance.Gun.PickupObjectId : -1;
+                            shadowBeamSourceGunIds[__instance] = beamGunId;
+                        }
+                    }
+                    CompatPickupWireMap map = Instance != null ? Instance.pickupWireMap : null;
+                    if (!CompatBeamRelayPolicy.AllowShadowBeamFrameUpdate(map, true, beamGunId))
+                        return false;
+                    if (shadowEffectDepth == 0)
+                    {
+                        shadowEffectDepth++;
+                        __state = true;
                     }
                 }
-                CompatPickupWireMap map = Instance != null ? Instance.pickupWireMap : null;
-                if (!CompatBeamRelayPolicy.AllowShadowBeamFrameUpdate(map, true, beamGunId))
-                    return false;
-                if (shadowEffectDepth == 0)
-                {
-                    shadowEffectDepth++;
-                    __state = true;
-                }
+                return true;
             }
-            return true;
-        }
 
-        public static void ShadowBeamEffectExit(bool __state)
-        {
-            if (__state && shadowEffectDepth > 0)
-                shadowEffectDepth--;
+            public static void ShadowBeamEffectExit(bool __state)
+            {
+                if (__state && shadowEffectDepth > 0)
+                    shadowEffectDepth--;
+            }
         }
 
         // Batch 2 (#12): recursively destroy a shadow beam and its m_reflectedBeam chain so

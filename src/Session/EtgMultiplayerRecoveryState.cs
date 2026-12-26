@@ -233,6 +233,16 @@ namespace EtgMultiplayer
             public readonly List<RecoveryEquipment> passives = new List<RecoveryEquipment>();
             public readonly List<RecoveryEquipment> actives = new List<RecoveryEquipment>();
             public readonly List<StatModifier> modifiers = new List<StatModifier>();
+
+            private static class Defined<T> where T : struct
+            {
+                internal static readonly T[] Values = (T[])Enum.GetValues(typeof(T));
+            }
+
+            public static bool IsDefined<T>(T value) where T : struct
+            {
+                return Array.IndexOf(Defined<T>.Values, value) >= 0;
+            }
         }
 
         private static RecoveryEquipment CaptureRecoveryEquipment(PickupObject pickup)
@@ -519,7 +529,17 @@ namespace EtgMultiplayer
                 {
                     if (item == null || item.PreventSaveSerialization) continue;
                     if (ReferenceEquals(item, player.CurrentItem)) result.selectedItem = result.actives.Count;
-                    result.actives.Add(CaptureRecoveryEquipment(item));
+                    RecoveryEquipment active = CaptureRecoveryEquipment(item);
+                    // These native items leave MidGameSerialize empty. Keep this state local to recovery.
+                    if (active.state.extra.Count == 0)
+                    {
+                        Type type = item.GetType();
+                        if (type == typeof(EstusFlaskItem)) active.Scalar = ((EstusFlaskItem)item).RemainingDrinks;
+                        else if (type == typeof(RatPackItem)) active.Scalar = ((RatPackItem)item).ContainedBullets;
+                        else if (type == typeof(FoldingTableItem) && item.m_cachedNumberOfUses > 0)
+                            active.Scalar = item.m_cachedNumberOfUses;
+                    }
+                    result.actives.Add(active);
                     if (excluded != null) ExcludeRecoveryActiveModifiers(item, player, excluded);
                 }
             }
@@ -541,10 +561,10 @@ namespace EtgMultiplayer
         private static void ValidateRecoveryInventory(RecoveryInventory inventory)
         {
             RequireRecovery(inventory != null, "Missing recovery inventory.");
-            bool validCharacter = Enum.IsDefined(typeof(PlayableCharacters), (int)inventory.character)
+            bool validCharacter = RecoveryInventory.IsDefined((PlayableCharacters)inventory.character)
                 || (inventory.character > 10 && inventory.character < byte.MaxValue);
             RequireRecovery(validCharacter
-                && Enum.IsDefined(typeof(ChallengeModeType), inventory.challenge),
+                && RecoveryInventory.IsDefined((ChallengeModeType)inventory.challenge),
                 "Invalid recovery character.");
             RequireRecovery(IsFinite(inventory.health) && inventory.health >= 0f && inventory.health <= 1000f
                 && IsFinite(inventory.armor) && inventory.armor >= 0f && inventory.armor <= 1000f,
@@ -563,8 +583,8 @@ namespace EtgMultiplayer
                 && inventory.selectedItem >= -1 && inventory.selectedItem < inventory.actives.Count,
                 "Invalid selected recovery equipment.");
             foreach (StatModifier modifier in inventory.modifiers)
-                RequireRecovery(modifier != null && Enum.IsDefined(typeof(PlayerStats.StatType), modifier.statToBoost)
-                    && Enum.IsDefined(typeof(StatModifier.ModifyMethod), modifier.modifyType)
+                RequireRecovery(modifier != null && RecoveryInventory.IsDefined(modifier.statToBoost)
+                    && RecoveryInventory.IsDefined(modifier.modifyType)
                     && IsFinite(modifier.amount) && Mathf.Abs(modifier.amount) <= 1000000f,
                     "Invalid recovery stat modifier.");
         }
@@ -641,12 +661,14 @@ namespace EtgMultiplayer
             }
         }
 
-        private static byte[] EncodeRecoveryInventory(RecoveryInventory inventory, RecoveryPickupRefs refs = null)
+        private static byte[] EncodeRecoveryInventory(RecoveryInventory inventory, RecoveryPickupRefs refs = null,
+            BinaryWriter destination = null)
         {
             ValidateRecoveryInventory(inventory);
-            using (MemoryStream stream = new MemoryStream())
-            using (BinaryWriter writer = new BinaryWriter(stream, Encoding.UTF8))
+            using (MemoryStream stream = destination == null ? new MemoryStream() : null)
             {
+                BinaryWriter writer = destination ?? new BinaryWriter(stream, Encoding.UTF8);
+                long start = writer.BaseStream.Position;
                 writer.Write(inventory.character); writer.Write(inventory.flags);
                 writer.Write(inventory.mastery); writer.Write(inventory.challenge);
                 writer.Write(inventory.health); writer.Write(inventory.armor);
@@ -673,8 +695,8 @@ namespace EtgMultiplayer
                     writer.Write(inventory.ratKeys);
                     writer.Write(inventory.spiceCount);
                 }
-                RequireRecovery(stream.Length <= MaxRecoveryBytes, "Recovery inventory is too large.");
-                return stream.ToArray();
+                RequireRecovery(writer.BaseStream.Position - start <= MaxRecoveryBytes, "Recovery inventory is too large.");
+                return stream == null ? null : stream.ToArray();
             }
         }
 
@@ -742,6 +764,17 @@ namespace EtgMultiplayer
                     PickupObject source = PickupObjectDatabase.GetById(item.state.pickupId);
                     RequireRecovery(source != null && EquipmentKind(source) == item.state.kind,
                         "A saved equipment asset is unavailable.");
+                    if (source is PlayerItem && item.Scalar is int)
+                    {
+                        int value = (int)item.Scalar;
+                        if (source is EstusFlaskItem)
+                            RequireRecovery(value >= 0 && value <= ((EstusFlaskItem)source).numDrinksPerFloor, "Invalid flask charges.");
+                        else if (source is RatPackItem)
+                            RequireRecovery(value >= 0 && value <= ((RatPackItem)source).MaxContainedBullets, "Invalid sack count.");
+                        else if (source is FoldingTableItem)
+                            RequireRecovery(value >= item.state.uses && value > 0 && value <= ((FoldingTableItem)source).numberOfUses,
+                                "Invalid table capacity.");
+                    }
                     foreach (int id in item.mergedGuns)
                         RequireRecovery(PickupObjectDatabase.GetById(id) is Gun, "A saved merged gun is unavailable.");
                 }
@@ -880,12 +913,17 @@ namespace EtgMultiplayer
                 "An uncertain native inventory restore requires a fresh player instance.");
         }
 
-        private static bool IsReplacedItemListener(PlayerController player, Delegate callback)
+        private static IEnumerable<Delegate> ReplacedItemListeners(PlayerController player, Delegate listeners)
         {
-            object target = callback.Target;
-            return target is PickupObject && !callback.Method.IsStatic
-                && (player.passiveItems.Exists(item => ReferenceEquals(item, target))
-                    || player.activeItems.Exists(item => ReferenceEquals(item, target)));
+            if (listeners == null) yield break;
+            foreach (Delegate callback in listeners.GetInvocationList())
+            {
+                object target = callback.Target;
+                if (target is PickupObject && !callback.Method.IsStatic
+                    && (player.passiveItems.Exists(item => ReferenceEquals(item, target))
+                        || player.activeItems.Exists(item => ReferenceEquals(item, target))))
+                    yield return callback;
+            }
         }
 
         private void ApplyRecoveryInventory(PlayerController player, RecoveryInventory inventory,
@@ -932,18 +970,19 @@ namespace EtgMultiplayer
                     createdActives[i] = CreateRecoveryItem(inventory.actives[i], player);
                 if (player.CurrentGun != null) player.CurrentGun.CeaseAttack(false);
                 player.inventory.DestroyAllGuns();
-                if (player.OnAnyEnemyReceivedDamage != null)
-                {
-                    foreach (Action<float, bool, HealthHaver> callback in player.OnAnyEnemyReceivedDamage.GetInvocationList())
-                        if (IsReplacedItemListener(player, callback)) player.OnAnyEnemyReceivedDamage -= callback;
-                }
+                foreach (Action<float, bool, HealthHaver> callback in ReplacedItemListeners(player, player.OnAnyEnemyReceivedDamage))
+                    player.OnAnyEnemyReceivedDamage -= callback;
+                Delegate killListeners = PlayerOnKilledEnemyContextField == null ? null : (Delegate)PlayerOnKilledEnemyContextField.GetValue(player);
+                foreach (Action<PlayerController, HealthHaver> callback in ReplacedItemListeners(player, killListeners))
+                    player.OnKilledEnemyContext -= callback;
+                FieldInfo clearEvent = RecoveryItemField(typeof(PlayerController), "OnRoomClearEvent", typeof(Action<PlayerController>));
+                Delegate clearListeners = clearEvent == null ? null : (Delegate)clearEvent.GetValue(player);
+                foreach (Action<PlayerController> callback in ReplacedItemListeners(player, clearListeners))
+                    player.OnRoomClearEvent -= callback;
                 FieldInfo shotEvent = RecoveryItemField(typeof(PlayerController), "PostProcessProjectile", typeof(Action<Projectile, float>));
                 Delegate shotListeners = shotEvent == null ? null : (Delegate)shotEvent.GetValue(player);
-                if (shotListeners != null)
-                {
-                    foreach (Action<Projectile, float> callback in shotListeners.GetInvocationList())
-                        if (IsReplacedItemListener(player, callback)) player.PostProcessProjectile -= callback;
-                }
+                foreach (Action<Projectile, float> callback in ReplacedItemListeners(player, shotListeners))
+                    player.PostProcessProjectile -= callback;
                 foreach (PassiveItem item in player.passiveItems)
                 {
                     if (item == null || item.GetType() != typeof(PlatinumBulletsItem) || item.Owner != player) continue;
@@ -953,16 +992,11 @@ namespace EtgMultiplayer
                         typeof(Action<BeamController, SpeculativeRigidbody, float>), item, "HandlePostProcessBeamTick");
                     player.GunChanged -= (Action<Gun, Gun, bool>)Delegate.CreateDelegate(
                         typeof(Action<Gun, Gun, bool>), item, "HandleGunChanged");
-                    player.OnKilledEnemyContext -= (Action<PlayerController, HealthHaver>)Delegate.CreateDelegate(
-                        typeof(Action<PlayerController, HealthHaver>), item, "HandleEnemyKilled");
                 }
                 FieldInfo volleyEvent = RecoveryItemField(typeof(PlayerStats), "AdditionalVolleyModifiers", typeof(Action<ProjectileVolleyData>));
                 Delegate volleyListeners = volleyEvent == null ? null : (Delegate)volleyEvent.GetValue(player.stats);
-                if (volleyListeners != null)
-                {
-                    foreach (Action<ProjectileVolleyData> callback in volleyListeners.GetInvocationList())
-                        if (IsReplacedItemListener(player, callback)) player.stats.AdditionalVolleyModifiers -= callback;
-                }
+                foreach (Action<ProjectileVolleyData> callback in ReplacedItemListeners(player, volleyListeners))
+                    player.stats.AdditionalVolleyModifiers -= callback;
                 player.RemoveAllPassiveItems();
                 player.RemoveAllActiveItems();
                 player.ownerlessStatModifiers = new List<StatModifier>();
@@ -989,7 +1023,28 @@ namespace EtgMultiplayer
                 for (int i = 0; i < inventory.passives.Count; i++)
                     DeserializeRecoveryItem(createdPassives[i], inventory.passives[i]);
                 for (int i = 0; i < inventory.actives.Count; i++)
-                    DeserializeRecoveryItem(createdActives[i], inventory.actives[i]);
+                {
+                    PlayerItem active = (PlayerItem)createdActives[i];
+                    RecoveryEquipment saved = inventory.actives[i];
+                    DeserializeRecoveryItem(active, saved);
+                    Type type = active.GetType();
+                    if (type == typeof(EstusFlaskItem) && saved.Scalar is int)
+                    {
+                        EstusFlaskItem flask = (EstusFlaskItem)active;
+                        flask.m_remainingDrinksThisFloor = (int)saved.Scalar;
+                        flask.sprite.SetSprite(flask.RemainingDrinks > 0 ? flask.HasDrinkSprite : flask.NoDrinkSprite);
+                    }
+                    else if (type == typeof(RatPackItem) && saved.Scalar is int)
+                        ((RatPackItem)active).m_containedBullets = (int)saved.Scalar;
+                    else if (type == typeof(FoldingTableItem) && active.UsesNumberOfUsesBeforeCooldown)
+                    {
+                        // Older snapshots have only the remaining uses. Start caches that value on the clone.
+                        int capacity = saved.Scalar is int ? (int)saved.Scalar
+                            : ((PlayerItem)PickupObjectDatabase.GetById(active.PickupObjectId)).numberOfUses;
+                        if (capacity > active.numberOfUses)
+                            active.StartCoroutine(RestoreChargeCapacityAfterStart(active, capacity));
+                    }
+                }
                 RequireRecovery(player.inventory.AllGuns.Count == inventory.guns.Count
                     && player.passiveItems.Count == inventory.passives.Count
                     && player.activeItems.Count == inventory.actives.Count,
@@ -1089,14 +1144,15 @@ namespace EtgMultiplayer
         private static byte[] PackRecoveryFile(byte kind, byte[] payload)
         {
             RequireRecovery(payload != null && payload.Length <= MaxRecoveryBytes, "Recovery file is too large.");
-            using (MemoryStream stream = new MemoryStream())
+            byte[] encoded = new byte[44 + payload.Length];
+            using (MemoryStream stream = new MemoryStream(encoded))
             using (BinaryWriter writer = new BinaryWriter(stream, Encoding.UTF8))
             using (SHA256 digest = SHA256.Create())
             {
                 writer.Write(RecoveryMagic); writer.Write(RecoveryBodyFormat(kind, payload, 0));
                 writer.Write(kind); writer.Write((byte)0);
                 writer.Write(payload.Length); writer.Write(digest.ComputeHash(payload)); writer.Write(payload);
-                return stream.ToArray();
+                return encoded;
             }
         }
 

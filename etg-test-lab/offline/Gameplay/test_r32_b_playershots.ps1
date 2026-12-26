@@ -3,74 +3,10 @@
 param([switch]$Baseline)
 $ErrorActionPreference = 'Stop'
 
-function Resolve-EtgmSrc([string]$Root, [string]$FileName) {
-    $hits = @(Get-ChildItem -LiteralPath (Join-Path $Root 'src') -Recurse -File -Force -Filter $FileName |
-        Where-Object Name -eq $FileName)
-    if ($hits.Count -ne 1) { throw "Expected one $FileName under src, found $($hits.Count)" }
-    $hits[0].FullName
-}
-
-function Resolve-EtgmGitSrc([string]$Root, [string]$Revision, [string]$FileName) {
-    $hits = @(git --no-pager --no-optional-locks --no-lazy-fetch -c core.quotePath=false -C $Root ls-tree -r --name-only --end-of-options $Revision -- src |
-        Where-Object { [IO.Path]::GetFileName($_) -ceq $FileName })
-    if ($LASTEXITCODE -or $hits.Count -ne 1) { throw "Expected one $FileName under src at $Revision, found $($hits.Count)" }
-    "${Revision}:$($hits[0])"
-}
-
-$root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
-function Safe($path) {
-    if ((Get-Item -LiteralPath $path -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
-        throw "Link: $path"
-    }
-}
-foreach ($p in @($root, $PSScriptRoot, (Join-Path $root 'src'))) { Safe $p }
-function Read($name) {
-    $path = if ([IO.Path]::GetDirectoryName($name)) { Join-Path $root $name } else { Resolve-EtgmSrc $root $name }
-    Safe $path
-    [IO.File]::ReadAllText($path).Replace([string][char]13,'')
-}
-function Candidate($name) {
-    if (!$Baseline) { return Read $name }
-    $env:GIT_NO_LAZY_FETCH = '1'
-    $lines = git --no-pager --no-optional-locks -c core.fsmonitor=false -C $root show --no-ext-diff --no-textconv (Resolve-EtgmGitSrc $root 'HEAD' $name)
-    if ($LASTEXITCODE) { throw "HEAD input missing: $name" }
-    $lines -join [char]10
-}
-function Slice($s, $a, $b) {
-    $i = $s.IndexOf($a,[StringComparison]::Ordinal)
-    if ($i -lt 0) { throw "Missing $a" }
-    $j = $s.IndexOf($b,$i+$a.Length,[StringComparison]::Ordinal)
-    if ($j -lt 0) { throw "Missing $b" }
-    $s.Substring($i,$j-$i)
-}
-if ($Baseline) { Write-Host 'NEGATIVE CONTROL: HEAD (both shot sources)' }
-$shots = Candidate 'EtgMultiplayerPlayerShots.cs'
-$producer = Candidate 'EtgMultiplayerPlayerShotProduction.cs'
-$stub = Read 'etg-test-lab/offline/Gameplay/PlayerShotModelTests.cs'
-$net = Read 'EtgMultiplayerProjectileNativeCapture.cs'
-$coalesce = @(Get-ChildItem -LiteralPath (Join-Path $root 'src') -Recurse -File -Force -Filter 'EtgMultiplayerModSendCoalesce.cs')
-if ($coalesce.Count -ne 1) { throw "Expected one EtgMultiplayerModSendCoalesce.cs, found $($coalesce.Count)" }
-$mod = Read ([IO.Path]::GetRelativePath($root, $coalesce[0].FullName))
-$wire = Read 'EtgMultiplayerProtocol.cs'
-$cs = 'using System.Text;' + [char]10 + (Slice $stub 'using System;' 'internal static class CompatShotShell')
-$cs = $cs.Replace('public class Collection {','public class Collection { public int GetInstanceID() { return GetHashCode(); }')
-$cs += Slice $stub 'public enum ChannelId' 'private static bool ProjectileMatches('
-$cs += Slice $net 'private static bool ProjectileMatches(' 'private void RegisterHostProjectile('
-$cs += Slice $stub 'private static tk2dSprite CreateRocketSprite(' 'private SendResult TrySendTo('
-$cs += Slice $stub 'private void LogBoth(' 'private void Step('
-$cs = $cs.Replace('private void NoteTeammateAuthoritativeShot(int slot, PlayerShot shot) { }',
-    'private void NoteTeammateAuthoritativeShot(int slot, PlayerShot shot) { notes++; }')
-$cs = $cs.Replace('FromWireGunId(ushort id) { return id; }','FromWireGunId(ushort id) { return id == 65000 ? NoRemoteGun : id; }')
-$cs = $cs.Replace('SampleArrivalTime() { return Time.unscaledTime; }','SampleArrivalTime() { return Time.unscaledTime - delay; }')
-$cs += (Slice $mod 'private readonly Dictionary<PeerHandle, Peer> pendingTransportRecovery' ';') + ';' + [char]10
-$cs += Slice $shots 'private const byte MsgPlayerShots' 'private void InstallPlayerShotHooks('
-$cs += Slice $shots 'private static ulong PlayerShotKey(' 'private struct RemoteCasingTrigger'
-$cs += $shots.Substring($shots.IndexOf('private void RelayPlayerShotPacket('))
-$cs += Slice $wire 'namespace EtgMultiplayer' 'public struct WireSessionKey'
-$cs += (Slice $wire 'public struct WireEnvelope' 'public sealed class RemotePoseGate') + '}' + [char]10
-$cs += $producer.Substring($producer.IndexOf('namespace EtgMultiplayer')) + [char]10
+. (Join-Path $PSScriptRoot 'PlayerShotModelFixture.ps1')
+$cs = New-ShotModelFixture (Candidate PlayerShots) (Candidate PlayerShotProduction) -DelayedArrival
 # Reuse R31B's C# regressions without executing another script or editing its fixtures.
-$prior = Slice (Read 'etg-test-lab/offline/Gameplay/test_r31_b_playershots.ps1') 'namespace EtgMultiplayer {' "'@"
+$prior = Slice (Read (Join-Path $PSScriptRoot 'test_r31_b_playershots.ps1')) 'namespace EtgMultiplayer {' "'@"
 $cs += $prior.Replace('SendResult TrySendTo(', 'SendResult Send31(').Replace('public static int Run()', 'static int Run31()')
 $cs += @'
 namespace EtgMultiplayer {
@@ -82,6 +18,11 @@ namespace EtgMultiplayer {
         bool observing;
         int blockedEnd = -1, blockedPose = -1, packets, peak, blocked;
         float delay;
+        int LocalReserved() {
+            int count = 0;
+            foreach (var entry in playerShotProduction.Values) if (entry.local != null) count++;
+            return count;
+        }
 
         static EtgMultiplayerPlugin Room() {
             var p = Host(); p.observing = true; return p;
@@ -167,9 +108,9 @@ namespace EtgMultiplayer {
                 && p.playerShotProduction.Count==3072 && !p.playerShotProduction.ContainsKey(PlayerShotKey(1,1025))
                 && p.playerShotProduction.ContainsKey(PlayerShotKey(3,1024)), "per-source reservations");
             for (int i=0;i<1024;i++) { if (i%128==0) Advance(.0625f); p.Capture(1); }
-            Require(p.playerShotLocalReserved==1024 && p.playerShotProduction.Count==4096, "lost local share");
+            Require(p.LocalReserved()==1024 && p.playerShotProduction.Count==4096, "lost local share");
             Console.WriteLine("FAIR visible={0}/{1}/{2} local={3} production={4} 2to3={5}",
-                p.Visible(1),p.Visible(2),p.Visible(3),p.playerShotLocalReserved,p.playerShotProduction.Count,p.frames[2,3]);
+                p.Visible(1),p.Visible(2),p.Visible(3),p.LocalReserved(),p.playerShotProduction.Count,p.frames[2,3]);
             p.remotePlayers[1].originBinding = 21;
             p.Relay(1,Pose(5000,1));
             Require(p.playerShotProduction.ContainsKey(PlayerShotKey(1,5000))
@@ -178,11 +119,11 @@ namespace EtgMultiplayer {
         static void Hidden() {
             var p = Room();
             p.Fill(1,1,1024,false);
-            int initial = p.notes;
+            int initial = p.latches;
             var key = PlayerShotKey(1,2000);
             p.Relay(1,Pose(2000,uint.MaxValue));
             p.Tick();
-            Require(p.notes==initial && !p.teammateShots.ContainsKey(key) && p.lastId[1,3]==2000
+            Require(p.latches==initial && p.casings==initial && !p.teammateShots.ContainsKey(key) && p.lastId[1,3]==2000
                 && p.lastId[1,2]==2000 && p.frames[1,1]==0, "valid undrawn row not relayed");
             p.Relay(1,Pose(2000,uint.MaxValue));
             var mismatch = Pose(2000,1,2);
@@ -206,7 +147,7 @@ namespace EtgMultiplayer {
             p.Relay(1,Pose(2000,4));
             Require(!p.teammateShots.ContainsKey(key), "duplicate admitted after capacity changed");
             p.Relay(1,Pose(2000,6));
-            Require(p.notes==initial+1 && p.teammateShots[key].frame.sequence==6, "first late visual");
+            Require(p.latches==initial+1 && p.casings==initial+1 && p.teammateShots[key].frame.sequence==6, "first late visual");
             p.Relay(1,Pose(2000,7,1,true));
             p.Relay(1,Pose(2000,8));
             Require(!p.teammateShots.ContainsKey(key) && p.IsTeammateShotEnded(1,2000), "end lost");
@@ -220,14 +161,14 @@ namespace EtgMultiplayer {
             uint evicted = 0;
             for (uint i=1; i<=1024; i++) if (!p.teammateShots.ContainsKey(PlayerShotKey(1,i))) evicted=i;
             Require(evicted != 0 && !p.IsTeammateShotEnded(1,evicted), "unfair or hard eviction");
-            int notes = p.notes;
+            int triggers = p.latches;
             p.Relay(1,Pose(evicted,1100));
             p.Tick();
-            Require(p.lastId[1,3]==evicted && p.notes==notes, "evicted row not relayed");
+            Require(p.lastId[1,3]==evicted && p.latches==triggers && p.casings==triggers, "evicted row not relayed");
             p.Relay(2,Pose(1,2,1,true));
             p.Relay(1,Pose(evicted,1101));
             Require(p.teammateShots[PlayerShotKey(1,evicted)].firstSeen==10f
-                && p.notes==notes && p.latches==notes && p.casings==notes, "trigger replayed after eviction");
+                && p.latches==triggers && p.casings==triggers, "trigger replayed after eviction");
         }
         static void Shell() {
             var p = Room();
@@ -269,15 +210,15 @@ namespace EtgMultiplayer {
                 if ((i&127)==0) Advance(.0625f);
                 shots[i]=Capture(i+1);
             }
-            Require(playerShotLocalReserved==1024 && localPlayerShots.Count==1024, "local capacity");
+            Require(LocalReserved()==1024 && localPlayerShots.Count==1024, "local capacity");
             foreach (var shot in shots) ForgetLocalPlayerShot(shot,false);
             int before = ended[0,1]+ended[0,2];
             Tick();
-            Require(playerShotLocalReserved==1024 && ended[0,1]+ended[0,2]==before
+            Require(LocalReserved()==1024 && ended[0,1]+ended[0,2]==before
                 && playerShotReplayFramesSent>0, "replay window shortened");
             Tick(.25f);
             for (int i=0;i<5;i++) Tick();
-            Require(playerShotLocalReserved==0 && pendingPlayerShotEnds.Count==0 && pendingPlayerShotReplays.Count==0
+            Require(LocalReserved()==0 && pendingPlayerShotEnds.Count==0 && pendingPlayerShotReplays.Count==0
                 && playerShotProduction.Count==0 && productionPool.freeLocalShots.Count==1024
                 && productionPool.freeProduction.Count==4096, "slow end pinned local pairs");
         }
@@ -337,7 +278,7 @@ namespace EtgMultiplayer {
             }
             p.Relay(1,Pose(1,300));
             p.Tick(1.125f);
-            Require(p.packets==0 && p.notes==0, "repeat deadline or stale pose after end");
+            Require(p.packets==0 && p.latches==0 && p.casings==0, "repeat deadline or stale pose after end");
         }
         static void MixedEnds() {
             var p = Room();
@@ -386,7 +327,7 @@ namespace EtgMultiplayer {
                 p.Capture(4);
             };
             p.Tick();
-            Require(p.ended[1,2]==240 && p.ended[1,3]==0 && p.playerShotLocalReserved==1, "stale callback fan-out");
+            Require(p.ended[1,2]==240 && p.ended[1,3]==0 && p.LocalReserved()==1, "stale callback fan-out");
             p.Tick();
             Require(p.frames[0,3]==1 && p.ended[1,3]==0, "replacement not isolated");
         }
@@ -397,7 +338,7 @@ namespace EtgMultiplayer {
             p.ForgetLocalPlayerShot(shot,false);
             p.Tick(.25f);
             p.Tick(1.5f);
-            Require(p.playerShotLocalReserved==0 && p.blocked==2 && p.ended[1,0]==0, "client target or timeout");
+            Require(p.LocalReserved()==0 && p.blocked==2 && p.ended[1,0]==0, "client target or timeout");
             p.blockedEnd=-1; p.Tick();
             p.Tick(.9375f);
             Require(p.ended[1,0]==2, "repeat window did not start at first success");
@@ -418,7 +359,7 @@ namespace EtgMultiplayer {
             bytes=Alloc()-bytes;
             Console.WriteLine("WARM hidden n={0} rows=20 targets=2 allocatedBytes={1}",Warm,bytes);
             Require(bytes==0 && p.frames[1,2]==(Warm+128)*20 && p.frames[1,3]==p.frames[1,2]
-                && p.notes==1024 && p.teammateShots.Count==1024 && p.shotCapacityDrops==(Warm+128)*20, "hidden GC or coverage");
+                && p.latches==1024 && p.casings==1024 && p.teammateShots.Count==1024 && p.shotCapacityDrops==(Warm+128)*20, "hidden GC or coverage");
         }
         static void WarmReclaim() {
             var p=Room();
@@ -450,7 +391,7 @@ namespace EtgMultiplayer {
             }
             bytes=Alloc()-bytes;
             Console.WriteLine("WARM reclaim/relay/end/resume n={0} allocatedBytes={1}",Warm,bytes);
-            Require(bytes==0 && p.notes==1024+Warm+4200 && p.ended[2,3]>=Warm+4200
+            Require(bytes==0 && p.latches==1024+Warm+4200 && p.casings==p.latches && p.ended[2,3]>=Warm+4200
                 && p.pendingTransportRecovery.Count==0, "reclaim GC or lifecycle");
         }
         static void WarmEnds() {
@@ -467,7 +408,7 @@ namespace EtgMultiplayer {
             bytes=Alloc()-bytes;
             Console.WriteLine("WARM capture/replay/end/retry n={0} blocked={1} peakPackets={2} allocatedBytes={3}",
                 Warm,p.blocked,p.peak,bytes);
-            Require(bytes==0 && p.watches==Warm+128 && p.blocked>=Warm/2 && p.playerShotLocalReserved==0
+            Require(bytes==0 && p.watches==Warm+128 && p.blocked>=Warm/2 && p.LocalReserved()==0
                 && p.ended[0,1]>Warm && p.ended[0,3]>Warm && p.pendingTransportRecovery.Count==0, "end GC or coverage");
         }
         public static int Run() {
@@ -494,31 +435,4 @@ namespace EtgMultiplayer {
     }
 }
 '@
-$files = foreach ($name in 'PlayerShotLease','ProjectileMotion','ProjectileWire','CompatShotShellWire','AllocA1Pilot') {
-    $file = Resolve-EtgmSrc $root "EtgMultiplayer$name.cs"
-    Safe $file
-    $file
-}
-$csc = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
-$dir = Join-Path ([IO.Path]::GetTempPath()) ('.r32b-' + [guid]::NewGuid().ToString('N'))
-$source = Join-Path $dir 'Fixture.cs'
-$dll = Join-Path $dir 'Fixture.dll'
-$oldTemp, $oldTmp = $env:TEMP, $env:TMP
-New-Item -ItemType Directory -Path $dir -ErrorAction Stop | Out-Null
-try {
-    Safe $dir
-    $env:TEMP = $env:TMP = $dir
-    [IO.File]::WriteAllText($source,$cs,[Text.UTF8Encoding]::new($true))
-    & $csc /nologo /langversion:5 /utf8output /target:library /optimize+ '/nowarn:0649,0414,0169' "/out:$dll" $source @files
-    if ($LASTEXITCODE) { throw "csc exit $LASTEXITCODE" }
-    $assembly = [Reflection.Assembly]::Load([IO.File]::ReadAllBytes($dll))
-    $plugin = $assembly.GetType('EtgMultiplayer.EtgMultiplayerPlugin',$true)
-    if ($plugin::Run()) { throw 'R32B failed' }
-} finally {
-    $env:TEMP, $env:TMP = $oldTemp, $oldTmp
-    Safe $dir
-    foreach ($item in @($source,$dll)) {
-        if ([IO.File]::Exists($item)) { Safe $item; [IO.File]::Delete($item) }
-    }
-    [IO.Directory]::Delete($dir)
-}
+Invoke-ShotModelFixture $cs

@@ -49,7 +49,8 @@ function Variant($label) {
                     $hostSource = Get-Content -Raw -LiteralPath (Resolve-EtgmSrc 'EtgMultiplayerRoomAdmission.cs')
                     $forward = Extract $hostSource 'private static byte\[\] BuildCheckpointPacket\(.*?^        \}'
                     if ($forward -notmatch 'return CheckpointTransferFlow\.BuildCheckpointPacket\(') { throw 'checkpoint forwarder' }
-                    $checkpoint = "static class CheckpointTransferFlow { $writerType $members } $forward"
+                    $identity = Extract $source '\[StructLayout\(LayoutKind\.Explicit\)\]\s+private struct CheckpointIdentity.*?^        \}'
+                    $checkpoint = "static class CheckpointTransferFlow { $writerType $identity $members } $forward"
                 }
             }
             Spectres {

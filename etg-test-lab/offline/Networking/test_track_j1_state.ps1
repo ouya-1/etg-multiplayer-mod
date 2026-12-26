@@ -71,6 +71,7 @@ using System.Collections.Generic;
 using System.Reflection;
 namespace EtgMultiplayer {
 internal sealed class AuthoredAudioTransport {}
+internal sealed class Site7AudioTrace {}
 public partial class EtgMultiplayerPlugin {
     private const int AuthoredAudioPeerLimit = 3;
     internal class SteamRosterMember {}

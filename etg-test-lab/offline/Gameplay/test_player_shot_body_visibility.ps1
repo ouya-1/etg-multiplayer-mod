@@ -16,6 +16,7 @@ $r=Read (Join-Path $root 'src/Gameplay/ItemsAndOther/Weapons/EtgMultiplayerRocke
 $stub=Read (Join-Path $PSScriptRoot 'PlayerShotProductionTests.cs')
 $cs=Slice $stub 'using System;' '        private sealed partial class Peer'
 $cs=$cs.Replace('float unscaledTime =','float timeScale = 1f, unscaledTime =')
+$cs=$cs.Replace('public class Projectile : Component','public class HomingModifier : Component {} public class Projectile : Component').Replace('public bool SkipDistanceElapsedCheck,','public bool shouldRotate, SkipDistanceElapsedCheck,')
 $cs+=Slice $s 'private const byte PlayerShotTerminalReplay' '        private readonly Dictionary<Projectile, PlayerShot>'
 $cs+=Slice $s 'private static tk2dBaseSprite PlayerShotSprite(' '        private static bool TryGunShotModule('
 $sample=Slice $s 'private static void ReadLocalPlayerShot(' '        // #246'
@@ -51,8 +52,9 @@ $cs+=@'
         sealed class Children : Projectile {
             public readonly List<Renderer> children = new List<Renderer>();
             public Renderer rootBody;
+            public HomingModifier homing;
             public int scans; public bool throwAfterFill;
-            public override T GetComponent<T>() { return rootBody as T ?? base.GetComponent<T>(); }
+            public override T GetComponent<T>() { return homing as T ?? rootBody as T ?? base.GetComponent<T>(); }
             public override void GetComponentsInChildren<T>(bool inactive,List<T> result) {
                 scans++; result.Clear();
                 if (rootBody is T) result.Add(rootBody as T);
@@ -67,7 +69,7 @@ $cs+=@'
 $apply=Slice $s 'bool visible = (shot.frame.flags & 1)' '            if (!shot.visualPrimed || shot.appliedHeight'
 if ($Mutation -eq 'IgnorePrime') { $apply=$apply.Replace('!shot.visualPrimed || shot.appliedVisible','shot.appliedVisible') }
 $cs+=$apply
-$cs+="shot.visualPrimed = true; }`nvoid Attach(PlayerShot shot,tk2dSprite created) {`n"
+$cs+="shot.visualPrimed = true; }`nvoid Attach(PlayerShot shot,tk2dSprite created,Projectile prefab) {`n"
 $cs+=(Slice $s 'shot.visual = created;' '                if (shot.mesh != null)')+"Apply(shot,created); }`n"
 $cs+=@'
         public static int RunVisibility() {
@@ -77,7 +79,8 @@ $cs+=@'
             var pooled=plugin.AcquireNeutralTeammateShotVisual("first"); shot.neutralVisual=true;
             ReadLocalPlayerShot(shot);
             Check(shot.frame.flags==0 && shot.frame.template==ushort.MaxValue && shot.frame.id==27 && shot.frame.position.y==2,"rendererless identity and pose");
-            plugin.Attach(shot,pooled); Check(!pooled.renderer.enabled,"pooled default on -> rendererless hidden");
+            var rotating=new Children {shouldRotate=true,homing=new HomingModifier()};
+            plugin.Attach(shot,pooled,rotating); Check(!pooled.renderer.enabled && !shot.smoothHomingAngle,"shell ignores rotating prefab, rendererless hidden");
             p.rootBody=new Renderer(); ReadLocalPlayerShot(shot); Apply(shot,pooled);
             Check(shot.frame.flags==1 && pooled.renderer.enabled && shot.frame.template==ushort.MaxValue,"unknown visible root -> neutral");
             var filter=new MeshFilter { sharedMesh=new Mesh {vertexCount=3, indexCounts=new uint[]{0,3}} };
@@ -133,17 +136,20 @@ $cs+=@'
             Check(!pooled.renderer.enabled && !pooled.gameObject.activeInHierarchy && plugin.teammateShotPool.Count==1 && plugin.rocketSyncTailState.neutralShotVisualPool.Count==1,"both returned, old appliedVisible opposite pooled state");
             var hidden=plugin.AcquireTeammateShot(null,7); var v=plugin.AcquireNeutralTeammateShotVisual("second");
             Check(ReferenceEquals(hidden,shot) && ReferenceEquals(v,pooled) && !hidden.visualPrimed && v.renderer.enabled && v.gameObject.activeInHierarchy,"same leases reacquired, renderer default on");
-            hidden.neutralVisual=true; hidden.frame.flags=0; plugin.Attach(hidden,v);
+            hidden.neutralVisual=true; hidden.frame.flags=0; plugin.Attach(hidden,v,null);
+            Check(!hidden.smoothHomingAngle,"null prefab");
             Check(!v.renderer.enabled && hidden.visualPrimed && !hidden.appliedVisible,"reuse visible -> hidden");
             plugin.ReleaseTeammateShotToPool(hidden);
             var visible=plugin.AcquireTeammateShot(null,9); var v2=plugin.AcquireNeutralTeammateShotVisual("third");
             Check(ReferenceEquals(visible,hidden) && ReferenceEquals(v2,v) && !visible.visualPrimed && !visible.appliedVisible && v2.renderer.enabled,"old hidden opposite acquire default");
-            visible.frame.flags=1; plugin.Attach(visible,v2); Check(v2.renderer.enabled,"reuse hidden -> visible");
+            visible.frame.flags=1; plugin.Attach(visible,v2,rotating); Check(v2.renderer.enabled && visible.smoothHomingAngle,"reuse hidden -> rotating visible");
             // Hidden to hidden is the stale-cache trap: acquired renderer defaults on while old cache is false.
             visible.frame.flags=0; Apply(visible,v2); visible.neutralVisual=true; plugin.ReleaseTeammateShotToPool(visible);
             var h=plugin.AcquireTeammateShot(null,10); var v3=plugin.AcquireNeutralTeammateShotVisual("fourth");
             Check(ReferenceEquals(h,shot)&&ReferenceEquals(v3,pooled)&&v3.renderer.enabled&&!h.appliedVisible,"hidden pair reacquired with opposite default");
-            h.frame.flags=0; plugin.Attach(h,v3); Check(!v3.renderer.enabled,"pooled hidden stays hidden on first apply");
+            Check(!h.smoothHomingAngle,"pooled rotation reset");
+            rotating.shouldRotate=false;
+            h.frame.flags=0; plugin.Attach(h,v3,rotating); Check(!v3.renderer.enabled && !h.smoothHomingAngle,"pooled hidden stays hidden without rotation");
             return checks;
         }
     }

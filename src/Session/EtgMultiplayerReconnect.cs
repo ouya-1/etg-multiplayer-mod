@@ -761,13 +761,10 @@ namespace EtgMultiplayer
                 {
                     ClientRecoveryJournal journal = CaptureClientJournal();
                     stage = "encode";
-                    byte[] payload = EncodeClientJournal(journal);
+                    byte[] previous = failedClientRecoveryWrites.ContainsKey(clientRecoveryPath) ? null : lastClientJournalBytes;
+                    byte[] payload = ClientJournalCodecPolicy.Encode(journal, MaxRecoveryBytes, new ClientJournalCodecPort(), previous);
                     stage = "commit";
-                    bool same = lastClientJournalBytes != null && lastClientJournalBytes.Length == payload.Length;
-                    if (same)
-                        for (int index = 0; index < payload.Length; index++)
-                            if (payload[index] != lastClientJournalBytes[index]) { same = false; break; }
-                    if (!same || failedClientRecoveryWrites.ContainsKey(clientRecoveryPath))
+                    if (!ReferenceEquals(payload, previous))
                     {
                         reconnectTailState.writingClientJournal = journal;
                         reconnectTailState.writingClientJournalBytes = payload;

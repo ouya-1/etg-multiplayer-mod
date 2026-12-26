@@ -2,69 +2,34 @@
 # Offline only. Compile actual production members and the accepted new-shot block
 # with the .NET Framework C# 5 compiler. Unity, Harmony dispatch and transport are stubs.
 $ErrorActionPreference = 'Stop'
-function Resolve-GameplaySourceLeaf([string]$directory,[string]$leaf) {
-    if ($leaf -notmatch '^EtgMultiplayer[A-Za-z0-9_]+\.cs$') { throw "Unexpected source leaf: $leaf" }
-    $hit = @(Get-ChildItem -LiteralPath $directory -File -Recurse -Filter $leaf |
-        Where-Object { $_.Name -ceq $leaf -and !($_.Attributes -band [IO.FileAttributes]::ReparsePoint) })
-    if ($hit.Count -ne 1) { throw "Expected one current source $leaf; found $($hit.Count)" }
-    $hit[0].FullName
-}
-
-$src = Join-Path ([IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))) 'src'
-Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.CSharp.dll')
-
-function Read-Plugin([string]$Name) {
-    $text = [IO.File]::ReadAllText((Resolve-GameplaySourceLeaf $src "EtgMultiplayer$Name.cs"))
-    [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($text).GetRoot().Members[0].Members[0]
-}
-function Pick($type, [string[]]$names) {
-    foreach ($name in $names) {
-        $hit = @($type.Members | Where-Object {
-            $_.Identifier.ValueText -ceq $name -or $_.Declaration.Variables.Identifier.ValueText -ccontains $name
-        })
-        if ($hit.Count -ne 1) { throw "Missing or ambiguous member: $name" }
-        $hit[0].ToString()
-    }
-}
-
-$mastery = Read-Plugin MasteryHiddenFloor
-$shots = Read-Plugin PlayerShots
-$install = Pick $mastery 'InstallMasteryAndHiddenFloorHooks'
+. (Join-Path $PSScriptRoot 'WeaponPlaybackFixture.ps1') -GunChild -OwnerLease
+$install = Pick (Read-WeaponType MasteryHiddenFloor) 'InstallMasteryAndHiddenFloorHooks'
 if (!$install.Contains('InstallActiveShieldBindingHooks(harmony)')) { throw 'Missing shield reset registration' }
-$handler = $shots.Members | Where-Object { $_.Identifier.ValueText -ceq 'HandlePlayerShots' }
-$arrival = @($handler.DescendantNodes() | Where-Object {
-    $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax] -and
-    $_.Condition.ToString() -ceq '!existing' -and $_.ToString().Contains('shot.firstSeen')
-})
-if ($arrival.Count -ne 1) { throw 'Expected one accepted first-arrival block' }
 $members = @(
-    Pick (Read-Plugin MeleeBlank) @('MeleeReloadCapture','freeMeleeReloadCapture','MeleeReloadBlank','MeleeBlankProjectile')
-    Pick (Read-Plugin ActiveShield) @('activeItemLocalShields','ActiveItemRequestFlagsShieldEnded',
+    $playback
+    Pick (Read-WeaponType MeleeBlank) @('MeleeReloadCapture','freeMeleeReloadCapture','MeleeReloadBlank','MeleeBlankProjectile')
+    Pick (Read-WeaponType ActiveShield) @('activeItemLocalShields','ActiveItemRequestFlagsShieldEnded',
         'InstallActiveShieldBindingHooks','ClearLocalActiveShieldsPrefix','ActiveItemShieldEndPostfix',
         'ActiveItemShieldWindow','ApplyActiveItemShieldWindow')
-    Pick (Read-Plugin ActiveEffects) @('ClearLocalActiveItemBinding','RestoreActiveItemOrdinal','ActiveItemShieldPostfix',
-        'activeItemLocalCheeses')
-    Pick $mastery @('KiPulseActivated','BuildKiPulseActivatedGetter','KiPulseActivateMethod','ClientKiPulseRollFramePostfix')
-    Pick (Read-Plugin GunChildPresentation) @('RemoteGunChildPresentation','remoteGunChildPresentations',
-        'RemoteGunChildLimit','RemoteGunChildKindNone','RemoteGunChildKindIdleVfx','RemoteGunChildKindGunderfury',
-        'RemoteGunChildKindParticles','TickRemoteGunChildPresentation','GunderfuryAttachmentUnchanged',
-        'RemoteGunChildKindFor','RemoteGunChildRecord','AttachRemoteGunChild','AttachRemoteGunChildIdle',
-        'RetireRemoteGunChildRecord','RetireRemoteGunChildPresentation')
-    Pick (Read-Plugin Weapons) @('RemoteGunOperation','remoteGunOperations','RemoteGunFireSampleWindow',
-        'IngestRemoteGunOperation','BeginRemoteGunOperation','CloseRemoteGunReload','LatchRemoteGunShot',
-        'ConsumeRemoteGunOperation','ResolveRemoteGunFire','RemoteGunShotSeen','WeaponOwnerForSlot',
-        'NoRemoteGun','FromWireGunId')
-    Pick (Read-Plugin PlayerShotLease) @('PlayerShotOwnerLease','playerShotOwners','playerShotLifetime',
-        'PlayerShotPeer','PlayerShotOwnerContextCurrent','PlayerShotOwnerCurrent')
-    Pick $shots @('TeammateShotCapacity','SlotEndedShots','CreateEndedTeammateShotsBySlot',
-        'endedTeammateShotsBySlot','DestroyTeammateShot')
+    Pick (Read-WeaponType ActiveEffects) @('ClearLocalActiveItemBinding','RestoreActiveItemOrdinal')
+    Pick (Read-WeaponType ActiveEffectNativeHooks) 'ActiveItemShieldPostfix'
+    Pick (Read-WeaponType ActiveEffectsState EtgMultiplayerActiveEffectsState) @('activeItemLocalCheeses','activeUseLedger','activeItemUseOrdinal')
+    'internal class ActiveUseLedgerCore {'
+    Pick (Read-WeaponType ActiveUseLedgerCore ActiveUseLedgerCore) @('activeItemUseOrdinal','activeItemUseInFlightBatch',
+        'activeItemFairyGrants','activeItemRetryCursor','lastActiveItemRequestPacket','UseOrdinal','NextOrdinal',
+        'RebindOrdinal','RestoreOrdinal','ForgetRequest','EndBatch','ClearFairies','ResetRetries')
+    '}'
+    Pick (Read-WeaponType TrailsGoopCollisionFx) @('KiPulseActivated','BuildKiPulseActivatedGetter','KiPulseActivateMethod','ClientKiPulseRollFramePostfix')
 ) -join [Environment]::NewLine
-$rule = Pick (Read-Plugin MasteryHiddenFloorRules) 'ShouldCheckClientOwnerlessKiPulse'
+$rule = Pick (Read-WeaponType MasteryHiddenFloorRules MasteryHiddenFloorRules) 'ShouldCheckClientOwnerlessKiPulse'
 $fixture = @"
 using System;
 using System.Collections.Generic;
 using System.Reflection;
 using System.Reflection.Emit;
+using Host = EtgMultiplayerPlugin.RemoteGunPlaybackHost;
+using Port = EtgMultiplayerPlugin.PlayerShotLeasePort;
+using Lease = EtgMultiplayerPlugin.PlayerShotOwnerLease;
 namespace UnityEngine { static class Object { public static void Destroy(EtgMultiplayerPlugin.GameObject go) {} } }
 public class EtgMultiplayerPlugin {
     $members
@@ -81,6 +46,8 @@ public class EtgMultiplayerPlugin {
         Console.WriteLine("PASS "+label+" iterations=10000 allocated="+bytes+" B");
     }
     static EtgMultiplayerPlugin Instance;
+    EtgMultiplayerPlugin projectilesState { get { return this; } }
+    EtgMultiplayerPlugin activeEffectsState { get { return this; } }
     bool sessionStarted=true, IsClient=true;
     static class Time { public static float unscaledTime; public static int frameCount; }
     public struct Vector2 {
@@ -199,23 +166,21 @@ public class EtgMultiplayerPlugin {
     class PendingActiveItemRequest {
         public int itemId; public uint ordinal; public byte profile,flags; public float deadline;
     }
-    static class PendingActiveUseBatch { public static List<int> armed=new List<int>(); }
+    class PendingActiveUseBatch { public static List<int> armed=new List<int>(); }
     const byte ActiveProfileShield=5;
     const float ActiveItemGiveUpSeconds=3;
     readonly List<PendingActiveItemRequest> activeItemPending=new List<PendingActiveItemRequest>(),activeItemLate=new List<PendingActiveItemRequest>();
-    class CheeseWheelItem {}
+    internal class CheeseWheelItem {}
     readonly List<int> activeItemAckPackets=new List<int>(),activeItemAckOrder=new List<int>(),activeItemHealAppliedKeys=new List<int>(),teleporterUses=new List<int>();
-    object activeItemUseInFlightBatch;
     readonly byte[][] lastActiveItemRequestByProfile=new byte[6][];
     readonly Dictionary<int,ActiveItemShieldWindow> activeItemShieldUntil=new Dictionary<int,ActiveItemShieldWindow>();
-    byte[] lastActiveItemRequestPacket;
-    int activeItemRetryCursor,activeItemLocalBoundSlot,shieldEnds;
-    uint activeItemFairyGrants,activeItemUseOrdinal,activeItemRestoredOrdinal;
+    int activeItemLocalBoundSlot,shieldEnds;
+    uint activeItemRestoredOrdinal;
     bool clientRecoveryRequired;
     void ClearActiveItemSlotReceipts(int slot) {}
     PlayerController LocalOwnerForActiveItem(ActiveShieldItem item) { return player; }
     bool IsManagedActiveProfile(ActiveShieldItem item,byte profile) { return profile==ActiveProfileShield; }
-    uint SubmitActiveProfile(ActiveShieldItem item,byte profile,Vector2 center,bool replaced) { return ++activeItemUseOrdinal; }
+    uint SubmitActiveProfile(ActiveShieldItem item,byte profile,Vector2 center,bool replaced) { return activeUseLedger.NextOrdinal(); }
     void SendActiveItemRequest(PendingActiveItemRequest request) {
         Check(request.flags==0x40 && request.profile==5,"wrong shield flags");
         shieldEnds++;
@@ -275,17 +240,17 @@ public class EtgMultiplayerPlugin {
         ClientKiPulseRollFramePostfix(item,player);
         Check(item.activations==1,"eligible ownerless Daruma activation lost");
     }
-    const byte PhaseFire=1,PhaseReload=2,PhaseThrownOut=5;
-    const int MaxPeers=3,mySlot=2,myFloor=3,hostFloorCounter=3;
+    const int MaxPeers=3;
+    int mySlot=2,myFloor=3,hostFloorCounter=3;
     Guid wireSessionId=Guid.NewGuid();
     uint sessionEpoch=1;
     bool ClientRecoveryBlocked;
-    struct PeerHandle {
+    internal struct PeerHandle {
         public int id;
         public bool Equals(PeerHandle other) { return id==other.id; }
     }
     PeerHandle manualPeer=new PeerHandle { id=1 };
-    class Peer {
+    internal class Peer {
         public int assignedSlot=1; public uint originBinding=9;
         public byte remoteGunState,remotePhase,remoteOperationFlags;
         public ushort remoteGunId=7,remoteOperationId;
@@ -325,7 +290,6 @@ public class EtgMultiplayerPlugin {
     Gun GunTemplateFor(Peer p) { return template; }
     struct RemoteGunVisual { public GameObject go,body; public tk2dBaseSprite sprite; }
     readonly Dictionary<int,RemoteGunVisual> remoteGunVisuals=new Dictionary<int,RemoteGunVisual>();
-    int remoteGunChildFailures,remoteGunChildRetired,remoteGunChildAttached,remoteGunChildIneligible,remoteGunChildTicks;
     int clones;
     bool failClone=true,throwClone;
     bool TryCreateRenderOnlyChild(GameObject source,object parent,string name,out GameObject root,out int destroyed) {
@@ -336,14 +300,6 @@ public class EtgMultiplayerPlugin {
         return true;
     }
     void LogGunVfxFailure(string where,Exception e) { throw new Exception(where,e); }
-    void LogRemoteGunChild(RemoteGunChildPresentation r,string why) {}
-    void RetireAllRemoteGunChildPresentations(string why) { throw new Exception(why); }
-    void AttachRemoteGunChildParticles(RemoteGunChildPresentation r,Peer p,RemoteGunVisual v,Gun g) {}
-    void EnsureRemoteGunChildActivated(RemoteGunChildPresentation r,RemoteGunVisual v) { r.stageActivated=true; }
-    void TickRemoteGunChildParticles(RemoteGunChildPresentation r,Peer p) {}
-    void TickRemoteGunChildIdleVfx(RemoteGunChildPresentation r) {}
-    void TickRemoteGunChildGunderfury(RemoteGunChildPresentation r,Gun g,RemoteGunVisual v) {}
-    Dictionary<int,int> BuildGunderfuryTierSpriteMap(GunderfuryController c,Gun g,RemoteGunChildPresentation r) { return null; }
     void TickChild() { Time.frameCount++; TickRemoteGunChildPresentation(1); }
     void Child() {
         remoteGunVisuals[1]=new RemoteGunVisual{go=new GameObject(),body=new GameObject()};
@@ -385,14 +341,11 @@ public class EtgMultiplayerPlugin {
         public int FromWirePickupId(int wire,bool gun) { return wire>=100 && wire<200 ? wire-100 : -1; }
     }
     readonly WireMap pickupWireMap=new WireMap();
-    class Frame { public byte owner=1; public ushort template=107; }
-    class PlayerShot { public Frame frame=new Frame(); public float firstSeen; public PlayerShotOwnerLease ownerLease; public bool shell; }
+    class NetworkProjectile { public byte owner=1; public ushort template=107; }
+    class PlayerShot { public NetworkProjectile frame=new NetworkProjectile(); public float firstSeen; public PlayerShotOwnerLease ownerLease; public bool shell,derivedVisual; }
     readonly Dictionary<ulong,PlayerShot> teammateShots=new Dictionary<ulong,PlayerShot>();
-    int remoteGunOperationResets,remoteGunOperationStale,remoteGunOperationSegments,remoteGunReloadWindows;
-    int remoteGunEmptyGuardedSamples,teammateShotsEnded;
     float RemoteGunReloadDuration(ushort gun) { return 0; }
-    void ShotMakeLog(bool sending,Frame frame) {}
-    void NoteTeammateAuthoritativeShot(int slot,PlayerShot shot) {}
+    void ShotMakeLog(bool sending,NetworkProjectile frame) {}
     void SpawnRemoteFireCasing(PlayerShot shot) {}
     void ChallengeFriendlyFireVisualEnded(ulong key) {}
     void ReleaseTeammateShotToPool(PlayerShot shot) {

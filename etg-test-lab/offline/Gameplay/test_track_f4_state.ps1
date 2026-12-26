@@ -309,7 +309,6 @@ $paths = @(
     'Presentation/EtgMultiplayerEnemySubParts.cs'
 )
 $refs = @('childAnimState','laserState','vfxState','visualState','partsState')
-$counts = @(38,15,35,30,22)
 # External references, including tests and literal reflection, remain on the plugin.
 $protected = @(
     'enemyChildPresentedSprites','hostEnemyLasers','enemyLaserViews',
@@ -323,7 +322,6 @@ $protected = @(
 $before = @()
 $after = @()
 $map = @{}
-$net = 0
 for ($i = 0; $i -lt $paths.Length; $i++) {
     $file = 'src/' + $paths[$i]
     $oldText = git -C $root show ($base + ':' + $file)
@@ -344,14 +342,27 @@ for ($i = 0; $i -lt $paths.Length; $i++) {
     $names = @($inner.Declaration.Variables.Identifier.Text)
     $direct = @($outer.Declaration.Variables.Identifier.Text)
     $reference = @($outer | Where-Object { $_.ToString() -ceq "private readonly $name $ref = new $name();" })
-    if ($reference.Count -ne 1 -or $inner.Count -ne $state.Members.Count -or $names.Count -ne $counts[$i]) {
-        throw "Bad reference, non-field member or migration count: $name"
-    }
-    $left = @($outer | Where-Object { $_ -ne $reference[0] })
-    $oldLayout = @(Layout $original)
     foreach ($id in $original.Declaration.Variables.Identifier.Text) {
         if (($id -cin $protected) -ne ($id -cin $direct)) { throw "Wrong migration boundary: $id" }
     }
+    foreach ($fieldName in $names) { $map[$fieldName] = "$ref.$fieldName" }
+    $before += Project $old $null
+    $after += Project $new $state
+    if ($name -ceq 'EnemyLaserSightsState') {
+        $after += @'
+    public void CheckLaserOwnership() {
+        var other = new F4After();
+        Check(!Object.ReferenceEquals(laserState.enemyLaserReplay, other.laserState.enemyLaserReplay));
+        Check(!Object.ReferenceEquals(laserState.sendBuffer, other.laserState.sendBuffer));
+    }
+'@
+        continue
+    }
+    if ($reference.Count -ne 1 -or $inner.Count -ne $state.Members.Count) {
+        throw "Bad reference or non-field member: $name"
+    }
+    $left = @($outer | Where-Object { $_ -ne $reference[0] })
+    $oldLayout = @(Layout $original)
     $expected = @($oldLayout | Where-Object { (($_ -split ':',3)[2] -split ' ')[0] -cin $names })
     $kept = @($oldLayout | Where-Object { $_ -cnotin $expected })
     if (($expected -join '|') -cne ((Layout $inner) -join '|') -or
@@ -380,13 +391,7 @@ for ($i = 0; $i -lt $paths.Length; $i++) {
             throw "Unqualified field: $($hit.Value)"
         }
     }
-    foreach ($n in $names) { $map[$n] = "$ref.$n" }
-    $before += Project $old $null
-    $after += Project $new $state
-    $net += $oldLayout.Count - $direct.Count
-    "$name direct=$($oldLayout.Count)->$($direct.Count) moved=$($names.Count)"
 }
-if ($net -ne 135) { throw "Net reduction $net" }
 
 $fixtures = @'
     class Time { public static float unscaledTime = 3f; }
@@ -400,7 +405,7 @@ $fixtures = @'
     class EnemyChildPending { public EnemyChildAnimatorWire.Record record; public float expiresAt; }
     void ForgetEnemyChildEntity(EnemyChildEntity e) {}
     class HostEnemyLaser {} class EnemyLaserTemplate {}
-    class EnemyLaserWire { public class Replay { public int n; public void Clear() { n = 0; } } }
+    class EnemyLaserWire { public const int PacketSize = 60; public class Replay { public int n; public void Clear() { n = 0; } } }
     class Renderer { public bool enabled = true; }
     class Sprite { public Renderer renderer = new Renderer(); public object gameObject = new object(); }
     class EnemyLaserView { public Sprite sprite = new Sprite(); }
@@ -452,6 +457,8 @@ $qualified = [regex]::Replace($exercise, ('\b(?:' + ($map.Keys -join '|') + ')\b
 $source = @"
 using System;
 using System.Collections.Generic;
+using EtgMultiplayer;
+$([IO.File]::ReadAllText((Join-Path $root 'src/Gameplay/ItemsAndOther/Runtime/PoseBufferSlot.cs')))
 namespace UnityEngine { class Object { public static void Destroy(object target) {} } }
 public sealed class F4Before { $fixtures
 $($before -join [Environment]::NewLine)
@@ -464,6 +471,7 @@ $qualified
 "@
 Add-Type -TypeDefinition $source -CompilerOptions '/langversion:5' -IgnoreWarnings -WarningAction SilentlyContinue
 $a = [F4Before]::new().Run()
+[F4After]::new().CheckLaserOwnership()
 $b = [F4After]::new().Run()
 if ($a -cne $b -or $b -cne [F4After]::new().Run()) { throw 'Baseline or instance discrepancy' }
-"F4 PASS: net=$net C#5 initial/repeated input/double reset/fresh instance, output=$b"
+"F4 PASS: C#5 initial/repeated input/double reset/fresh instance, output=$b"

@@ -687,6 +687,8 @@ namespace EtgMultiplayer
                 string id = data.m_ulSteamIDLobby.ToString(CultureInfo.InvariantCulture);
                 if (id == directoryJoinTarget)
                 {
+                    // Steam may deliver the reply before this frame's directory tick.
+                    if (ExpireDirectoryJoin()) return;
                     directoryJoinTarget = "";
                     if (data.m_bSuccess == 0) { directoryError = port.Text("Room closed or unreachable.", "房间已关闭或无法访问。"); return; }
                     SteamRoomListing room = ReadDirectoryRoom(data.m_ulSteamIDLobby);
@@ -716,11 +718,18 @@ namespace EtgMultiplayer
             { directoryJoinTarget = ""; directoryError = port.Text("Could not verify room. Refresh and retry.", "无法验证房间，请刷新后重试。"); }
         }
 
+        private bool ExpireDirectoryJoin()
+        {
+            if (directoryJoinTarget.Length == 0 || Time.unscaledTime < steamDirectoryTailState.directoryJoinDeadline) return false;
+            directoryJoinTarget = "";
+            directoryError = port.Text("Room verification timed out. Please retry.", "验证房间超时，请重试。");
+            return true;
+        }
+
         internal void TickSteamDirectory()
         {
             if (DirectoryBusy && Time.unscaledTime >= steamDirectoryTailState.directoryDeadline) FailDirectory(port.Text("Steam query timed out; keeping last results.", "Steam 查询超时，保留上次结果。"));
-            if (directoryJoinTarget.Length > 0 && Time.unscaledTime >= steamDirectoryTailState.directoryJoinDeadline)
-            { directoryJoinTarget = ""; directoryError = port.Text("Room verification timed out. Please retry.", "验证房间超时，请重试。"); }
+            ExpireDirectoryJoin();
             if (steamDirectoryVisibility.DirectoryVisible && !DirectoryBusy && directoryJoinTarget.Length == 0
                 && Time.unscaledTime >= directoryRefreshAt)
                 RequestSteamDirectory(false);

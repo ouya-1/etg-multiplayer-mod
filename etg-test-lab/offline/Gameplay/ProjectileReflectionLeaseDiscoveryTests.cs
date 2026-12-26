@@ -721,20 +721,51 @@ namespace EtgMultiplayer
             for(int frame=0;frame<200;frame++) a.QueueProjectileReflectionLeaseQueries(a.peer,0);
             Array.Clear(a.metrics,0,a.metrics.Length);
             float dt=mode=="cooling" ? 0.00025f : mode=="pending" ? 0.001f : 0.016f;
+            int perFrame=mode=="pending" ? Math.Min(size,16) : 0;
+            int[] counters=a.metrics;
+            int[] firstFrame=new int[counters.Length], firstValue=new int[counters.Length];
+            int firstAllocation=0;
+            long firstBytes=0;
             long start=allocated();
             for (int frame=1;frame<=600;frame++)
             {
                 Time.unscaledTime=frame*dt;
                 a.QueueProjectileReflectionLeaseQueries(a.peer,Time.unscaledTime);
+                long observed=allocated()-start;
+                if (firstAllocation==0 && observed!=0) { firstAllocation=frame; firstBytes=observed; }
+                for (int metric=0;metric<counters.Length;metric++)
+                {
+                    int expected=metric==LeaseMetric.Pending || metric==LeaseMetric.Current ? frame*perFrame : 0;
+                    if (firstFrame[metric]==0 && counters[metric]!=expected)
+                    {
+                        firstFrame[metric]=frame;
+                        firstValue[metric]=counters[metric];
+                    }
+                }
             }
             long bytes=allocated()-start;
-            Check(bytes==0 && a.Metric(LeaseMetric.Roster)==0 && a.Metric(LeaseMetric.Entry)==0
-                && a.Metric(LeaseMetric.Candidate)==0 && a.Metric(LeaseMetric.Probe)==0
-                && a.Metric(LeaseMetric.Pop)==0 && a.Metric(LeaseMetric.Rebuild)==0
-                && a.Metric(LeaseMetric.Failure)==0 && a.Metric(LeaseMetric.Success)==0, "idle work or allocation");
-            int pending=mode=="pending" ? 600*Math.Min(size,16) : 0;
-            Check(a.Metric(LeaseMetric.Pending)==pending && a.Metric(LeaseMetric.Current)==pending, "pending-only checks");
-            report.AppendLine(scenario+" frames=600 bytes="+bytes+" roster=0 entries=0 candidates=0 probes=0 rebuilds=0 pending="+pending);
+            int[] order={LeaseMetric.Roster,LeaseMetric.Entry,LeaseMetric.Candidate,LeaseMetric.Probe,
+                LeaseMetric.Pop,LeaseMetric.Rebuild,LeaseMetric.Failure,LeaseMetric.Success,LeaseMetric.Pending,LeaseMetric.Current};
+            string[] names={"roster","entries","candidates","probes","pop","rebuilds","failure","success","pending","current"};
+            var summary=new StringBuilder(scenario+" frames=600 bytes="+bytes+" expectedPendingCurrent="+(600*perFrame));
+            if (firstAllocation!=0) summary.Append(" firstAllocationFrame="+firstAllocation+" firstBytes="+firstBytes);
+            for (int index=0;index<order.Length;index++)
+            {
+                int metric=order[index];
+                summary.Append(" "+names[index]+"="+counters[metric]);
+                if (firstFrame[metric]!=0) summary.Append("[firstFrame="+firstFrame[metric]+" value="+firstValue[metric]+"]");
+            }
+            report.AppendLine(summary.ToString());
+            step=firstAllocation!=0 ? firstAllocation : 600;
+            Check(bytes==0,"idle allocation: "+summary);
+            for (int index=0;index<order.Length;index++)
+            {
+                int metric=order[index];
+                int expected=metric==LeaseMetric.Pending || metric==LeaseMetric.Current ? 600*perFrame : 0;
+                step=firstFrame[metric]!=0 ? firstFrame[metric] : 600;
+                Check(counters[metric]==expected,"idle "+names[index]+" expected="+expected+": "+summary);
+            }
+            step=600;
             a.Invariants();
         }
 

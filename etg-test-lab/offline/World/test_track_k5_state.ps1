@@ -9,7 +9,6 @@ $options = [CSharpParseOptions]::Default.WithLanguageVersion([LanguageVersion]::
 # Direct counts followed by the exact ordered single-owner move sets. Shared and
 # retained declarations, including mixed declarators, must remain on the plugin.
 $plan = [ordered]@{
-    MapTeleport = 20, 'mapTeleportHooksInstalled mapTeleportArrivalUntil mapTeleportRequestsSent mapTeleportRequestRetries mapTeleportGranted mapTeleportRejected mapTeleportTimeouts mapTeleportExecuted mapTeleportVisitedRefused mapTeleportStaleVerdicts mapTeleportBlocked mapTeleportCancelled mapTeleportDiagScratch'
     NpcDoctorPresentation = 5, 'doctorTents doctorRemoteShows doctorLocalShow doctorDungeon doctorSequence'
     NpcGunActions = 4, 'npcGunActions npcGunActionPruneScratch retiredNpcGunActions npcGunActionsReady'
     NpcGunslingTaskRecovery = 5, 'npcGunslingRewardLedger npcGunslingLastWakeRoom npcGunslingDeliverDelegate npcGunslingLogDelegate'
@@ -388,7 +387,7 @@ foreach ($unit in $plan.Keys) {
         }
     }
     $current = if ($unit -cin 'NpcTradeStorage','ShrineTransactions','ModLoggingShutdown') { $historicalHolder }
-    elseif ($unit -cin 'MapTeleport','NpcOxSources') {
+    elseif ($unit -ceq 'NpcOxSources') {
         Parse-Plugin (Get-BeforeMove $repo $path $text '380f8a1a' '57ca09e67')
     } elseif ($unit -ceq 'NpcTutorial') { $tutorialHistorical }
     else { $live }
@@ -416,7 +415,7 @@ foreach ($unit in $plan.Keys) {
     if (($expected -join ';') -cne ($inner.Signature -join ';')) { throw "moved type/readonly/initializer: $unit" }
 
     # Expand the holder at its actual initialization site, not at the first
-    # moved declaration: MapTeleport, shrines and loot straddle other allocations.
+    # moved declaration: shrines and loot straddle other allocations.
     $expanded = foreach ($v in $new) { if ($v.Name -ceq $refName) { $inner } else { $v } }
     if ((($old | Where-Object Init).Name -join ' ') -cne (($expanded | Where-Object Init).Name -join ' ')) {
         throw "initialization order: $unit"
@@ -579,7 +578,9 @@ Include-Members NpcTradeStorage 'HostNpcJournalGenerationCore NpcTradeCommitPort
 $logCore = Domain-Type 'src/Runtime/EtgMultiplayerModLoggingShutdown.cs' ShutdownLogFlow
 Include-LiveSlice $logCore ShutdownLogFlow 'internal sealed class ShutdownLogFlow' 'State ShouldReport DatagramLossOf AppendPeerLink DescribePeerLinks DescribeDatagramLoss'
 
-Include-Members MapTeleport 'DescribeMapTeleport'
+$units.MapTeleport = Parse-Plugin ([IO.File]::ReadAllText((Join-Path $repo 'src/World/EtgMultiplayerMapTeleport.cs')))
+Include-Members MapTeleport 'MapTeleportTailState mapTeleportTail DescribeMapTeleport'
+$isolated.Add('Check(!ReferenceEquals(mapTeleportTail, other.mapTeleportTail) && !ReferenceEquals(mapTeleportTail.mapTeleportDiagScratch, other.mapTeleportTail.mapTeleportDiagScratch), "map diagnostic isolation");')
 Include-Members NpcDoctorPresentation 'ReleaseDoctorMask RemoveDoctorShow ClearDoctorPresentation'
 Include-Members NpcGunActions 'NpcGunAction CloseNpcGunAction ResetNpcGunActions NpcGunActionRetired PruneNpcGunActions'
 Include-Members NpcGunslingTaskRecovery 'npcGunslingTasks TickNpcGunslingGroundRecovery'

@@ -13,12 +13,10 @@ $src = Join-Path ([IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))) 
 foreach ($dll in 'Microsoft.CodeAnalysis','Microsoft.CodeAnalysis.CSharp') {
     Add-Type -Path (Join-Path $PSHOME "$dll.dll")
 }
-function Read-Plugin([string]$name) {
-    $code = if ($name -in 'Projectiles','Weapons') {
-        & (Join-Path $PSScriptRoot '../../../tools/extract_product_members.ps1') -Source $src -Domain $name
-    } else { [IO.File]::ReadAllText((Resolve-GameplaySourceLeaf $src "EtgMultiplayer$name.cs")) }
+function Read-Plugin([string]$name, $owner = 'EtgMultiplayerPlugin') {
+    $code = [IO.File]::ReadAllText((Resolve-GameplaySourceLeaf $src "EtgMultiplayer$name.cs"))
     $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($code)
-    $tree.GetRoot().Members[0].Members | Where-Object { $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' }
+    $tree.GetRoot().Members[0].Members | Where-Object { $_.Identifier.ValueText -ceq $owner }
 }
 function Pick($type, [string[]]$names) {
     foreach ($name in $names) {
@@ -29,16 +27,29 @@ function Pick($type, [string[]]$names) {
         $match[0].ToString()
     }
 }
-$world = Read-Plugin Projectiles
+$world = Read-Plugin ProjectileNativeCapture
+$lifecycle = Read-Plugin ProjectileReplicaLifecycle ProjectileReplicaLifecycle
+$birth = Read-Plugin ProjectileBirthRuntime ProjectileBirthGroupFlow
 $shots = Read-Plugin PlayerShots
-$motion = [IO.File]::ReadAllText((Join-Path $src 'Gameplay/Combat/EtgMultiplayerProjectileMotion.cs'))
+$motion = [IO.File]::ReadAllText((Resolve-GameplaySourceLeaf $src 'EtgMultiplayerProjectileMotion.cs'))
 $members = @(
-    Pick $world @('ReplicaRangeOverride','replicaRangeOverrides','RestoreProjectileRange','ExtendReplicaRange',
-        'NetworkProjectilePoolBoundary','NetworkProjectileReused','watchedProjectiles','WatchProjectile',
-        'NetworkProjectileDestroyedHandler','cachedOnNetworkProjectileDestroyed','RemoteProjectileExtrapolationLimit')
-    Pick (Read-Plugin Weapons) @('WeaponOwnerForSlot','RemoteSecondarySample','RemoteWeaponDescriptor',
-        'WeaponDescriptorKindGun','FlagFireCaptured','FlagFinalPool','FlagCriticalPool',
-        'remoteGunDescriptors','WeaponDescriptorOriginCurrent','DescriptorFor')
+    Pick (Read-Plugin Projectiles) @('ReplicaRangeOverride','RemoteProjectileExtrapolationLimit')
+    Pick (Read-Plugin ProjectilesState EtgMultiplayerProjectilesState) @('replicaRangeOverrides',
+        'watchedProjectiles','cachedOnNetworkProjectileDestroyed')
+    Pick $world @('RestoreProjectileRange','ExtendReplicaRange','NetworkProjectilePoolBoundary',
+        'NetworkProjectileReused','WatchProjectile','NetworkProjectileDestroyedHandler')
+    'struct Port {'
+    Pick ((Read-Plugin BeholsterCharge).Members | Where-Object { $_.Identifier.ValueText -ceq 'ProjectileLifecyclePort' }) @(
+        'owner','RemoteProjectileExtrapolationLimit','spawningRemoteProjectileReplica','RestoreProjectileRange',
+        'ExtendReplicaRange','NetworkProjectileReused','WatchProjectile')
+    'internal Port(EtgMultiplayerPlugin plugin) { owner = plugin; } } static class BirthHost {'
+    Pick ((Read-Plugin EnemyProjectileSpeed).Members | Where-Object { $_.Identifier.ValueText -ceq 'ProjectileBirthHost' }) 'ExtrapolationLimit'
+    '}'
+    Pick (Read-Plugin PlayerMeshes) @('WeaponOwnerForSlot','RemoteSecondarySample','RemoteWeaponDescriptor',
+        'WeaponDescriptorOriginCurrent','DescriptorFor')
+    Pick (Read-Plugin Weapons) @('WeaponDescriptorKindGun','FlagFireCaptured','FlagFinalPool','FlagCriticalPool')
+    Pick (Read-Plugin WeaponsState EtgMultiplayerWeaponsState) 'remoteGunDescriptors'
+    Pick (Read-Plugin PlayerShotProduction PlayerShotProductionFlow) @('ShotCaptureCore','shotCapture')
     Pick $shots @('playerShotRangeOverrides','UncapPlayerShotRange','RemoteCasingTrigger','CaptureCasingTrigger',
         'CasingTriggerCurrent','CasingHands','casingTriggers','lastCasingTime','lastCasingPosition',
         'RemoteCasingVolleyWindow','RemoteCasingVolleyRadiusSqr','SpawnRemoteFireCasing','RemoteCasingRoutine',
@@ -50,12 +61,12 @@ $members = @(
 ) -join [Environment]::NewLine
 
 # Keep the original relative order of cleanup, registration, override and native dispatch.
-$create = $world.Members | Where-Object { $_.Identifier.ValueText -ceq 'CreateRemoteProjectileCore' }
+$create = $lifecycle.Members | Where-Object { $_.Identifier.ValueText -ceq 'CreateRemoteProjectileCore' }
 $init = @($create.Body.Statements | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.TryStatementSyntax] } |
     ForEach-Object { $_.Block.Statements } | Where-Object {
-        $_.ToString() -match '^(RestoreProjectileRange\(|ExtendReplicaRange\(|WatchProjectile\(|if \(!?deferredReplicaInit\))'
+        $_.ToString() -match '^(port\.(RestoreProjectileRange|ExtendReplicaRange|WatchProjectile)\(|if \(!?deferredReplicaInit\))'
     } | ForEach-Object { $_.ToString() }) -join [Environment]::NewLine
-if ($init -notmatch 'projectile\.OnSpawned\(\)' -or $init -notmatch 'WatchProjectile\(') { throw 'Missing replica initialization' }
+if ($init -notmatch '(?s)port\.RestoreProjectileRange\(projectile\).*Port\.NetworkProjectileReused\(projectile\).*port\.WatchProjectile\(projectile\).*port\.ExtendReplicaRange\(projectile\).*projectile\.OnSpawned\(\)') { throw 'Missing or reordered replica initialization' }
 $destroy = $world.Members | Where-Object { $_.Identifier.ValueText -ceq 'OnNetworkProjectileDestroyed' }
 # Include the full cleanup prefix through the event detach, even if earlier cleanup grows.
 $unwatch = $(foreach ($statement in $destroy.Body.Statements) {
@@ -74,7 +85,7 @@ function Sample-Probes($type, [int]$expected) {
         'Check(' + $call.ToString() + ' == SourceSampleClock.ModeHold, "empty motion");'
     }
 }
-$samples = @((Sample-Probes $world 3); (Sample-Probes $shots 1)) -join [Environment]::NewLine
+$samples = @((Sample-Probes $lifecycle 2); (Sample-Probes $birth 1); (Sample-Probes $shots 1)) -join [Environment]::NewLine
 
 $fixture = @"
 $motion
@@ -82,10 +93,12 @@ namespace EtgMultiplayer {
 using System.Collections;
 using System.Collections.Generic;
 using System.Reflection;
-public class ShotsR4 {
+public class EtgMultiplayerPlugin {
     $members
 
-    static ShotsR4 Instance;
+    static EtgMultiplayerPlugin Instance;
+    EtgMultiplayerPlugin projectilesState { get { return this; } }
+    EtgMultiplayerPlugin weaponsState { get { return this; } }
     static int checks;
     static void Check(bool ok, string label) { if (!ok) throw new Exception(label); checks++; }
     static class Time { public static float unscaledTime; public static int frameCount; }
@@ -107,6 +120,8 @@ public class ShotsR4 {
     HashSet<Projectile> firedShotSources = new HashSet<Projectile>(), unresolvedEnemyProjectiles = new HashSet<Projectile>();
     Dictionary<Projectile,uint> hostProjectileIds = new Dictionary<Projectile,uint>();
     static void ForgetShadowProjectile(Projectile p) { }
+    void ProjectileAudioRetire(Projectile projectile) { }
+    void ProjectileAudioDestroyGrace(Projectile projectile) { }
     void RetireProjectileReflectionLease(Projectile p) { }
     void RetireHostProjectileReflection(Projectile p, bool flag) { }
     void ForgetLocalPlayerShot(Projectile p, bool flag) { }
@@ -118,6 +133,7 @@ public class ShotsR4 {
         destroyed++;
     }
     void Borrow(Projectile projectile, bool deferredReplicaInit) {
+        var port = new Port(this);
         object state = null; Vector3 spawnPosition = new Vector3(); bool liveOwner = false;
         $init
     }
@@ -155,7 +171,7 @@ public class ShotsR4 {
         public static Vector2 operator -(Vector2 a, Vector2 b) { return new Vector2 { x = a.x-b.x }; }
     }
     internal struct Vector3 { public float x, y; }
-    class Peer { public int assignedSlot = 1; public uint originBinding = 3; public ushort remoteGunId = 7, remoteOperationId = 1; }
+    internal class Peer { public int assignedSlot = 1; public uint originBinding = 3; public ushort remoteGunId = 7, remoteOperationId = 1; }
     class PlayerShotOwnerLease { public int slot = 1, floor = 1; public uint binding = 3; public Peer owner = new Peer(); }
     readonly Dictionary<int,Peer> remotePlayers = new Dictionary<int,Peer>();
     bool sessionStarted = true, IsClient;
@@ -239,14 +255,14 @@ public class ShotsR4 {
         public override string Message { get { reads++; return "fixture"; } }
     }
     ProbeError errorProbe = new ProbeError();
-    bool playerShotCaptureActive;
     class PlayerShotProductionContext { }
-    bool BeginPlayerShotCapture(Projectile p, out PlayerShotProductionContext context) { context = null; return true; }
+    bool BeginPlayerShotCapture(Projectile p, out PlayerShotProductionContext context) { context = null; return shotCapture.TryEnter(1); }
     void CapturePlayerShotNative(Projectile p, PlayerShotProductionContext context) { throw errorProbe; }
     void Logs() {
         var shot = new PlayerShot();
         var pos = new Vector3();
         SpawnTeammateTrailZone(shot, pos); CaptureLocalPlayerShot(null);
+        Check(!shotCapture.Active, "capture left busy after exception");
         Check(lines == 0 && errorProbe.reads == 0 && shot.trailZonePrefab.reads == 0 && shot.trailZoneSpawns == 1, "quiet");
         verboseLogs = true;
         CaptureLocalPlayerShot(null); CaptureLocalPlayerShot(null);
@@ -264,7 +280,7 @@ public class ShotsR4 {
         $samples
     }
     public static int Run() {
-        Instance = new ShotsR4(); checks = 0;
+        Instance = new EtgMultiplayerPlugin(); checks = 0;
         Instance.Lifetimes(); Instance.Casings(); Instance.Logs();
         Instance.Samples(false); Instance.Samples(true);
         return checks;
@@ -273,5 +289,5 @@ public class ShotsR4 {
 }
 "@
 Add-Type -TypeDefinition $fixture -CompilerOptions '/langversion:5','/nowarn:0649,0414,0169'
-$count = [EtgMultiplayer.ShotsR4]::Run()
+$count = [EtgMultiplayer.EtgMultiplayerPlugin]::Run()
 "R4_SHOTS_PROJECTILES checks=$count failures=0 watcher=preserved casings=2 logGuards=pass refCalls=4 native=false"

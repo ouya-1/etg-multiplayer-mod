@@ -438,6 +438,16 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || plugin.IsClient || !plugin.sessionStarted || __instance == null) return;
+            if (plugin.IsAuthoritativeDecoyMajor(__instance))
+            {
+                Decoy decoy = __instance.GetComponent<Decoy>();
+                if (decoy != null)
+                {
+                    plugin.PublishHostDecoyBreak(decoy);
+                    plugin.CompleteHostDecoyBreak(decoy);
+                }
+                return;
+            }
             if (plugin.IsExcludedMajorBreakable(__instance)) return;
             Chest chest = __instance.GetComponent<Chest>();
             if (chest != null && plugin.IsChestCarrySourceTerminal(EnvironmentId(EnvironmentChest, chest))) return;
@@ -955,6 +965,7 @@ namespace EtgMultiplayer
                         || status == EnvironmentChestMimicTransformed);
                 if (!affected) return;
                 if (old != null && (old.kind != kind || unchecked((int)(revision - old.revision)) <= 0)) return;
+                if (old != null) EnvironmentReplayEpisodeClear(id);
                 DeferEnvironmentReplay(id, packet);
                 environmentState.environmentStates[id] = new EnvironmentState {
                     id = id, kind = kind, revision = revision, position = position,

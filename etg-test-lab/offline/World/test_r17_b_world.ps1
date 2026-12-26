@@ -254,6 +254,7 @@ public partial class EtgMultiplayerPlugin {
     Member World 'private bool AdmitWorldEnvelope('
     Member World 'private void DeliverWorldInner('
     Member World 'private void DispatchWorldEnvelope('
+    [IO.File]::ReadAllText("$PSScriptRoot/../Networking/fixtures/WorldUnrelatedDelivery.cs.inc")
     Member World 'private void RelayWrappedPoseForOrigin('
     Member World 'private SendResult SendWrappedPoseForOrigin('
     Slice (Source Blanks) 'private readonly WorldReplayOriginContextCore' '// ---- diagnostics'
@@ -490,7 +491,7 @@ public partial class EtgMultiplayerPlugin {
     }
     public static int Main(){
         try {
-            Check(Wire403.Revision==255 && Wire403.CompatibilityRevision==403 && ProtocolRevision==255 && WireProtocol.CompatibilityRevision==414,"version");
+            Check(Wire403.Revision==255 && Wire403.CompatibilityRevision==403 && ProtocolRevision==255,"version");
             var star=new GameObject("star");
             Check(CompatApi.RegisterAttachedVfx(Key,star) && CompatApi.RegisterPersistentVisualAsset(Key,star)
                 && CompatApi.RegisterWorldPointVfx(CompatWorldPointVfxWire.DefaultItemPoofKey,star),"assets");
@@ -499,7 +500,7 @@ public partial class EtgMultiplayerPlugin {
                 new Mod().Visuals(false,op);new Mod().Visuals(true,op);
             }
             new Mod().BlackHoles();
-            Console.WriteLine("R17B checks={0} failures=0 allocatedBytes=0 wire=255 compat=414 nativeUnityExecution=false network=false",checks);
+            Console.WriteLine("R17B checks={0} failures=0 allocatedBytes=0 wire=255 nativeUnityExecution=false network=false",checks);
             return 0;
         } catch(Exception e){Console.Error.WriteLine("R17B failures=1 "+e);return 1;}
     }

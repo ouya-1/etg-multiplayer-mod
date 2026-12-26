@@ -16,7 +16,7 @@ $schema = [regex]::Match($lobby, 'public const int SchemaVersion = (\d+);').Grou
 $admit = [regex]::Matches($lobby, '(?ms)^        public bool (?:MatchesCapabilities|MatchesTransport)\(.*?^        \}')
 $finish = [regex]::Match($pickups, '(?ms)^        private void FinishClientPickupOutcome\(.*?^        \}').Value
 $sharedRemoval = [regex]::Match($finish, '(?ms)^            if \(mine && OrdinarySharedKey.*?^            \}').Value
-if ($compat -ne '414' -or !$schema -or $admit.Count -ne 2 -or !$sharedRemoval -or
+if ([int]$compat -le 414 -or !$schema -or $admit.Count -ne 2 -or !$sharedRemoval -or
     !$finish.Contains('if (completedPickupGrants.Contains(id)) return;') -or
     !$finish.Contains('completedPickupGrants.Add(id);')) { throw 'Missing shared-key compatibility/removal contract' }
 $lobbyMethods = ($admit | ForEach-Object Value) -join "`n"
@@ -88,7 +88,7 @@ $(Method 'ApplySharedKeyMirror')
         if (!a.MatchesCapabilities(peer.Protocol, 5, "fixture", "sockets")
             || !peer.MatchesCapabilities(a.Protocol, 5, "fixture", "sockets"))
             throw new Exception(current + " same-generation admission");
-        foreach (int previous in new int[] { old, 409, 410, 411, 412, 413 }) {
+        for (int previous = old; previous < current; ++previous) {
             var b = new Lobby { Protocol = previous };
             if (!a.MatchesCapabilities(current, 5, "fixture", "sockets")
                 || a.MatchesCapabilities(previous, 5, "fixture", "sockets")
@@ -131,7 +131,7 @@ $(Method 'ApplySharedKeyMirror')
             new Pickups().Run(147, 1);
             new Pickups().Run(147, 2);
             MixedCompatibility();
-            Console.WriteLine("PASS: 3 shared ground key cases (host credit, client replay/mirror); 408..413 blocked both ways; 414 peers admitted both ways");
+            Console.WriteLine("PASS: 3 shared ground key cases (host credit, client replay/mirror); prior peers from 408 blocked both ways; current peers admitted both ways");
             return 0;
         } catch (Exception e) { Console.Error.WriteLine(e.Message); return 1; }
     }

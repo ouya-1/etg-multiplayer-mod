@@ -1,7 +1,8 @@
 #requires -Version 7.0
 # #2400: exercise the real capture, both 0x79 paths, render sinks and teardown without Unity.
-param([string]$ScratchRoot = [IO.Path]::GetTempPath())
+param([string]$ScratchRoot = [IO.Path]::GetTempPath(), [string]$Baseline)
 $ErrorActionPreference = 'Stop'
+if ($Baseline -and $env:DOTNET_TieredCompilation -ne '0') { throw 'Set DOTNET_TieredCompilation=0 before running -Baseline' }
 $src = Join-Path ([IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))) 'src'
 function Resolve-EtgmSrc([string]$fileName) {
     $hits = @(Get-ChildItem -LiteralPath $src -Recurse -File -Force -Filter $fileName)
@@ -33,8 +34,7 @@ $packet = Resolve-EtgmSrc 'EtgMultiplayerPacketSlice.cs'
 CheckPath $relay
 CheckPath $packet
 $protocol = ReadText (Resolve-EtgmSrc 'EtgMultiplayerProtocol.cs')
-if ($protocol -notmatch 'public const byte Revision\s*=\s*255;' -or
-    $protocol -notmatch 'public const int CompatibilityRevision\s*=\s*414;') { throw 'Expected wire 255 / compatibility 414' }
+if ($protocol -notmatch 'public const byte Revision\s*=\s*255;') { throw 'Expected wire 255' }
 $constants = [regex]::Matches($protocol, '(?m)^ +public const (?:int|byte|uint) (?:Revision|CompatibilityRevision|Magic|EnvelopeSize) = [^;]+;').Value -join [Environment]::NewLine
 $m = ReadText (Resolve-EtgmSrc 'EtgMultiplayerPlayerMeshes.cs')
 $s = ReadText (Resolve-EtgmSrc 'EtgMultiplayerShadowPlayer.cs')
@@ -87,11 +87,14 @@ $engine = $engine.Replace('public void MarkDynamic()', @'
 $engine = $engine.Replace('public bool HasProperty(string p) { return true; }',
     'public bool HasProperty(string p) { return Colors.ContainsKey(p) || Floats.ContainsKey(p); }')
 $engine = $engine.Replace('public bool usesChargeDelay;', 'public bool usesChargeDelay; public tk2dBaseSprite m_beamSprite;')
+$engine = $engine.Replace('public class MeshRenderer : Renderer { }',
+    'public class MeshRenderer : Renderer { public static MeshRenderer latest; public MeshRenderer() { latest=this; } }')
 $engine = $engine.Replace('public virtual void DestroyBeam() { }',
     'public bool visibleAtDestroy; public virtual void DestroyBeam() { visibleAtDestroy = projectile.sprite.renderer.enabled; }')
 
+$impactSource = ReadText (Resolve-EtgmSrc 'EtgMultiplayerBeamImpact.cs')
 $paths = @(
-    Slice (ReadText (Resolve-EtgmSrc 'EtgMultiplayerBeamImpact.cs')) 'private struct ImpactReceipt' ([char]10 + '    }' + [char]10 + '}')
+    '/*IMPACT*/'
     Slice $m 'private const byte MsgPlayerMesh' 'private void InstallPlayerMeshHooks'
     Slice $m 'private static tk2dBaseSprite ResolveBeamMainSprite' 'public static void OnCreateSubBeamPostfix'
     Slice $m '[System.Runtime.InteropServices.StructLayout' 'private tk2dTiledSprite ResolveDefaultChainLightningVfxSprite'
@@ -328,28 +331,121 @@ class EtgMultiplayerPlugin {
         rig.activeGun.RuntimeModuleData.Add(rig.activeGun.singleModule,rig.activeGun.ActiveBeams[0]);
         weaponsState.PrimaryId=rig.primaryBeamOperation=7;
         tk2dBaseSprite child=Child(local);
+        tk2dBaseSprite muzzle=new tk2dBaseSprite(), shadowMuzzle=new tk2dBaseSprite();
+        Prepare(muzzle,null);
+        local.projectile.SetChildSprites(child,local.projectile.sprite,muzzle);
+        native.projectile.SetChildSprites(Child(native),native.projectile.sprite,shadowMuzzle);
+        DiscoverLocalPlayerMeshesFromRegistry(false);
+        byte[] plain=Build(muzzle,3,true);
+        Check(AttachBeamImpact(localPlayerMeshes[muzzle.filter],plain)==plain && plain[20]==kind,"muzzle tagged as impact");
+        ReturnPacketBuffer(plain);
         byte[] packet=AttachBeamImpact(localPlayerMeshes[child.filter],Build(child,3,true));
-        PlayerShotOwnerLease lease;
-        Check(packet[20]==6 && HandlePlayerMesh(packet,out lease) && lease!=null,"impact accepted");
         uint id=BitConverter.ToUInt32(packet,8);
-        ReturnPacketBuffer(packet);
+        uint sequence=0;
+        Action<uint> submit=delegate(uint meshId) {
+            WriteMeshUInt32(packet,8,meshId);
+            WriteMeshUInt32(packet,12,++sequence);
+            PlayerShotOwnerLease lease;
+            Check(packet[20]==6 && HandlePlayerMesh(packet,out lease) && lease!=null,"impact accepted");
+        };
+        submit(id);
         Pump(0f); State(false,"unpaired impact");
+        Renderer remote=MeshRenderer.latest;
         uint bodyId=Receive(Build(local.projectile.sprite,19,true),kind);
         Pump(0f); SyncShadowPrimaryBeams(1);
-        Check(!Child(native).renderer.enabled && Child(second).renderer.enabled,"exact module only");
+        Check(!Child(native).renderer.enabled && Child(second).renderer.enabled && shadowMuzzle.renderer.enabled,"exact module only");
         Child(native).renderer.enabled=true;
         Check(!BeforeShadowBeamDraw(native) && !Child(native).renderer.enabled,"native re-enable blocked");
         ulong key=PlayerShotKey(1,id);
-        ImpactReceipt original=beamImpacts[key], changed=original;
-        changed.hand=1; beamImpacts[key]=changed; SyncShadowPrimaryBeams(1); State(true,"different hand");
-        changed=original; changed.body=id; beamImpacts[key]=changed; SyncShadowPrimaryBeams(1); State(true,"wrong root");
-        beamImpacts[key]=original;
+        const int offset=CompatBeamMeshWire.ImpactOffset;
+        packet[offset+2]=1; submit(id); Pump(0f); SyncShadowPrimaryBeams(1); State(true,"different hand");
+        packet[offset+2]=0; packet[offset+3]=1; submit(id); Pump(0f); SyncShadowPrimaryBeams(1); State(true,"different module");
+        packet[offset+3]=0; WriteMeshUInt32(packet,offset+4,bodyId+100); submit(id); Pump(0f);
+        SyncShadowPrimaryBeams(1); State(true,"wrong root");
+        WriteMeshUInt32(packet,offset+4,bodyId); submit(id); Pump(0f);
         rig.primaryBeamOperation=8; SyncShadowPrimaryBeams(1); State(true,"different operation");
         rig.primaryBeamOperation=7; SyncShadowPrimaryBeams(1);
         Check(!Child(native).renderer.enabled,"resume same operation");
+        uint duplicate=id+200;
+        submit(duplicate); Pump(0f); State(true,"ambiguous first draw");
+        Renderer rival=MeshRenderer.latest;
+        rival.enabled=false; SyncShadowPrimaryBeams(1);
+        Check(!Child(native).renderer.enabled,"only one drawable match");
+        rival.enabled=true;
+        Check(BeforeShadowBeamDraw(native),"late duplicate must not suppress native draw");
+        State(true,"ambiguous late draw restores old renderer");
+        packet[offset+2]=1; submit(id); Pump(0f);
+        Check(!BeforeShadowBeamDraw(native),"older competing receipt moved to another hand");
+        packet[offset+2]=0; submit(id); Pump(0f);
+        State(true,"returned rival restores ambiguity");
+        End(duplicate); SyncShadowPrimaryBeams(1);
+        Check(!Child(native).renderer.enabled && shadowMuzzle.renderer.enabled,"unique after rival ended");
+        Gun gun=rig.activeGun;
+        ProjectileModule extra=new ProjectileModule();
+        gun.RawSourceVolley=new ProjectileVolleyData { projectiles=new List<ProjectileModule> { gun.singleModule, extra } };
+        gun.RuntimeModuleData.Add(extra,gun.ActiveBeams[1]);
+        uint sibling=id+201;
+        packet[offset+3]=1; submit(sibling); Pump(0f);
+        Check(!BeforeShadowBeamDraw(native) && !BeforeShadowBeamDraw(second),"two distinct module owners");
+        gun.RuntimeModuleData[extra]=gun.ActiveBeams[0];
+        Check(BeforeShadowBeamDraw(native) && BeforeShadowBeamDraw(second),"ambiguous or detached module");
+        State(true,"module remap releases old renderers");
+        gun.RuntimeModuleData[extra]=gun.ActiveBeams[1];
+        SyncShadowPrimaryBeams(1);
+        Check(!Child(native).renderer.enabled && !Child(second).renderer.enabled,"module owners rebound");
+        packet[offset+1]=(byte)(3-type); submit(sibling); Pump(0f);
+        Check(BeforeShadowBeamDraw(second) && Child(second).renderer.enabled && !BeforeShadowBeamDraw(native),"controller group changed");
+        packet[offset+1]=(byte)type; packet[offset+3]=0;
+        WriteMeshShort(packet,offset+8,8); submit(sibling); Pump(0f);
+        Check(!BeforeShadowBeamDraw(native),"other operation is not a rival");
+        WriteMeshShort(packet,offset+8,7); submit(sibling); Pump(0f);
+        State(true,"rekey joins competing route");
+        End(sibling); SyncShadowPrimaryBeams(1);
+        Check(!BeforeShadowBeamDraw(native),"surviving route after end");
+        Mesh mesh=remote.gameObject.GetComponent<MeshFilter>().sharedMesh;
+        Material material=remote.sharedMaterial;
+        remote.sharedMaterial=null;
+        Check(BeforeShadowBeamDraw(native) && Child(native).renderer.enabled,"lost material");
+        remote.sharedMaterial=material; SyncShadowPrimaryBeams(1);
+        Check(!Child(native).renderer.enabled,"material restored");
+        remote.gameObject.activeInHierarchy=false;
+        Check(BeforeShadowBeamDraw(native) && Child(native).renderer.enabled,"inactive impact");
+        remote.gameObject.activeInHierarchy=true; SyncShadowPrimaryBeams(1);
+#if !BEAM_BASELINE
+        int[] triangles=mesh.triangles;
+        mesh.triangles=new int[0];
+        Check(BeforeShadowBeamDraw(native) && Child(native).renderer.enabled,"lost indexed geometry");
+        mesh.triangles=triangles; SyncShadowPrimaryBeams(1);
+        Check(!Child(native).renderer.enabled,"geometry restored");
+        submit(id);
+        Check(BeforeShadowBeamDraw(native) && Child(native).renderer.enabled,"new sequence not uploaded");
+        Pump(0f); SyncShadowPrimaryBeams(1);
+        Check(!Child(native).renderer.enabled,"uploaded sequence resumes");
+#endif
+        BindImpactRenderer(key,sequence+1,remote,mesh);
+        Check(BeforeShadowBeamDraw(native) && Child(native).renderer.enabled && beamImpacts.Count==0,"stale renderer binding");
+        submit(id); Pump(0f);
+        Check(!Child(native).renderer.enabled && shadowMuzzle.renderer.enabled,"rebind after stale sequence");
         End(id); SyncShadowPrimaryBeams(1); State(true,"impact end restores child");
         Check(beamImpacts.Count==0,"impact lease released");
-        End(bodyId); State(false,"body ended"); Reset();
+        submit(id+202); Pump(0f);
+        Check(!BeforeShadowBeamDraw(native),"replacement lease");
+        Time.unscaledTime=2f; Receive(Build(local.projectile.sprite,19,true),kind); Pump(1f);
+        Time.unscaledTime=2.5f; Pump(.5f);
+        Check(beamImpacts.Count==0 && BeforeShadowBeamDraw(native),"expired impact");
+        State(true,"body outlives impact");
+        submit(id+203); Pump(0f);
+        Check(!BeforeShadowBeamDraw(native),"replacement after expiry");
+        RetirePlayerMeshes(1); State(false,"retired slot");
+        Check(beamImpacts.Count==0,"retired impact");
+        Receive(Build(local.projectile.sprite,19,true),kind); Pump(0f);
+        submit(id); Pump(0f);
+        Check(!BeforeShadowBeamDraw(native),"reuse slot and mesh id");
+        End(bodyId); State(false,"body ended");
+        ClearPlayerMeshState(); State(false,"cleared slot");
+        Check(beamImpacts.Count==0,"clear impact");
+        ReturnPacketBuffer(packet);
+        Reset();
     }
     void RoundTrip(int type,byte kind,string property) {
         Setup(type);
@@ -475,6 +571,81 @@ class EtgMultiplayerPlugin {
         End(id);
         Reset();
     }
+#if BEAM_PROBE
+    static int examined;
+    struct Lookup {
+        public ulong group, expected;
+        public BeamController beam;
+        public byte hand;
+        public ushort operation;
+    }
+    void MeasureImpacts(int count) {
+        Setup(1);
+        GameManager.Instance.PrimaryPlayer.CurrentGun=source;
+        BeamController local=Capture(1,null);
+        source.RuntimeModuleData.Add(source.singleModule,new ModuleShootData {beam=local});
+        weaponsState.PrimaryId=7;
+        tk2dBaseSprite child=Child(local);
+        byte[] packet=AttachBeamImpact(localPlayerMeshes[child.filter],Build(child,3,true));
+        const int offset=CompatBeamMeshWire.ImpactOffset;
+        Lookup[] lookups=new Lookup[count];
+        Gun gun=null;
+        PlayerShotOwnerLease lease;
+        for(int index=0;index<count;index++) {
+            packet[5]=(byte)(1+index/32);
+            if(index%32==0) {
+                byte[] body=Build(local.projectile.sprite,19,true);
+                body[5]=packet[5];
+                Check(HandlePlayerMesh(body,out lease) && lease!=null,"probe body");
+                ReturnPacketBuffer(body);
+            }
+            WriteMeshUInt32(packet,8,(uint)(100+index));
+            packet[offset+2]=(byte)((index/8)%2);
+            packet[offset+3]=(byte)(index%8);
+            ushort operation=(ushort)(7+(index/16)%2);
+            WriteMeshShort(packet,offset+8,operation);
+            Check(HandlePlayerMesh(packet,out lease) && lease!=null,"probe receipt");
+            if(index%8==0) {
+                gun=new Gun(1);
+                if(count>1) gun.RawSourceVolley=new ProjectileVolleyData {projectiles=new List<ProjectileModule>()};
+            }
+            BeamController beam=Native(gun,1);
+            ProjectileModule module=count==1 ? gun.singleModule : new ProjectileModule();
+            if(count>1) gun.Volley.projectiles.Add(module);
+            gun.RuntimeModuleData.Add(module,gun.ActiveBeams[index%8]);
+            lookups[index]=new Lookup {group=PrimaryBeamKey(packet[5],1,1),beam=beam,hand=packet[offset+2],
+                operation=operation,expected=PlayerShotKey(packet[5],(uint)(100+index))};
+        }
+        ReturnPacketBuffer(packet);
+        while(dirtyRemoteMeshQueue.Count>0) Pump(0f);
+        Check(beamImpacts.Count==count,"probe population");
+        Func<long> allocated=(Func<long>)Delegate.CreateDelegate(typeof(Func<long>),
+            typeof(GC).GetMethod("GetAllocatedBytesForCurrentThread",Type.EmptyTypes));
+        for(int warm=0;warm<2048;warm++) {
+            Lookup hit=lookups[warm%count];
+            Check(ImpactFor(hit.group,hit.beam.Gun,hit.beam,hit.hand,hit.operation)==hit.expected,"warm hit");
+        }
+        const int iterations=100000;
+        for(int round=1;round<=5;round++) {
+            examined=0;
+            long start=Stopwatch.GetTimestamp(), before=allocated();
+            for(int sample=0;sample<iterations;sample++) {
+                Lookup hit=lookups[sample%count];
+                Check(ImpactFor(hit.group,hit.beam.Gun,hit.beam,hit.hand,hit.operation)==hit.expected,"measured hit");
+            }
+            long bytes=allocated()-before, elapsed=Stopwatch.GetTimestamp()-start;
+            Console.WriteLine("receipts={0} round={1} probes/hit={2} allocated={3}B ns/hit={4:F1}",
+                count,round,examined/iterations,bytes,elapsed*1e9/Stopwatch.Frequency/iterations);
+            Check(bytes==0,"steady impact lookup allocated");
+#if BEAM_BASELINE
+            Check(examined==iterations*count,"unexpected baseline scan");
+#else
+            Check(examined==iterations,"unrelated receipt examined");
+#endif
+        }
+        Reset();
+    }
+#endif
     static int Main() {
         try { Run(); return 0; }
         catch(Exception e) { Console.Error.WriteLine(e); return 1; }
@@ -490,11 +661,15 @@ class EtgMultiplayerPlugin {
             new EtgMultiplayerPlugin().AmbiguousAtlas(type);
             new EtgMultiplayerPlugin().LateAndDestroy(type);
             Console.WriteLine("PASS "+(type==1 ? "Raiden" : "Reverse")+
-                ": 1/2/3, color flags, child, visibility, expiry, mixed IDs, ambiguous atlas, retire/clear, late shadow, cease");
+                ": 1/2/3, color flags, child, muzzle, multi-module, ambiguity, rekey, visibility, expiry, mixed IDs, ambiguous atlas, retire/clear, late shadow, cease");
         }
         new EtgMultiplayerPlugin().Basic(1);
         new EtgMultiplayerPlugin().Basic(3);
         Console.WriteLine("PASS Basic: original shadow routing, standard + compact, no suppression");
+#if BEAM_PROBE
+        new EtgMultiplayerPlugin().MeasureImpacts(1);
+        new EtgMultiplayerPlugin().MeasureImpacts(64);
+#endif
     }
 }
 }
@@ -511,12 +686,40 @@ CheckPath $scratch
 try {
     $env:TEMP = $env:TMP = $scratch
     $body = $engine + (ReadText (Resolve-EtgmSrc 'EtgMultiplayerTeamEntryWire.cs')) + (ReadText (Resolve-EtgmSrc 'EtgMultiplayerCompatShotShellWire.cs')) + $fixture.Replace('/*CONSTANTS*/',$constants).Replace('/*PATHS*/',$paths)
-    [IO.File]::WriteAllText($source,$body,[Text.Encoding]::UTF8)
-    & $csc /nologo /noconfig /langversion:5 /optimize+ /nowarn:0649,0169,0414 /r:System.dll /r:System.Core.dll "/out:$exe" $source $relay $packet
-    if ($LASTEXITCODE) { throw 'Beam 2400 compilation failed' }
-    CheckPath $exe
-    & $exe
-    if ($LASTEXITCODE) { throw 'Beam 2400 regression failed' }
+    $versions = [ordered]@{ behavior = $impactSource }
+    if ($Baseline) {
+        $root = Split-Path $src
+        $revision = git -C $root rev-parse --verify --end-of-options "$Baseline^{commit}"
+        if ($LASTEXITCODE) { throw "Unknown beam baseline: $Baseline" }
+        $versions.baseline = (git -C $root show "${revision}:src/Presentation/EtgMultiplayerBeamImpact.cs") -join "`n"
+        if ($LASTEXITCODE) { throw 'Missing baseline beam source' }
+        $versions.candidate = $impactSource
+    }
+    foreach ($version in $versions.Keys) {
+        $impact = Slice $versions[$version] 'private struct ImpactReceipt' ([char]10 + '    }' + [char]10 + '}')
+        $defines = '/define:BEAM_BEHAVIOR'
+        if ($version -ne 'behavior') {
+            $defines = '/define:BEAM_PROBE'
+            if ($version -eq 'baseline') { $defines += ',BEAM_BASELINE' }
+            $lookup = Slice $impact 'private ulong ImpactFor(' 'private static bool BeforeShadowBeamDraw('
+            $read = 'ImpactReceipt impact = '
+            if ([regex]::Matches($lookup,$read).Count -ne 1) { throw 'Expected one receipt read in ImpactFor' }
+            $impact = $impact.Replace($lookup,$lookup.Replace($read,"examined++; $read"))
+        }
+        [IO.File]::WriteAllText($source,$body.Replace('/*IMPACT*/',$impact),[Text.Encoding]::UTF8)
+        & $csc /nologo /noconfig /langversion:5 /optimize+ /nowarn:0649,0169,0414 /r:System.dll /r:System.Core.dll $defines "/out:$exe" $source $relay $packet
+        if ($LASTEXITCODE) { throw 'Beam 2400 compilation failed' }
+        CheckPath $exe
+        Write-Output "Shadow impact: $version"
+        if ($version -eq 'behavior') {
+            & $exe
+            if ($LASTEXITCODE) { throw 'Beam 2400 regression failed' }
+        } else {
+            $assembly = [Reflection.Assembly]::Load([IO.File]::ReadAllBytes($exe))
+            Write-Output "CLR=$([Environment]::Version) tiered=$env:DOTNET_TieredCompilation pid=$PID"
+            if ($assembly.EntryPoint.Invoke($null,@()) -ne 0) { throw "Beam $version probe failed" }
+        }
+    }
 } finally {
     $env:TEMP = $oldTemp
     $env:TMP = $oldTmp

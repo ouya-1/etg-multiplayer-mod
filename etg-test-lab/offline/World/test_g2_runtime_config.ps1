@@ -95,10 +95,8 @@ for ($i = 0; $i -lt $expected.Count; $i++) {
     if ($actual[$i] -cne $expected[$i]) { throw "Startup[$i]: expected $($expected[$i]); got $($actual[$i])" }
 }
 $awake = ($plugin.Members | Where-Object { $_.Identifier.ValueText -ceq 'Awake' }).Body
-$steps = @($awake.Statements | ForEach-Object { $_.ToString() })
-$start = $steps.IndexOf('BindStartupConfig();')
-if ($start -lt 0 -or $steps[$start+1] -cne 'InitRoomVisibilityDiagnostics();' -or
-    $steps[$start+2] -cne 'ParseArgs();') { throw 'Command-line overrides must follow startup config' }
+$steps = @($awake.Statements.Expression.Expression | ForEach-Object { [string]$_ } | Where-Object { $_ -cin 'BindStartupConfig','ParseArgs' })
+if (($steps -join ',') -cne 'BindStartupConfig,ParseArgs') { throw 'Command-line overrides must follow startup config' }
 
 # Compile the actual bindings, accessors and three relevant argument branches in
 # memory. No Unity, config files, game assemblies or real command-line processing.

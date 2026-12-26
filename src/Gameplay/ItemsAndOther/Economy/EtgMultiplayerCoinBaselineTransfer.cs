@@ -62,8 +62,7 @@ namespace EtgMultiplayer
                 if (record.Value.Revision > frontier) frontier = record.Value.Revision;
             byte[] payload = port.BuildPayload();
             if (!CoinBaselineWire.ValidPayload(payload)) return;
-            port.Enqueue(peer.assignedSlot, peer,
-                new CoinBaselineWire.Snapshot(payload, port.CommitSequence(), port.HostFloor, frontier));
+            port.QueueRequest(peer, payload, frontier);
         }
 
         internal static void TickCoinBaselineTransfers(Port port, float now)

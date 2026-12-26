@@ -943,6 +943,13 @@ namespace EtgMultiplayer
                 + ":sfail" + (udpTransport == null ? 0 : udpTransport.SendsFailed)
                 + ":notup" + packetsOutDroppedNoTransport);
             sb.Append(", rx=" + packetsIn + "(" + positionPacketsIn + " pos), tx=" + packetsOut);
+            sb.Append(", deferred=").Append(deferredDatagrams.Count);
+            if (deferredDatagrams.Count != 0)
+                sb.Append(" headMs=").Append(Math.Max(0, (long)(ProfileSeconds(profileClock.ElapsedTicks - deferredDatagrams.Peek().ReceivedTicks) * 1000)));
+            if (udpTransport != null) udpTransport.AppendReceivePressure(sb);
+            ITransport steam = SelectedSteamTransportInstance();
+            if (steam is SteamSocketsTransport) ((SteamSocketsTransport)steam).AppendReceivePressure(sb);
+            else if (steam is SteamP2PTransport) ((SteamP2PTransport)steam).AppendReceivePressure(sb);
             // V-1②：逐连接的"对端自报发送数 − 本端解出数"（钳 0）。这是内核/网络/解析前丢弃的
             // 唯一用户态口径：Windows 读不到 `SO_RCVBUF` 溢出计数，只能让对端自报。
             sb.Append(", lost=").Append(DescribeDatagramLoss());

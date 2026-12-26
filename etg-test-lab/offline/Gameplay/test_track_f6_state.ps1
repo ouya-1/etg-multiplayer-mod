@@ -102,6 +102,7 @@ namespace UnityEngine {
     }
 }
 public sealed class F6Check {
+    enum KeyCode { None }
     class Texture {} struct Rect {} class SettlementPortrait {} class GUIStyle {}
     class RoomLedgerEntry {} class GameObject {} class Camera {} class Material {}
     class PlayerRunStats {} class SettlementViewModel {} class SettlementIcon {}

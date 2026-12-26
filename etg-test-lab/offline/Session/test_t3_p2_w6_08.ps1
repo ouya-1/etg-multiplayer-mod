@@ -112,8 +112,8 @@ OnlyStatement (Child $port 'WasReleased') 'return owner.checkpointRelease.IsRele
 Ordered (Child $port 'LoadBypass') @('get { return owner.checkpointLoadBypass; }','set { owner.checkpointLoadBypass = value; }')
 Ordered (Member $transfer 'TryBeginHostCheckpoint') @('if (port.Host != null)','barrier.roster.Add(','port.BeginHost(barrier);','port.ClearRescues();')
 Ordered (Member $transfer 'HandleCheckpointPacket') @('port.WasReleased(id)','port.Client = new ClientCheckpointBarrier')
-Ordered (Member $transfer 'CompleteCheckpointBarrier') @('foreach (Peer peer in barrier.roster.Values)','port.Send(','port.ReleaseHost();','if (!LocalBlocked(port)) port.Unprotect();','port.LoadBypass = true;','finally { port.LoadBypass = false; }')
-Ordered (Member $transfer 'CancelCheckpointTransactions') @('port.Send(BuildCheckpointPacket(CheckpointCancel, (byte)peer.assignedSlot, barrier.floor.epoch,','barrier.floor.generation, barrier.id, port.Identity, peer.processIdentity, null, 0), peer.handle);','port.ReleaseHost();','port.DiscardPending();','ReleaseClientCheckpoint(port);')
+Ordered (Member $transfer 'CompleteCheckpointBarrier') @('foreach (Peer peer in barrier.roster.Values)','SendCheckpointPacket(','port.ReleaseHost();','if (!LocalBlocked(port)) port.Unprotect();','port.LoadBypass = true;','finally { port.LoadBypass = false; }')
+Ordered (Member $transfer 'CancelCheckpointTransactions') @('SendCheckpointPacket(','port.ReleaseHost();','port.DiscardPending();','ReleaseClientCheckpoint(port);')
 # Project the contiguous real slot-transition statements only. No file reads or game calls are executed.
 $slot = (Member $reconnect 'RefreshRecoverySaveSlot').Body.Statements
 $lines = @($slot | ForEach-Object { $_.ToString() })
@@ -139,11 +139,12 @@ $fixture = @(
 '} internal static class CheckpointDeflate {'
 (Child $deflate 'HeaderBytes').ToString()
 '} internal static class CheckpointTransferFlow {'
-$(foreach ($name in 'CheckpointTransferBytes','MsgCheckpoint','CheckpointPrepare','CheckpointHeaderSize','HostBarrier','LocalBlocked','BuildCheckpointPacket','ReleaseClientCheckpoint','CancelCheckpointTransactions') {
+$(foreach ($name in 'CheckpointTransferBytes','CheckpointIdentity','sendBuffers','MsgCheckpoint','CheckpointPrepare','CheckpointHeaderSize','HostBarrier','LocalBlocked','BuildCheckpointPacket','SendCheckpointPacket','ReleaseClientCheckpoint','CancelCheckpointTransactions') {
     (Member $transfer $name).ToString()
 })
-'} public struct PeerHandle { public int id; }'
+"} public struct PeerHandle { public int id; } public enum SendResult { Sent }"
 'public partial class EtgMultiplayerPlugin {'
+'internal const int MaxPeers = 3;'
 $core.ToString()
 $owner
 $facade.ToString()
@@ -151,7 +152,7 @@ $(foreach ($name in 'HostCheckpointBarrier','ClientCheckpointBarrier','clientChe
     (Member $ownerFile $name).ToString()
 })
 'internal struct CheckpointTransferAccess {'
-$(foreach ($name in 'owner','CheckpointTransferAccess','Host','Client','Enabled','Identity','ContinuationPending','ResumeRequired','RecoveryBlocked','BeginHost','WasReleased','RememberRelease','ReleaseHost','Unprotect','DiscardPending','Send') {
+$(foreach ($name in 'owner','CheckpointTransferAccess','Host','Client','Enabled','Identity','ContinuationPending','ResumeRequired','RecoveryBlocked','BeginHost','WasReleased','RememberRelease','ReleaseHost','Unprotect','DiscardPending','TrySend') {
     (Child $port $name).ToString()
 })
 '}'
@@ -162,7 +163,7 @@ $lines[$first..$last]
 internal sealed class FloorDescriptor { public uint epoch=7; public int generation=8; }
 internal sealed class Peer { public int assignedSlot; public PeerHandle handle; public Guid processIdentity; }
 internal sealed class CheckpointReceiver { }
-internal sealed class CheckpointSender { public byte[] bytes,digest; public int rawLength; }
+internal sealed class CheckpointSender { public byte[] bytes,digest; public int rawLength,cursor; }
 private sealed class CheckpointPlayer { }
 Guid participantId=Guid.NewGuid(), token=Guid.NewGuid();
 bool recoveryRuntimeEnabled=true, hostContinuationPending, clientHostResumeRequired, ClientRecoveryBlocked, failSend;
@@ -178,13 +179,14 @@ void ResetClientHostContinuation(){Note("continuation");}
 void ReleaseRecoveryProtection(){Note("unprotect");}
 void Note(string step){ events.Add(step+(hostCheckpointBarrier==null?"-":"H")+(clientCheckpointBarrier==null?"-":"C")+(checkpointRelease.IsReleasedClientCheckpoint(token)?"R":"-")); }
 static Guid ReadId(byte[] packet,int offset){byte[] bytes=new byte[16];Array.Copy(packet,offset,bytes,0,16);return new Guid(bytes);}
-void SendTo(byte[] packet,PeerHandle handle){
+SendResult TrySendTo(byte[] packet,PeerHandle handle){
     var process=ReadId(packet,48);
     Check(packet.Length==CheckpointDeflate.HeaderBytes && packet[5]==8 && hostCheckpointBarrier!=null &&
         hostCheckpointBarrier.id==ReadId(packet,16) && BitConverter.ToUInt32(packet,8)==7 && BitConverter.ToInt32(packet,12)==8 &&
         ReadId(packet,32)==participantId && hostCheckpointBarrier.roster[process].assignedSlot==packet[6] &&
         BitConverter.ToInt32(packet,64)==0 && BitConverter.ToInt32(packet,68)==0,"cancel packet");
     Check(hostCheckpointBarrier.roster[process].handle.id==handle.id,"recipient");Note("notify");if(failSend)throw new InvalidOperationException();
+    return SendResult.Sent;
 }
 void Start(){
     var host=new HostCheckpointBarrier {id=Guid.NewGuid(),floor=new FloorDescriptor()};

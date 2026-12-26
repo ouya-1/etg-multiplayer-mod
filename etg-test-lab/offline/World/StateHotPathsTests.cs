@@ -11,34 +11,38 @@ namespace UnityEngine
         public float sqrMagnitude { get { return x * x + y * y; } }
     }
     public static class Time { public static float unscaledTime = 10f; }
+    public static class BraveTime { public static float ScaledTimeSinceStartup = 10f; }
+    public static class Mathf
+    {
+        public static float Clamp(float value, float min, float max) { return Math.Max(min, Math.Min(max, value)); }
+    }
 }
 
 namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
-        private const byte ProtocolRevision = 255, mySlot = 1;
+        private const byte ProtocolRevision = WireProtocol.Revision, mySlot = 1;
         private const int hostFloorCounter = 1;
         private const bool HasManualPeer = true;
-        private class FlippableCover { }
-        private class DraGunRoomPlaceable { }
-        private class Chest { }
-        private class ShrineChestResult
+        internal class FlippableCover { }
+        internal class DraGunRoomPlaceable { }
+        internal class Chest { }
+        internal class ShrineChestResult
         {
             public byte prefab, lootKind, chestType, identifier;
             public ushort flags;
             public float z;
         }
-        private class PendingEnvironmentRequest
+        internal class PendingEnvironmentRequest
         {
             public uint txn;
             public PeerHandle source;
             public float receivedAt;
             public byte trapAck;
         }
-        private PendingEnvironmentRequest resolvingEnvironmentTrap;
-        private long environmentAcksSent, companionRelayed;
-        private class PeerHandle { public bool IsValid = true; }
+        private long companionRelayed;
+        internal class PeerHandle { public bool IsValid = true; }
         private class Peer { public int assignedSlot; public uint originBinding; public PeerHandle handle; }
         private readonly Dictionary<PeerHandle, Peer> peers = new Dictionary<PeerHandle, Peer>();
         private readonly PeerHandle manualPeer = new PeerHandle();
@@ -67,16 +71,41 @@ namespace EtgMultiplayer
             if (!ok) throw new Exception(label);
         }
 
+        private void Ledger()
+        {
+            EnvironmentLedger ledger = environmentState.environmentStates;
+            EnvironmentState first = new EnvironmentState { id = 73, revision = 1 };
+            ledger.Add(first.id, first);
+            first.revision++;
+            Check(ledger.due.Budget(ledger.pending.Count, 1, 0f) == 1 && ledger.Take() == first
+                && ledger.pending.Count == 0, "queued twice");
+            first.revision = 2;
+            Check(ledger.pending.Count == 0, "unchanged revision woke ledger");
+            first.revision++;
+            Check(ledger.due.Budget(ledger.pending.Count, 1, 0f) == 1 && ledger.Take() == first, "revision did not wake ledger");
+            EnvironmentState replacement = new EnvironmentState { id = first.id };
+            ledger[first.id] = replacement;
+            first.destroyed = true;
+            Check(ledger.Take() == replacement && ledger.pending.Count == 0, "replaced state still queued");
+            ledger.Replay();
+            Check(ledger.pending.Count == 1, "replay lost current state");
+            ledger.Clear();
+            replacement.destroyed = true;
+            Check(ledger.Count == 0 && ledger.pending.Count == 0, "cleared state still attached");
+            Console.WriteLine("ledger wake, deduplication, replacement and clear passed");
+        }
+
         private void EnvironmentPackets()
         {
             Vector2 position = new Vector2(-3.25f, 8.5f);
             const uint revision = 0xf1234567u;
             SendTablePushReport(73, 2, revision, position);
             Check(sent[4] == 0x7c && BitConverter.ToUInt32(sent, 12) == revision && sent[24] == 2
-                && BitConverter.ToSingle(sent, 16) == position.x, "table push");
+                && BitConverter.ToSingle(sent, 16) == position.x && environmentState.tablePendingPushRevisions[73] == revision, "table push");
             SendEnvironmentAck(manualPeer, 1, revision, 73, 2.5f, 3, 0x12345678);
             Check(sent[4] == 0x85 && BitConverter.ToUInt32(sent, 8) == revision && BitConverter.ToInt32(sent, 12) == 73
-                && BitConverter.ToSingle(sent, 16) == 2.5f && sent[20] == 3 && BitConverter.ToInt32(sent, 21) == 0x12345678, "ack");
+                && BitConverter.ToSingle(sent, 16) == 2.5f && sent[20] == 3 && BitConverter.ToInt32(sent, 21) == 0x12345678
+                && environmentState.environmentAcksSent == 1, "ack");
             byte[] flip = BuildEnvironmentFlipRequestPacket(73, 2, position, revision, true);
             byte[] trap = BuildEnvironmentTrapRequestPacket(74, position, revision, 3);
             Check(flip[26] == 2 && flip[27] == 1 && trap[26] == 3 && BitConverter.ToInt32(trap, 8) == 74, "flip/trap");
@@ -154,18 +183,24 @@ namespace EtgMultiplayer
             Check(ends[5] == 2 && appliedEnds == ends && sent == ends && destination == target && companionRelayed == 3, "end relay");
             long extra = Measure(() => RelayCompanionPacket(live, manualPeer, false));
             Check(extra == 0, "relay allocation");
-            empty[5] = 1; empty[16] = 78; sent = null;
+            empty[5] = 1; empty[16] = 78; sent = appliedState = null;
             RelayCompanionPacket(empty, manualPeer, false);
-            Check(sent == null && empty[5] == 1, "binding rejection before rewriting");
+            Check(sent == null && appliedState == null && empty[5] == 1, "binding rejection before rewriting");
             Console.WriteLine("relay extra={0}", extra);
         }
 
-        public static void Main()
+        public static int Main()
         {
-            EtgMultiplayerPlugin fixture = new EtgMultiplayerPlugin();
-            fixture.EnvironmentPackets();
-            fixture.Equipment();
-            fixture.Relay();
+            try
+            {
+                EtgMultiplayerPlugin fixture = new EtgMultiplayerPlugin();
+                fixture.Ledger();
+                fixture.EnvironmentPackets();
+                fixture.Equipment();
+                fixture.Relay();
+                return 0;
+            }
+            catch (Exception error) { Console.Error.WriteLine(error); return 1; }
         }
     }
 

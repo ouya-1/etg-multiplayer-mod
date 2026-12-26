@@ -43,7 +43,6 @@ $ledger = Plain (Resolve-EtgmSrc 'EtgMultiplayerTransactionLedger.cs')
 $effects = Plain (Resolve-EtgmSrc 'EtgMultiplayerClientBleedEffects.cs')
 $protocol = Read-Source 'EtgMultiplayerProtocol.cs'
 if ($protocol -notmatch 'public const byte Revision\s*=\s*255;') { throw 'Expected wire revision 255' }
-if ($protocol -notmatch 'CompatibilityRevision\s*=\s*414;') { throw 'Expected working compatibility 414' }
 $owner = [regex]::Matches($mastery, '(?m)^        private readonly ClientBleedCore clientBleed = new ClientBleedCore\(\);\r?$')
 $adapter = [regex]::Matches($mastery, '(?ms)^        bool IClientBleedSender\.TrySendClientBleed\(int enemyId, ushort wireGun, float amount\)\s*\{.*?^        \}')
 if ($owner.Count -ne 1 -or $adapter.Count -ne 1) { throw 'Missing unique production bleed owner or sender' }

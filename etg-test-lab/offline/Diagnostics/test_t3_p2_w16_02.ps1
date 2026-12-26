@@ -178,14 +178,19 @@ public class W1602 {
         foreach(bool client in bits) foreach(byte reason in new byte[]{2,3}){
             var p=new W1602();p.settlementPending=pending;p.settlementFinalized=final;p.IsClient=client;p.panelOpen=true;
             p.RequestVictorySettlement(reason,native);
-            bool started=pending||final, accepted=!started||native, custom=reason==3||!native;
-            Check(p.victorySettlementRequested==accepted && p.panelOpen!=accepted,"admission");
+            bool placeholder=client && reason==2 && !native && pending && !final;
+            bool started=(pending||final) && !placeholder, accepted=!started||native, custom=reason==3||!native;
+            Check(p.victorySettlementRequested==accepted && p.panelOpen!=accepted,
+                "admission client="+client+" pending="+pending+" final="+final+" native="+native+" reason="+reason);
             string path=(custom?"custom+":"native+")+" report+"+(custom?" cleanup+ portraits+ icons+ freeze+":"");
             p.Trace(accepted?path+(started?"":client?" await+":" begin+"):"");
+            p.RequestVictorySettlement(reason,native);
+            p.Trace("");
             p.RequestVictorySettlement(2,true);
             p.Trace(accepted?"":"native+ report+");
         }
-        a.IsClient=true;a.settlementReason=2;a.ApplyClientCoopPastDuelSettlement();a.Trace("");
+        a.IsClient=true;a.settlementReason=1;a.ApplyClientCoopPastDuelSettlement();a.Trace("");
+        a.settlementReason=2;a.ApplyClientCoopPastDuelSettlement();a.Trace("");
         a.IsClient=false;a.settlementReason=3;a.ApplyClientCoopPastDuelSettlement();a.Trace("");
         a.IsClient=true;a.settlementFinalized=true;a.ApplyClientCoopPastDuelSettlement();
         a.Trace("release- duelReport- portraits+ icons+ freeze+");

@@ -1,293 +1,284 @@
 #requires -Version 7
-# P3: compare every member against the frozen pre-move tree, including reset branches.
-param([switch]$BossProjectionOnly)
-
-# P3 and V8 C3 compare complete historical Bosses methods/consumers. Reverse only
-# these two verified, later owner moves. Both the live call sites and the bodies
-# they dispatch to are checked; a historical file is never used as the live input.
-function Get-PrePhase2BossSource([string]$source,[string]$repo,[object]$options) {
-    function MembersOf($text,$type) {
-        $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($text,$options)
-        foreach ($d in $tree.GetDiagnostics()) { if ($d.Severity -eq 'Error') { throw "$d" } }
-        $n = @($tree.GetRoot().DescendantNodes() | Where-Object {
-            $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and $_.Identifier.ValueText -ceq $type
-        })
-        if ($n.Count -ne 1) { throw "Boss projection: expected one $type" }
-        $n[0].Members
-    }
-    $live = @(MembersOf $source 'EtgMultiplayerPlugin' | Where-Object {
-        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and $_.Modifiers.ToString() -notmatch '\b(static|const)\b'
-    })
-    if (@($live.Declaration.Variables).Count -ne 46) { throw 'Bosses: expected 46 live direct fields' }
-
-    $view = [IO.File]::ReadAllText((Join-Path $repo 'src/Gameplay/Combat/EtgMultiplayerBossRoomViewLeaseCore.cs'))
-    $replica = [IO.File]::ReadAllText((Join-Path $repo 'src/Presentation/EtgMultiplayerReplicaParts.cs'))
-    $viewMembers = @(MembersOf $view BossRoomViewLeaseCore | ForEach-Object { $_.DescendantTokens().Text -join '' })
-    foreach ($signature in @(
-        'privateboolhostBossPitTilesBlocked;', 'privateIntVector2hostBossPitTilesRoom;', 'privateboolbossCombatViewLeaseApplied;',
-        'privateMinimapbossIntroMinimap;', 'privateboolbossSavedPreventMinimap;',
-        'internalboolPitTilesBlocked{get{returnhostBossPitTilesBlocked;}}',
-        'internalIntVector2PitTilesRoom{get{returnhostBossPitTilesRoom;}}',
-        'internalboolCombatViewApplied{get{returnbossCombatViewLeaseApplied;}}',
-        'internalvoidUnblockPitTiles(){hostBossPitTilesBlocked=false;}',
-        'internalvoidClearBossPitTiles(){UnblockPitTiles();hostBossPitTilesRoom=IntVector2.Zero;}',
-        'internalboolTryAcquireCombatView(){if(bossCombatViewLeaseApplied)returnfalse;bossCombatViewLeaseApplied=true;returntrue;}',
-        'internalboolTryReleaseCombatView(){if(!bossCombatViewLeaseApplied)returnfalse;ResetCombatView();returntrue;}',
-        'internalvoidResetCombatView(){bossCombatViewLeaseApplied=false;}',
-        'internalvoidBeginIntroMinimap(Minimapminimap){bossIntroMinimap=minimap;if(bossIntroMinimap==null)return;bossSavedPreventMinimap=bossIntroMinimap.TemporarilyPreventMinimap;bossIntroMinimap.ToggleMinimap(false);bossIntroMinimap.TemporarilyPreventMinimap=true;}',
-        'privatevoidRestoreIntroMinimapFlag(){bossIntroMinimap.TemporarilyPreventMinimap=bossSavedPreventMinimap;}',
-        'internalvoidEndIntroMinimap(){if(bossIntroMinimap!=null)RestoreIntroMinimapFlag();bossIntroMinimap=null;}'
-    )) { if ($signature -cnotin $viewMembers) { throw "Room-view owner changed: $signature" } }
-    $cadenceOwner = @(MembersOf $replica EtgMultiplayerPlugin | Where-Object {
-        $_.ToString() -ceq 'private readonly BossReplicaPartSendCadenceCore bossReplicaPartCadence = new BossReplicaPartSendCadenceCore();'
-    })
-    $cadence = @(MembersOf $replica BossReplicaPartSendCadenceCore | ForEach-Object { $_.DescendantTokens().Text -join '' })
-    if ($cadenceOwner.Count -ne 1 -or $cadence.Count -ne 3 -or
-        'privatefloatbossPartsSendTimer;' -cnotin $cadence -or
-        'publicvoidReset(){bossPartsSendTimer=0f;}' -cnotin $cadence -or
-        'publicboolAdvanceIfDue(floatdt){bossPartsSendTimer-=dt;if(bossPartsSendTimer<=0f){bossPartsSendTimer=0.05f;returntrue;}returnfalse;}' -cnotin $cadence) {
-        throw 'Replica cadence fields or commands changed'
-    }
-
-    $source = $source.Replace([string][char]13,'')
-    $moves = @(
-        @('        private readonly BossRoomViewLeaseCore bossRoomViewLease = new BossRoomViewLeaseCore();
-        private bool bossCombatViewLeaseApplied { get { return bossRoomViewLease.CombatViewApplied; } }',
-          '        private bool hostBossPitTilesBlocked;
-        private IntVector2 hostBossPitTilesRoom;
-        private bool bossCombatViewLeaseApplied;'),
-        @('        private RoomHandler bossPitTilesAppliedRoom;',
-          '        private RoomHandler bossPitTilesAppliedRoom;
-        private Minimap bossIntroMinimap;
-        private bool bossSavedPreventMinimap;'),
-        @('            if (!HasLiveBosses)
-            {
-                bossSendTimer = 0f;
-                bossReplicaPartCadence.Reset();
-            }',
-          '            if (!HasLiveBosses) bossPartsSendTimer = bossSendTimer = 0f;'),
-        @('            bossSendTimer = 0f;
-            bossReplicaPartCadence.Reset();',
-          '            bossPartsSendTimer = bossSendTimer = 0f;'),
-        @('            if (bossRoomViewLease.PitTilesBlocked)',
-          '            if (hostBossPitTilesBlocked)'),
-        @('                    if (frames[i].room == bossRoomViewLease.PitTilesRoom)',
-          '                    if (frames[i].room == hostBossPitTilesRoom)'),
-        @('                if (bossReplicaPartCadence.AdvanceIfDue(dt))
-                {',
-          '                bossPartsSendTimer -= dt;
-                if (bossPartsSendTimer <= 0f)
-                {
-                    bossPartsSendTimer = 0.05f;'),
-        @('            bossRoomViewLease.BeginIntroMinimap(Minimap.Instance);',
-          '            bossIntroMinimap = Minimap.Instance;
-            if (bossIntroMinimap != null)
-            {
-                bossSavedPreventMinimap = bossIntroMinimap.TemporarilyPreventMinimap;
-                bossIntroMinimap.ToggleMinimap(false);
-                bossIntroMinimap.TemporarilyPreventMinimap = true;
-            }'),
-        @('            bossRoomViewLease.EndIntroMinimap();',
-          '            if (bossIntroMinimap != null)
-                bossIntroMinimap.TemporarilyPreventMinimap = bossSavedPreventMinimap;
-            bossIntroMinimap = null;'),
-        @('            bossRoomViewLease.ClearBossPitTiles();',
-          '            hostBossPitTilesBlocked = false;
-            hostBossPitTilesRoom = IntVector2.Zero;'),
-        @('                if (bossRoomViewLease.TryAcquireCombatView())
-                {',
-          '                if (!bossCombatViewLeaseApplied)
-                {
-                    bossCombatViewLeaseApplied = true;'),
-        @('            if (!bossRoomViewLease.TryReleaseCombatView()) return;',
-          '            if (!bossCombatViewLeaseApplied) return;
-            bossCombatViewLeaseApplied = false;')
-    )
-    foreach ($pair in $moves) {
-        $needle = $pair[0].Replace([string][char]13,'')
-        $at = $source.IndexOf($needle,[StringComparison]::Ordinal)
-        if ($at -lt 0 -or $source.IndexOf($needle,$at+1,[StringComparison]::Ordinal) -ge 0) { throw "Missing or ambiguous Phase 2 boss anchor: $needle" }
-        $source = $source.Replace($needle,$pair[1].Replace([string][char]13,''))
-    }
-    $source
-}
-# C3's lease must be a single namespace-level helper, never a nested plugin type.
-function Get-MeduziIntroLease([string]$source,[object]$options) {
-    $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($source,$options)
-    foreach ($d in $tree.GetDiagnostics()) { if ($d.Severity -eq 'Error') { throw "$d" } }
-    $members = $tree.GetRoot().Members
-    $ns = $members[0]
-    if ($members.Count -ne 1 -or $ns -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.NamespaceDeclarationSyntax] -or
-        $ns.Name.ToString() -cne 'EtgMultiplayer' -or $ns.Members.Count -ne 1) { throw 'C3 namespace' }
-    $core = $ns.Members[0]
-    if ($core -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -or
-        $core.Identifier.ValueText -cne 'MeduziIntroCore' -or $core.Modifiers.ToString() -cne 'internal sealed') {
-        throw 'C3 namespace-level lease'
-    }
-    $core
-}
-if ($BossProjectionOnly) { return }
 $ErrorActionPreference = 'Stop'
 $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../../..'))
-foreach ($dll in 'Microsoft.CodeAnalysis','Microsoft.CodeAnalysis.CSharp') { Add-Type -Path "$PSHOME/$dll.dll" }
-$opt = [Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default.WithLanguageVersion([Microsoft.CodeAnalysis.CSharp.LanguageVersion]::CSharp5)
-function Plugin($s) {
-    $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($s,$opt)
-    foreach ($d in $tree.GetDiagnostics()) { if ($d.Severity -eq 'Error') { throw "$d" } }
-    $tree.GetRoot().Members.Members | Where-Object { $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' }
+. (Join-Path $root 'tools/test_input_index.ps1')
+$inputs = foreach ($unit in 'EnemyStatus','MimicBeam','Bosses','BossRoomViewLeaseCore','MeduziIntroCore','BossWall','BossSilentIntro','ModEnemyLifecycle') {
+    Join-Path $root "src/Gameplay/Combat/EtgMultiplayer$unit.cs"
 }
-function Fields($type) {
-    $map = @{}
-    foreach ($m in $type.Members) {
-        if ($m -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and $m.Modifiers.ToString() -notmatch '\b(static|const)\b') {
-            foreach ($v in $m.Declaration.Variables) {
-                $map.Add($v.Identifier.ValueText, $m.Declaration.Type.ToString() + ' ' + $v.ToString())
-            }
-        }
+$inputs += Join-Path $root 'src/Presentation/EtgMultiplayerReplicaParts.cs'
+$inputs += Join-Path $root 'src/Gameplay/ItemsAndOther/Enemies/EtgMultiplayerBeholsterChildren.cs'
+$index = New-TestInputIndex -SourceFiles $inputs
+$plugin = 'EtgMultiplayer.EtgMultiplayerPlugin'
+$members = @(
+    foreach ($type in 'EnemyStatusState','MimicBeamState','BossesState') {
+        (Get-TestMember -Index $index -Id "T:$plugin.$type").Source
     }
-    $map
+    foreach ($field in 'enemyStatusState','EnemyStatusSendLimit','EnemyStatusRecordSize','enemyStatusPending','enemyStatusSequenceSeen',
+        'enemyFlashByEntity','enemyFlashSeqSeen','enemyStatusVfxByEntity','enemyStates','mimicBeamState','mimicBeamViews','mimicBeamReplay',
+        'mimicBeamPending','mimicBeamIdle','hostMimicBeamCandidates','hostMimicBeams','hostMimicBeamShooters','mimicBeamSendSlots',
+        'bossesState','bossRoomViewLease','meduziIntroCore','bossReplicaPartCadence','bossCameraLeaseApplied','bossCameraLeaseAppliedPosition',
+        'bossCameraLeaseSavedPosition','bossHostManualCamera','bossHostSpotlight','bossHostBlankLimited','bossCombatViewSavedFuseBomb',
+        'bossCombatViewAppliedFuseBomb','bossIntroSprites','bossIntroMaterialLogged','bossSendNoBarLogged','bossSendSeenIds',
+        'bossIntroMaterialUnavailableLogged','bossIntroNoMaterialLogged','bossIntroFlagsSeen','clientBossIntroFrames','bossBarSignature',
+        'bossBarHealth','bossBarRoom','bossFrames','incomingBossFrames','shownBossPortraits','bossSequence','bossReceivedAt',
+        'bossPitTilesAppliedRoom','clientBossPlayCandidates','clientGunjurerSpins','hostBossCandidates','hostBossFrames',
+        'hostBossStateClearRemaining','bossSendTimer') {
+        (Get-TestMember -Index $index -Id "F:$plugin.$field").Source
+    }
+    foreach ($method in 'ResetEnemyStatusState','ClearMimicBeams','ClearMimicBeamScratch','ClearHostBossState','ClearBossState') {
+        $reset = Get-TestMember -Index $index -Id "M:$plugin.$method"
+        $reset.Source
+    }
+    $release = @($reset.Node.Parent.Members | Where-Object { $_.Identifier.ValueText -ceq 'ReleaseBossCombatViewLease' })
+    if ($release.Count -ne 1) { throw 'Missing combat-view lease release' }
+    $release[0].ToString()
+)
+$wire = foreach ($unit in 'PacketSlice','Protocol','ReliableStream','EnemyStatusWire') {
+    $source = [IO.File]::ReadAllText((Join-Path $root "src/Networking/EtgMultiplayer$unit.cs"))
+    $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($source)
+    if ($tree.GetRoot().ContainsDiagnostics) { throw "P3 wire fixture syntax: $unit" }
+    $tree.GetRoot().Members[0].ToString()
 }
-# Compare the two removed operations against the live wire, not a copy of its validator.
-function Test-P3StatusWire($legacy,$candidate) {
-    $movedNames='ValidEnemyStatusPacket','ValidEnemyStatusPacketSlice'
-    $removed=@($legacy.Members | Where-Object {$_.Identifier.ValueText -cin $movedNames})
-    if($removed.Count -ne 2 -or $removed[0].Identifier.ValueText -cne $movedNames[0] -or
-       $removed[1].Identifier.ValueText -cne $movedNames[1] -or
-       @($candidate.Members | Where-Object {$_.Identifier.ValueText -cin $movedNames}).Count) { throw 'P3 status validator ownership' }
-    $constants=@($legacy.Members | Where-Object {$_.Declaration.Variables.Identifier.ValueText -cin 'MsgEnemyStatus','EnemyStatusRecordSize'})
-    $units=foreach($name in 'PacketSlice','Protocol','ReliableStream','EnemyStatusWire') {
-        $source=[IO.File]::ReadAllText((Join-Path $root "src/Networking/EtgMultiplayer$name.cs"))
-        $tree=[Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($source,$opt)
-        if ($tree.GetRoot().ContainsDiagnostics) {throw "P3 wire fixture syntax: $name"}
-        $tree.GetRoot().Members[0].ToString()
-    }
-    $probe=@"
-using System; using System.Collections.Generic; using System.Text;
-$($units -join [Environment]::NewLine)
+$code = @"
+using System;
+using System.Collections.Generic;
+using System.Text;
+$($wire -join [Environment]::NewLine)
 namespace EtgMultiplayer {
-public static class P3WireProbe {
-    const byte ProtocolRevision=WireProtocol.Revision;
-    $($constants -join [Environment]::NewLine)
-    $($removed -join [Environment]::NewLine)
-    static int checks;
-    static void Compare(byte[] b) {
-        byte[] padded=new byte[b.Length+8]; Array.Copy(b,0,padded,3,b.Length);
-        var s=new PacketSlice(padded,3,b.Length);
-        bool old=ValidEnemyStatusPacket(b);
-        if(old!=ValidEnemyStatusPacketSlice(s) || old!=EnemyStatusWire.Validate(new PacketSlice(b)) ||
-            old!=EnemyStatusWire.Validate(s))throw new Exception("P3 status differential "+b.Length);
-        checks++;
+class AIActor {}
+class Minimap {
+    public bool TemporarilyPreventMinimap, visible=true;
+    public void ToggleMinimap(bool value){ visible=value; }
+}
+struct IntVector2 { public int x; public static readonly IntVector2 Zero=new IntVector2(); }
+$((Get-TestMember -Index $index -Id 'T:EtgMultiplayer.BossRoomViewLeaseCore').Source)
+$((Get-TestMember -Index $index -Id 'T:EtgMultiplayer.MeduziIntroCore').Source)
+static class ReplicaPartsOrchestrator {
+$((Get-TestMember -Index $index -Id 'T:EtgMultiplayer.ReplicaPartsOrchestrator.BossReplicaPartSendCadenceCore').Source)
+}
+public class ResetProbe {
+$($members -join [Environment]::NewLine)
+"@
+$code += @'
+    static int checks, vectors;
+    static void Check(bool ok,string reason){if(!ok)throw new Exception(reason);checks++;}
+    static void VerifyPacket(byte[] bytes,bool accepted){
+        var padded=new byte[bytes.Length+8];
+        Array.Copy(bytes,0,padded,3,bytes.Length);
+        Check(EnemyStatusWire.Validate(new PacketSlice(bytes))==accepted,"0x8B whole vector "+vectors);
+        Check(EnemyStatusWire.Validate(new PacketSlice(padded,3,bytes.Length))==accepted,"0x8B offset vector "+vectors);
+        vectors++;
     }
-    public static int Run() {
-        for(int n=0;n<8;n++)Compare(new byte[n]);
-        foreach(int count in new int[]{0,1,59,60,61,68}){
-            byte[] b=new byte[8+count*17]; Array.Copy(BitConverter.GetBytes(WireProtocol.Magic),b,4);
-            b[4]=0x8b;b[5]=239;b[6]=(byte)count;b[7]=ProtocolRevision;Compare(b);
-            foreach(int k in new int[]{0,4,6,7}){b[k]^=1;Compare(b);b[k]^=1;}
-            if(count>0){
-                b[b.Length-1]=2;Compare(b);b[b.Length-1]=3;Compare(b);b[b.Length-1]=0;
-                Array.Copy(BitConverter.GetBytes(-2),0,b,b.Length-5,4);Compare(b);
-                Array.Copy(BitConverter.GetBytes(-1),0,b,b.Length-5,4);Compare(b);
+    static void StatusWire(){
+        for(int size=0;size<8;size++)VerifyPacket(new byte[size],false);
+        foreach(int count in new[]{0,1,59,60,61,68}){
+            byte[] packet=new byte[8+count*17];
+            Array.Copy(BitConverter.GetBytes(WireProtocol.Magic),packet,4);
+            packet[4]=0x8b;packet[5]=239;packet[6]=(byte)count;packet[7]=WireProtocol.Revision;
+            VerifyPacket(packet,count<=60);
+            foreach(int offset in new[]{0,4,6,7}){
+                packet[offset]^=1;VerifyPacket(packet,false);packet[offset]^=1;
             }
-            Array.Resize(ref b,b.Length-1);Compare(b);Array.Resize(ref b,b.Length+2);Compare(b);
+            if(count>0){
+                packet[packet.Length-1]=2;VerifyPacket(packet,count<=60);
+                packet[packet.Length-1]=3;VerifyPacket(packet,false);
+                packet[packet.Length-1]=0;
+                Array.Copy(BitConverter.GetBytes(-2),0,packet,packet.Length-5,4);VerifyPacket(packet,false);
+                Array.Copy(BitConverter.GetBytes(-1),0,packet,packet.Length-5,4);VerifyPacket(packet,count<=60);
+            }
+            Array.Resize(ref packet,packet.Length-1);VerifyPacket(packet,false);
+            Array.Resize(ref packet,packet.Length+2);VerifyPacket(packet,false);
         }
-        return checks;
+    }
+
+    const int MaxPeers=WireProtocol.MaxPeers;
+    class Sprite {} class SpriteRenderer {} class GameActorEffect {} class ClientDawnCharge {}
+    class EnemyStatusSample {} class PendingEnemyStatus {} class EnemyStatusVfx {}
+    class EnemyFlashState { public float elapsed; }
+    class EnemyState { public AIActor actor; }
+    int eliteResets;
+    readonly List<AIActor> restored=new List<AIActor>();
+    readonly HashSet<int> removed=new HashSet<int>();
+    void ResetEnemyEliteMarkers(){eliteResets++;}
+    void RestoreEnemyFlash(AIActor actor,EnemyFlashState flash){restored.Add(actor);}
+    void DropEnemyStatusVfx(int key){Check(enemyStatusVfxByEntity.Remove(key) && removed.Add(key),"drop active VFX once");}
+    void StatusReset(){
+        var actor=new AIActor();
+        enemyStates[1]=new EnemyState{actor=actor};
+        enemyFlashByEntity[1]=new EnemyFlashState{elapsed=0};
+        enemyFlashByEntity[2]=new EnemyFlashState{elapsed=1};
+        enemyFlashByEntity[3]=new EnemyFlashState{elapsed=-1};
+        enemyFlashSeqSeen[1]=3;enemyStatusSequenceSeen[2]=4;enemyStatusPending[2]=new PendingEnemyStatus();
+        enemyStatusVfxByEntity[1]=new EnemyStatusVfx(); enemyStatusVfxByEntity[2]=new EnemyStatusVfx();
+        var state=enemyStatusState;
+        state.VfxScratch.Add(99);state.LastSent[1]=new EnemyStatusSample();state.DawnCharges.Add(new ClientDawnCharge());
+        state.PendingTimer=state.RefreshTimer=state.ErrorLogAt=2;state.Sequence=9;
+        state.BaselineBindings[0]=3;state.BaselineBindings[MaxPeers]=7;
+        ResetEnemyStatusState();
+        Check(state.ErrorLogAt==0 && state.PendingTimer==0 && state.RefreshTimer==0 && state.Sequence==0,"status timers and sequence");
+        Check(state.LastSent.Count==0 && state.DawnCharges.Count==0 && state.BaselineBindings[0]==0 && state.BaselineBindings[MaxPeers]==0,"status cache");
+        Check(enemyStatusPending.Count==0 && enemyStatusSequenceSeen.Count==0 && eliteResets==1,"pending and elite");
+        Check(restored.Count==2 && restored.Contains(actor) && restored.Contains(null) && enemyFlashByEntity.Count==0 && enemyFlashSeqSeen.Count==0,"flash active/missing actor vs inactive");
+        Check(removed.SetEquals(new[]{1,2}) && enemyStatusVfxByEntity.Count==0 && state.VfxScratch.Count==0,"VFX detach");
+        ResetEnemyStatusState();
+        Check(restored.Count==2 && removed.Count==2 && state.enemyStatusApplied==7,"no second restore or lifetime counter loss");
+    }
+
+    class MimicBeamTemplate {} class HostMimicBeam {} class AIBeamShooter {} class MimicBeamPending {}
+    class MimicBeamSendScratch {} struct StatusLogSample {}
+    static class MimicBeamWire { public class Replay {public bool dirty;public void Clear(){dirty=false;}} }
+    class Renderer { public bool enabled=true; }
+    class MimicBeamView { public Renderer renderer; public object gameObject, mesh, material; }
+    static class UnityEngine {
+        public static class Object {
+            public static readonly List<object> destroyed=new List<object>();
+            public static void Destroy(object value){destroyed.Add(value);}
+        }
+    }
+    void BeamReset(){
+        var view=new MimicBeamView{renderer=new Renderer(),gameObject=new object(),mesh=new object(),material=new object()};
+        mimicBeamViews.Add(1,view);mimicBeamViews.Add(2,new MimicBeamView());
+        mimicBeamSendSlots[0]=new MimicBeamSendScratch();mimicBeamReplay.dirty=true;
+        mimicBeamPending[1]=new MimicBeamPending();mimicBeamIdle.Add(new MimicBeamPending());
+        hostMimicBeams[1]=new HostMimicBeam();hostMimicBeamShooters[new AIBeamShooter()]=1;hostMimicBeamCandidates.Add(1);
+        var state=mimicBeamState;
+        state.mimicBeamScratchEpoch=17;state.mimicBeamPendingBytes=state.mimicBeamIdleBytes=42;
+        state.mimicBeamSent=state.mimicBeamReceived=state.mimicBeamRejected=state.mimicBeamDropped=1;
+        state.mimicBeamTemplate=state.beholsterBeamTemplate=state.metalGearRatBeamTemplate=new MimicBeamTemplate();
+        state.genericBeamTemplates.Add("sample",state.mimicBeamTemplate);
+        state.mimicBeamSampleTimer=1;state.mimicBeamRejHasUvExtrema=true;state.mimicBeamRejMaxU=4;
+        state.mimicBeamPendingExpired.Add(1);state.mimicBeamPendingRemoved.Add(2);state.mimicBeamExpired.Add(3);state.mimicBeamOwnerRemoved.Add(4);
+        ClearMimicBeams();
+        var destroyed=UnityEngine.Object.destroyed;
+        Check(!view.renderer.enabled && destroyed.Count==3 && destroyed.Contains(view.gameObject) && destroyed.Contains(view.mesh) && destroyed.Contains(view.material),"beam view disposal");
+        Check(mimicBeamViews.Count==0 && mimicBeamIdle.Count==0 && mimicBeamPending.Count==0 && !mimicBeamReplay.dirty,"beam queues");
+        Check(state.mimicBeamPendingBytes==0 && state.mimicBeamIdleBytes==0 && state.mimicBeamSequence==0 && state.mimicBeamSampleTimer==0,"beam epoch data");
+        Check(state.mimicBeamPendingRemoved.Count+state.mimicBeamPendingExpired.Count+state.mimicBeamExpired.Count+state.mimicBeamOwnerRemoved.Count==0,"retired owners");
+        Check(state.mimicBeamScratchEpoch==18 && mimicBeamSendSlots[0]==null,"invalidate active send leases");
+        Check(hostMimicBeams.Count==0 && hostMimicBeamShooters.Count==0 && hostMimicBeamCandidates.Count==0,"host beams");
+        Check(state.mimicBeamTemplate==null && state.beholsterBeamTemplate==null && state.metalGearRatBeamTemplate==null && state.genericBeamTemplates.Count==0,"templates");
+        Check(state.mimicBeamSent==0 && state.mimicBeamReceived==0 && state.mimicBeamRejected==0 && state.mimicBeamDropped==0 && !state.mimicBeamRejHasUvExtrema && state.mimicBeamRejMaxU==0,"diagnostics");
+        ClearMimicBeams();Check(destroyed.Count==3,"no double destroy");
+    }
+
+    class ParticleSystem {} class HealthHaver {} class BossFrame {} class RoomHandler {} class ClientBossPlayCandidate {}
+    class GameUIBossHealthController {} class tk2dSprite {}
+    struct Vector3 {
+        public int position;
+        public static bool operator ==(Vector3 left,Vector3 right){return left.position==right.position;}
+        public static bool operator !=(Vector3 left,Vector3 right){return !(left==right);}
+    }
+    class GameManager {
+        public static GameManager Instance;
+        public static bool HasInstance {get{return Instance!=null;}}
+        public CameraController MainCameraController;
+    }
+    class CameraController {
+        public Vector3 OverridePosition;
+        public bool ManualControl,LockToRoom,PreventFuseBombAimOffset;
+        public int tracking, manualCalls;
+        public void SetManualControl(bool enabled,bool unused){ManualControl=enabled;manualCalls++;}
+        public void StartTrackingPlayer(){tracking++;}
+    }
+    bool IsClient;
+    readonly List<int> clientBossFocus=new List<int>();
+    readonly List<string> effects=new List<string>();
+    const int ZoomLeaseBossCombat=1;
+    void ClearDragunHeadFocus(){effects.Add("focus");}
+    void ClearSilentBossIntros(){effects.Add("silent");}
+    void ResetTerminalCoordination(){effects.Add("terminal");}
+    void ClearPastScene(){effects.Add("past");}
+    void ClearClientPilotPastPlay(){effects.Add("pilot");}
+    void EndClientBossIntro(){effects.Add("intro");}
+    void ClearBossDeathView(){effects.Add("death");}
+    void ClearBossChildren(){effects.Add("children");}
+    void ClearGunonReplays(){effects.Add("gunon");}
+    void ClearGuideReplays(){effects.Add("guide");}
+    void ClearConvictReplays(){effects.Add("convict");}
+    void ClearHelicopterDeaths(){effects.Add("helicopter");}
+    void ClearMeduziVisuals(){effects.Add("meduzi");}
+    void ClearGullIntroPresentation(){effects.Add("gull");}
+    void ClearBossMusicState(){effects.Add("music");}
+    void ClearBossDialogues(){effects.Add("dialogues");}
+    void ClearBossActorVisuals(){effects.Add("actors");}
+    void ClearLichCosmic(){effects.Add("lich");}
+    void ReleaseZoomLease(int id,CameraController camera,bool active,bool yielded){Check(id==ZoomLeaseBossCombat && !active && !yielded,"release zoom");effects.Add("release");}
+    void ResetCameraZoomLeases(){effects.Add("zoom");}
+    void DestroyBossIntroActors(int id){Check(bossIntroSprites.Remove(id),"intro sprite once");}
+    void ClearBossBars(){effects.Add("bars");}
+    void ApplyBossRoomPitTiles(RoomHandler room,bool blocked){Check(room!=null && room==bossPitTilesAppliedRoom && !blocked,"pit room release");effects.Add("pit");}
+    void ClearClientDragunSpotlight(){effects.Add("spotlight");}
+    void ClearClientDemonWallPlay(){effects.Add("wall");}
+    void ClearClientBossArenaPlay(){effects.Add("arena");}
+    void ClearClientBossBlankLimiter(){effects.Add("blank");}
+
+    void IntroLeases(){
+        var actor=new AIActor(); AIActor taken; int id;
+        meduziIntroCore.Begin(actor,4);
+        Check(meduziIntroCore.Matches(4) && !meduziIntroCore.Matches(5) && meduziIntroCore.Actor==actor,"intro identity");
+        Check(meduziIntroCore.TryTake(out taken,out id) && taken==actor && id==4 && !meduziIntroCore.Started && meduziIntroCore.Actor==null,"intro detach");
+        Check(!meduziIntroCore.TryTake(out taken,out id),"intro re-entry");
+        foreach(bool prior in new[]{true,false}){
+            var map=new Minimap{TemporarilyPreventMinimap=prior};
+            bossRoomViewLease.BeginIntroMinimap(map);
+            Check(!map.visible && map.TemporarilyPreventMinimap && bossRoomViewLease.HasIntroMinimap,"suppress map");
+            bossRoomViewLease.EndIntroMinimap();
+            Check(map.TemporarilyPreventMinimap==prior && !bossRoomViewLease.HasIntroMinimap,"restore map flag");
+        }
+        bossRoomViewLease.BeginIntroMinimap(null);bossRoomViewLease.EndIntroMinimap();
+        Check(!bossRoomViewLease.HasIntroMinimap,"absent map");
+        Check(bossReplicaPartCadence.AdvanceIfDue(0) && !bossReplicaPartCadence.AdvanceIfDue(.049f) && bossReplicaPartCadence.AdvanceIfDue(.002f),"replica cadence");
+    }
+    void BossReset(bool client,bool cameraPresent,bool samePosition,bool savedManual,bool hostManual,bool manual,bool hasBars,bool hasPit){
+        IsClient=client;
+        var camera=new CameraController{ManualControl=manual,LockToRoom=true,PreventFuseBombAimOffset=true};
+        camera.OverridePosition.position=samePosition ? 4 : 9;
+        GameManager.Instance=cameraPresent ? new GameManager{MainCameraController=camera} : null;
+        bossCameraLeaseApplied=true;bossCameraLeaseAppliedPosition.position=4;bossCameraLeaseSavedPosition.position=2;
+        bossesState.bossCameraLeaseSavedManual=savedManual;bossHostManualCamera=hostManual;
+        bossesState.bossCombatViewAppliedLockToRoom=true;bossCombatViewAppliedFuseBomb=true;
+        bossesState.bossHostLockToRoom=bossesState.bossHostPitTilesBlocked=bossHostSpotlight=bossHostBlankLimited=true;
+        Check(bossRoomViewLease.TryAcquireCombatView() && !bossRoomViewLease.TryAcquireCombatView(),"exclusive view");
+        bossRoomViewLease.BlockPitTiles(new IntVector2{x=7});
+        if(hasPit)bossPitTilesAppliedRoom=new RoomHandler();
+        if(hasBars)bossBarSignature.Add(1);
+        bossBarRoom=new RoomHandler();bossBarHealth.Add(new HealthHaver(),new GameUIBossHealthController());
+        bossSequence=99;bossReceivedAt=3;bossFrames[1]=new BossFrame();incomingBossFrames[1]=new BossFrame();shownBossPortraits.Add(2);
+        hostBossCandidates[1]=new EnemyState();hostBossFrames.Add(new BossFrame());bossSendTimer=1;hostBossStateClearRemaining=3;
+        bossIntroSprites[1]=new tk2dSprite();bossIntroSprites[2]=new tk2dSprite();clientBossIntroFrames=6;
+        clientBossPlayCandidates[1]=new ClientBossPlayCandidate();clientGunjurerSpins[1]=new EnemyState();clientBossFocus.Add(1);
+        effects.Clear();
+        ClearBossState();
+        bool restore=cameraPresent && (samePosition || !savedManual || !hostManual);
+        Check(camera.OverridePosition.position==(restore?2:samePosition?4:9) && camera.tracking==(restore?1:0),"camera owner vs external override");
+        Check(camera.manualCalls==(restore && manual?1:0) && camera.ManualControl==(manual && !restore),"manual release");
+        Check(!bossCameraLeaseApplied && !bossHostManualCamera && !bossRoomViewLease.CombatViewApplied && !bossRoomViewLease.TryReleaseCombatView(),"view leases released");
+        Check(!cameraPresent || (!camera.LockToRoom && !camera.PreventFuseBombAimOffset),"restore view settings");
+        Check(!bossRoomViewLease.PitTilesBlocked && bossRoomViewLease.PitTilesRoom.x==0 && bossPitTilesAppliedRoom==null && effects.Contains("pit")==hasPit,"pit reset");
+        Check(!bossesState.bossHostLockToRoom && !bossesState.bossHostPitTilesBlocked && !bossHostSpotlight && !bossHostBlankLimited,"host flags");
+        Check(effects.Contains("bars")== (client && hasBars) && bossBarSignature.Count==0 && bossBarHealth.Count==0 && bossBarRoom==null,"client-only bars");
+        Check(bossSequence==0 && bossReceivedAt==-100 && bossFrames.Count==0 && incomingBossFrames.Count==0 && shownBossPortraits.Count==0,"boss frames");
+        Check(hostBossCandidates.Count==0 && hostBossFrames.Count==0 && bossSendTimer==0 && hostBossStateClearRemaining==0 && bossReplicaPartCadence.AdvanceIfDue(0),"host send reset");
+        Check(bossIntroSprites.Count==0 && clientBossIntroFrames==0 && clientBossPlayCandidates.Count==0 && clientGunjurerSpins.Count==0 && clientBossFocus.Count==0,"client presentation reset");
+        Check(string.Join(",",effects.ToArray())=="focus,silent,terminal,past,pilot,intro,death,children,gunon,guide,convict,helicopter,meduzi,gull,music,dialogues,actors,lich,focus,release,zoom"+
+            (client && hasBars?",bars":"")+(hasPit?",pit":"")+",spotlight,wall,arena,blank","boss cleanup order");
+        effects.Clear(); ClearBossState();
+        Check(!effects.Contains("release") && !effects.Contains("bars") && !effects.Contains("pit") && camera.tracking==(restore?1:0),"idempotent teardown");
+    }
+    public static string Run(){
+        StatusWire();
+        var first=new ResetProbe();var other=new ResetProbe();
+        first.enemyStatusState.enemyStatusApplied=7;first.mimicBeamState.mimicBeamSequence=5;first.bossesState.bossSavedZoomCurrent=8;
+        Check(other.enemyStatusState.enemyStatusApplied==0 && other.mimicBeamState.mimicBeamSequence==0 && other.bossesState.bossSavedZoomCurrent==1,"instance isolation");
+        first.StatusReset();first.BeamReset();first.IntroLeases();
+        first.BossReset(true,true,true,true,true,true,true,true);
+        first.BossReset(true,true,false,true,true,true,false,false);
+        first.BossReset(false,true,false,false,true,false,true,false);
+        first.BossReset(false,true,false,true,false,true,false,true);
+        first.BossReset(true,false,false,true,true,false,true,true);
+        return "PASS P3: 0x8B whole/offset vectors="+vectors+"; real status, beam and boss resets; lease, skip and repeat branches; checks="+checks;
     }
 }}
-"@
-    Add-Type -TypeDefinition $probe -CompilerOptions '/langversion:5','/warn:0'
-    "P3 0x8B frozen whole/slice vs current wire: $([EtgMultiplayer.P3WireProbe]::Run()) differential cases"
-}
-$members = @()
-foreach ($case in @(@('EnemyStatus',19,7,35,'ResetEnemyStatusState'),@('MimicBeam',25,9,49,'ClearMimicBeams'),@('Bosses',79,52,69,'ClearBossState'))) {
-    $unit,$before,$after,$size,$reset = $case
-    $type = $unit + 'State'
-    $field = $type.Substring(0,1).ToLowerInvariant() + $type.Substring(1)
-    $path = "src/Gameplay/Combat/EtgMultiplayer$unit.cs"
-    $old = git --no-lazy-fetch -C $root show "ac2ac2143113a650751ae152c129841ad94aa7e5:$path"
-    if ($LASTEXITCODE) { throw "Missing P3 baseline $path" }
-    $a = Plugin ($old -join "`n")
-    $liveSource = (Get-Content -LiteralPath "$root/$path") -join "`n"
-    if ($unit -ceq 'Bosses') { $liveSource = Get-PrePhase2BossSource $liveSource $root $opt }
-    $b = Plugin $liveSource
-    if ($unit -ceq 'EnemyStatus') {Test-P3StatusWire $a $b}
-    $left = Fields $a
-    $right = Fields $b
-    if ($unit -ceq 'Bosses') {
-        # Reverse V8 C3 only after checking the physical owner and all three slots.
-        $intro = @($b.Members | Where-Object { $_.Declaration.Variables.Identifier.ValueText -ccontains 'meduziIntroCore' })
-        if ($right.Count -ne 50 -or $intro.Count -ne 1 -or
-            $intro[0].ToString() -cne 'private readonly MeduziIntroCore meduziIntroCore = new MeduziIntroCore();') { throw 'C3 owner' }
-        $c3 = Get-MeduziIntroLease (Get-Content -Raw "$root/src/Gameplay/Combat/EtgMultiplayerMeduziIntroCore.cs") $opt
-        $slots = Fields $c3
-        if ($slots.Count -ne 3 -or $slots.started -cne 'bool started' -or $slots.actor -cne 'AIActor actor' -or
-            $slots.id -cne 'int id') { throw 'C3 slots' }
-        $right.Remove('meduziIntroCore')
-        $right.Add('clientMeduziIntroStarted','bool clientMeduziIntroStarted')
-        $right.Add('clientMeduziIntroActor','AIActor clientMeduziIntroActor')
-        $right.Add('clientMeduziIntroId','int clientMeduziIntroId')
-    }
-    $box = $b.Members | Where-Object { $_.Identifier.ValueText -ceq $type }
-    $owner = $b.Members | Where-Object { $_.Declaration.Variables.Identifier.ValueText -ccontains $field }
-    $nested = Fields $box
-    if ($left.Count -ne $before -or $right.Count -ne $after -or $nested.Count -ne $size -or
-        $box.Modifiers.ToString() -cne 'private sealed' -or $owner.ToString() -cne "private readonly $type $field = new $type();") { throw "$unit shape" }
-    $moved = @($left.Keys | Where-Object { !$right.ContainsKey($_) })
-    if ($moved.Count -ne $before - $after) { throw "$unit replacements" }
-    foreach ($n in $left.Keys) {
-        if ($n -cin $moved) {
-            if ($left[$n] -cnotmatch '^(int|uint|long|bool|float|string) ' -or $nested[$n] -cne $left[$n]) { throw "changed $n" }
-        } elseif ($right[$n] -cne $left[$n]) { throw "lost $n" }
-    }
-    $pattern = '\b' + $field + '\.(?=(' + ($moved -join '|') + ')\b)'
-    $methods = @($a.Members | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] })
-    $current = @($b.Members | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] })
-    if ($unit -ceq 'EnemyStatus') {
-        $methods=@($methods | Where-Object {$_.Identifier.ValueText -cnotin 'ValidEnemyStatusPacket','ValidEnemyStatusPacketSlice'})
-    }
-    if ($methods.Count -ne $current.Count -or $methods.Identifier.ValueText -cnotcontains $reset) { throw "$unit reset missing" }
-    for ($i=0;$i -lt $methods.Count;$i++) {
-        $name=$current[$i].Identifier.ValueText
-        if ($name -cne $methods[$i].Identifier.ValueText -or
-            $current[$i].ParameterList.ToString() -cne $methods[$i].ParameterList.ToString()) {throw "$unit method identity/order $i"}
-        $body = $current[$i].ToString()
-        if ($unit -ceq 'EnemyStatus' -and $name -cin 'TickEnemyStatus','SendEnemyStatusPacket','HandleEnemyStatus') {
-            $body=$body.Replace('EnemyStatusWire.HeaderSize','8').Replace('EnemyStatusWire.FlashColliderOffset','12').Replace('EnemyStatusWire.EliteKindOffset','16')
-        }
-        if ($unit -ceq 'Bosses' -and $current[$i].Identifier.ValueText -ceq 'TryStartClientMeduziIntro') {
-            $body = $body.Replace('meduziIntroCore.Matches(frame.id)','clientMeduziIntroStarted && clientMeduziIntroId == frame.id')
-            $body = $body.Replace('meduziIntroCore.Actor != actor','clientMeduziIntroActor != actor')
-            $body = $body.Replace('!running || meduziIntroCore.Started ||','!running || clientMeduziIntroStarted ||')
-            $body = $body.Replace('meduziIntroCore.Begin(actor, frame.id);',
-                "clientMeduziIntroActor = actor;`n                clientMeduziIntroId = frame.id;`n                clientMeduziIntroStarted = true;")
-        }
-        if (($body -creplace $pattern,'') -cne $methods[$i].ToString()) { throw "Changed $unit method $i" }
-    }
-    $members += $box.ToString(),$owner.ToString()
-    "$unit $before -> $after, reset and $($methods.Count) method bodies preserved"
-}
-# The holder is compiled intact; supply the real constant declarations it consumes.
-$wireSource=[IO.File]::ReadAllText((Join-Path $root 'src/Networking/EtgMultiplayerEnemyStatusWire.cs'))
-$wireClass=[Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($wireSource,$opt).GetRoot().Members[0].Members[0]
-$wireConstants=@($wireClass.Members | Where-Object {$_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax]})
-$code = @"
-using System.Collections.Generic;
-public class P3 {
-    static class EnemyStatusWire { $($wireConstants -join [Environment]::NewLine) }
-    const int EnemyStatusSendLimit=60, EnemyStatusRecordSize=EnemyStatusWire.RecordSize, MaxPeers=4;
-    class EnemyStatusSample {} class Sprite {} class SpriteRenderer {} class GameActorEffect {}
-    class MimicBeamTemplate {} struct StatusLogSample {} class ParticleSystem {} class HealthHaver {}
-    $($members -join "`n")
-    public static void Run() {
-        var a=new P3(); var b=new P3();
-        a.enemyStatusState.enemyStatusApplied=7;
-        a.mimicBeamState.mimicBeamSequence=5;
-        a.bossesState.bossSavedZoomCurrent=8f;
-        if (b.enemyStatusState.enemyStatusApplied!=0 || b.mimicBeamState.mimicBeamSequence!=0 ||
-            b.bossesState.bossSavedZoomCurrent!=1f) throw new System.Exception("instance isolation");
-    }
-}
-"@
+'@
 Add-Type -TypeDefinition $code -CompilerOptions '/langversion:5','/warn:0'
-[P3]::Run()
-'P3 PASS: 123 -> 68 (-55), C#5, isolated holders; reset equivalence vs ac2ac214'
+[EtgMultiplayer.ResetProbe]::Run()

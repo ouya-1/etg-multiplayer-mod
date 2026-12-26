@@ -133,11 +133,16 @@ public class DropRecovery {
         foreach(int operation in pendingDrops.Keys)result.drops.Add(new RecoveryDrop {operation=operation});
         return result;
     }
-    byte[] EncodeClientJournal(ClientRecoveryJournal journal){
+    const int MaxRecoveryBytes=1024*1024;
+    struct ClientJournalCodecPort {}
+    DropRecovery ClientJournalCodecPolicy { get { return this; } }
+    byte[] Encode(ClientRecoveryJournal journal,int limit,ClientJournalCodecPort port,byte[] previous){
         if(encodingFailure)throw new InvalidDataException("");
         using(var stream=new MemoryStream()){
             var writer=new BinaryWriter(stream); WriteNpcShopState(writer,journal.shop,null);
-            writer.Write(nextDropId); writer.Write(journal.drops.Count); return stream.ToArray();
+            writer.Write(nextDropId); writer.Write(journal.drops.Count);
+            var bytes=stream.ToArray();
+            return previous!=null && System.Linq.Enumerable.SequenceEqual(previous,bytes) ? previous : bytes;
         }
     }
     class EphemeralObject {public enum EphemeralPriority { Critical }}

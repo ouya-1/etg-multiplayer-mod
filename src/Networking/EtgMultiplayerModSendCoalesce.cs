@@ -259,6 +259,7 @@ namespace EtgMultiplayer
             }
 
             State state = port.SendState;
+            bool removingEnemies = port.InnerType(pkt) == ActorPacketWire.MsgEnemyRemove;
             IReadySendBatch batch = port.PeerCount > 1 ? port.Batch : null;
             if (batch != null && ChannelIdOf(port, pkt) == ChannelId.Control) batch = null;
             int ready = 0;
@@ -270,6 +271,7 @@ namespace EtgMultiplayer
                 if (IsLiveSeat(port, kv.Value) && port.PeerSendable(kv.Key))
                 {
                     state.broadcastPeerSends++;
+                    if (removingEnemies) state.stateCoalescer.FlushPeer(kv.Key, state.cachedCoalesceSingleSend);
                     byte[] outgoing = pkt;
                     if (!kv.Value.stablePoof && pkt[4] == WireProtocol.MsgWorldEnvelope
                         && pkt.Length >= WireProtocol.EnvelopeSize + EnemyTransmogrifyWire.HeaderSize

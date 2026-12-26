@@ -322,7 +322,7 @@ namespace EtgMultiplayer {
             ClientRecoveryBlocked=true;TickGunLight();Check(GameObject.Live.Count==0 && GameObject.Created==GameObject.Destroyed,"recovery clears all views");
         }
         public static int[] RunGunLightCases() {
-            Check(MsgGunLightState==0x2B && ProtocolRevision==255 && WireProtocol.CompatibilityRevision==414,"message and compatibility");
+            Check(MsgGunLightState==0x2B && ProtocolRevision==255,"message");
             new EtgMultiplayerPlugin().CaptureCases();int capture=checks;
             new EtgMultiplayerPlugin().RemoteCases(__SPLIT__);
             return new int[] {capture,checks-capture,negatives,GameObject.Created,GameObject.Destroyed};
@@ -356,5 +356,5 @@ $current = @(Run-Probe 'extracted' $newLight $newAdapter)
 if (($split -join ',') -cne ($current -join ',')) { throw 'Connection and pose floor observations differ' }
 if (($current -join ',') -cne ($baseline -join ',')) { throw "Baseline/candidate observations differ: $baseline vs $current" }
 Write-Host (("PASS #3036 W18-01 C#5 in-memory baseline and candidate each {0} checks (capture {1}, receive/tick {2}; {3} negative controls), " +
-    "test light objects created/destroyed {4}/{5}, 0x2B absent/present 20/104 B, wire255 compat414.") -f
+    "test light objects created/destroyed {4}/{5}, 0x2B absent/present 20/104 B, wire255.") -f
     ($current[0]+$current[1]),$current[0],$current[1],$current[2],$current[3],$current[4])

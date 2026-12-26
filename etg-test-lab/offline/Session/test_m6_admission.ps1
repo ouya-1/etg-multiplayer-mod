@@ -2,7 +2,7 @@
 # Actual 409 sources against the working tree. In-memory C# 5, no transport or game.
 $ErrorActionPreference = 'Stop'
 $repo = (Join-Path $PSScriptRoot '../../..')
-$prior = 'f8c5ec0ae7de'
+. (Join-Path $PSScriptRoot '../../support/admission_samples.ps1')
 $env:GIT_NO_LAZY_FETCH = '1'
 $src = Join-Path $repo 'src'
 $sourceFiles = @(Get-ChildItem -LiteralPath $src -Recurse -File -Force -Filter '*.cs')
@@ -15,10 +15,10 @@ function Resolve-Source([string]$leaf) {
 function Source($path) {
     if ($generation -ge 410) {
         $live = Resolve-Source ([IO.Path]::GetFileName($path))
-        if ($generation -eq 414) { return [IO.File]::ReadAllText($live) }
+        if ($sample -eq 'Current') { return [IO.File]::ReadAllText($live) }
         $path = [IO.Path]::GetRelativePath((Resolve-Path $repo).Path,$live).Replace('\','/')
     }
-    $revision = if ($generation -eq 413) { 'c056176f6' } elseif ($generation -eq 412) { '6ebf78248' } elseif ($generation -eq 411) { '83d32649029da3411f43ab8a0eb33fefd4ee0f40' } elseif ($generation -eq 410) { 'd8493faa7c6b4450ca73ed84573b043982699157' } else { $prior }
+    $revision = $admissionHistory[$sample]
     $lines = git --no-optional-locks -C $repo show --no-ext-diff --no-textconv "$($revision):$path"
     if ($LASTEXITCODE) { throw "Missing baseline: $revision $path" }
     $lines -join [Environment]::NewLine
@@ -38,7 +38,8 @@ function Constants($text,$names) {
 }
 
 $code = "using System; using System.Collections.Generic; using System.Runtime.InteropServices;" + [Environment]::NewLine
-foreach ($generation in 409..414) {
+foreach ($sample in $admissionSamples) {
+    $generation = if ($sample -eq 'Current') { $currentGeneration } else { [int]$sample }
     $protocol = Source 'src/Networking/EtgMultiplayerProtocol.cs'
     $id = Source 'src/Session/EtgMultiplayerIdentity.cs'
     $session = Source 'src/Session/EtgMultiplayerSession.cs'
@@ -50,7 +51,7 @@ foreach ($generation in 409..414) {
         throw 'SlotAssign gate not wired'
     }
     $code += @(
-        "namespace M$generation {"
+        "namespace M$sample {"
         foreach ($path in 'Networking/EtgMultiplayerTeamEntryWire','Networking/EtgMultiplayerProjectileWire',
             'Gameplay/ItemsAndOther/EtgMultiplayerCompatCatalogHello') {
             One (Source "src/$path.cs") '^    (?:public|internal) static class \w+.*?^    \}'
@@ -248,10 +249,33 @@ public static class M6Admission {
         Check(!peer414.Assigned(host413.Assign(hello414)) && !peer414.Pinned,"413 cannot assign 414");
         Check(!new M413.Gate().Assigned(host414.Assign(hello413)),"414 cannot assign 413");
         Check(slot414[7]==255 && BitConverter.ToInt32(slot414,48)==414 && peer414.Assigned(slot414) && peer414.Pinned,"414 pin");
+        M415.Gate host415 = new M415.Gate(), peer415 = new M415.Gate();
+        byte[] hello415 = peer415.Hello(), slot415 = host415.Assign(hello415);
+        Check(hello415[6] == 255 && BitConverter.ToInt32(hello415, 60) == 415 && host415.Receive(hello415) == 0,
+            "415 Hello baseline");
+        Check(slot415[7] == 255 && BitConverter.ToInt32(slot415, 48) == 415 && peer415.Assigned(slot415) && peer415.Pinned,
+            "415 assignment baseline");
+        MCurrent.Gate candidateHost=new MCurrent.Gate(), candidatePeer=new MCurrent.Gate();
+        int current=MCurrent.WireProtocol.CompatibilityRevision;
+        byte[] offer=candidatePeer.Hello(), assignment=candidateHost.Assign(offer);
+        Check(offer[6]==255 && BitConverter.ToInt32(offer,60)==current && candidateHost.Receive(offer)==0,"current Hello");
+        Check(candidateHost.Receive(hello414)==4 && host414.Receive(offer)==4,"414/current Hello rejected");
+        Check(!candidatePeer.Assigned(host414.Assign(offer)) && !candidatePeer.Pinned,"414 cannot assign current");
+        Check(!new M414.Gate().Assigned(candidateHost.Assign(hello414)),"current cannot assign 414");
+        Check(candidateHost.Receive(hello415) == 4 && host415.Receive(offer) == 4, "415/current Hello rejected both ways");
+        Check(!candidatePeer.Assigned(host415.Assign(offer)) && !candidatePeer.Pinned, "415 cannot assign current");
+        var legacy = new M415.Gate();
+        Check(!legacy.Assigned(candidateHost.Assign(legacy.Hello())) && !legacy.Pinned, "current cannot assign 415");
+        Check(offer.Length == 80 && assignment.Length == 68, "current Hello and TeamEntry lengths");
+        byte[] previousHello=(byte[])offer.Clone(), previousSlot=(byte[])assignment.Clone();
+        BitConverter.GetBytes(current-1).CopyTo(previousHello,60);
+        BitConverter.GetBytes(current-1).CopyTo(previousSlot,48);
+        Check(candidateHost.Receive(previousHello)==4 && !candidatePeer.Assigned(previousSlot) && !candidatePeer.Pinned,"previous generation rejected");
+        Check(assignment[7]==255 && BitConverter.ToInt32(assignment,48)==current && candidatePeer.Assigned(assignment) && candidatePeer.Pinned,"current pin");
         return checks;
     }
 }
 '@
 Add-Type -TypeDefinition $code -CompilerOptions '/langversion:5','/optimize+','/warn:0'
 $checks = [M6Admission]::Run()
-"M6_ADMISSION PASS checks=$checks baseline=$prior wire=255 adjacent 409..414 rejected; same-generation admitted (Hello + SlotAssign); offline C#5, native=false network=false"
+"M6_ADMISSION PASS checks=$checks wire=255 historical 409..415 and current, previous generation rejected; same-generation admitted (Hello + SlotAssign); offline C#5, native=false network=false"

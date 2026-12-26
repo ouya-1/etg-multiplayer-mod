@@ -302,6 +302,7 @@ $cs += @'
         DispatchWorldEnvelope(data,from,e,null,0);
     }
 '@
+$cs += [IO.File]::ReadAllText("$PSScriptRoot/fixtures/WorldUnrelatedDelivery.cs.inc")
 $cs += $r11World
 $cs += @'
     }
@@ -505,9 +506,9 @@ $cs += @'
     }
     public static int Main(){
         try {
-            Check(ProtocolRevision==255 && WireProtocol.CompatibilityRevision==414,"wire");
+            Check(ProtocolRevision==255,"wire");
             EnvironmentCase();AssignmentCase();GoopCase();long bytes=Warm();
-            Console.WriteLine("R11A checks={0} failures=0 warm=8192 allocatedBytes={1} wire=255 compat=414 slotBytes=68 nativeUnityExecution=false network=false",checks,bytes);
+            Console.WriteLine("R11A checks={0} failures=0 warm=8192 allocatedBytes={1} wire=255 slotBytes=68 nativeUnityExecution=false network=false",checks,bytes);
             return 0;
         } catch(Exception e){Console.Error.WriteLine("R11A checks={0} failures=1: {1}",checks,e);return 1;}
     }

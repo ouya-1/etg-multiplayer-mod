@@ -192,7 +192,7 @@ $childCode = @(
         Check(InterpEntity(a,b,0,.25f).x==4 && InterpEntityHistory(history,a,b,0,.25f).x==5, "extrapolation cap");
     }
     static void Playback() {
-        Check(WireProtocol.Revision==255 && WireProtocol.CompatibilityRevision==414 && PluginVersion=="0.414.0", "protocol");
+        Check(WireProtocol.Revision==255, "protocol");
         new EtgMultiplayerPlugin().Interpolation();
         new EtgMultiplayerPlugin().Children();
         Console.WriteLine("PASS Stage6 playback interpolation, 0xC4 host/client and protocol: checks="+checks);
@@ -304,7 +304,7 @@ Check-Order $present TickPresentation 'mismatchNow<EtgMultiplayerPlugin.PlayerPr
 Check-Order $uiBridge ClearGhosts 'networkPresentationUi.ClearGhosts(newNetworkUiHost(this));'
 Check-Order $ui ClearGhosts 'DrawSmoothing.ClearAll();','ClearShadowPlayers();','ClearGhostShots();','ReleasePresentation(PeerSlotForKey(host,kv.Key));','UnityEngine.Object.Destroy(kv.Value);','ghosts.Clear();','ghostCostumes.Clear();','DisposeAllRemoteGunVisuals','ReleaseMinimapMarkers();','ClearGhostCorpses();','peerFloorMismatchSince.Clear();','ReleaseAllScarfMesh();','ClearPlayerCheeseGhosts();','ClearPlayerCardboardGhosts();'
 Check-Order $plugin TickFrameInput 'EnforceWindowArrangement();','ToggleNetworkUi();','TryConsumeNetworkPanelEscape();','SyncNetworkPanelInputLock();'
-Check-Order $plugin OnGUI 'DrawSystemClock();','if(panelOpen)','GUISkinskin=GUI.skin;','GUI.skin=UiTheme.PanelSkin();','try{','GUI.Window(WindowId,win,DrawPanel,','finally{GUI.skin=skin;}','versionBadgeTailState.DrawVersionBadge(this);'
+Check-Order $plugin OnGUI 'DrawSystemClock();','if(panelOpen)','GUISkinskin=GUI.skin;','GUI.skin=UiTheme.PanelSkin();','try{','GUI.Window(WindowId,win,','finally{GUI.skin=skin;}','versionBadgeTailState.DrawVersionBadge(this);'
 Check-Order $plugin OnDestroy 'Application.logMessageReceived-=CaptureNativeFloorError;','ReleaseNetworkPanelInputLock();','SteamSessionTeardown','DisposeFoyerLobbyUi();','ClearNativeNetworkMenu();','domainRoutes.Cleanup(EtgCleanupReason.Destroy);','DrawSmoothing.ClearAll();','sessionUdp.Close();'
 Check-Order $uiBridge DrawPanel 'networkPresentationUi.DrawPanel(newNetworkUiHost(this),id);'
 Check-Order $ui DrawPanel 'GUILayout.BeginScrollView','LeaveNetworkSession("panel-stop",true);','GUILayout.EndScrollView();','GUILayout.EndVertical();','GUI.DragWindow();'
@@ -468,12 +468,12 @@ $code = @(
         Check(fake.events=="RFVP" && fake.flags==0x11, "visible window does not request show");
     }
     public static string Verify() {
-        Check(WireProtocol.Revision==255 && WireProtocol.CompatibilityRevision==414 && PluginVersion=="0.414.0","protocol");
+        Check(WireProtocol.Revision==255,"protocol");
         new EtgMultiplayerPlugin().Poses();
         new EtgMultiplayerPlugin().Panel();
         new NetworkPresentationUi.NativeWindow().Selection();
         new EtgMultiplayerPlugin().WindowPlacement();
-        return "STAGE6_13_14 PASS checks="+checks+" failures=0 wire=255/414/0.414.0 C#5 offline; native=false";
+        return "STAGE6_13_14 PASS checks="+checks+" failures=0 wire=255 C#5 offline; native=false";
     }
     }
     static class Time { public static int frameCount; public static float unscaledTime,realtimeSinceStartup; }

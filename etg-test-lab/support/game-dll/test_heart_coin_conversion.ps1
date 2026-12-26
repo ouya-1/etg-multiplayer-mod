@@ -31,7 +31,8 @@ $generated = Join-Path $out 'HeartConversionProduct.cs'
 [IO.File]::WriteAllText($generated, $source)
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
 $exe = Join-Path $out 'HeartCoinConversionTests.exe'
-& $compiler -nologo -noconfig -utf8output -langversion:5 -r:System.dll -r:System.Core.dll "-out:$exe" $generated (Join-Path $PSScriptRoot '../../offline/Gameplay/HeartCoinConversionTests.cs') 2>&1 |
+$grant = Join-Path $SourceDirectory 'Gameplay/ItemsAndOther/Loot/EtgMultiplayerPickupGrantAndIdentityCore.cs'
+& $compiler -nologo -noconfig -utf8output -langversion:5 -r:System.dll -r:System.Core.dll "-out:$exe" $generated $grant (Join-Path $PSScriptRoot '../../offline/Gameplay/HeartCoinConversionTests.cs') 2>&1 |
     Tee-Object -FilePath (Join-Path $out 'compile.log')
 $compileExit = $LASTEXITCODE; $runExit = $null
 if ($compileExit -eq 0) {
@@ -39,6 +40,6 @@ if ($compileExit -eq 0) {
 }
 [ordered]@{ passed = $compileExit -eq 0 -and $runExit -eq 0; compileExit = $compileExit; runExit = $runExit;
     sourceDirectory = $SourceDirectory; nativeUnityExecution = $false;
-    scope = 'Actual product eligibility/acquisition plus extracted native heart collision logic; spawned coins, RNG and Unity objects are stubs.' } |
+    scope = 'Product eligibility and acquisition with extracted native heart collision, simulated rat key pickup, coins, RNG and Unity objects.' } |
     ConvertTo-Json | Set-Content -LiteralPath (Join-Path $out 'result.json') -Encoding utf8
 if ($compileExit -ne 0 -or $runExit -ne 0) { throw "Heart conversion regression failed: $out" }

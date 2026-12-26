@@ -133,7 +133,7 @@ function Order([string]$text,[string[]]$parts) {
     }
 }
 $body = Slice $map 'private sealed class MapPadLookupMetricsCore' 'private bool HasActiveMapTeleporter('
-Order $body @('internal void ResetWindow()', 'profiledPadLookups = profiledPadSceneScans = 0;', 'profiledPadLookupTicks = 0;', 'private MapPadBinding DiscoverMapPad(', 'bool profile = profileEnabled;', 'long started = profile ? profileClock.ElapsedTicks : 0L;', 'if (profile) mapPadLookupMetrics.BeginLookup();', 'GetComponentInChildren<TeleporterController>(true)', 'if (pad == null)', 'if (profile) mapPadLookupMetrics.BeginSceneScan();', 'room.GetComponentsInRoom<TeleporterController>()', 'if (profile) mapPadLookupMetrics.FinishLookup(started, profileClock.ElapsedTicks);', 'MasteryTeleporterRoomField.GetValue(pad)', 'mapPadBindings.TryGetValue')
+Order $body @('internal void ResetWindow()', 'profiledPadLookups = profiledPadSceneScans = 0;', 'profiledPadLookupTicks = 0;', 'private MapPadBinding DiscoverMapPad(', 'bool profile = profileEnabled;', 'long started = profile ? profileClock.ElapsedTicks : 0L;', 'if (profile) mapPadLookupMetrics.BeginLookup();', 'GetComponentInChildren<TeleporterController>(true)', 'if (pad == null)', 'if (profile) mapPadLookupMetrics.BeginSceneScan();', 'room.GetComponentsInRoom<TeleporterController>()', 'if (profile) mapPadLookupMetrics.FinishLookup(started, profileClock.ElapsedTicks);', 'mapPadBindings.TryGetValue')
 Order $map @('private void ReconcileMapTeleporter(', 'MapPadBinding binding = CachedMapPad(room);', 'if (binding != null', 'if (binding == null) binding = DiscoverMapPad(room);')
 Order $prof @('.Append(" padLookups=").Append(mapPadLookups).Append(" padSceneScans=").Append(mapPadSceneScans)', '.Append(" padLookupMs=").Append((1000.0 * mapPadLookupTicks / System.Diagnostics.Stopwatch.Frequency).ToString("0.000"))', 'private void Reset()', 'profilerState.profileQueueSamples = 0;', 'mapPadLookupMetrics.ResetWindow();', 'profilerState.profileRetries = 0;')
 $reset = Slice $prof 'mapPadLookupMetrics.ResetWindow();' 'profilerState.profileRetries = 0;'
@@ -176,16 +176,16 @@ public class EtgMultiplayerPlugin
         public int reads;
         public long ElapsedTicks { get { reads++; tick += step; return tick; } }
     }
-    private class Field
+    private bool fail;
+    private Func<TeleporterController, RoomHandler> MapPadRoom;
+    public EtgMultiplayerPlugin()
     {
-        public bool fail;
-        public RoomHandler GetValue(TeleporterController pad)
+        MapPadRoom = delegate(TeleporterController pad)
         {
             if (fail) throw new InvalidOperationException("binding");
             return pad.room;
-        }
+        };
     }
-    private readonly Field MasteryTeleporterRoomField = new Field();
     private bool profileEnabled;
     private readonly Clock profileClock = new Clock();
     // PRODUCTION
@@ -238,7 +238,7 @@ public class EtgMultiplayerPlugin
         room.hierarchyParent.candidate = new TeleporterController { room = new RoomHandler() };
         Check(a.DiscoverMapPad(room).pad == null && room.scans == 3, "wrong room no second search");
         a.Expect(4, 2, 3000000027L, "rejected still timed");
-        a.MasteryTeleporterRoomField.fail = true;
+        a.fail = true;
         bool threw = false;
         try { a.DiscoverMapPad(room); } catch (InvalidOperationException) { threw = true; }
         Check(threw, "validation exception");
@@ -252,7 +252,7 @@ public class EtgMultiplayerPlugin
         b.Expect(1, 1, 2, "reset isolated");
         a.Reset();
         a.Expect(0, 0, 0, "reset idempotent");
-        a.MasteryTeleporterRoomField.fail = false;
+        a.fail = false;
         room.hierarchyParent.candidate = pad;
         a.DiscoverMapPad(room);
         a.Expect(1, 0, 5, "next window");

@@ -94,10 +94,11 @@ namespace EtgMultiplayer
             public int lastVertexCount;
             public float usedAt;
             public bool damaging;
-            public Vector3[] vertices, normals;
-            public Vector2[] uv;
-            public Color32[] colors;
-            public int[] triangles;
+            public readonly MimicBeamWire.ExactBuffers<Vector3> vertices = new MimicBeamWire.ExactBuffers<Vector3>(2);
+            public readonly MimicBeamWire.ExactBuffers<Vector3> normals = new MimicBeamWire.ExactBuffers<Vector3>(2);
+            public readonly MimicBeamWire.ExactBuffers<Vector2> uv = new MimicBeamWire.ExactBuffers<Vector2>(2);
+            public readonly MimicBeamWire.ExactBuffers<Color32> colors = new MimicBeamWire.ExactBuffers<Color32>(2);
+            public readonly MimicBeamWire.ExactBuffers<int> triangles = new MimicBeamWire.ExactBuffers<int>(2);
             public Transform transform { get { return gameObject.transform; } }
         }
 
@@ -157,6 +158,7 @@ namespace EtgMultiplayer
             public bool mimicBeamRejHasPosExtrema;
             public float mimicBeamRejMaxPosAbs;
             public StatusLogSample mimicBeamStatusLog;
+            public int loggedSent, loggedReceived, loggedCreated;
             public uint mimicBeamScratchEpoch;
             public int mimicBeamIdleBytes, mimicBeamDrawDepth;
             public uint mimicBeamSequence;
@@ -726,10 +728,12 @@ namespace EtgMultiplayer
         public void HandleMimicBeam(byte[] data)
         {
             if (!sessionStarted || !IsClient) return;
-            int chunk, chunks, totalVertices, totalIndices; ushort enemyId; uint sequence;
-            if (!MimicBeamWire.TryReadFragment(data, ProtocolRevision, out enemyId, out sequence,
-                out chunk, out chunks, out totalVertices, out totalIndices)) { mimicBeamState.mimicBeamRejected++; return; }
-            if (!MimicBeamWire.ValidFragment(data, ProtocolRevision)) { mimicBeamState.mimicBeamRejected++; return; }
+            MimicBeamWire.FragmentLayout layout;
+            if (!MimicBeamWire.TryValidateFragment(data, 0, data == null ? 0 : data.Length, ProtocolRevision, out layout))
+            { mimicBeamState.mimicBeamRejected++; return; }
+            ushort enemyId = layout.EnemyId;
+            uint sequence = layout.Sequence;
+            int chunks = layout.Chunks, totalVertices = layout.TotalVertices, totalIndices = layout.TotalIndices;
             if (IsEnemyTombstoned(enemyId)) { mimicBeamState.mimicBeamRejected++; return; }
             int beamId = enemyId | (data[81] << 16);
             float now = Time.unscaledTime;
@@ -749,7 +753,6 @@ namespace EtgMultiplayer
             if (!mimicBeamReplay.CanAcceptSequence(beamId, sequence))
             { mimicBeamState.mimicBeamRejected++; return; }
 
-            int sv, vc, si, ic;
             ulong key = MimicBeamPendingKey(beamId, sequence);
             if (chunks == 1)
             {
@@ -761,7 +764,7 @@ namespace EtgMultiplayer
                     return;
                 }
                 MimicBeamPending complete = RentMimicBeamFrame(data, totalVertices, totalIndices);
-                if (!MimicBeamWire.ReadValidatedSlice(data, complete.frame, out sv, out vc, out si, out ic, false))
+                if (!MimicBeamWire.ReadValidatedSlice(data, complete.frame, ref layout, false))
                 {
                     RecycleMimicBeamFrame(complete);
                     mimicBeamState.mimicBeamRejected++;
@@ -799,9 +802,9 @@ namespace EtgMultiplayer
 
             // ValidFragment fixes the chunk count for the two totals. The slice
             // comparison checks both exact array lengths before any writes.
-            uint bit = 1u << chunk;
+            uint bit = 1u << layout.Chunk;
             bool duplicate = (pending.received & bit) != 0;
-            if (!MimicBeamWire.ReadValidatedSlice(data, pending.frame, out sv, out vc, out si, out ic, duplicate))
+            if (!MimicBeamWire.ReadValidatedSlice(data, pending.frame, ref layout, duplicate))
             {
                 mimicBeamReplay.RejectThrough(beamId, sequence);
                 PruneMimicBeamPending(beamId); mimicBeamState.mimicBeamRejected++; return;
@@ -1138,6 +1141,19 @@ namespace EtgMultiplayer
                 || mimicBeamState.mimicBeamGeometryRejected != 0 || mimicBeamState.mimicBeamRejected != 0))
             {
                 mimicBeamState.mimicBeamDiagAt = now;
+                bool quiet = mimicBeamViews.Count == 0 && mimicBeamPending.Count == 0 && mimicBeamState.mimicBeamRejected == 0
+                    && mimicBeamState.mimicBeamResourceMisses == 0 && mimicBeamState.mimicBeamAmbiguous == 0
+                    && mimicBeamState.mimicBeamGeometryRejected == 0 && mimicBeamState.mimicBeamDropped == 0;
+                if (quiet && !verboseLogs && mimicBeamState.mimicBeamStatusLog.Text != null
+                    && now < mimicBeamState.mimicBeamStatusLog.RepeatAt && mimicBeamState.loggedSent == mimicBeamState.mimicBeamSent
+                    && mimicBeamState.loggedReceived == mimicBeamState.mimicBeamReceived && mimicBeamState.loggedCreated == mimicBeamState.mimicBeamCreated)
+                {
+                    LogMimicBeamDetails(now);
+                    return;
+                }
+                mimicBeamState.loggedSent = mimicBeamState.mimicBeamSent;
+                mimicBeamState.loggedReceived = mimicBeamState.mimicBeamReceived;
+                mimicBeamState.loggedCreated = mimicBeamState.mimicBeamCreated;
                 string message = "Mimic beam sync tx=" + mimicBeamState.mimicBeamSent + " rx=" + mimicBeamState.mimicBeamReceived
                     + " rejected=" + mimicBeamState.mimicBeamRejected + " created=" + mimicBeamState.mimicBeamCreated
                     + " views=" + mimicBeamViews.Count + " resources=" + mimicBeamState.mimicBeamResourceMisses
@@ -1170,9 +1186,7 @@ namespace EtgMultiplayer
                                 : "")
                         : "")
                     + " assemblyExpired=" + mimicBeamState.mimicBeamDropped;
-                LogStatusSample(ref mimicBeamState.mimicBeamStatusLog, message, now, mimicBeamViews.Count == 0
-                    && mimicBeamPending.Count == 0 && mimicBeamState.mimicBeamRejected == 0 && mimicBeamState.mimicBeamResourceMisses == 0
-                    && mimicBeamState.mimicBeamAmbiguous == 0 && mimicBeamState.mimicBeamGeometryRejected == 0 && mimicBeamState.mimicBeamDropped == 0);
+                LogStatusSample(ref mimicBeamState.mimicBeamStatusLog, message, now, quiet);
                 LogMimicBeamDetails(now);
             }
         }
@@ -1317,17 +1331,10 @@ namespace EtgMultiplayer
         private void UploadMimicBeamMesh(MimicBeamView view, MimicBeamWire.Frame frame)
         {
             int count = frame.Vertices.Length;
-            if (view.vertices == null || view.vertices.Length != count)
-            {
-                view.vertices = new Vector3[count];
-                view.uv = new Vector2[count];
-                view.colors = new Color32[count];
-                view.normals = new Vector3[count];
-            }
-            Vector3[] vertices = view.vertices;
-            Vector2[] uv = view.uv;
-            Color32[] colors = view.colors;
-            Vector3[] normals = view.normals;
+            Vector3[] vertices = view.vertices.Get(count);
+            Vector2[] uv = view.uv.Get(count);
+            Color32[] colors = view.colors.Get(count);
+            Vector3[] normals = view.normals.Get(count);
             for (int i = 0; i < count; i++)
             {
                 MimicBeamVertex v = frame.Vertices[i];
@@ -1336,9 +1343,7 @@ namespace EtgMultiplayer
                 colors[i] = new Color32(v.R, v.G, v.B, v.A);
                 normals[i] = new Vector3(v.NX, v.NY, v.NZ);
             }
-            if (view.triangles == null || view.triangles.Length != frame.Indices.Length)
-                view.triangles = new int[frame.Indices.Length];
-            int[] triangles = view.triangles;
+            int[] triangles = view.triangles.Get(frame.Indices.Length);
             for (int i = 0; i < triangles.Length; i++) triangles[i] = frame.Indices[i];
             Mesh mesh = view.mesh;
             mesh.Clear();

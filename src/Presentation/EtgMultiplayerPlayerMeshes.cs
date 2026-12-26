@@ -44,10 +44,10 @@ namespace EtgMultiplayer
             if (trailsOnly) return false;
             bool electric = frame.part == 33;
             GameObject electricPrefab = electric ? ResolveDefaultElectricDispersalPrefab() : null;
-            Projectile prefab = electric ? null : ResolveProjectilePrefab(frame.shot, null);
+            if (!electric && frame.sourcePrefab == null) frame.sourcePrefab = ResolveProjectilePrefab(frame.shot, null);
             RemoteDispersalParticleEmitter.CachedSystemInfo info;
             float minCoh, maxCoh;
-            if (!emitter.TryPrepareStandard(prefab, electricPrefab, electric, out info, out minCoh, out maxCoh))
+            if (!emitter.TryPrepareStandard(frame.sourcePrefab, electricPrefab, electric, out info, out minCoh, out maxCoh))
                 return false;
             emitter.EmitAlongVector3Quads(info, frame.shot.position, frame.vertices, frame.vertexCount,
                 minCoh, maxCoh, count);
@@ -137,7 +137,7 @@ namespace EtgMultiplayer
         // Plan 8.4 reporting: why an in-flight slot gave up its bytes.
         private long supersededMeshEvictions, meshConflictRejects, meshStaleCompletions;
         private readonly LocalPlayerMesh.Registry localPlayerMeshes = new LocalPlayerMesh.Registry();
-        private readonly Dictionary<TrailController, PlayerTrailSource> localPlayerTrails = new Dictionary<TrailController, PlayerTrailSource>();
+        private readonly PlayerTrailSource.Registry localPlayerTrails = new PlayerTrailSource.Registry();
         private readonly Dictionary<ulong, PlayerMeshFrame> pendingPlayerMeshes = new Dictionary<ulong, PlayerMeshFrame>();
         private readonly Dictionary<ulong, RemotePlayerMesh> teammateMeshes = new Dictionary<ulong, RemotePlayerMesh>();
         private readonly Dictionary<uint, float> pendingPlayerMeshEnds = new Dictionary<uint, float>();
@@ -286,8 +286,29 @@ namespace EtgMultiplayer
 
         private struct GenericBeamAtlasEntry
         {
-            public bool Resolved;
-            public float MissMinU, MissMaxU, MissMinV, MissMaxV;
+            public struct Miss
+            {
+                public ulong Key;
+                public float RetryAt;
+                public float MinU, MaxU, MinV, MaxV;
+            }
+
+            public sealed class Cache : Dictionary<ulong, GenericBeamAtlasEntry>
+            {
+                public readonly Miss[] misses = new Miss[64];
+                public readonly List<FireSubBeamSynergyProcessor> subBeams = new List<FireSubBeamSynergyProcessor>();
+
+                public Cache() : base(64) { }
+
+                public new void Clear()
+                {
+                    base.Clear();
+                    Array.Clear(misses, 0, misses.Length);
+                    subBeams.Clear();
+                }
+            }
+
+            public tk2dBaseSprite SourceSprite;
             public tk2dSpriteCollectionData Collection;
             public Material SourceMaterial;
             public Projectile SourcePrefab;
@@ -354,8 +375,7 @@ namespace EtgMultiplayer
         private readonly Queue<DirtyMeshToken> dirtyRemoteMeshQueue = new Queue<DirtyMeshToken>(64);
         private readonly HashSet<ulong> dirtyStandardMeshKeys = new HashSet<ulong>();
         private readonly HashSet<ulong> dirtyGenericMeshKeys = new HashSet<ulong>();
-        private readonly Dictionary<ulong, GenericBeamAtlasEntry> genericBeamAtlasCache =
-            new Dictionary<ulong, GenericBeamAtlasEntry>(64);
+        private readonly GenericBeamAtlasEntry.Cache genericBeamAtlasCache = new GenericBeamAtlasEntry.Cache();
         private readonly List<Projectile> globalBeamAtlasPrefabs = new List<Projectile>(128);
         private bool globalBeamAtlasIndexBuilt;
         private tk2dTiledSprite cachedChainLightningVfxSprite;
@@ -376,6 +396,8 @@ namespace EtgMultiplayer
         private sealed class PlayerMeshFrame
         {
             public NetworkProjectile shot = new NetworkProjectile();
+            public Projectile sourcePrefab;
+            public tk2dBaseSprite sourceSprite;
             public byte part, flags, shader, layer;
             public bool primaryBeam; // Capture role, not derived from part, atlas or material.
             public ushort pattern;
@@ -400,40 +422,56 @@ namespace EtgMultiplayer
 
         private sealed class LocalPlayerMesh
         {
-            // Several filters can belong to one projectile. Count references rather than
-            // allocating a set for every borrow; unregister before recycling the mesh.
+            public sealed class OwnerIdentity : IEqualityComparer<Projectile>
+            {
+                public bool Equals(Projectile left, Projectile right) { return ReferenceEquals(left, right); }
+                public int GetHashCode(Projectile value) { return value.GetHashCode(); }
+            }
+
             public sealed class Registry : Dictionary<MeshFilter, LocalPlayerMesh>
             {
-                private readonly Dictionary<Projectile, int> owners = new Dictionary<Projectile, int>();
+                public readonly List<KeyValuePair<Projectile, BeamController>> candidates =
+                    new List<KeyValuePair<Projectile, BeamController>>(64);
+                private readonly Dictionary<Projectile, LocalPlayerMesh> owners = new Dictionary<Projectile, LocalPlayerMesh>(new OwnerIdentity());
 
-                public bool HasOwner(Projectile projectile)
+                public LocalPlayerMesh First(Projectile projectile)
                 {
-                    return !ReferenceEquals(projectile, null) && owners.ContainsKey(projectile);
+                    LocalPlayerMesh first;
+                    return !ReferenceEquals(projectile, null) && owners.TryGetValue(projectile, out first) ? first : null;
                 }
 
                 public void Register(MeshFilter filter, LocalPlayerMesh mesh)
                 {
                     Add(filter, mesh);
                     if (ReferenceEquals(mesh.projectile, null)) return;
-                    int count;
-                    owners.TryGetValue(mesh.projectile, out count);
-                    owners[mesh.projectile] = count + 1;
+                    mesh.ownerFilter = filter;
+                    owners.TryGetValue(mesh.projectile, out mesh.nextOwned);
+                    if (mesh.nextOwned != null) mesh.nextOwned.previousOwned = mesh;
+                    owners[mesh.projectile] = mesh;
                 }
 
-                public void Unregister(MeshFilter filter, Projectile projectile)
+                public void Unregister(MeshFilter filter, LocalPlayerMesh mesh)
                 {
-                    if (!Remove(filter) || ReferenceEquals(projectile, null)) return;
-                    int count = owners[projectile];
-                    if (count == 1) owners.Remove(projectile);
-                    else owners[projectile] = count - 1;
+                    Remove(filter);
+                    if (ReferenceEquals(mesh.projectile, null)) return;
+                    if (mesh.previousOwned != null) mesh.previousOwned.nextOwned = mesh.nextOwned;
+                    else if (mesh.nextOwned != null) owners[mesh.projectile] = mesh.nextOwned;
+                    else owners.Remove(mesh.projectile);
+                    if (mesh.nextOwned != null) mesh.nextOwned.previousOwned = mesh.previousOwned;
+                    mesh.previousOwned = mesh.nextOwned = null;
+                    mesh.ownerFilter = null;
                 }
 
                 public void Reset()
                 {
                     Clear();
                     owners.Clear();
+                    candidates.Clear();
                 }
             }
+
+            public MeshFilter ownerFilter;
+            public LocalPlayerMesh nextOwned, previousOwned;
 
             // Original source identity is independent of the (possibly generic) wire header.
             // Keep a value snapshot: the input is a cached descriptor, not the mesh's identity.
@@ -504,7 +542,6 @@ namespace EtgMultiplayer
             public MeshRenderer renderer;
             public Material sourceMaterial;
             public MaterialPropertyBlock propBlock;
-            public tk2dBaseSprite cachedSourceSprite;
             public int cachedPattern = -1;
             public int cachedVertexCount;
             public uint generation;
@@ -516,10 +553,79 @@ namespace EtgMultiplayer
             public int trailLimit, trailEmitted;
         }
 
-        private readonly List<PlayerTrailSource> startingTrails = new List<PlayerTrailSource>();
+        private readonly PlayerTrailSource.ByOwner startingTrails = new PlayerTrailSource.ByOwner();
 
         private sealed class PlayerTrailSource
         {
+            public sealed class ByOwner
+            {
+                private readonly Dictionary<Projectile, PlayerTrailSource> heads =
+                    new Dictionary<Projectile, PlayerTrailSource>(new LocalPlayerMesh.OwnerIdentity());
+                public int Count { get; private set; }
+
+                public void Add(PlayerTrailSource source)
+                {
+                    heads.TryGetValue(source.projectile, out source.nextOwned);
+                    heads[source.projectile] = source;
+                    Count++;
+                }
+
+                public bool Remove(PlayerTrailSource source)
+                {
+                    PlayerTrailSource current;
+                    if (!heads.TryGetValue(source.projectile, out current)) return false;
+                    PlayerTrailSource previous = null;
+                    while (current != null && current != source) { previous = current; current = current.nextOwned; }
+                    if (current == null) return false;
+                    if (previous != null) previous.nextOwned = source.nextOwned;
+                    else if (source.nextOwned != null) heads[source.projectile] = source.nextOwned;
+                    else heads.Remove(source.projectile);
+                    source.nextOwned = null;
+                    Count--;
+                    return true;
+                }
+
+                public void EndBorrow(Projectile projectile)
+                {
+                    PlayerTrailSource source;
+                    if (Count == 0 || !heads.TryGetValue(projectile, out source)) return;
+                    heads.Remove(projectile);
+                    while (source != null)
+                    {
+                        if (source.phase == Phase.StartPending) source.closed = true;
+                        else source.originalEnded = true;
+                        var next = source.nextOwned;
+                        source.nextOwned = null;
+                        source = next;
+                        Count--;
+                    }
+                }
+
+                public void Clear() { heads.Clear(); Count = 0; }
+            }
+
+            public sealed class Registry : Dictionary<TrailController, PlayerTrailSource>
+            {
+                public readonly ByOwner owners = new ByOwner();
+
+                public new void Add(TrailController component, PlayerTrailSource source)
+                {
+                    base.Add(component, source);
+                    owners.Add(source);
+                }
+
+                public new bool Remove(TrailController component)
+                {
+                    PlayerTrailSource source;
+                    if (!TryGetValue(component, out source)) return false;
+                    owners.Remove(source);
+                    return base.Remove(component);
+                }
+
+                public new void Clear() { base.Clear(); owners.Clear(); }
+            }
+
+            private PlayerTrailSource nextOwned;
             public TrailController component;
             public bool particleOnly;
             public SpeculativeRigidbody originalBody;
@@ -633,11 +739,11 @@ namespace EtgMultiplayer
             int cacheKey = ((int)pattern << 12) | vertexCount;
             int[] cached;
             if (sharedPatternIndicesCache.TryGetValue(cacheKey, out cached)) return cached;
+            if (sharedPatternIndicesCache.Count >= 128) return null;
             cached = new int[indexCount];
             for (int i = 0; i < indexCount; i++)
                 cached[i] = i / 6 * 4 + ((pattern >> (i % 6 * 2)) & 3);
-            if (sharedPatternIndicesCache.Count < 128)
-                sharedPatternIndicesCache[cacheKey] = cached;
+            sharedPatternIndicesCache[cacheKey] = cached;
             return cached;
         }
 
@@ -674,7 +780,16 @@ namespace EtgMultiplayer
 
             int[] idxArr = GetSharedPatternIndices(pattern, newCount);
             uploadMeshIndices.Clear();
-            for (int i = 0; i < idxArr.Length; i++) uploadMeshIndices.Add(idxArr[i]);
+            if (idxArr != null)
+            {
+                uploadMeshIndices.AddRange(idxArr);
+            }
+            else
+            {
+                for (int start = 0; start < newCount; start += 4)
+                    for (int shift = 0; shift < 12; shift += 2)
+                        uploadMeshIndices.Add(start + ((pattern >> shift) & 3));
+            }
 
             if (newCount < oldCount)
             {
@@ -797,6 +912,8 @@ namespace EtgMultiplayer
         {
             if (frame == null || frame.inPool) return;
             ReturnFrameVertexArrays(frame);
+            frame.sourcePrefab = null;
+            frame.sourceSprite = null;
             frame.receivedMask = 0UL;
             frame.totalChunks = 0;
             frame.chunks = 0;
@@ -1221,6 +1338,7 @@ namespace EtgMultiplayer
         private tk2dBaseSprite ResolvePlayerMeshSprite(PlayerMeshFrame frame)
         {
             Projectile prefab = ResolveProjectilePrefab(frame.shot, null);
+            frame.sourcePrefab = prefab;
             // Batch 2 (#10): check part == 33 BEFORE prefab == null so Host relays and Clients render
             // chain lightning from non-gun / synergy / third-party mod projectiles via 3-tier fallback.
             if (frame.part == 33)
@@ -1300,14 +1418,16 @@ namespace EtgMultiplayer
             return ValidQuadPattern(pattern);
         }
 
-        private void DiscoverLocalPlayerMeshesFromRegistry(bool allowDiffScan)
+        private void DiscoverLocalPlayerMeshesFromRegistry(bool allowDiffScan,
+            List<KeyValuePair<Projectile, BeamController>> candidates = null)
         {
             PlayerController player = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
             if (player == null) return;
             float now = Time.unscaledTime;
-            if (allowDiffScan && now >= localBeamDiffCheckAt)
+            bool diff = allowDiffScan && now >= localBeamDiffCheckAt;
+            if (diff || candidates != null)
             {
-                localBeamDiffCheckAt = now + LocalBeamDiffCheckIntervalSeconds;
+                if (diff) localBeamDiffCheckAt = now + LocalBeamDiffCheckIntervalSeconds;
                 IList<Projectile> allProj = StaticReferenceManager.AllProjectiles;
                 if (allProj != null)
                 {
@@ -1316,8 +1436,9 @@ namespace EtgMultiplayer
                         Projectile proj = allProj[i];
                         if (proj == null || !proj.gameObject.activeInHierarchy || proj.Owner != player) continue;
                         BeamController beam = proj.GetComponent<BeamController>();
-                        if (beam != null && !localBeamRegistry.ContainsKey(beam))
+                        if (diff && beam != null && !localBeamRegistry.ContainsKey(beam))
                             RegisterLocalBeamImmediate(beam, false);
+                        if (candidates != null) candidates.Add(new KeyValuePair<Projectile, BeamController>(proj, beam));
                     }
                 }
             }
@@ -1376,47 +1497,43 @@ namespace EtgMultiplayer
         private void DiscoverLocalPlayerMeshes()
         {
             PlayerController player = GameManager.Instance.PrimaryPlayer;
-            DiscoverLocalPlayerMeshesFromRegistry(true);
-            IList<Projectile> allProj = StaticReferenceManager.AllProjectiles;
-            if (allProj != null)
+            var candidates = localPlayerMeshes.candidates;
+            candidates.Clear();
+            DiscoverLocalPlayerMeshesFromRegistry(true, candidates);
+            for (int index = 0; index < candidates.Count; index++)
             {
-                for (int pi = 0; pi < allProj.Count; pi++)
+                Projectile projectile = candidates[index].Key;
+                BeamController beam = candidates[index].Value;
+                if (PrimaryBeamType(beam) == 0 && ShadowDrawsPlayerShot(player, projectile)) continue;
+                if (beam != null)
                 {
-                    Projectile projectile = allProj[pi];
-                    if (projectile == null || !projectile.gameObject.activeInHierarchy || projectile.Owner != player) continue;
-                    BeamController beam = projectile.GetComponent<BeamController>();
-                    if (PrimaryBeamType(beam) == 0 && ShadowDrawsPlayerShot(player, projectile)) continue;
-                    if (beam != null)
+                    // A late Start hook must not bypass either the child bound or retirement.
+                    if (!localBeamRegistry.ContainsKey(beam) && beam.Owner == player && !IsShadowProjectile(projectile))
                     {
-                        // A late Start hook must not bypass either the child bound or retirement.
-                        if (!localBeamRegistry.ContainsKey(beam) && beam.Owner == player && !IsShadowProjectile(projectile))
-                        {
-                            TrackedLocalBeam tracked = new TrackedLocalBeam { beam = beam, projectile = projectile,
-                                bodySprite = ResolveBeamMainSprite(beam) };
-                            if (tracked.bodySprite == null && PrimaryBeamType(beam) == 0)
-                                tracked.bodySprite = PlayerShotSprite(projectile);
-                            localBeamRegistry.Add(beam, tracked);
-                            ReconcileBeamSprites(tracked);
-                        }
-                        continue;
+                        TrackedLocalBeam tracked = new TrackedLocalBeam { beam = beam, projectile = projectile,
+                            bodySprite = ResolveBeamMainSprite(beam) };
+                        if (tracked.bodySprite == null && PrimaryBeamType(beam) == 0)
+                            tracked.bodySprite = PlayerShotSprite(projectile);
+                        localBeamRegistry.Add(beam, tracked);
+                        ReconcileBeamSprites(tracked);
                     }
-                    tk2dBaseSprite body = PlayerShotSprite(projectile);
-                    bool customBody = body is tk2dTiledSprite;
-                    if (!customBody && projectile.transform.childCount == 0) continue;
-                    NetworkProjectile description = null;
-                    // Capture may clear playerMeshSpriteScratch while looking up a prefab.
-                    // The live list is free after the beam pass, even for tiled projectiles.
-                    liveBeamSprites.Clear();
-                    projectile.GetComponentsInChildren<tk2dBaseSprite>(true, liveBeamSprites);
-                    for (int si = 0; si < liveBeamSprites.Count; si++)
-                    {
-                        tk2dBaseSprite sprite = liveBeamSprites[si];
-                        if ((!customBody && sprite == body) || (!customBody && (body == null || body.Collection == null))) continue;
-                        CaptureLocalPlayerMesh(projectile, sprite, ref description);
-                    }
-                    liveBeamSprites.Clear();
+                    continue;
                 }
+                tk2dBaseSprite body = PlayerShotSprite(projectile);
+                bool customBody = body is tk2dTiledSprite;
+                if (!customBody && projectile.transform.childCount == 0) continue;
+                NetworkProjectile description = null;
+                liveBeamSprites.Clear();
+                projectile.GetComponentsInChildren<tk2dBaseSprite>(true, liveBeamSprites);
+                for (int si = 0; si < liveBeamSprites.Count; si++)
+                {
+                    tk2dBaseSprite sprite = liveBeamSprites[si];
+                    if (!customBody && (sprite == body || body == null || body.Collection == null)) continue;
+                    CaptureLocalPlayerMesh(projectile, sprite, ref description);
+                }
+                liveBeamSprites.Clear();
             }
+            candidates.Clear();
             scratchTrailSnapshot.Clear();
             foreach (KeyValuePair<TrailController, PlayerTrailSource> entry in localPlayerTrails) scratchTrailSnapshot.Add(entry);
             foreach (KeyValuePair<TrailController, PlayerTrailSource> pair in scratchTrailSnapshot)
@@ -1511,8 +1628,7 @@ namespace EtgMultiplayer
             TrailController trail = sprite != null ? sprite.GetComponent<TrailController>() : null;
             if (trail != null && localPlayerTrails.TryGetValue(trail, out registered))
             { CaptureRegisteredPlayerTrail(registered, sprite); return; }
-            bool isBeam = projectile != null && projectile.GetComponent<BeamController>() != null;
-            CaptureLocalPlayerMeshInternal(projectile, sprite, ref description, part, isBeam, false, null);
+            CaptureLocalPlayerMeshInternal(projectile, sprite, ref description, part, false, false, null);
         }
 
         private void CaptureLocalPlayerMeshInternal(Projectile projectile, tk2dBaseSprite sprite, ref NetworkProjectile description,
@@ -1738,7 +1854,7 @@ namespace EtgMultiplayer
                 if (tracked != null) { tracked.cachedGunId = sourceId; tracked.gunIdResolved = true; }
                 return sourceId;
             }
-            BeamController beam = projectile.GetComponent<BeamController>();
+            BeamController beam = tracked != null ? tracked.beam : projectile.GetComponent<BeamController>();
             Gun hostGun = beam != null && beam.Gun != null ? beam.Gun : projectile.PossibleSourceGun;
             // Batch 2 (#10): for DuctTape secondary beams (sourceId < 0), reverse-lookup the
             // merged gun whose beam projectile shares sprite.Collection (cached once per beam).
@@ -2115,7 +2231,7 @@ namespace EtgMultiplayer
                 sprite = bleed.vfxExplosion.GetComponent<tk2dBaseSprite>();
                 if (!MatchesBeamAtlas(sprite, spriteId, frame)) return false;
             }
-            entry.Resolved = true;
+            entry.SourceSprite = sprite;
             entry.Collection = sprite.Collection;
             entry.SourceMaterial = sprite.Collection.spriteDefinitions[spriteId].material;
             entry.SourcePrefab = proj;
@@ -2132,10 +2248,12 @@ namespace EtgMultiplayer
         private void EnsureGlobalBeamAtlasIndex()
         {
             if (globalBeamAtlasIndexBuilt) return;
+            if (PickupObjectDatabase.Instance == null || PickupObjectDatabase.Instance.Objects == null
+                || PickupObjectDatabase.Instance.Objects.Count == 0) return;
             globalBeamAtlasIndexBuilt = true;
             globalBeamAtlasPrefabs.Clear();
-            if (PickupObjectDatabase.Instance == null || PickupObjectDatabase.Instance.Objects == null) return;
             HashSet<Projectile> seen = new HashSet<Projectile>();
+            var subBeams = genericBeamAtlasCache.subBeams;
             for (int i = 0; i < PickupObjectDatabase.Instance.Objects.Count; i++)
             {
                 Gun gun = PickupObjectDatabase.Instance.Objects[i] as Gun;
@@ -2149,13 +2267,14 @@ namespace EtgMultiplayer
                 {
                     CollectBeamPrefabsFromModule(gun.DefaultModule, seen);
                 }
-                FireSubBeamSynergyProcessor[] subBeams = gun.GetComponents<FireSubBeamSynergyProcessor>();
-                for (int s = 0; s < subBeams.Length; s++)
+                gun.GetComponents<FireSubBeamSynergyProcessor>(subBeams);
+                for (int s = 0; s < subBeams.Count; s++)
                 {
                     if (subBeams[s] != null && subBeams[s].SubBeamProjectile != null && seen.Add(subBeams[s].SubBeamProjectile))
                         globalBeamAtlasPrefabs.Add(subBeams[s].SubBeamProjectile);
                 }
             }
+            subBeams.Clear();
         }
 
         private void CollectBeamPrefabsFromModule(ProjectileModule mod, HashSet<Projectile> seen)
@@ -2183,7 +2302,7 @@ namespace EtgMultiplayer
 
         // Negative hits are valid only for the UV bounds we actually searched.
         // Keep value fields, not a borrowed frame or its pooled vertex buffer.
-        private static bool BeamAtlasMissMatches(ref GenericBeamAtlasEntry entry, CompatBeamMeshFrame frame)
+        private static bool BeamAtlasMissMatches(ref GenericBeamAtlasEntry.Miss entry, CompatBeamMeshFrame frame)
         {
             int start = (frame.VertexCount / 8) * 4;
             CompatBeamVertex first = frame.Vertices[start];
@@ -2196,12 +2315,11 @@ namespace EtgMultiplayer
                 if (v.V < minV) minV = v.V;
                 if (v.V > maxV) maxV = v.V;
             }
-            bool matches = entry.MissMinU == minU && entry.MissMaxU == maxU
-                && entry.MissMinV == minV && entry.MissMaxV == maxV;
-            entry.MissMinU = minU;
-            entry.MissMaxU = maxU;
-            entry.MissMinV = minV;
-            entry.MissMaxV = maxV;
+            bool matches = entry.MinU == minU && entry.MaxU == maxU && entry.MinV == minV && entry.MaxV == maxV;
+            entry.MinU = minU;
+            entry.MaxU = maxU;
+            entry.MinV = minV;
+            entry.MaxV = maxV;
             return matches;
         }
 
@@ -2211,19 +2329,19 @@ namespace EtgMultiplayer
                 || frame.VertexCount > frame.Vertices.Length) return default(GenericBeamAtlasEntry);
             ulong cacheKey = ((ulong)wireGunId << 16) | spriteId;
             GenericBeamAtlasEntry entry;
-            if (genericBeamAtlasCache.TryGetValue(cacheKey, out entry))
+            if (genericBeamAtlasCache.TryGetValue(cacheKey, out entry) && entry.SourceSprite != null
+                && entry.Collection != null && entry.SourceSprite.Collection == entry.Collection
+                && entry.SourceMaterial != null && entry.SourcePrefab != null)
             {
-                if (ReferenceEquals(entry.Collection, null))
-                {
-                    if (BeamAtlasMissMatches(ref entry, frame)) return entry;
-                }
-                else if (entry.Collection != null && entry.SourceMaterial != null && entry.SourcePrefab != null)
-                {
-                    tk2dSpriteDefinition[] defs = entry.Collection.spriteDefinitions;
-                    if (defs != null && spriteId < defs.Length && SpriteDefMatchesFrameUv(defs[spriteId], frame)
-                        && defs[spriteId].material == entry.SourceMaterial) return entry;
-                }
+                tk2dSpriteDefinition[] defs = entry.Collection.spriteDefinitions;
+                if (defs != null && spriteId < defs.Length && SpriteDefMatchesFrameUv(defs[spriteId], frame)
+                    && defs[spriteId].material == entry.SourceMaterial) return entry;
             }
+            var misses = genericBeamAtlasCache.misses;
+            int slot = (wireGunId ^ spriteId) % misses.Length;
+            var miss = misses[slot];
+            if (miss.Key == cacheKey && Time.unscaledTime < miss.RetryAt && BeamAtlasMissMatches(ref miss, frame))
+                return default(GenericBeamAtlasEntry);
 
             int localGunId = pickupWireMap != null ? pickupWireMap.FromWirePickupId(wireGunId) : -1;
             Gun gun = localGunId >= 0 ? PickupObjectDatabase.GetById(localGunId) as Gun : null;
@@ -2275,15 +2393,18 @@ namespace EtgMultiplayer
                 }
 
                 // L2: Derived synergy / sub-beam components on the gun
-                FireSubBeamSynergyProcessor[] subBeams = gun.GetComponents<FireSubBeamSynergyProcessor>();
-                for (int s = 0; s < subBeams.Length; s++)
+                var subBeams = genericBeamAtlasCache.subBeams;
+                gun.GetComponents<FireSubBeamSynergyProcessor>(subBeams);
+                for (int s = 0; s < subBeams.Count; s++)
                 {
                     if (subBeams[s] != null && TryExtractAtlasFromProjectile(subBeams[s].SubBeamProjectile, spriteId, frame, out entry))
                     {
+                        subBeams.Clear();
                         genericBeamAtlasCache[cacheKey] = entry;
                         return entry;
                     }
                 }
+                subBeams.Clear();
             }
 
             // L3: Lazy global beam atlas index (only built on L1/L2 miss)
@@ -2298,12 +2419,14 @@ namespace EtgMultiplayer
             }
 
             // L4: White 4x4 fallback for this sample only.
-            entry = default(GenericBeamAtlasEntry);
-            entry.Resolved = true;
-            BeamAtlasMissMatches(ref entry, frame);
-            if (genericBeamAtlasCache.Count < 256)
-                genericBeamAtlasCache[cacheKey] = entry;
-            return entry;
+            if (globalBeamAtlasIndexBuilt && pickupWireMap != null)
+            {
+                miss.Key = cacheKey;
+                miss.RetryAt = Time.unscaledTime + 0.5f;
+                BeamAtlasMissMatches(ref miss, frame);
+                misses[slot] = miss;
+            }
+            return default(GenericBeamAtlasEntry);
         }
 
         private Projectile ResolveGenericBeamProjectileForDispersal(CompatBeamMeshFrame frame)
@@ -2806,6 +2929,7 @@ namespace EtgMultiplayer
                     ReturnPlayerMeshFrame(frame);
                     return false;
                 }
+                frame.sourceSprite = source;
                 RentFrameVertexArrays(frame, h.total);
                 frame.receivedMask = 0UL;
                 frame.totalChunks = totalChunks;
@@ -2940,7 +3064,6 @@ namespace EtgMultiplayer
                 if (pooled != null && pooled.renderer != null && pooled.mesh != null)
                 {
                     pooled.frame = null;
-                    pooled.cachedSourceSprite = null;
                     pooled.sourceMaterial = null;
                     pooled.cachedVertexCount = 0;
                     pooled.cachedPattern = -1;
@@ -2959,11 +3082,11 @@ namespace EtgMultiplayer
             if (!CanCreateEnemyDummies() || remote == null || remote.frame == null) return;
             EnsureMeshShaderProps();
             PlayerMeshFrame frame = remote.frame;
-            tk2dBaseSprite source = remote.cachedSourceSprite;
+            tk2dBaseSprite source = frame.sourceSprite;
             if (source == null || source.Collection == null || frame.shot.spriteId >= source.Collection.spriteDefinitions.Length)
             {
                 source = ResolvePlayerMeshSprite(frame);
-                remote.cachedSourceSprite = source;
+                frame.sourceSprite = source;
             }
             if (source == null || source.Collection == null || frame.shot.spriteId >= source.Collection.spriteDefinitions.Length) return;
             Material sourceMaterial = source.Collection.spriteDefinitions[frame.shot.spriteId].material;
@@ -3048,13 +3171,18 @@ namespace EtgMultiplayer
             if (!remote.renderer.enabled && !remote.isPersistentBeam)
             {
                 TrailController trail = source.GetComponent<TrailController>();
+                if (!ReferenceEquals(remote.trailParticles, trail))
+                {
+                    remote.trailParticles = trail;
+                    remote.trailEmitted = 0;
+                }
+                remote.trailLimit = 0;
                 if (trail != null && trail.UsesDispersalParticles && trail.DispersalParticleSystemPrefab != null)
                 {
                     float length = 0f;
                     for (int index = 0; index < vertexCount; index += 4)
                         length += 0.5f * Vector3.Distance(frame.vertices[index] + frame.vertices[index + 2],
                             frame.vertices[index + 1] + frame.vertices[index + 3]);
-                    remote.trailParticles = trail;
                     remote.trailLimit = Mathf.CeilToInt(length * trail.DispersalDensity);
                 }
             }
@@ -3160,7 +3288,7 @@ namespace EtgMultiplayer
                 local.queuedBytes = 0;
             }
             ReturnSendQueueBuffers(local);
-            localPlayerMeshes.Unregister(filter, local.projectile);
+            localPlayerMeshes.Unregister(filter, local);
             if (local.trackedBeam != null && recycledBeamMeshes.Count < MaxLiveBeamChildren)
             {
                 local.projectile = null;
@@ -3196,19 +3324,17 @@ namespace EtgMultiplayer
             // #304 P2 F1: the trail-sprite memo must be invalidated before ANY early return, so a
             // pooled projectile that owns no registered local mesh still cannot keep a stale memo
             // (counter: PerfP2ReuseInvalidations in PerfP2Receipt).
-            for (int i = startingTrails.Count - 1; i >= 0; --i)
-                if (ReferenceEquals(startingTrails[i].projectile, projectile))
-                { startingTrails[i].closed = true; startingTrails.RemoveAt(i); }
-            foreach (var pair in localPlayerTrails)
-                if (ReferenceEquals(pair.Value.projectile, projectile)) pair.Value.originalEnded = true;
+            startingTrails.EndBorrow(projectile);
+            localPlayerTrails.owners.EndBorrow(projectile);
             if (perfP2Patched) PerfP2ForgetTrailSprites(projectile);
-            if (!localPlayerMeshes.HasOwner(projectile)) return;
-            scratchMeshSnapshot.Clear();
-            foreach (KeyValuePair<MeshFilter, LocalPlayerMesh> entry in localPlayerMeshes) scratchMeshSnapshot.Add(entry);
-            foreach (KeyValuePair<MeshFilter, LocalPlayerMesh> pair in scratchMeshSnapshot)
-                if (ReferenceEquals(pair.Value.projectile, projectile)
-                    && !(SameTrailBinding(pair.Value.trail, pair.Key, pair.Value) && pair.Value.trail.component != null))
-                    ForgetLocalPlayerMesh(pair.Key);
+            var local = localPlayerMeshes.First(projectile);
+            while (local != null)
+            {
+                var next = local.nextOwned;
+                if (!(SameTrailBinding(local.trail, local.ownerFilter, local) && local.trail.component != null))
+                    ForgetLocalPlayerMesh(local.ownerFilter);
+                local = next;
+            }
         }
 
         private bool HandlePlayerMeshEnds(byte[] packet, out PlayerShotOwnerLease lease)
@@ -3322,7 +3448,6 @@ namespace EtgMultiplayer
                 ReturnPlayerMeshFrame(remote.frame);
                 remote.frame = null;
             }
-            remote.cachedSourceSprite = null;
             remote.sourceMaterial = null;
             remote.trailParticles = null;
             remote.trailLimit = remote.trailEmitted = 0;
@@ -3800,6 +3925,7 @@ namespace EtgMultiplayer
                 }
                 DestroyPlayerMeshVisual(r);
             }
+            scratchTeammateMeshSnapshot.Clear();
             while (remoteBeamVisualPool.Count > 0)
                 DestroyPlayerMeshVisual(remoteBeamVisualPool.Pop());
             foreach (Material sharedMat in sharedBeamMaterialPool.Values)
@@ -3813,6 +3939,8 @@ namespace EtgMultiplayer
                 local.hasSignature = false;
             }
             localPlayerMeshes.Reset();
+            scratchMeshSnapshot.Clear();
+            scratchTrailSnapshot.Clear();
             localBeamRegistry.Clear();
             recycledBeamMeshes.Clear();
             liveBeamSprites.Clear();

@@ -8,24 +8,49 @@ namespace EtgMultiplayer
         internal const int HeaderBytes = 104, CompressedHeaderBytes = HeaderBytes + 4, ChunkBytes = 896;
         private const int MinimumRawBytes = 256, MaximumRatio = 64;
 
+        private static long WireCost(long length, int header)
+        {
+            return length + ((length - 1) / ChunkBytes + 1) * header;
+        }
+
         internal static bool ValidLengths(int storedLength, int rawLength, int maximum)
         {
             if (storedLength <= 0 || rawLength < MinimumRawBytes || rawLength > maximum
                 || storedLength >= rawLength || rawLength > (long)storedLength * MaximumRatio) return false;
-            long oldCost = rawLength + ((rawLength - 1L) / ChunkBytes + 1) * HeaderBytes;
-            long newCost = storedLength + ((storedLength - 1L) / ChunkBytes + 1) * CompressedHeaderBytes;
-            return newCost * 100 <= oldCost * 88;
+            return WireCost(storedLength, CompressedHeaderBytes) * 100 <= WireCost(rawLength, HeaderBytes) * 88;
         }
+
+        private sealed class TrialOutput : MemoryStream
+        {
+            internal long budget;
+            internal bool exceeded;
+
+            public override void Write(byte[] buffer, int offset, int count)
+            {
+                if (exceeded) return;
+                long length = Position + count;
+                if (WireCost(length, CompressedHeaderBytes) > budget)
+                {
+                    exceeded = true;
+                    return;
+                }
+                if (length > Capacity) Capacity = (int)Math.Min(budget, Math.Max(length, Capacity * 2L));
+                base.Write(buffer, offset, count);
+            }
+        }
+
+        [ThreadStatic] private static TrialOutput trial;
 
         internal static byte[] TryCompress(byte[] raw, int maximum)
         {
             if (raw == null || raw.Length < MinimumRawBytes || raw.Length > maximum) return null;
-            using (var output = new MemoryStream())
-            {
-                using (var deflate = new DeflateStream(output, CompressionMode.Compress, true))
-                    deflate.Write(raw, 0, raw.Length);
-                return ValidLengths((int)output.Length, raw.Length, maximum) ? output.ToArray() : null;
-            }
+            TrialOutput output = trial ?? (trial = new TrialOutput());
+            output.SetLength(0);
+            output.exceeded = false;
+            output.budget = WireCost(raw.Length, HeaderBytes) * 88 / 100;
+            using (var deflate = new DeflateStream(output, CompressionMode.Compress, true))
+                deflate.Write(raw, 0, raw.Length);
+            return !output.exceeded && ValidLengths((int)output.Length, raw.Length, maximum) ? output.ToArray() : null;
         }
 
         // Hold the last byte back until the inflater requests more input. An end before it is

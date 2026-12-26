@@ -2,11 +2,7 @@
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'Run this offline test with pwsh 7 or later.' }
 $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
-function Source([string]$name) {
-    $item = @(Get-ChildItem -LiteralPath (Join-Path $root src) -Filter "EtgMultiplayer$name.cs" -File -Recurse)
-    if ($item.Count -ne 1) { throw "Missing or ambiguous $name" }
-    [IO.File]::ReadAllText($item[0].FullName)
-}
+. (Join-Path $PSScriptRoot '../../support/t3/Session/HighLockSources.ps1') (Join-Path $root 'src')
 function Extract([string]$text, [string]$pattern) {
     $found = [regex]::Matches($text, '(?ms)' + $pattern)
     if ($found.Count -ne 1) { throw "Expected one match for $pattern, got $($found.Count)" }
@@ -15,14 +11,11 @@ function Extract([string]$text, [string]$pattern) {
 function Member([string]$text, [string]$name) {
     Extract $text ("^        (?:private|public|partial) [^\r\n(]*\b$name\b[^;{]*\r?\n        \{.*?^        \}")
 }
-$environment = & (Join-Path $PSScriptRoot '../../../tools/extract_product_members.ps1') -Source (Join-Path $PSScriptRoot '../../../src') -Domain Environment
+$environment = Source Environment
 $world = Source 'WorldLoot'
 $rainbow = Source 'RainbowLoot'
-$pickups = Source 'Pickups'
-$creation = Extract (Member $pickups 'CreateOwnedSharedPickup') 'DebrisObject debris;.*?finally \{ pickupsLocalState\.spawn\.Clear\(\); \}'
-if ((Member $world 'BossPedestalContentsPostfix') -notmatch 'plugin\.TryRememberPersonalLootTemplate\(template\);' -or
-    $pickups -notmatch 'if \(!IsClient && IsPendingPersonalLoot\(pickup\)\) return false;') {
-    throw 'Pedestal eviction or host pending guard wiring changed'
+if ((Member $world 'BossPedestalContentsPostfix') -notmatch 'plugin\.TryRememberPersonalLootTemplate\(template\);') {
+    throw 'Pedestal eviction wiring changed'
 }
 $npc = Source 'NpcPersonalRewards'
 $dedup = Source 'PersonalLootDedup'
@@ -40,6 +33,15 @@ if ($open -match '__instance\.contents\s*=' -or
     throw 'Rat chest authority or lifecycle wiring changed'
 }
 $members = @(
+    Get-T3Members Pickups 'NetPickup SharedKeyChimeClaim PickupOutcome LocalDrop PendingDrop PickupsLocalState pickupsLocalState
+        spawningSharedPickup netPickupsByObject netPickupsById pendingLocalDrops pendingDrops retiredPickupObjects
+        RegisterOwnedHostPickup CreateOwnedSharedPickup TrackPickup FilterEquipmentPickup CommitHostPickup UnregisterPickup
+        pickupOutcomes pickupOutcomeCapacityGate RecordHostPickupOutcome BroadcastPickupOutcome
+        MsgPickupSpawn MsgPickupRemove PickupHeaderSize PickupSpawnLength PickupWireBytes BuildPickupMessage IsCompletePickupStatePacket
+        TickSharedPickups pickupSnapshotTimer scratchPickupSnapshot pickupOutcomeCursor PickupRetryInterval PickupOutcomeSweepPerTick
+        DeferredPickupOutcomesPerFrame pendingPickupSpawns'
+    Get-T3Members PickupState 'PickupState MaxPickupStateBytes PickupStateMinimum PickupStateEncodedSize TryMetronomeGun TryMetronomeLayout EncodePickupStateCore'
+    Get-T3Members CoinAttract PublishPickupDefinition
     foreach ($name in 'RatChestInteractTranspiler','ShouldReplaceWholeRatChest','FixedRatChestPiece',
         'PrepareRatChestBeforeClientOpen','SelectRatChestDuplicateTable') { Member $environment $name }
     (Member $npc 'NpcPersonalChestSpewLoot').Replace('public static', 'private static')
@@ -52,14 +54,23 @@ $members = @(
         'RollPersonalRewardState') { Member $world $name }
     Extract $world '        private readonly Dictionary<Chest, int> pendingRatChests = [^\r\n]+\r?\n        private readonly Dictionary<PickupObject, PersonalLootTemplate> ratChestDrops = [^\r\n]+'
 ) -join [Environment]::NewLine
+$sharing = Get-T3Member CoinAttract SharingPort
+$adapter = foreach ($name in 'Host','Owner','Pedestal','Definition') { (Get-T3Node $sharing $name SharingPort).ToString() }
 
 $members = $members.Replace('.environmentState.replayingEnvironment','.replayingEnvironment')
 $remember = $remember.Replace('.environmentState.replayingEnvironment','.replayingEnvironment')
 $code = @"
 using System;
+using System.IO;
+using System.Linq;
+using System.Text;
 using System.Reflection;
 using System.Reflection.Emit;
+using Port = EtgMultiplayer.EtgMultiplayerPlugin.CurrencyClaimPort;
 $rules
+$([IO.File]::ReadAllText((Source-File 'PickupWire.cs')))
+$(Source SharedPickupSpawnScopeCore)
+$(Source PickupOutcomeCapacityGateCore)
 $($counters.Substring($counters.IndexOf('namespace EtgMultiplayer')))
 $($pickupIdentity.Substring($pickupIdentity.IndexOf('namespace EtgMultiplayer')))
 namespace UnityEngine {
@@ -85,7 +96,11 @@ $members
             public CodeInstruction MoveLabelsFrom(CodeInstruction i) { return this; }
             public CodeInstruction MoveBlocksFrom(CodeInstruction i) { return this; }
         }
-        class Vector3 {} class Vector2 { public static Vector2 zero = new Vector2(); }
+        class Vector3 {} class Vector2 {
+            public static Vector2 zero = new Vector2(); public float x,y;
+            public RoomHandler GetAbsoluteRoom() { return null; }
+        }
+        class RoomHandler {} class Renderer {}
         class Quaternion { public static object identity = new object(); }
         class Time { public static float unscaledTime=1; }
         class RewardPedestal {}
@@ -104,7 +119,7 @@ $members
             public GenericLootTable GunsLootTable = new GenericLootTable { id=801 };
             public GenericLootTable ItemsLootTable = new GenericLootTable { id=802 };
         }
-        class ChestData { public int BossMasteryTokenItemId; }
+        class ChestData { public int BossMasteryTokenItemId; public object data; }
         class GameManager {
             public static GameManager Instance; public static bool HasInstance = true;
             public RewardManager RewardManager = new RewardManager(); public ChestData Dungeon;
@@ -120,6 +135,8 @@ $members
         class Transform { public Vector2 position = new Vector2(); }
         class PickupObject {
             public int PickupObjectId; public Transform transform = new Transform();
+            public bool IsBeingSold, IgnoredByRat, ClearIgnoredByRatFlagOnPickup;
+            public T GetComponentInParent<T>() where T:class { return null; }
             public GameObject gameObject { get { return new GameObject { pickup=this }; } }
             public int GetInstanceID() { return GetHashCode(); }
         }
@@ -129,9 +146,9 @@ $members
         }
         class PassiveItem : PickupObject {} class PlayerItem : PickupObject {}
         class GunInventory { public List<Gun> AllGuns = new List<Gun>(); }
-        class Health { public bool HasCrest; }
+        class Health { public bool HasCrest, IsDead; }
         class PlayerController {
-            public GunInventory inventory = new GunInventory(); public Health healthHaver;
+            public GunInventory inventory = new GunInventory(); public Health healthHaver = new Health(); public bool IsGhost;
             public List<PassiveItem> passiveItems = new List<PassiveItem>();
             public List<PlayerItem> activeItems = new List<PlayerItem>();
             public bool HasPickupID(int id) {
@@ -147,6 +164,7 @@ $members
         }
         class DebrisObject {
             public PickupObject pickup;
+            public bool Static=true; public Action OnGrounded; public GameObject gameObject = new GameObject();
             public T GetComponentInChildren<T>() where T:class { return pickup as T; }
         }
         static class LootEngine {
@@ -158,7 +176,7 @@ $members
                 return items.ConvertAll(i => new DebrisObject { pickup=i.pickup });
             }
         }
-        class NpcPersonalRewardSource { public PlayerController player; }
+        class NpcPersonalRewardSource { public PlayerController player; public Guid owner; }
         static PlayerController npcPersonalSpawnPlayer;
         static NpcPersonalRewardSource NpcPersonalSource(Chest c) { return null; }
         static void TrackNpcWinchesterChestLoot(Chest c, int n, List<DebrisObject> d) {}
@@ -166,10 +184,6 @@ $members
             public RainbowLootGroup(Guid selected) { selectedOwners.Add(selected); }
             $(Extract $rainbow '^        private readonly HashSet<Guid> selectedOwners = [^;]+;')
             $(Extract $rainbow '^        internal bool HasSelected\(Guid owner\).*?^        \}')
-        }
-        class PickupState {
-            public int pickupId, ammo; public byte kind; public float bonusCurse;
-            public PickupState CopyForAcquisition() { return (PickupState)MemberwiseClone(); }
         }
         class PickupObjectDatabase {
             public static PickupObject GetById(int id) {
@@ -181,7 +195,6 @@ $members
         static PickupState CapturePickupState(PickupObject p) {
             return new PickupState { pickupId=p.PickupObjectId, kind=EquipmentKind(p) };
         }
-        class NetPickup { public RainbowLootGroup rainbowGroup; }
         const int MaxPeers=3;
         static EtgMultiplayerPlugin Instance;
         bool sessionStarted=true, IsClient, replayingEnvironment, failHostOnce, hostRetired;
@@ -194,50 +207,156 @@ $members
         Dictionary<int, HashSet<int>> personalSlotSeenPickups = new Dictionary<int, HashSet<int>>();
         Dictionary<string, Dictionary<int,int>> personalRewardRolls = new Dictionary<string, Dictionary<int,int>>();
         List<PersonalLootTemplate> personalLootTemplates = new List<PersonalLootTemplate>();
-        Dictionary<int, NetPickup> netPickupsByObject = new Dictionary<int, NetPickup>();
         int RollRewardPickupId(PickupState s, int slot, string token, Dictionary<int,int> rolls) { return 803; }
         bool IsOwnedOrNonGroundPickup(PickupObject p) { return false; }
         Guid participantId { get { return ParticipantForSlot(0); } }
-        $(& (Join-Path $PSScriptRoot '../World/test_v8_r1_shared_pickup_spawn_scope.ps1') -ProjectionOnly)
         void LogPickupStateBlockThrottled(PickupObject pickup) {}
         bool IsOrdinarySharedKey(PickupObject item) { return item.PickupObjectId == 67 || item.PickupObjectId == 147; }
         string throwOnCreate;
-        void ApplyPickupState(Gun gun, PickupState state, bool remote) {}
+        void ApplyPickupState(PickupObject item, PickupState state, bool remote) {}
         DebrisObject NativeCreate(PickupObject pickup, string method) {
+            if (failHostOnce) { failHostOnce=false; return null; }
             if (throwOnCreate==method) {
                 throwOnCreate=null;
                 var template=personalLootTemplates[0];
                 Check(spawningSharedPickup && IsPendingPersonalLoot(template.original),method+" exposed original during creation");
                 RegisterPersonalWorldLoot(template.original,template.state,false);
                 MaterializePersonalLoot(template,0);
-                Check(personalLootTemplates.Count==1 && drops.Count==0,method+" duplicated on re-entry");
+                Check(personalLootTemplates.Count==1 && netPickupsById.Count==0,method+" duplicated on re-entry");
                 throw new InvalidOperationException("injected "+method);
             }
             return new DebrisObject { pickup=pickup };
         }
-        bool HasHostPickupCapacity() { return true; }
+        bool capacity=true;
+        bool HasHostPickupCapacity(bool replacing=false) { return capacity; }
         bool TryPersonalPedestalPosition(PersonalLootTemplate t, out Vector2 position) { position=null; return false; }
         NetPickup CreatePedestalPickup(int id, PickupState s, Vector2 v, Guid owner, byte k, RewardPedestal p) { throw new Exception(); }
         void LogBoth(string text) {} string ParticipantSlots() { return ""; }
-        void PublishPickupDefinition(NetPickup p) {}
-        void DestroyGroundPickup(PickupObject p, string why) { hostRetired=true; }
-        int lastSlot=3;
+        void DestroyGroundPickup(PickupObject item, string why, DebrisObject debris=null) { hostRetired=true; }
+        int lastSlot;
         Guid ParticipantForSlot(int slot) { return slot>lastSlot ? Guid.Empty : new Guid(slot+1,0,0,new byte[8]); }
-        Dictionary<Guid,int> drops = new Dictionary<Guid,int>();
-        int Drop(int slot) { return drops[ParticipantForSlot(slot)]; }
-        void RegisterOwnedHostPickup(int id, PickupObject p, Guid owner, RainbowLootGroup group) { drops.Add(owner,id); }
-        NetPickup CreateOwnedSharedPickup(int id, PickupState state, Vector2 position, Guid owner) {
-            if (owner==ParticipantForSlot(0) && failHostOnce) { failHostOnce=false; return null; }
-            var source=PickupObjectDatabase.GetById(state.pickupId);
-            $creation
-            if (debris==null) return null;
-            drops.Add(owner,debris.pickup.PickupObjectId);
-            return new NetPickup();
+        NetPickup Entry(int slot) { return netPickupsById.Values.Single(entry=>entry.owner==ParticipantForSlot(slot)); }
+        int Drop(int slot) { return Entry(slot).pickup.PickupObjectId; }
+
+        class MetronomeItem : PickupObject {
+            public void MidGameSerialize(List<object> values) {}
+            public void MidGameDeserialize(List<object> values) {}
+        }
+        class CompatPickupWireMap {
+            $(Get-T3Members CompatWireMap 'FirstExternal GroundExternalIdFlag GroundExternalGunLinkFlag CatalogStamp toWire localGuns ToWirePickupId' CompatPickupWireMap)
+            public CompatPickupWireMap() {
+                foreach (int id in new[]{626,662,663,667,700,801,802,803}) toWire.Add(id,id);
+            }
+        }
+        CompatPickupWireMap pickupWireMap = new CompatPickupWireMap();
+        static bool IsFinite(float value) { return !float.IsNaN(value) && !float.IsInfinity(value); }
+        const byte ProtocolRevision=255;
+        const uint Magic=0x4D475445;
+        const float PeerTimeout=10;
+        internal class Peer { public Guid participantId; public int assignedSlot,handle; public float lastRx; }
+        Dictionary<int,Peer> peers = new Dictionary<int,Peer>(), participants = new Dictionary<int,Peer>();
+        void JoinThrough(int slot) {
+            while (lastSlot<slot) {
+                int seat=++lastSlot;
+                peers.Add(seat, new Peer { assignedSlot=seat, participantId=ParticipantForSlot(seat), handle=100+seat });
+            }
+        }
+        internal struct CurrencyClaimPort {
+            readonly EtgMultiplayerPlugin owner;
+            internal CurrencyClaimPort(EtgMultiplayerPlugin plugin) { owner=plugin; }
+            internal const float PeerTimeout=EtgMultiplayerPlugin.PeerTimeout;
+            internal Dictionary<int,Peer> Peers { get { return owner.peers; } }
+            internal void SendWorldPacket(byte[] packet, int target) { owner.outbound.Add(Tuple.Create(target,packet)); }
+        }
+        interface PickupPort<T> {
+            CurrencyClaimPort Host { get; }
+            Guid Owner(T entry);
+            byte Pedestal(T entry);
+            byte[] Definition(T entry);
+        }
+        struct SharingPort : PickupPort<NetPickup> {
+            readonly EtgMultiplayerPlugin p;
+            internal SharingPort(EtgMultiplayerPlugin plugin) { p=plugin; }
+            $($adapter -join [Environment]::NewLine)
+        }
+        class CurrencyClaimCoordinator {
+            $(Get-T3Members CurrencyClaims PublishPickupDefinition CurrencyClaimCoordinator)
+        }
+        readonly CurrencyClaimCoordinator CurrencyClaims = new CurrencyClaimCoordinator();
+        readonly List<Tuple<int,byte[]>> outbound = new List<Tuple<int,byte[]>>();
+        void CheckSpawn(int slot, int expectedId) {
+            var entry=Entry(slot);
+            Check(entry.netId>0 && netPickupsById[entry.netId]==entry && netPickupsByObject[entry.pickup.GetInstanceID()]==entry
+                && entry.state.pickupId==expectedId && entry.pickupObjectId==expectedId && Drop(slot)==expectedId,"tracked pickup slot "+slot);
+            byte[] packet=outbound.Single(send=>send.Item1==100+slot).Item2;
+            var owner=new byte[16]; Array.Copy(packet,24,owner,0,16);
+            Check(IsCompletePickupStatePacket(packet) && packet[4]==PickupWire.Spawn && packet[22]==0 && packet[23]==0
+                && BitConverter.ToInt32(packet,8)==entry.netId && new Guid(owner)==entry.owner
+                && BitConverter.ToUInt16(packet,PickupWire.HeaderSize)==expectedId
+                && packet[PickupWire.HeaderSize+2]==EquipmentKind(entry.pickup),"wrong outbound pickup slot "+slot);
+        }
+
+        bool hosting=true, verboseLogs, ClientRecoveryBlocked, CheckpointLocalBlocked, localDowned, settlementPending, settlementFinalized;
+        int myFloor, mySlot, directPrefabGrantDepth;
+        class EmptyBottleItem : PickupObject {}
+        class CurrencyPickup : PickupObject {}
+        class KeyBulletPickup : PickupObject { public bool IsRatKey; }
+        static FieldInfo KeyPickedUpField;
+        static class sharedKeyTransactionIds { public static long Allocate() { throw new Exception(); } }
+        static class sharedKeysLocalState {
+            public static class sharedKeyBottleBook {
+                public static bool Drop(long source,long tx,Guid owner,long next) { throw new Exception(); }
+                public static void Award(long source,Guid owner) { throw new Exception(); }
+            }
+            public static HashSet<EmptyBottleItem> sharedKeyBottles=new HashSet<EmptyBottleItem>();
+        }
+        void MarkFloorLootSummaryDirty() {}
+        bool ShouldAllowHostRatTheft(NetPickup entry) { return false; }
+        void AlignSharedPickup(NetPickup entry) {}
+        void DetachPickupInteraction(PickupObject pickup) {}
+        bool IsOpenedSecretRoom(RoomHandler room) { return false; }
+        bool IsSecretRoom(RoomHandler room) { throw new Exception(); }
+        void RecordClientSecretRoomSpawn(Vector2 position,int id) { throw new Exception(); }
+        void CleanupClientSecretRoomPrePlacedDuplicates(Vector2 position,int id,PickupObject pickup) { throw new Exception(); }
+        void TickNpcRewardDelivery() {}
+        void TickPedestalViews() {}
+        bool CanCreateEnemyDummies() { return true; }
+        void FinishReplacedDrop(int instance, LocalDrop drop) { throw new Exception(); }
+        void DrainDeferredPickupOutcomes(int limit) { throw new Exception(); }
+        void TickPendingDropRetracts() { throw new Exception(); }
+        void TickPendingDrops() { throw new Exception(); }
+        void RetryOwnerRoomClearDrops() { throw new Exception(); }
+        void DrainPendingPickupSpawns() { throw new Exception(); }
+        void SendPickupShare(NetPickup entry) { throw new Exception(); }
+        void SendPickupClaim(NetPickup entry) { throw new Exception(); }
+        void RememberSharedKeyChimeClaim(NetPickup entry,PlayerController player) { throw new Exception(); }
+        void ResetCoinPickupLatch(CurrencyPickup pickup) { throw new Exception(); }
+        NpcPersonalRewardSource NpcPersonalSource(PickupObject pickup) { return null; }
+        bool CanUseLocalNpc(PlayerController player) { throw new Exception(); }
+        void NpcRewardPickupGate(PickupObject pickup,ref bool blocked) {}
+        void FilterAuthorizedNpcPickup(PickupObject pickup,PlayerController player,ref bool handled) {}
+        void ReclaimUnsentDrop(int operation, PendingDrop drop,PlayerController player) { throw new Exception(); }
+        bool CanCollectWorldConsumable(PickupObject pickup,PlayerController player) { throw new Exception(); }
+        KeyBulletPickup OrdinarySharedKey(PickupState state,PickupObject pickup) { return null; }
+        bool CreditSharedKeyPickup(int id,KeyBulletPickup pickup) { throw new Exception(); }
+        void NoteSharedKeyCollected() { throw new Exception(); }
+        void NotifyHostPickupClaimedForRatTheft(NetPickup entry,byte slot) {}
+        void ApplySpreadAmmoTeammateShare() { throw new Exception(); }
+        void CommitNpcRewardPickup(PickupObject pickup) {}
+        void PlaySharedGroundKeyPickupChime() { throw new Exception(); }
+        void CommitRainbowChoice(NetPickup entry) {}
+        void RetirePedestalView(NetPickup entry) { throw new Exception(); }
+        void SendPickupOutcomePacket(byte[] packet,Peer peer) {}
+        HashSet<PickupState> pickupAcquisitions=new HashSet<PickupState>();
+        List<PickupObject> acquired=new List<PickupObject>();
+        bool TryAcquireSharedPickup(PickupState state,PickupObject pickup,PlayerController player) {
+            acquired.Add(pickup); return true;
         }
 
         static void Check(bool ok, string name) { if (!ok) throw new Exception(name); }
-        static EtgMultiplayerPlugin Start(int hostId, int p2, int p4) {
+        static EtgMultiplayerPlugin Start(int hostId, int p2, int p4, int through=3) {
             var p = Instance = new EtgMultiplayerPlugin();
+            p.JoinThrough(through);
             var gm = GameManager.Instance = new GameManager();
             if (hostId==626) gm.PrimaryPlayer.inventory.AllGuns.Add(new Gun { PickupObjectId=hostId });
             else if (hostId==662) gm.PrimaryPlayer.activeItems.Add(new PlayerItem { PickupObjectId=hostId });
@@ -286,11 +405,11 @@ $members
             var owner=p.ParticipantForSlot(slot);
             string label=failure+" slot "+slot;
             int draws=failure==RollFailure.UnusableDraws ? 2 : failure==RollFailure.RollException ? 1 : 0;
-            Check(!p.drops.ContainsKey(owner) && !template.materializedOwners.Contains(owner) &&
+            Check(!p.netPickupsById.Values.Any(entry=>entry.owner==owner) && !template.materializedOwners.Contains(owner) &&
                 !template.ratRewards.ContainsKey(owner),label+" finalized a failed roll");
             Check(!p.hostRetired && p.Drop(3)==piece && loot.rolls==draws,label+" affected another copy");
             p.BackfillPersonalLootForLateJoins();
-            Check(loot.rolls==draws && !p.drops.ContainsKey(owner),label+" retried every frame");
+            Check(loot.rolls==draws && !p.netPickupsById.Values.Any(entry=>entry.owner==owner),label+" retried every frame");
 
             // Once confirmed, losing an equipment report must not turn a retry into an exact copy.
             gm.PrimaryPlayer=primary;
@@ -330,7 +449,7 @@ $members
                 Check(error.Message=="injected "+method,"unexpected creation error");
             } finally { UnityEngine.Random.value=0.25f; }
             var t=p.personalLootTemplates[0];
-            Check(!p.spawningSharedPickup && !p.hostRetired && p.drops.Count==0 &&
+            Check(!p.spawningSharedPickup && !p.hostRetired && p.netPickupsById.Count==0 &&
                 !t.materializedOwners.Contains(p.participantId) && p.IsPendingPersonalLoot(t.original) &&
                 t.ratRewards[p.participantId].pickupId==replacement,method+" did not remain pending");
             Pressure(p,t);
@@ -373,7 +492,7 @@ $members
             var chest=p.Open(667,true,true);
             p.BackfillPersonalLootForLateJoins();
             Check(p.ratChestDrops.Count==1 && p.personalLootTemplates[0]==oldest &&
-                p.personalLootTemplates.Count==PersonalLootTemplateCapacity && p.drops.Count==0,
+                p.personalLootTemplates.Count==PersonalLootTemplateCapacity && p.netPickupsById.Count==0,
                 "overflow displaced a pending retry or exceeded cap");
             PickupObject original=new List<PickupObject>(p.ratChestDrops.Keys)[0];
             Check(p.IsPendingPersonalLoot(original),"overflow original exposed");
@@ -383,17 +502,63 @@ $members
                 && p.ratChestDrops.Count==0 && !p.IsPendingPersonalLoot(original) && p.hostRetired &&
                 p.Drop(0)==801 && chest.lootTable.rolls==1,"overflow did not recover");
         }
+        static void CheckPublication() {
+            var host=Start(0,667,0,1);
+            host.pickupWireMap=null;
+            var chest=host.Open(667,true,true);
+            var first=host.Entry(1);
+            Check(host.outbound.Count==0 && first.pickupObjectId==801 && host.netPickupsById.Count==2,
+                "missing wire map must leave a tracked, unpublished pickup");
+            host.pickupWireMap=new CompatPickupWireMap();
+            host.BackfillPersonalLootForLateJoins();
+            Check(host.outbound.Count==0,"backfill duplicated a tracked pickup");
+            host.TickSharedPickups(1f);
+            host.TickSharedPickups(0f);
+            Check(host.Entry(1)==first && host.outbound.Count==1,"snapshot did not retry original definition once");
+            host.CheckSpawn(1,801);
+            host.JoinThrough(3);
+            host.BackfillPersonalLootForLateJoins();
+            host.BackfillPersonalLootForLateJoins();
+            Check(host.netPickupsById.Count==4 && host.outbound.Count==3 && chest.lootTable.rolls==1,"late join publication");
+            host.CheckSpawn(1,801); host.CheckSpawn(2,667); host.CheckSpawn(3,667);
+        }
+        static void CheckPickupGate() {
+            var host=Start(0,0,0,1);
+            var player=GameManager.Instance.PrimaryPlayer;
+            host.capacity=false;
+            host.Open(667,true,true);
+            var original=host.personalLootTemplates.Single().original;
+            Check(!host.FilterEquipmentPickup(original,player),"pending original reached native pickup");
+            host.directPrefabGrantDepth=1;
+            Check(!host.FilterEquipmentPickup(original,player),"direct grant bypassed pending original");
+            host.directPrefabGrantDepth=0;
+            Check(host.acquired.Count==0 && host.retiredPickupObjects.Count==0 && !host.hostRetired
+                && host.pickupOutcomes.Count==0 && host.netPickupsById.Count==0,"pending pickup changed ownership");
+            Check(host.FilterEquipmentPickup(PickupObjectDatabase.GetById(700),player),"unrelated pickup blocked");
+            host.capacity=true;
+            host.BackfillPersonalLootForLateJoins();
+            var own=host.Entry(0); var other=host.Entry(1);
+            Check(own.pickup==original && !host.FilterEquipmentPickup(other.pickup,player) && !other.claimed
+                && host.acquired.Count==0 && !host.hostRetired && host.retiredPickupObjects.Count==0
+                && host.pickupOutcomes.Count==0 && host.netPickupsByObject.Count==2,"pending or foreign pickup consumed");
+            Check(!host.FilterEquipmentPickup(original,player) && host.acquired.Single()==original && own.claimed
+                && host.pickupOutcomes[own.netId].winner==host.participantId && host.retiredPickupObjects.Contains(original.GetInstanceID())
+                && host.netPickupsById.Values.Single()==other,"owner pickup not committed exclusively");
+            Check(!host.FilterEquipmentPickup(original,player) && host.acquired.Count==1,"retired original acquired twice");
+        }
         public static string Run() {
+            CheckPublication();
+            CheckPickupGate();
             // Backfill must consult this exact chest's owner set rather than suppressing everyone.
             foreach (int chosen in new int[] { 0, 1 }) {
                 var h=Start(0,0,0);
                 var group=new RainbowLootGroup(h.ParticipantForSlot(chosen));
                 var ground=PickupObjectDatabase.GetById(700);
                 h.RegisterPersonalWorldLoot(ground,CapturePickupState(ground),false,group);
-                Check(h.drops.Count==3 && !h.drops.ContainsKey(h.ParticipantForSlot(chosen))
+                Check(h.netPickupsById.Count==3 && !h.netPickupsById.Values.Any(entry=>entry.owner==h.ParticipantForSlot(chosen))
                     && h.hostRetired==(chosen==0),"rainbow suppressed the wrong owner or original");
                 h.BackfillPersonalLootForLateJoins();
-                Check(h.drops.Count==3 && h.Drop(2)==700 && h.Drop(3)==700
+                Check(h.netPickupsById.Count==3 && h.Drop(2)==700 && h.Drop(3)==700
                     && h.personalLootTemplates[0].materializedOwners.Count==4,"rainbow backfill rerolled or repeated");
             }
             var awards=Start(0,0,0);
@@ -410,12 +575,28 @@ $members
             var il = new List<CodeInstruction>(RatChestInteractTranspiler(new CodeInstruction[]{call}));
             Check(il.Count==2 && il[0].opcode==OpCodes.Ldarg_0 && il[1].opcode==OpCodes.Call &&
                 ((MethodInfo)il[1].operand).Name=="ShouldReplaceWholeRatChest", "Interact IL");
+            foreach (bool remote in new bool[]{false,true}) {
+                var plugin=Start(667,667,0);
+                var pool=new GenericLootTable { id=667 };
+                var __instance=new Chest { ChestIdentifier=Chest.SpecialChestIdentifier.RAT };
+                __instance.lootTable.lootTable=pool;
+                if (remote) PrepareRatChestBeforeClientOpen(__instance);
+                $remember
+                var randomPiece=NpcPersonalChestSpewLoot(new List<GameObject>{
+                    new GameObject { pickup=PickupObjectDatabase.GetById(pool.id) } }, new Vector3(), __instance)[0].pickup;
+                plugin.RegisterPersonalWorldLoot(randomPiece,CapturePickupState(randomPiece),false);
+                plugin.BackfillPersonalLootForLateJoins();
+                Check(__instance.lootTable.lootTable==pool && __instance.lootTable.rolls==0 && !plugin.hostRetired &&
+                    plugin.Drop(0)==667 && plugin.Drop(1)==667 && plugin.Drop(3)==667,"random rat piece treated as forced");
+            }
             foreach (bool remote in new bool[]{false,true})
             foreach (int id in new int[]{626,662,663,667}) {
                 var p=Start(id,0,0); p.Open(id,remote,true);
                 Check(p.Drop(3)==id && p.Drop(0)==801 && p.hostRetired,"host owns "+id);
                 p=Start(0,id,0); p.Open(id,remote,true);
                 Check(p.Drop(1)==801 && p.Drop(3)==id && p.Drop(0)==id && !p.hostRetired,"2P owns "+id);
+                Check(p.outbound.Count==3,"initial publication count");
+                p.CheckSpawn(1,801); p.CheckSpawn(2,id); p.CheckSpawn(3,id);
                 p=Start(0,0,id); p.Open(id,remote,true);
                 Check(p.Drop(3)==801 && p.Drop(1)==id && p.Drop(0)==id,"4P owns "+id);
             }
@@ -427,10 +608,10 @@ $members
             }
             // With no primary roll context the remote inventory still confirms ownership.
             CheckRollRetry(1,RollFailure.MissingPrimary);
-            var a=Start(667,0,662); a.lastSlot=2; a.failHostOnce=true;
+            var a=Start(667,0,662,2); a.failHostOnce=true;
             Chest c=a.Open(667,true,true);
             Check(!a.hostRetired && c.lootTable.rolls==1,"failed replacement lost host pickup");
-            a.lastSlot=3; a.BackfillPersonalLootForLateJoins(); a.BackfillPersonalLootForLateJoins();
+            a.JoinThrough(3); a.BackfillPersonalLootForLateJoins(); a.BackfillPersonalLootForLateJoins();
             Check(a.Drop(0)==801 && a.Drop(3)==667 && a.hostRetired && c.lootTable.rolls==1,"retry/late join");
             a=Start(667,0,667);
             Chest normal=new Chest(); normal.forceContentIds.Add(667);
@@ -444,7 +625,7 @@ $members
             Check(ShouldReplaceWholeRatChest(GameManager.Instance.PrimaryPlayer,667,normal),"multi-ID bypassed");
             normal.forceContentIds.RemoveAt(1); a.sessionStarted=false;
             Check(ShouldReplaceWholeRatChest(GameManager.Instance.PrimaryPlayer,667,normal),"offline bypassed");
-            return "PASS #2362 C# 5: 24 Rat owner cases; 9 roll retries; 4 Rainbow owner/backfill checks; DropGun and SpawnItem throws, re-entry and pending guard; FIFO pressure, all-pinned cap and release; non-Rat, multi-ID, offline, null creation and late join.";
+            return "PASS #2362 C# 5: tracked owner definitions, snapshot retry, late join, pickup gate and commit; Rat, Rainbow, roll and creation retries, eviction, non-Rat and offline.";
         }
     }
 }

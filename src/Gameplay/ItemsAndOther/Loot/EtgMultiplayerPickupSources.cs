@@ -35,7 +35,6 @@ namespace EtgMultiplayer
     // 三处都**只读**：不写可见性、不改价格、不触发交互、不改拾取归属；本文件零协议、零广播。
     internal sealed class NativePickupSourceScanner
     {
-        // Borrow the caller's list and readings for this scan only. Only the ID scratch is retained.
         internal void Collect(Vector2 position, RoomHandler room, float reach,
             List<PickupHighlightCandidate> candidates, PickupHighlightScanCore counters)
         {
@@ -119,30 +118,51 @@ namespace EtgMultiplayer
             counters.AddGroundHits(hits);
         }
 
+        private static readonly Stack<List<tk2dBaseSprite>> childSprites = new Stack<List<tk2dBaseSprite>>();
+        private static readonly Stack<List<Renderer>> childRenderers = new Stack<List<Renderer>>();
+
         private static tk2dBaseSprite ChildDrawnSpriteOf(Transform root)
         {
             if (root == null) return null;
-            tk2dBaseSprite[] sprites = root.GetComponentsInChildren<tk2dBaseSprite>(false);
-            for (int i = 0; i < sprites.Length; i++)
-                if (PickupHighlightDrawn(sprites[i])) return sprites[i];
-            return null;
+            var sprites = childSprites.Count == 0 ? new List<tk2dBaseSprite>() : childSprites.Pop();
+            try
+            {
+                root.GetComponentsInChildren<tk2dBaseSprite>(false, sprites);
+                for (int index = 0; index < sprites.Count; index++)
+                    if (PickupHighlightDrawn(sprites[index])) return sprites[index];
+                return null;
+            }
+            finally
+            {
+                sprites.Clear();
+                childSprites.Push(sprites);
+            }
         }
 
         internal static bool HasDrawnChildRenderer(Transform root, Renderer exclude)
         {
             if (root == null) return false;
-            Renderer[] renderers = root.GetComponentsInChildren<Renderer>(false);
-            for (int i = 0; i < renderers.Length; i++)
+            var renderers = childRenderers.Count == 0 ? new List<Renderer>() : childRenderers.Pop();
+            try
             {
-                Renderer r = renderers[i];
-                if (r == null || r == exclude || !r.enabled || !r.gameObject.activeInHierarchy) continue;
-                if (!(r is MeshRenderer || r is SkinnedMeshRenderer)) continue;
-                string childName = r.gameObject.name ?? "";
-                if (childName == "BraveOutlineSprite"
-                    || childName.IndexOf("Shadow", StringComparison.OrdinalIgnoreCase) >= 0) continue;
-                return true;
+                root.GetComponentsInChildren<Renderer>(false, renderers);
+                for (int index = 0; index < renderers.Count; index++)
+                {
+                    Renderer renderer = renderers[index];
+                    if (renderer == null || renderer == exclude || !renderer.enabled || !renderer.gameObject.activeInHierarchy) continue;
+                    if (!(renderer is MeshRenderer || renderer is SkinnedMeshRenderer)) continue;
+                    string childName = renderer.gameObject.name ?? "";
+                    if (childName == "BraveOutlineSprite"
+                        || childName.IndexOf("Shadow", StringComparison.OrdinalIgnoreCase) >= 0) continue;
+                    return true;
+                }
+                return false;
             }
-            return false;
+            finally
+            {
+                renderers.Clear();
+                childRenderers.Push(renderers);
+            }
         }
 
         // 丢枪形态：`DebrisObject` 在弹丸上，枪是子物体且自带 `PickupObject` + 自己的 sprite。

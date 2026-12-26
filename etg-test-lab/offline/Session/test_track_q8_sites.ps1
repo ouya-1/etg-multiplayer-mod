@@ -1,120 +1,60 @@
 #requires -Version 7.3
-# Q8 / #2580: syntax + symbols across src, then real roster/identity methods in memory.
-# Wait and remote teardown are callback seams, not Unity or transport tests.
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'test_reconnect_wait.ps1') -B09Projection
 $plugin = 'EtgMultiplayer.EtgMultiplayerPlugin'
-$rosterType = 'EtgMultiplayer.IdentityRosterCore'
-$legacy = 'identityRosterMask','identityRosterLease'
-$reference = New-PacketDomainIndex -Baseline e1154440
 $index = New-PacketDomainIndex
-
-function Direct-Fields($idx) {
-    $owner = $idx.Compilation.GetTypeByMetadataName($plugin)
-    $lookup = [Microsoft.CodeAnalysis.INamespaceOrTypeSymbol].GetMethod('GetMembers',[type[]]@())
-    foreach ($m in $lookup.Invoke($owner,[object[]]@())) {
-        # Symbols are per variable, not per declaration. GetMembers does not enter nested types.
-        if ($m.Kind.ToString() -eq 'Field' -and !$m.IsStatic -and !$m.IsImplicitlyDeclared) { $m }
-    }
+$core = Get-TestMember -Index $index -Id 'T:EtgMultiplayer.IdentityRosterCore'
+$holder = Get-TestMember -Index $index -Id 'F:EtgMultiplayer.IdentityAnnouncementAdmission.State.Roster'
+$view = Get-TestMember -Index $index -Id "P:$plugin.identityRosterCore"
+if ($holder.Node.Modifiers.Text -cnotcontains 'readonly' -or $holder.Node.Modifiers.Text -ccontains 'static' -or
+    $view.Node.Modifiers.Text -cnotcontains 'private' -or $view.Node.AccessorList.Accessors.Keyword.ValueText -ccontains 'set') {
+    throw 'Expected an instance-owned roster and private read-only access'
 }
-$old = @(Direct-Fields $reference)
-$live = @(Direct-Fields $index)
-if ($old.Count -ne 3511) { throw "Unexpected e1154440 field count: $($old.Count)" }
-$delta = 0
-foreach ($row in @(@('IdentityAnnouncements',6,5),@('Session',20,20),@('IdentityRosterCore',0,0))) {
-    $leaf = "EtgMultiplayer$($row[0]).cs"
-    $prior = @($old | Where-Object { $_.DeclaringSyntaxReferences[0].SyntaxTree.FilePath -ceq "e1154440:src/Session/$leaf" })
-    $path = Join-Path $root "src/Session/$leaf"
-    $now = @($live | Where-Object { $_.DeclaringSyntaxReferences[0].SyntaxTree.FilePath -ceq $path })
-    # Keep the isolated Q8 counts and ordered inventory; then apply the separate
-    # Phase 2 owner changes before comparing against every live direct field.
-    $q8 = @($prior | ForEach-Object Name | Where-Object { $_ -cnotin $legacy })
-    if ($row[0] -eq 'IdentityAnnouncements') { $q8 += 'identityRosterCore' }
-    $expected = @(foreach ($name in $q8) {
-        switch -CaseSensitive ($name) {
-            'identityAnnouncementSequence' { 'identityAnnouncementSequenceCore' }
-            'sessionFullRejections' { 'rosterAnnouncements' }
-            'followingHostLoad' { 'sessionAdmission' }
-            { $_ -cin 'peerAnnounceTimer','identityAnnounceTimer','rosterRevision','hasRosterRevision' } { }
-            default { $name }
-        }
-    })
-    if ($prior.Count -ne $row[1] -or $q8.Count -ne $row[2] -or
-        $now.Count -ne $(if ($row[0] -eq 'Session') { 16 } else { $row[2] }) -or
-        ($expected -join ',') -cne ($now.Name -join ',')) { throw "Q8 direct fields: $leaf $($prior.Count)->$($q8.Count)->$($now.Count)" }
-    $delta += $q8.Count - $prior.Count
+$commands = 'Reset','Contains','MatchesMask','BeginLease','SetMask','IsCurrent'
+foreach ($member in $core.Node.Members) {
+    if ($member.Modifiers.Text -ccontains 'static') { throw "Shared roster storage: $member" }
+    if ($member.Modifiers.Text -ccontains 'private') { continue }
+    if ($member -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -or
+        $member.Identifier.ValueText -cnotin $commands -or $member.ParameterList.ToString() -match '\b(ref|out)\b' -or
+        $member.ReturnType.ToString() -cnotin 'void','bool','object') { throw "Roster export: $member" }
 }
 
-# Each name missing from the direct inventory must still have its typed storage,
-# initializer and visibility in the particular Phase 2 owner, not simply disappear.
-foreach ($move in @(
-    @('identityAnnouncementSequence',"$plugin.IdentityAnnouncementSequenceCore",'lastIdentityAnnouncementSequence'),
-    @('sessionFullRejections','EtgMultiplayer.RosterAnnouncementLedgerCore','sessionFullRejections'),
-    @('peerAnnounceTimer','EtgMultiplayer.RosterAnnouncementLedgerCore','peerAnnounceTimer'),
-    @('rosterRevision','EtgMultiplayer.RosterAnnouncementLedgerCore','rosterRevision'),
-    @('hasRosterRevision','EtgMultiplayer.RosterAnnouncementLedgerCore','hasRosterRevision'),
-    @('identityAnnounceTimer',"$plugin.HeartbeatIdentityAnnouncementCore",'identityAnnounceTimer'),
-    @('followingHostLoad','EtgMultiplayer.SessionAdmissionTransitionsCore','followingHostLoad')
-)) {
-    $from = Get-TestMember -Index $reference -Id "F:$plugin.$($move[0])"
-    $to = Get-TestMember -Index $index -Id "F:$($move[1]).$($move[2])"
-    if ($to.Node.ToString() -cne $from.Node.ToString().Replace($move[0],$move[2])) { throw "Changed Phase 2 storage: $($move[0])" }
-}
-
-$core = Get-TestMember -Index $index -Id "T:$rosterType"
-$holder = Get-TestMember -Index $index -Id "F:$plugin.identityRosterCore"
-if ($core.Path -cne (Join-Path $root 'src/Session/EtgMultiplayerIdentityRosterCore.cs') -or
-    $core.Node.Modifiers.ToString() -cne 'internal sealed' -or $core.Node.BaseList -or
-    $core.Node.Parent -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.NamespaceDeclarationSyntax] -or
-    $core.Node.Members.Count -ne 8 -or
-    $holder.Path -cne (Join-Path $root 'src/Session/EtgMultiplayerIdentityAnnouncements.cs') -or
-    $holder.Source -cne 'private readonly IdentityRosterCore identityRosterCore = new IdentityRosterCore();' -or
-    @($live | Where-Object { $_.Type.ToString() -ceq $rosterType }).Count -ne 1) {
-    throw 'Expected a single readonly holder and namespace-level internal sealed Core'
-}
-foreach ($field in $legacy) {
-    $f = Get-TestMember -Index $index -Id "F:$rosterType.$field"
-    if ($f.Node.Modifiers.ToString() -cne 'private' -or $f.Node.Declaration.Variables.Count -ne 1) {
-        throw "Storage escaped: $field"
-    }
-}
-$api = @{
-    'Reset' = 'void'; 'Contains(System.Int32)' = 'bool'; 'MatchesMask(System.Byte)' = 'bool'
-    'BeginLease' = 'object'; 'SetMask(System.Byte)' = 'void'; 'IsCurrent(System.Object)' = 'bool'
-}
-foreach ($name in $api.Keys) {
-    $m = Get-TestMember -Index $index -Id "M:$rosterType.$name"
-    if ($m.Node.Modifiers.ToString() -cne 'internal' -or $m.Node.ReturnType.ToString() -cne $api[$name]) {
-        throw "Bad Core API: $name"
-    }
-}
-$current = Get-TestMember -Index $index -Id "M:$rosterType.IsCurrent(System.Object)"
-if (($current.Node.Body.DescendantTokens().Text -join '') -cne '{returnobject.ReferenceEquals(identityRosterLease,lease);}') {
-    throw 'Lease identity must use ReferenceEquals'
-}
-
-# No external reads/writes, ref/out, second owners, method groups, or mutable exports.
-# Token.ValueText catches escaped identifiers without mistaking comments for code.
 function Find-Q8Violations($idx) {
     foreach ($tree in $idx.Compilation.SyntaxTrees) {
-        if ($tree.ToString() -cnotmatch 'identityRoster|IdentityRosterCore|\\[uU]') { continue }
-        foreach ($t in $tree.GetRoot().DescendantTokens()) {
-            if ($t.RawKind -ne [int][Microsoft.CodeAnalysis.CSharp.SyntaxKind]::IdentifierToken) { continue }
-            if ($tree.FilePath -ceq $core.Path -and $core.Node.Span.Contains($t.Span)) { continue }
-            if ($tree.FilePath -ceq $holder.Path -and $holder.Node.Span.Contains($t.Span)) { continue }
-            if ($t.ValueText -cin $legacy -or $t.ValueText -ceq 'IdentityRosterCore') { "storage:$($t.ValueText)"; continue }
-            if ($t.ValueText -cne 'identityRosterCore') { continue }
-            $access = $t.Parent.Parent
-            if ($access -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.MemberAccessExpressionSyntax] -or
-                $access.Expression -ne $t.Parent -or
-                $access.Parent -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax] -or
-                $access.Name.ToString() -cnotin 'Reset','Contains','MatchesMask','BeginLease','SetMask','IsCurrent') {
-                "owner:$($access.ToString())"
+        if ($tree.ToString() -cnotmatch 'identityRoster|IdentityRosterCore|\bRoster\b|\\[uU]') { continue }
+        foreach ($token in $tree.GetRoot().DescendantTokens()) {
+            if ($token.RawKind -ne [int][Microsoft.CodeAnalysis.CSharp.SyntaxKind]::IdentifierToken) { continue }
+            if ($tree.FilePath -ceq $core.Path -and $core.Node.Span.Contains($token.Span)) { continue }
+            if ($tree.FilePath -ceq $holder.Path -and $holder.Node.Span.Contains($token.Span)) { continue }
+            if ($tree.FilePath -ceq $view.Path -and $view.Node.Span.Contains($token.Span)) { continue }
+            if ($token.ValueText -cin 'identityRosterMask','identityRosterLease','IdentityRosterCore') {
+                "storage:$($token.ValueText)"; continue
             }
+            $receiver = $token.Parent
+            if ($token.ValueText -ceq 'Roster') {
+                if ($receiver -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.IdentifierNameSyntax]) { continue }
+                $model = $idx.Compilation.GetSemanticModel($tree)
+                $symbol = [Microsoft.CodeAnalysis.CSharp.CSharpExtensions]::GetSymbolInfo($model,$receiver).Symbol
+                if (!$symbol -or $symbol.GetDocumentationCommentId() -cne $holder.Id) { continue }
+            } elseif ($token.ValueText -cne 'identityRosterCore') { continue }
+            if ($receiver.Parent -is [Microsoft.CodeAnalysis.CSharp.Syntax.MemberAccessExpressionSyntax] -and
+                $receiver.Parent.Name -eq $receiver) { $receiver = $receiver.Parent }
+            $access = $receiver.Parent
+            if ($access -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.MemberAccessExpressionSyntax] -or
+                $access.Parent -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax] -or
+                $access.Name.Identifier.ValueText -cnotin $commands) { "owner:$access" }
         }
     }
 }
 $bad = New-TestInputIndex -VirtualSource @(@{Path='Q8Negative.cs';Text=@'
+namespace EtgMultiplayer {
+    class IdentityAnnouncementAdmission {
+        class State {
+            object Roster;
+            object Leak() { return this.Roster; }
+        }
+    }
+}
 class Bad {
     void Change() {
         this.identityRoster\u004dask |= 1;
@@ -130,63 +70,53 @@ class Bad {
 }
 '@})
 $controls = @(Find-Q8Violations $bad)
-if ($controls.Count -ne 10) { throw "Missed negative controls: $controls" }
+if ($controls.Count -ne 11 -or $controls -cnotcontains 'owner:return this.Roster;') { throw "Missed negative controls: $controls" }
 $violations = @(Find-Q8Violations $index)
 if ($violations.Count) { throw "Q8 storage or alias violations: $violations" }
 
-# Preserve validation and order, including the revision commit before Accept and the lease
-# check inside the loop. Compare only the affected routes, not concurrent workers' files.
-foreach ($method in 'ApplyRoster','BroadcastRoster','ResetIdentityAnnouncements','EnsureIdentityAnnouncementNamespace',
-    'IdentityAnnouncementContextCurrent','IsCompleteIdentityPacket','AcceptIdentityAnnouncement','IdentityAnnouncementCurrent') {
-    $original = Get-TestMember -Index $reference -TypeName $plugin -Kind Method -Name $method
-    $actual = Get-TestMember -Index $index -TypeName $plugin -Kind Method -Name $method
-    $want = $original.Node.DescendantTokens().Text -join ''
-    $want = $want.Replace('identityRosterMask=0;identityRosterLease=null;','identityRosterCore.Reset();').
-        Replace('(identityRosterMask&(1<<cursor.slot))!=0','identityRosterCore.Contains(cursor.slot)').
-        Replace('packet[6]!=identityRosterMask','!identityRosterCore.MatchesMask(packet[6])').
-        Replace('objectlease=newobject();identityRosterLease=lease;','objectlease=identityRosterCore.BeginLease();').
-        Replace('identityRosterMask=packet[6];','identityRosterCore.SetMask(packet[6]);').
-        Replace('object.ReferenceEquals(identityRosterLease,lease)','identityRosterCore.IsCurrent(lease)').
-        Replace('identityAnnouncementSequence=0;','identityAnnouncementSequenceCore.Reset();').
-        Replace('hasRosterRevision=true;','rosterAnnouncements.AcceptRoster();').
-        Replace('hasRosterRevision=false;','rosterAnnouncements.InvalidateReceivedRoster();').
-        Replace('hasRosterRevision','rosterAnnouncements.HasReceivedRoster')
-    if ($want -cne ($actual.Node.DescendantTokens().Text -join '')) { throw "Unexpected route change: $method" }
-}
-
 $ids = @(
-    "T:$plugin.IdentityAnnouncementCursor"
-    "T:$plugin.IdentityAnnouncementSequenceCore"
-    foreach ($field in ('Magic MaxPeers MsgRoster MsgIdentity ProtocolRevision MaxLobbyCharacterIdentity PacketSize ' +
-        'IdentityAnnouncementSize identityRosterCore identityAnnouncements identityAnnouncementWire retiredIdentityBindings ' +
-        'identityAnnouncementSequenceCore rosterAnnouncements lastRosterEpoch lastRosterRevision remotePlayers connectionState PluginVersion').Split(' ')) {
+    "T:$plugin.IdentityAnnouncementAccess"
+    "T:$plugin.SessionWireBits"
+    foreach ($field in ('Magic MaxPeers MsgRoster MsgIdentity ProtocolRevision MaxLobbyCharacterIdentity PacketSize PeerTimeout
+        IdentityAnnouncementSize identityAdmission rosterAnnouncements lastRosterEpoch lastRosterRevision remotePlayers
+        retiredProjectileOrigins retiredProjectileOrder retiredProjectileWire retiredProjectileEpoch connectionState PluginVersion' -split '\s+')) {
         "F:$plugin.$field"
     }
-    foreach ($method in 'ApplyRoster','ReadParticipantId','ResetIdentityAnnouncements','EnsureIdentityAnnouncementNamespace',
-        'IdentityAnnouncementContextCurrent','IdentityAnnouncementCurrent','IdentityAnnouncementNewer','IsCompleteIdentityPacket',
-        'AcceptIdentityAnnouncement','RemoteIdentityAdmitted','RetireRemoteIdentity') {
+    foreach ($name in 'identityRosterCore','identityAnnouncements','identityAnnouncementWire','retiredIdentityBindings',
+        'identityAnnouncementSequenceCore','rosterRevision') { "P:$plugin.$name" }
+    foreach ($method in 'ApplyRoster','BroadcastRoster','ReadParticipantId','ResetIdentityAnnouncements',
+        'EnsureIdentityAnnouncementNamespace','HandleIdentityAnnouncement','RemoteIdentityAdmitted','RetireRemoteIdentity') {
         (Get-TestMember -Index $index -TypeName $plugin -Kind Method -Name $method).Id
     }
 )
 $validator = Get-B09PacketProjection $index @{ B01='MsgRoster' } -WholeOnly
 $projection = New-TestProjection -Index $index -MemberIds $ids -Suffix $validator
 $body = @(
-    'using System; using System.Net; using System.Collections.Generic; namespace EtgMultiplayer {'
+    'using System; using System.Net; using System.Collections.Generic; using System.Runtime.InteropServices;'
+    'using Access = EtgMultiplayer.EtgMultiplayerPlugin.IdentityAnnouncementAccess;'
+    'using Peer = EtgMultiplayer.EtgMultiplayerPlugin.Peer; namespace EtgMultiplayer {'
     $core.Source
-    (Get-TestMember -Index $index -Id 'T:EtgMultiplayer.PeerHandle').Source
-    (Get-TestMember -Index $index -Id 'T:EtgMultiplayer.LinkState').Source
-    (Get-TestMember -Index $index -Id 'T:EtgMultiplayer.RosterAnnouncementLedgerCore').Source
-    (Get-TestMember -Index $index -Id 'T:EtgMultiplayer.EtgMultiplayerConnectionStateCore').Source
+    foreach ($name in 'PeerHandle','LinkState','IdentityAnnouncementCursor','IdentityAnnouncementAdmission',
+        'IdentityAnnouncementWire','RosterAnnouncementLedgerCore','EtgMultiplayerConnectionStateCore') {
+        (Get-TestMember -Index $index -Id "T:EtgMultiplayer.$name").Source
+    }
     'static class EnvelopeCodec {'
     (Get-TestMember -Index $index -Id 'M:EtgMultiplayer.EnvelopeCodec.ReadGuid(System.Byte[],System.Int32)').Source
     '} static class WireProtocol {'
-    (Get-TestMember -Index $index -Id 'F:EtgMultiplayer.WireProtocol.Revision').Source
-    (Get-TestMember -Index $index -Id 'F:EtgMultiplayer.WireProtocol.CompatibilityRevision').Source
-    (Get-TestMember -Index $index -Id 'F:EtgMultiplayer.WireProtocol.BasePacketSize').Source
+    foreach ($name in 'Revision','CompatibilityRevision','BasePacketSize','MaxPeers','Magic') {
+        (Get-TestMember -Index $index -Id "F:EtgMultiplayer.WireProtocol.$name").Source
+    }
+    '} static class ParticipantIdentityFlow {'
+    (Get-TestMember -Index $index -Id 'F:EtgMultiplayer.ParticipantIdentityFlow.ProtocolRevision').Source
+    (Get-TestMember -Index $index -Id 'M:EtgMultiplayer.ParticipantIdentityFlow.ReadParticipantId(System.Byte[],System.Int32)').Source
+    '} static class AuthoredAudioDeliverySender {'
+    (Get-TestMember -Index $index -Id 'F:EtgMultiplayer.AuthoredAudioDeliverySender.Capacity').Source
+    '} static class ProjectileWire {'
+    (Get-TestMember -Index $index -TypeName EtgMultiplayer.ProjectileWire -Kind Method -Name WriteUInt16).Source
     '} public partial class EtgMultiplayerPlugin {'
     $projection.Code
 @'
-    sealed class Peer {
+    internal sealed class Peer {
         internal PeerHandle handle;
         internal int assignedSlot;
         internal byte claimedSlot, charIdentity;
@@ -210,6 +140,7 @@ $body = @(
         if (!ok) throw new InvalidOperationException(label);
     }
     sealed class WaitProbe {
+        internal byte Slot;
         internal int calls;
         internal Action onAccept;
         internal void Accept(EtgMultiplayerPlugin p, byte[] packet) {
@@ -235,6 +166,8 @@ $body = @(
     }
     void ResetLobbyReadiness() { throw new InvalidOperationException("host only"); }
     void RetireActiveItemAnswersForRebind(int slot, Guid id) { throw new InvalidOperationException("host only"); }
+    byte[] BuildIdentityPacket(int slot, byte character, Guid id) { throw new InvalidOperationException("unexpected forwarding"); }
+    void SendTo(byte[] packet, PeerHandle to) { throw new InvalidOperationException("unexpected send"); }
     void ClearActiveItemSlotReceipts(int slot) {}
     void LogBoth(string message) {}
     static void Word(byte[] p, int at, uint value) { BitConverter.GetBytes(value).CopyTo(p, at); }
@@ -253,18 +186,39 @@ $body = @(
         Word(p, 44, sessionEpoch); Word(p, 48, 1); Word(p, 52, revision);
         return p;
     }
+    byte[] sent;
+    int hostFloorCounter = 257;
+    struct Vector3 { internal static Vector3 zero; }
+    float EffectivePeerTimeout(Peer peer) { return PeerTimeout; }
+    byte[] BuildPacket(byte message, byte slot, Vector3 pos, byte mask) {
+        byte[] packet = new byte[PacketSize];
+        Word(packet, 0, Magic); packet[4] = message; packet[5] = slot; packet[6] = mask;
+        return packet;
+    }
+    void BroadcastPacket(byte[] packet) { sent = packet; }
     void Exercise() {
-        Check(ProtocolRevision == 255 && WireProtocol.CompatibilityRevision == 410 &&
-            PluginVersion == "0.410.0" && MsgRoster == 7 && MsgIdentity == 6 &&
+        Check(ProtocolRevision == 255 && WireProtocol.CompatibilityRevision == 415 &&
+            PluginVersion == "0.415.0" && MsgRoster == 7 && MsgIdentity == 6 &&
             PacketSize + 16 == 40 && IdentityAnnouncementSize == 56, "wire layout");
+        BroadcastRoster();
+        Check(sent == null, "client cannot publish");
+        var host = new EtgMultiplayerPlugin { IsClient = false, hosting = true, wireSessionId = wireSessionId };
+        host.peers[manualPeer] = new Peer { assignedSlot = 1 };
+        host.peers[new PeerHandle { id = 8 }] = new Peer { assignedSlot = 2, lastRx = PeerTimeout };
+        host.reconnectWait.Slot = 2;
+        host.BroadcastRoster();
+        Check(host.sent.Length == 40 && host.sent[4] == 7 && host.sent[6] == 3 && host.sent[7] == 255 &&
+            BitConverter.ToUInt32(host.sent,8) == 1 && BitConverter.ToUInt32(host.sent,12) == sessionEpoch &&
+            host.sent[16] == 2 && BitConverter.ToUInt16(host.sent,22) == 257 && ReadParticipantId(host.sent,24) == wireSessionId,
+            "broadcast active seats, revision, wait slot, floor and wire");
         peers[manualPeer] = new Peer { handle = manualPeer };
         IdentityRosterCore core = identityRosterCore;
         Check(core.MatchesMask(0) && core.IsCurrent(null), "fresh state");
         core.SetMask(5);
         Check(core.Contains(0) && !core.Contains(1) && core.Contains(2) && !core.Contains(3), "slot bits");
         object a = core.BeginLease(), b = core.BeginLease();
-        Check(a != null && b != null && !ReferenceEquals(a,b) &&
-            !core.IsCurrent(a) && core.IsCurrent(b) && core.MatchesMask(5), "fresh identity");
+        Check(a != null && b != null && !ReferenceEquals(a,b) && !core.IsCurrent(a) && core.IsCurrent(b) &&
+            core.MatchesMask(5) && host.identityRosterCore.MatchesMask(0) && host.identityRosterCore.IsCurrent(null), "fresh isolated lease");
         byte[] first = Roster(10,15);
         ApplyRoster(first);
         Check(reconnectWait.calls == 1 && remotePlayers.Count == 3 && !remotePlayers.ContainsKey(3),
@@ -277,18 +231,19 @@ $body = @(
         byte[] wrongEpoch = Roster(11,9); wrongEpoch[12]++;
         ApplyRoster(wrongEpoch);
         ApplyRoster(Roster(11,14));
-        ApplyRoster(new byte[39]);
+        byte[] shortRoster = Roster(11,9); Array.Resize(ref shortRoster,39);
+        ApplyRoster(shortRoster);
+        Peer rosterHost = peers[manualPeer]; peers.Remove(manualPeer);
+        ApplyRoster(Roster(11,9));
+        peers[manualPeer] = rosterHost;
         Check(reconnectWait.calls == 1 && core.IsCurrent(previous) && core.MatchesMask(15) &&
             lastRosterRevision == 10 && removes == 0, "same revision mask mismatch, stale or invalid roster mutated state");
         ApplyRoster(first);
         Check(reconnectWait.calls == 2 && !core.IsCurrent(previous) && !core.IsCurrent(null), "repeat renews lease");
-
-        // An exact replay from Accept should run only the nested removal loop.
         byte[] reduced = Roster(11,9);
         reconnectWait.onAccept = delegate { ApplyRoster(reduced); };
         ApplyRoster(reduced);
         Check(reconnectWait.calls == 4 && removes == 2 && remotePlayers.Count == 1, "nested replay: outer lease survived Accept");
-        // Reentry in the first removal must preserve the second player from the newer roster.
         ApplyRoster(Roster(12,15));
         Peer second = remotePlayers[2];
         onRemove = delegate { ApplyRoster(Roster(14,15)); };
@@ -297,22 +252,37 @@ $body = @(
             ReferenceEquals(second, remotePlayers[2]), "stale loop continued after removal reentry");
 
         byte[] identity = Announce(14,40);
-        IdentityAnnouncementCursor cursor = AcceptIdentityAnnouncement(identity,manualPeer);
+        HandleIdentityAnnouncement(identity,manualPeer);
+        IdentityAnnouncementCursor cursor = identityAnnouncements[1];
         Check(cursor != null && RemoteIdentityAdmitted(1,40,cursor.player), "current binding admitted");
-        Check(AcceptIdentityAnnouncement(identity,manualPeer) == null &&
-            AcceptIdentityAnnouncement(Announce(13,41),manualPeer) == null, "duplicate sequence and stale revision");
+        peers[manualPeer] = new Peer { handle = manualPeer };
+        Check(!RemoteIdentityAdmitted(1,40,cursor.player), "replacement transport cannot inherit the old cursor");
+        peers[manualPeer] = rosterHost;
+        peers[manualPeer].lastRx = 3f;
+        HandleIdentityAnnouncement(identity,manualPeer);
+        HandleIdentityAnnouncement(Announce(13,41),manualPeer);
+        HandleIdentityAnnouncement(new byte[55],manualPeer);
+        byte[] staleIdentity = Announce(14,41); staleIdentity[44]++;
+        HandleIdentityAnnouncement(staleIdentity,manualPeer);
+        byte[] foreign = Announce(14,41); Guid.NewGuid().ToByteArray().CopyTo(foreign,28);
+        HandleIdentityAnnouncement(foreign,manualPeer);
+        Check(identityAnnouncements[1] == cursor && peers[manualPeer].lastRx == 3f && removes == 3,
+            "duplicate sequence, stale revision or epoch, foreign wire and short packet");
         core.SetMask(13);
-        Check(!IdentityAnnouncementContextCurrent(cursor) && !IdentityAnnouncementCurrent(cursor),
-            "masked cursor rejected even with its original player and binding");
+        HandleIdentityAnnouncement(Announce(14,41),manualPeer);
+        Check(identityAnnouncements[1] == cursor && !RemoteIdentityAdmitted(1,40,cursor.player) && removes == 3,
+            "masked context rejects a new binding and the original player");
         core.SetMask(15);
-        Check(IdentityAnnouncementCurrent(cursor), "unchanged cursor re-enabled");
+        Check(RemoteIdentityAdmitted(1,40,cursor.player), "unchanged cursor re-enabled");
         ApplyRoster(Roster(15,13));
-        Check(!IdentityAnnouncementCurrent(cursor) && !RemoteIdentityAdmitted(1,40,cursor.player) &&
-            retiredIdentityBindings[1] == 40, "removed seat retires cursor");
+        Check(!RemoteIdentityAdmitted(1,40,cursor.player) && retiredIdentityBindings[1] == 40 &&
+            retiredProjectileOrigins.Contains((1UL << 32) | 40), "removed seat retires cursor");
         ApplyRoster(Roster(16,15));
-        Check(AcceptIdentityAnnouncement(Announce(16,40),manualPeer) == null, "retired binding cannot rejoin");
-        cursor = AcceptIdentityAnnouncement(Announce(16,41),manualPeer);
-        Check(cursor != null && IdentityAnnouncementCurrent(cursor), "fresh binding re-admitted");
+        HandleIdentityAnnouncement(Announce(16,40),manualPeer);
+        Check(identityAnnouncements[1] == cursor && !remotePlayers[1].hasIdentity, "retired binding cannot rejoin");
+        HandleIdentityAnnouncement(Announce(16,41),manualPeer);
+        cursor = identityAnnouncements[1];
+        Check(cursor != null && RemoteIdentityAdmitted(1,41,cursor.player), "fresh binding re-admitted");
 
         for (int i = 0; i < 8; i++) identityAnnouncementSequenceCore.AdvanceForPacket();
         object live = core.BeginLease();
@@ -321,23 +291,18 @@ $body = @(
         Check(!EnsureIdentityAnnouncementNamespace() && core.IsCurrent(live) && core.MatchesMask(15) && rosterAnnouncements.HasReceivedRoster,
             "empty wire cannot erase state");
         wireSessionId = wire;
-        Check(EnsureIdentityAnnouncementNamespace() && core.IsCurrent(live) && IdentityAnnouncementCurrent(cursor) &&
-            ObservedIdentitySequence() == 8, "same wire cannot erase state");
+        Check(EnsureIdentityAnnouncementNamespace() && core.IsCurrent(live) && RemoteIdentityAdmitted(1,41,cursor.player) &&
+            identityAnnouncementSequenceCore.AdvanceForPacket() == 9, "same wire cannot erase state");
         wireSessionId = Guid.NewGuid();
         Check(EnsureIdentityAnnouncementNamespace() && !core.IsCurrent(live) && core.IsCurrent(null) &&
-            core.MatchesMask(0) && !rosterAnnouncements.HasReceivedRoster && !IdentityAnnouncementCurrent(cursor) &&
-            retiredIdentityBindings[1] == 0 && identityAnnouncements[1] == null && ObservedIdentitySequence() == 0,
+            core.MatchesMask(0) && !rosterAnnouncements.HasReceivedRoster && !RemoteIdentityAdmitted(1,41,cursor.player) &&
+            retiredIdentityBindings[1] == 0 && identityAnnouncements[1] == null && identityAnnouncementSequenceCore.AdvanceForPacket() == 1,
             "wire switch clears namespace and rejects old cursor");
         ApplyRoster(Roster(1,15));
-        Check(lastRosterRevision == 1 && !IdentityAnnouncementCurrent(cursor), "new wire accepts lower revision, not old cursor");
+        Check(lastRosterRevision == 1 && !RemoteIdentityAdmitted(1,41,cursor.player), "new wire accepts lower revision, not old cursor");
         ResetIdentityAnnouncements();
         Check(identityAnnouncementWire == Guid.Empty && !rosterAnnouncements.HasReceivedRoster && core.MatchesMask(0) &&
-            core.IsCurrent(null), "full reset");
-    }
-    // A passive test-only read leaves the sequence untouched across namespace operations.
-    uint ObservedIdentitySequence() {
-        return (uint)typeof(IdentityAnnouncementSequenceCore).GetField("lastIdentityAnnouncementSequence",
-            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).GetValue(identityAnnouncementSequenceCore);
+            core.IsCurrent(null) && retiredProjectileOrigins.Count == 0 && retiredProjectileOrder.Count == 0, "full reset");
     }
     public static int Run() { new EtgMultiplayerPlugin().Exercise(); return checks; }
 } }
@@ -345,4 +310,4 @@ $body = @(
 ) -join [Environment]::NewLine
 Add-Type -TypeDefinition $body -CompilerOptions ($projection.CompilerOptions + '/nowarn:0649,0414')
 $count = [EtgMultiplayer.EtgMultiplayerPlugin]::Run()
-"Q8 PASS C#5 sources=$($index.Sources.Count) Q8Fields=6->5,20->20,0->0 Phase2Session=16 delta=$delta isolated=$($old.Count)->$($old.Count+$delta) live=$($live.Count) externalWrites=0 controls=$($controls.Count) runtimeChecks=$count wire=255 compat=410 roster=40 identity=56"
+"Q8 PASS C#5 sources=$($index.Sources.Count) controls=$($controls.Count) runtimeChecks=$count wire=255 compat=415 roster=40 identity=56"

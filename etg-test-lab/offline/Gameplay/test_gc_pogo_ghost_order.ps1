@@ -1,39 +1,27 @@
 #requires -Version 7.0
-[CmdletBinding()] param([string]$CoreDir = $env:ETGM_BEPINEX_CORE)
+[CmdletBinding()] param([ValidateNotNullOrEmpty()][string]$CoreDir)
 $ErrorActionPreference = 'Stop'
 $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
-if (!$CoreDir) { $CoreDir = Join-Path (Split-Path -Parent $root) 'BepInEx/core' }
-$CoreDir = (Resolve-Path -LiteralPath $CoreDir).Path
-foreach ($spec in @('0Harmony.dll=2.9.0.0','MonoMod.Utils.dll=22.1.29.1')) {
-    $dll,$ver = $spec.Split('=')
-    if ([Reflection.AssemblyName]::GetAssemblyName((Join-Path $CoreDir $dll)).Version.ToString() -ne $ver) { throw "Unexpected $dll" }
-}
 $source = [IO.File]::ReadAllText((Join-Path $root 'src/Gameplay/ItemsAndOther/Coop/EtgMultiplayerGhostForm.cs'))
 $start = $source.IndexOf('        public static bool GhostAnimationIsGhost(')
 $end = $source.IndexOf('        public static bool GhostCameraManualControl(', $start)
 if ($start -lt 0 -or $end -le $start) { throw 'Missing product projection' }
 $fixture = @'
 using System;
-using System.IO;
 using System.Reflection;
 using System.Reflection.Emit;
 using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using HarmonyLib;
+#if HARMONY_X
 using HarmonyLib.Public.Patching;
 using MonoMod.Cil;
 using MonoMod.Utils;
 using COp=Mono.Cecil.Cil.OpCodes;
-public class Entry {
- public static int Main(string[] args) {
-    AppDomain.CurrentDomain.AssemblyResolve += delegate(object sender,ResolveEventArgs e) {
-        string p=Path.Combine(args[0],new AssemblyName(e.Name).Name+".dll");
-        return File.Exists(p)?Assembly.LoadFrom(p):null;
-    };
-    try {return Test();} catch(Exception e){Console.Error.WriteLine(e);return 1;}
- }
- [MethodImpl(MethodImplOptions.NoInlining)] static int Test(){return EtgMultiplayerPlugin.Run();}
+#endif
+public static partial class Entry {
+ [MethodImpl(MethodImplOptions.NoInlining)] static int RunFixture(){return EtgMultiplayerPlugin.Run();}
 }
 public class GameActor {
  public int reads; public bool flying, raise;
@@ -69,11 +57,22 @@ public class EtgMultiplayerPlugin {
 __PRODUCT__
  static int hits, calls, checks;
  public static bool CheckIsOnPogoStick(bool old,PlayerController p){calls++;return old||p.pogo;}
+#if HARMONY_X
  public static void Pogo(ILContext il) {
     var c=new ILCursor(il);
     if(!c.TryGotoNext(MoveType.After,i=>i.MatchCallvirt<GameActor>("get_IsFlying"))) return;
     hits++; c.Emit(COp.Ldarg_0); c.Emit(COp.Call,typeof(EtgMultiplayerPlugin).GetMethod("CheckIsOnPogoStick"));
  }
+#else
+ static void Pogo(List<CodeInstruction> code) {
+    var getter=typeof(GameActor).GetProperty("IsFlying").GetGetMethod();
+    int anchor=code.FindIndex(op=>op.opcode==OpCodes.Callvirt && Equals(op.operand,getter));
+    if(anchor<0)return;
+    hits++;
+    code.Insert(anchor+1,new CodeInstruction(OpCodes.Ldarg_0));
+    code.Insert(anchor+2,new CodeInstruction(OpCodes.Call,typeof(EtgMultiplayerPlugin).GetMethod("CheckIsOnPogoStick")));
+ }
+#endif
  public static bool OldGet(GameActor actor){return actor.IsFlying&&!IsNetworkGhost((PlayerController)actor);}
  static IEnumerable<CodeInstruction> Legacy(IEnumerable<CodeInstruction> original) {
     foreach(var i in original) {
@@ -83,28 +82,56 @@ __PRODUCT__
     }
  }
  static void Check(bool b,string title){checks++;if(!b)throw new Exception(title);}
+#if HARMONY_X
  static void Add(PatchInfo info,string which,string name){
    var m=typeof(EtgMultiplayerPlugin).GetMethod(name,BindingFlags.Static|BindingFlags.Public|BindingFlags.NonPublic);
    typeof(PatchInfo).GetMethod(which,BindingFlags.Instance|BindingFlags.NonPublic).Invoke(info,new object[]{name,new[]{new HarmonyMethod(m)}});
  }
- static void Case(bool legacy,bool reverse) {
-    var target=typeof(PlayerController).GetMethod("GetBaseAnimationName"); var patches=new PatchInfo();
+ static MethodInfo Patch(MethodInfo target,bool legacy,bool reverse) {
+    var patches=new PatchInfo();
     if(reverse) Add(patches,"AddILManipulators","Pogo");
     Add(patches,"AddTranspilers",legacy?"Legacy":"GhostAnimationTranspiler");
     if(!reverse) Add(patches,"AddILManipulators","Pogo");
-    hits=0;
     using(var d=new DynamicMethodDefinition(target)){
       using(var c=new ILContext(d.Definition))c.Invoke(il=>HarmonyManipulator.Manipulate(target,patches,il));
-      Check(hits==(legacy?0:1),"getter anchor");
-      var body=d.Generate();var dm=body as DynamicMethod;var type=typeof(Func<PlayerController,Vector2,string>);
+      return d.Generate();
+    }
+ }
+#else
+ static MethodInfo Patch(MethodInfo target,bool legacy,bool reverse) {
+    return GungeonCraftPatchBody.Apply(target,(code,generator)=>{
+      if(reverse) Pogo(code);
+      var result=(legacy?Legacy(code):GhostAnimationTranspiler(code,target)).ToList();
+      if(!reverse) Pogo(result);
+      return result;
+    });
+ }
+#endif
+ static void Case(bool legacy,bool reverse) {
+      var target=typeof(PlayerController).GetMethod("GetBaseAnimationName");
+      hits=0;
+      bool pogoHook=!legacy;
+#if !HARMONY_X
+      if(reverse && !legacy) {
+        try { Patch(target,false,true); throw new Exception("unrecognized branch accepted"); }
+        catch(InvalidOperationException error) { Check(hits==1 && error.Message.Contains("branch"),"prepatched getter must not mask an unrelated branch"); }
+        Console.WriteLine("Pogo before transpiler: displaced branch rejected");
+        return;
+      }
+      if(reverse) pogoHook=true;
+#endif
+      var body=Patch(target,legacy,reverse);
+      Check(hits==(pogoHook?1:0),"getter anchor");
+      var dm=body as DynamicMethod;var type=typeof(Func<PlayerController,Vector2,string>);
       var run=(Func<PlayerController,Vector2,string>)(dm==null?Delegate.CreateDelegate(type,body):dm.CreateDelegate(type));
       foreach(bool network in new[]{false,true})foreach(bool ghost in new[]{false,true})
       foreach(bool pogo in new[]{false,true})foreach(bool fly in new[]{false,true}){
         var p=new PlayerController{IsGhost=ghost,network=network,pogo=pogo,flying=fly};calls=0;
-        string expected=ghost&&!network?"ghost":ghost&&network?"idle_forward":(fly||(!legacy&&pogo))?"jetpack_right":"idle_forward";
+        bool airborne=ghost&&network ? legacy&&pogoHook&&pogo : fly||(pogoHook&&pogo);
+        string expected=ghost&&!network?"ghost":airborne?"jetpack_right":"idle_forward";
         Check(run(p,Vector2.zero)==expected,"ghost/flying/pogo truth table");
         int reads=ghost&&!network?0:1;
-        Check(p.reads==reads&&calls==(legacy?0:reads),"evaluation count or order");
+        Check(p.reads==reads&&calls==(pogoHook?reads:0),"evaluation count or order");
       }
       var throws=new PlayerController{raise=true};calls=0;
       try{run(throws,Vector2.zero);throw new Exception("getter was skipped");}catch(InvalidOperationException e){Check(e.Message=="getter"&&throws.reads==1&&calls==0,"exception path");}
@@ -112,7 +139,7 @@ __PRODUCT__
       Check(run(running,new Vector2{x=1})=="run_right_armorless","ground result joins common suffix");
       var up=new PlayerController{flying=true,lookUp=true};
       Check(run(up,Vector2.zero)=="jetpack_up","alternate native facing reaches animation local");
-    }
+      Console.WriteLine("Pogo legacy={0} reverse={1} getter hits={2}; delegate executed",legacy,reverse,hits);
  }
  static void Boundaries() {
    var method=typeof(PlayerController).GetMethod("GetBaseAnimationName");
@@ -183,7 +210,7 @@ __PRODUCT__
    }
  }
  public static int Run(){Boundaries();foreach(bool legacy in new[]{true,false})foreach(bool reverse in new[]{false,true})Case(legacy,reverse);
-   Console.WriteLine("PASS pogo old/new x two orders, "+checks+" checks");return 0;}
+   Console.WriteLine("PASS pogo old/new, "+checks+" checks");return 0;}
 }
 '@
 $dir=[IO.Directory]::CreateDirectory((Join-Path ([IO.Path]::GetTempPath()) ('etgm-pogo-'+[guid]::NewGuid().ToString('N')))).FullName
@@ -191,8 +218,13 @@ $cs=Join-Path $dir 'Pogo.cs'
 $exe=Join-Path $dir 'Pogo.exe'
 try {
     [IO.File]::WriteAllText($cs,$fixture.Replace('__PRODUCT__',$source.Substring($start,$end-$start)))
-    $refs=@('0Harmony.dll','MonoMod.Utils.dll','Mono.Cecil.dll','MonoMod.RuntimeDetour.dll') | ForEach-Object { '/r:'+(Join-Path $CoreDir $_) }
-    & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /optimize+ /target:exe "/out:$exe" @refs $cs
+    $refs=@()
+    if ($CoreDir) {
+        $CoreDir=(Resolve-Path -LiteralPath $CoreDir).Path
+        $refs+='/define:HARMONY_X'
+        $refs+=@('0Harmony.dll','MonoMod.Utils.dll','Mono.Cecil.dll','MonoMod.RuntimeDetour.dll') | ForEach-Object { '/r:'+(Join-Path $CoreDir $_) }
+    }
+    & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /optimize+ /target:exe "/out:$exe" @refs $cs (Join-Path $PSScriptRoot 'GungeonCraftPatchFixture.cs')
     if($LASTEXITCODE -ne 0){throw "Compile exit $LASTEXITCODE"}
     & $exe $CoreDir
     if($LASTEXITCODE -ne 0){throw "Fixture exit $LASTEXITCODE"}

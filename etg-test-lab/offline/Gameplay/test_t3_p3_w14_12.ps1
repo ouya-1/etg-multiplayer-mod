@@ -71,7 +71,8 @@ $readers = @(
     (Named $panel 'DropInfoSelectionText').ToString()
     (Named $diag 'LogBoth').ToString()
 ) -join [char]10
-$units = @("$loot/EtgMultiplayerPickupSources.cs","$loot/EtgMultiplayerPickupHighlightScanCore.cs",
+$units = @('etg-test-lab/offline/Presentation/PickupHighlightDoubles.cs',
+    "$loot/EtgMultiplayerPickupSources.cs","$loot/EtgMultiplayerPickupHighlightScanCore.cs",
     "$loot/EtgMultiplayerSharing.cs",'src/Runtime/EtgPluginContext.cs') | ForEach-Object { Join-Path $repo $_ }
 $fixture = @'
 using System;
@@ -82,113 +83,6 @@ using Dungeonator;
 using UnityEngine;
 using PickupHighlightCandidate = EtgMultiplayer.EtgMultiplayerPlugin.PickupHighlightCandidate;
 
-namespace HarmonyLib {
-    static class AccessTools {
-        public static FieldInfo Field(Type t,string name) { return t.GetField(name, BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic); }
-    }
-}
-namespace UnityEngine {
-    class Object {
-        public string name;
-        public bool destroyed;
-        public int destroys;
-        public static void Destroy(Object o) { o.destroys++; o.destroyed=true; }
-        public static bool operator ==(Object a,Object b) {
-            if (ReferenceEquals(a,null)) return ReferenceEquals(b,null)||b.destroyed;
-            if (ReferenceEquals(b,null)) return a.destroyed;
-            return ReferenceEquals(a,b);
-        }
-        public static bool operator !=(Object a,Object b) { return !(a==b); }
-        public override bool Equals(object x) { return ReferenceEquals(this,x); }
-        public override int GetHashCode() { return base.GetHashCode(); }
-    }
-    struct Vector2 {
-        public float x,y; public RoomHandler room;
-        public static Vector2 zero {get{return new Vector2();}}
-        public float sqrMagnitude {get{return x*x+y*y;}}
-        public static Vector2 operator -(Vector2 a,Vector2 b) {return new Vector2{x=a.x-b.x,y=a.y-b.y};}
-        public RoomHandler GetAbsoluteRoom(){return room;}
-    }
-    struct Color {
-        public int rgb; public float a;
-        public static Color white {get{return new Color{rgb=255,a=1};}}
-        public static Color black {get{return new Color{rgb=0,a=1};}}
-    }
-    class Material : Object {
-        public int rgb=77,writes; public float cutoff,alpha=1f;
-        public Color GetColor(string k){if(k!="_OverrideColor")throw new Exception(k);return new Color{rgb=rgb,a=alpha};}
-        public float GetFloat(string k){if(k!="_LuminanceCutoff")throw new Exception(k);return cutoff;}
-        public void SetFloat(string k,float v){if(k!="_LuminanceCutoff")throw new Exception(k);cutoff=v;writes++;}
-        public void SetColor(string k,Color v){if(k!="_OverrideColor")throw new Exception(k);rgb=v.rgb;alpha=v.a;writes++;}
-    }
-    static class Time { public static float unscaledTime; }
-    static class Mathf { public static float Sqrt(float x){return (float)Math.Sqrt(x);} }
-    enum KeyCode { None, V, K }
-    static class Input { public static KeyCode down; public static int reads; public static bool GetKeyDown(KeyCode k){reads++;return down==k;} }
-    class GameObject : Object { public bool activeInHierarchy=true; }
-    class Renderer { public bool enabled=true; public GameObject gameObject=new GameObject(); }
-    class MeshRenderer : Renderer {} class SkinnedMeshRenderer : Renderer {}
-    class Transform {
-        public int childCount {get{return 0;}}
-        public Transform GetChild(int i){throw new IndexOutOfRangeException();}
-        public T GetComponent<T>() where T:class {return null;}
-        public T[] GetComponentsInChildren<T>(bool includeInactive){return new T[0];}
-    }
-}
-namespace Dungeonator {
-    class PrototypeDungeonRoom { public enum RoomCategory {NORMAL,SECRET} }
-    class Area {public PrototypeDungeonRoom.RoomCategory PrototypeRoomCategory;}
-    class Secret { public bool IsOpen; }
-    class RoomHandler {
-        public bool WasEverSecretRoom; public Secret secretRoomManager; public Area area;
-        public static readonly List<IPlayerInteractable> unassignedInteractableObjects=new List<IPlayerInteractable>();
-        public readonly List<IPlayerInteractable> items=new List<IPlayerInteractable>();
-        readonly ReadOnlyCollection<IPlayerInteractable> view;
-        public RoomHandler(){view=items.AsReadOnly();}
-        public ReadOnlyCollection<IPlayerInteractable> GetRoomInteractables(){return view;}
-        public bool IsRegistered(IPlayerInteractable item){return items.Contains(item);}
-    }
-    class DebugSettings { public bool DISABLE_OUTLINES; }
-    class Dungeon { public DebugSettings debugSettings=new DebugSettings(); }
-}
-class tk2dBaseSprite : UnityEngine.Object {
-    public Renderer renderer = new Renderer(); public Color color = Color.white; public Vector2 WorldCenter;
-    public Transform transform = new Transform(); public Material outline; public int adds,removes;
-}
-static class SpriteOutlineManager {
-    public static Material GetOutlineMaterial(tk2dBaseSprite s){return s.outline;}
-    public static void AddOutlineToSprite(tk2dBaseSprite s,Color c,float z){
-        if(s.outline!=null || c.rgb!=255 || z!=0.1f)throw new Exception("bad creation");
-        s.outline=new Material();s.adds++;
-    }
-    public static void RemoveOutlineFromSprite(tk2dBaseSprite s,bool flag){
-        if(flag || s.outline==null)throw new Exception("bad removal");
-        s.removes++;s.outline=null;
-    }
-}
-interface IPlayerInteractable {float GetOverrideMaxDistance();float GetDistanceToPoint(Vector2 p);}
-class Interactable : UnityEngine.Object,IPlayerInteractable {
-    public GameObject gameObject=new GameObject(); public int id; public float nativeDistance=2f,maxDistance;
-    public int GetInstanceID(){return id;}
-    public float GetDistanceToPoint(Vector2 p){return nativeDistance;}
-    public float GetOverrideMaxDistance(){return maxDistance;}
-}
-class PickupObject : Interactable { public tk2dBaseSprite sprite; public Transform transform=new Transform(); public int PickupObjectId {get{return id;}} }
-class CurrencyPickup : PickupObject {}
-class DebrisObject {
-    public bool IsPickupObject=true; public GameObject gameObject=new GameObject(); public Transform transform=new Transform();
-    public tk2dBaseSprite sprite; public PickupObject pickup; public int id;
-    public int GetInstanceID(){return id;} public T GetComponent<T>() where T:class{return pickup as T;}
-}
-static class StaticReferenceManager { public static readonly List<DebrisObject> AllDebris=new List<DebrisObject>(); }
-class RewardPedestal : Interactable { public bool pickedUp; public PickupObject contents; private tk2dBaseSprite m_itemDisplaySprite; public void Show(tk2dBaseSprite s){m_itemDisplaySprite=s;} }
-class ShopItemController : Interactable { public bool Acquired; public PickupObject item; public tk2dBaseSprite sprite; }
-enum PlayerInputState {AllInput,FoyerInputOnly,Other}
-class PlayerController { public object specRigidbody=new object(); public RoomHandler CurrentRoom; public Vector2 CenterPosition; public bool IsInputOverridden; public PlayerInputState CurrentInputState; }
-class GameManager {
-    public static GameManager Instance; public static bool HasInstance {get{return Instance!=null;}}
-    public Dungeon Dungeon=new Dungeon(); public PlayerController PrimaryPlayer=new PlayerController(); public bool IsLoadingLevel,IsPaused;
-}
 namespace EtgMultiplayer {
 public partial class EtgMultiplayerPlugin __BASES__ {
     __ADAPTERS__
@@ -318,6 +212,14 @@ public partial class EtgMultiplayerPlugin __BASES__ {
         sprite.outline.rgb=97;sprite.outline.cutoff=0.25f;
         StaticReferenceManager.AllDebris.Clear();Frame(plugin,0.06f,KeyCode.None);
         Check(sprite.outline.rgb==97 && sprite.outline.cutoff==0.25f,"later material writer retains control");
+        var pooled=sprite.outline;
+        pooled.rgb=38;pooled.alpha=0.5f;pooled.cutoff=0.125f;
+        var next=Ground(room,24,2,new PickupObject());next.sprite=next.pickup.sprite=sprite;
+        Frame(plugin,0.12f,KeyCode.None);
+        Check(Selected(plugin,24,0,false) && pooled.rgb==255 && pooled.cutoff==0,"reused sprite binds the next pickup");
+        StaticReferenceManager.AllDebris.Clear();Frame(plugin,0.18f,KeyCode.None);
+        Check(sprite.outline==pooled && pooled.rgb==38 && pooled.alpha==0.5f && pooled.cutoff==0.125f && pooled.destroys==0,
+            "reused outline restores only the new borrower's values");
         foreach(bool changeColor in new[]{true,false})
         foreach(bool changeCutoff in new[]{true,false})
         foreach(bool reassert in new[]{true,false}){
@@ -376,6 +278,7 @@ $mutants = @(
     @('return a.instanceId.CompareTo(b.instanceId);','return b.instanceId.CompareTo(a.instanceId);','tie by instance ID'),
     @('if (current != binding.material)','if (false)','foreign release is read-only'),
     @('&& PickupOutlineNativeLit(binding.native, binding.sprite, position)','&& false','native-lit is not retracted'),
+    @('if (restoreColor) binding.material.SetColor','binding.material.SetColor','restore latest external values: color=True cutoff=False reassert=False'),
     @('binding.material.SetFloat("_LuminanceCutoff", binding.savedCutoff);','binding.material.SetFloat("_LuminanceCutoff", 0f);','borrowed material restores original color and cutoff')
 )
 $n=0

@@ -43,6 +43,22 @@ namespace EtgMultiplayer
             return count != 0;
         }
 
+        private sealed class SynergyEquipment
+        {
+            internal string text;
+            internal readonly System.Collections.Generic.HashSet<int> ids = new System.Collections.Generic.HashSet<int>();
+        }
+
+        private readonly SynergyEquipment[] synergyEquipment = new SynergyEquipment[MaxPeers + 1];
+
+        private static int CountEquipped(System.Collections.Generic.List<int> options, System.Collections.Generic.HashSet<int> items)
+        {
+            int count = 0;
+            for (int index = 0; index < options.Count; index++)
+                if (items.Contains(options[index])) count++;
+            return count;
+        }
+
         private bool RemoteHasLoadoutSynergy(int slot, CustomSynergyType synergy)
         {
             PlayerVitals v;
@@ -64,8 +80,16 @@ namespace EtgMultiplayer
             int activeGun = gun != null && gun.present ? gun.gunId :
                 (remotePlayers.TryGetValue(slot, out body) && body != null ? body.remoteGunId : -1);
             int secondaryGun = gun != null && gun.present && (gun.secondaryFlags & 1) != 0 ? gun.secondaryGunId : -1;
-            var items = new System.Collections.Generic.HashSet<int>();
-            PersonalLootDedupRules.ParseEquipmentIds(v.equipText, items);
+            SynergyEquipment equipment = synergyEquipment[slot];
+            if (equipment == null) synergyEquipment[slot] = equipment = new SynergyEquipment();
+            var items = equipment.ids;
+            if (equipment.text != v.equipText)
+            {
+                items.Clear();
+                PersonalLootDedupRules.ParseEquipmentIds(v.equipText, items);
+                equipment.text = v.equipText;
+            }
+            bool checkedCompletion = false, hasCompletion = false;
             foreach (AdvancedSynergyEntry e in db.synergies)
             {
                 if (e == null || e.bonusSynergies == null || !e.bonusSynergies.Contains(synergy)
@@ -77,9 +101,15 @@ namespace EtgMultiplayer
                     if (!e.MandatoryGunIDs.Contains(activeGun) && !e.OptionalGunIDs.Contains(activeGun)
                         && !e.MandatoryGunIDs.Contains(secondaryGun) && !e.OptionalGunIDs.Contains(secondaryGun)) continue;
                 }
-                int mg = System.Linq.Enumerable.Count(e.MandatoryGunIDs, items.Contains), mi = System.Linq.Enumerable.Count(e.MandatoryItemIDs, items.Contains);
-                int og = System.Linq.Enumerable.Count(e.OptionalGunIDs, items.Contains), oi = System.Linq.Enumerable.Count(e.OptionalItemIDs, items.Contains);
-                bool complete = !e.IgnoreLichEyeBullets && System.Linq.Enumerable.Any(items, id => PickupObjectDatabase.GetById(id) is SynergyCompletionItem);
+                int mg = CountEquipped(e.MandatoryGunIDs, items), mi = CountEquipped(e.MandatoryItemIDs, items);
+                int og = CountEquipped(e.OptionalGunIDs, items), oi = CountEquipped(e.OptionalItemIDs, items);
+                if (!e.IgnoreLichEyeBullets && !checkedCompletion)
+                {
+                    checkedCompletion = true;
+                    foreach (int id in items)
+                        if (PickupObjectDatabase.GetById(id) is SynergyCompletionItem) { hasCompletion = true; break; }
+                }
+                bool complete = !e.IgnoreLichEyeBullets && hasCompletion;
                 bool mixed = e.MandatoryItemIDs.Count > 0 && e.MandatoryGunIDs.Count == 0 && e.OptionalGunIDs.Count > 0 && e.OptionalItemIDs.Count == 0;
                 if (complete && ((e.MandatoryGunIDs.Count > 0 && mg > 0) || (mixed && og > 0))) { mg++; mi++; }
                 if (mg < e.MandatoryGunIDs.Count || mi < e.MandatoryItemIDs.Count) continue;

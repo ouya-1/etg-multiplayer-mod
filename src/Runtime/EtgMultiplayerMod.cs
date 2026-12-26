@@ -143,7 +143,7 @@ namespace EtgMultiplayer
         // 0.392.13 = #2244（PR #2245 彻底关闭联机复活宝箱，队友倒地后统一由长按救援、击杀 Boss 复活与切层复活承担，不再把普通宝箱变成复活宝箱），兼容代 392 / wire 255 不变，已完成全量编译、Harmony 契约 0 错、核心离线套件与 test_version_badge 验证。
         // 0.392.14 = 三轮静态+实机对抗审查确认的 25 项深层缺陷修复（11 项 P1 + 14 项 P2：闪烁消弹/吊灯机关/主机幽灵态切层门控/未握手包静默丢弃/Steam 主机离房与重连守卫/拾取回退清理/复活协程恢复/钻头房断连释放/诅咒版本单调递增/英雄献祭暂停守卫/迷你锁与原版锁同步/老鼠光束多目标与怪物穿墙视线/盾徽传送幽灵拦截/影分身与幽灵清理/高频热路径零分配与缓存加固），兼容代 392 / wire 255 不变，已完成全量编译、Harmony 契约 0 错、离线套件与隔离实机 EtG.exe 12/12 PASS 验证。
         // 0.392.15 = #2246（PR #2247 恢复房主权威资源鼠偷取、资源鼠戒指团队每层 1 次换货与客机动画/纸条同步）+ #2248（PR #2249 客机同步累加被老鼠偷取次数以支持前 5 张老鼠纸条解锁）+ #2250（PR #2251 修复客机嘲讽纸条预制体提取导致纸条不落地），兼容代 392 / wire 255 不变，已完成全量编译、Harmony 契约 0 错、离线线协议与版本徽章单测、以及双端隔离实机验证（S1+S2+S3 100% PASS）。
-        public const string PluginVersion = "0.414.0";
+        public const string PluginVersion = "0.416.0";
         private const byte MsgBlankBossCap = WireProtocol.MsgBlankBossCap;
         private const byte MsgFoyerShortcutSync = 0xC5;
 
@@ -1200,8 +1200,7 @@ namespace EtgMultiplayer
             //     日志实测 boss 战中途命中并强制收了 187MB——正是要避免的"战斗中收"；
             //   * 根因二：强制收集后堆在 480↔746MB 之间摆动，Boehm 的收集成本随堆线性增长，
             //     强行收反而让后续引擎收集更贵。
-            // 结论：这条路在客机侧不成立，已回退；保留 `src/EtgMultiplayerGcPacer.cs` 作为失败记录，
-            // 不再接入 Update。详见票 #242。
+            // 结论：这条路在客机侧不成立，已回退，不再接入 Update。详见票 #242。
             TickLog(dt);
             AllocFrameEnd();
             ProfileMark("epilogue");
@@ -1906,6 +1905,9 @@ namespace EtgMultiplayer
 
         // ---------- UI ----------
 
+        private GUI.WindowFunction panelWindow;
+        private string panelTitle, panelPrefix, panelTag;
+
         private void OnGUI()
         {
             if (!GameManager.HasInstance) return;
@@ -1960,8 +1962,15 @@ namespace EtgMultiplayer
                     // （516..534）上半截——GUI.Window 总画在普通 OnGUI 之上，所以上限按角标上沿算。
                     Rect win = new Rect(12, 12, Mathf.Min(ScreenshotPanelMaxWidth, Screen.width - 24f),
                         Mathf.Min(520f, VersionBadge.PanelMaxHeightAboveBadge(Screen.height)));
-                    GUI.Window(WindowId, win, DrawPanel, MenuText("Co-op Panel  v", "联机面板  v") + PluginVersion +
-                               (tag.Length > 0 ? "  [" + tag + "]" : ""));
+                    if (panelWindow == null) panelWindow = DrawPanel;
+                    string prefix = MenuText("Co-op Panel  v", "联机面板  v");
+                    if (prefix != panelPrefix || tag != panelTag)
+                    {
+                        panelPrefix = prefix;
+                        panelTag = tag;
+                        panelTitle = prefix + PluginVersion + (tag.Length > 0 ? "  [" + tag + "]" : "");
+                    }
+                    GUI.Window(WindowId, win, panelWindow, panelTitle);
                 }
                 finally { GUI.skin = skin; }
             }

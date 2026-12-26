@@ -132,12 +132,13 @@ namespace EtgMultiplayer
             byte[] packet = BuildEnvironmentTrapRequestPacket(customId, position, txn, direction);
             // For these effects @8 is the enemy; @32 identifies the pickup. Only C5/DE permit no source (-1).
             if (direction == AppliesGoopDoerTrapAction
-                || direction == SpikedArmorIgniteTrapAction || direction == PinkGuonCharmTrapAction || direction == GrappleHitEnemyTrapAction)
+                || direction == SpikedArmorIgniteTrapAction || direction == PinkGuonCharmTrapAction || direction == GrappleHitEnemyTrapAction
+                || direction == DecoySpawnTrapAction)
                 ProjectileWire.WriteUInt32(packet, 32, unchecked((uint)sourceWire));
             DispatchEnvironmentRequest(packet, customId, txn);
             // Dispatch may reject a terminal request before registering it or pacing it.
             if (direction == CheeseWheelEatEnemyTrapAction || direction == SupplyDropTrapAction || direction == RemoteMineDetonateTrapAction
-                || direction == ClientBleedStatusTrapAction)
+                || direction == ClientBleedStatusTrapAction || direction == DecoySpawnTrapAction)
                 return environmentState.pendingEnvironmentRequests.ContainsKey(txn) || environmentState.pendingEnvironmentSends.Contains(packet);
             return true;
         }
@@ -511,54 +512,57 @@ namespace EtgMultiplayer
             return false;
         }
 
-        private static bool ClientThrownGoopBouncedPrefix(ThrownGoopItem __instance, DebrisObject __0, out bool __state)
+        private static class ClientBeeJarBounce
         {
-            __state = false;
-            if (ClientItemAuthorityPrefix()) return true;
-            if (__instance == null || !__instance.CreatesProjectiles) return false;
-            ClientBeeJar jar = __instance.GetComponent<ClientBeeJar>();
-            if (jar == null) return false;
-
-            // OnHitGround can call OnBounced again. Claim both the burst and its goop request once.
-            if (jar.Burst) { __state = true; return false; }
-            if (__0 == null || __0.sprite == null) return false;
-            jar.Burst = true;
-            if (__instance.goop == null) return true;
-
-            // Mixed prefab: the host alone paints goop via the postfix. Mirror only the native burst.
-            PlayerController owner = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
-            int count = __instance.NumProjectiles;
-            if (owner == null || owner.specRigidbody == null || count <= 0) return false;
-            Projectile source = __instance.UsesSynergyOverrideProjectile && owner.HasActiveBonusSynergy(__instance.SynergyToCheck)
-                ? __instance.SynergyProjectile : __instance.SourceProjectile;
-            if (source == null) return false;
-            float step = 360f / count;
-            float start = UnityEngine.Random.Range(0f, step);
-            Vector2 center = __0.sprite.WorldCenter;
-            for (int i = 0; i < count; i++)
+            private static bool ClientThrownGoopBouncedPrefix(ThrownGoopItem __instance, DebrisObject __0, out bool __state)
             {
-                GameObject spawned = SpawnManager.SpawnProjectile(source.gameObject, center,
-                    Quaternion.Euler(0f, 0f, start + step * i));
-                Projectile bee = spawned != null ? spawned.GetComponent<Projectile>() : null;
-                if (bee == null) continue;
-                bee.Owner = owner;
-                bee.Shooter = owner.specRigidbody;
-                bee.collidesWithPlayer = false;
-                bee.collidesWithEnemies = true;
+                __state = false;
+                if (ClientItemAuthorityPrefix()) return true;
+                if (__instance == null || !__instance.CreatesProjectiles) return false;
+                ClientBeeJar jar = __instance.GetComponent<ClientBeeJar>();
+                if (jar == null) return false;
+
+                // OnHitGround can call OnBounced again. Claim both the burst and its goop request once.
+                if (jar.Burst) { __state = true; return false; }
+                if (__0 == null || __0.sprite == null) return false;
+                jar.Burst = true;
+                if (__instance.goop == null) return true;
+
+                // Mixed prefab: the host alone paints goop via the postfix. Mirror only the native burst.
+                PlayerController owner = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
+                int count = __instance.NumProjectiles;
+                if (owner == null || owner.specRigidbody == null || count <= 0) return false;
+                Projectile source = __instance.UsesSynergyOverrideProjectile && owner.HasActiveBonusSynergy(__instance.SynergyToCheck)
+                    ? __instance.SynergyProjectile : __instance.SourceProjectile;
+                if (source == null) return false;
+                float step = 360f / count;
+                float start = UnityEngine.Random.Range(0f, step);
+                Vector2 center = __0.sprite.WorldCenter;
+                for (int i = 0; i < count; i++)
+                {
+                    GameObject spawned = SpawnManager.SpawnProjectile(source.gameObject, center,
+                        Quaternion.Euler(0f, 0f, start + step * i));
+                    Projectile bee = spawned != null ? spawned.GetComponent<Projectile>() : null;
+                    if (bee == null) continue;
+                    bee.Owner = owner;
+                    bee.Shooter = owner.specRigidbody;
+                    bee.collidesWithPlayer = false;
+                    bee.collidesWithEnemies = true;
+                }
+                return false;
             }
-            return false;
-        }
 
-        private static void ClientThrownGoopBouncedPostfix(ThrownGoopItem __instance, DebrisObject __0, bool __state)
-        {
-            if (__state) return;
-            EtgMultiplayerPlugin plugin = Instance;
-            if (__instance == null || plugin == null || __0 == null || __0.sprite == null) return;
-            int spawnId = ResolveThrownGoopPickupId(__instance);
-            if (MasteryHiddenFloorRules.ShouldSendClientThrownGoopRequest(
-                plugin.IsClient, plugin.sessionStarted, __instance.goop != null, spawnId))
+            private static void ClientThrownGoopBouncedPostfix(ThrownGoopItem __instance, DebrisObject __0, bool __state)
             {
-                plugin.SendCustomEnvironmentTrapRequest(spawnId, __0.sprite.WorldCenter, ThrownGoopTrapAction);
+                if (__state) return;
+                EtgMultiplayerPlugin plugin = Instance;
+                if (__instance == null || plugin == null || __0 == null || __0.sprite == null) return;
+                int spawnId = ResolveThrownGoopPickupId(__instance);
+                if (MasteryHiddenFloorRules.ShouldSendClientThrownGoopRequest(
+                    plugin.IsClient, plugin.sessionStarted, __instance.goop != null, spawnId))
+                {
+                    plugin.SendCustomEnvironmentTrapRequest(spawnId, __0.sprite.WorldCenter, ThrownGoopTrapAction);
+                }
             }
         }
 

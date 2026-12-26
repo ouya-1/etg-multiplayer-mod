@@ -14,20 +14,28 @@ Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.CSharp.dll')
 function Read-Source($name) {
     [IO.File]::ReadAllText((Resolve-GameplaySourceLeaf $src "EtgMultiplayer$name.cs"))
 }
-function Members($source, [string[]]$names) {
+function Members($source, [string[]]$names, [string]$type) {
     $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($source)
-    $members = $tree.GetRoot().Members[0].Members[0].Members
+    $owners = @($tree.GetRoot().DescendantNodes() | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.TypeDeclarationSyntax] -and $_.Identifier.ValueText -ceq $type
+    })
+    if ($owners.Count -ne 1) { throw "Expected one type: $type" }
+    $members = $owners[0].Members
     foreach ($name in $names) {
         $hit = @($members | Where-Object {
             $_.Identifier.ValueText -ceq $name -or $_.Declaration.Variables.Identifier.ValueText -ccontains $name
         })
-        if ($hit.Count -ne 1) { throw "Expected one member: $name" }
+        if ($hit.Count -ne 1) { throw "Expected one member: $type.$name" }
         $hit[0].ToFullString()
     }
 }
 $motion = Read-Source 'ProjectileMotion'
-$lease = Read-Source 'PlayerShotLease'
-$weapons = & (Join-Path $PSScriptRoot '../../../tools/extract_product_members.ps1') -Source $src -Domain Weapons
+$lease = Read-Source 'BigShotgun'
+$weapons = Read-Source 'Weapons'
+$shoot = Read-Source 'ShooterContactCue'
+$visual = Read-Source 'WeaponRemoteVisual'
+$native = Read-Source 'WeaponNativeVfx'
+$playback = Read-Source 'WeaponRemoteOperation'
 $loop = Read-Source 'GunPresentation'
 $child = Read-Source 'GunChildPresentation'
 # Expose just the private ring operations to this assembly; leave their bodies unchanged.
@@ -36,8 +44,10 @@ $motion = $motion.Replace('private void PushNormalStep(', 'internal void PushNor
 if (($motion -split 'while \(j >= 0 && MedianScratch').Count -ne 2 -or
     $motion -match 'NormalStepMax\(') { throw 'Expected a single insertion sort' }
 if ($child -notmatch 'record\.gunderfury = controller;' -or
-    (Members $child 'TickRemoteGunChildGunderfury') -match 'GetComponent') { throw 'Controller not cached' }
+    (Members $child 'TickRemoteGunChildGunderfury' RemoteGunChildFlow) -match 'GetComponent') { throw 'Controller not cached' }
 foreach ($pair in @(@($weapons, 'LogBoth\("\[casing\]', 'TakeRemoteReloadLog\(\)'),
+                    @($native, 'LogBoth\("\[casing\]', 'TakeRemoteReloadLog\(\)'),
+                    @($playback, 'host\.Log\("\[casing\]', 'TakeRemoteReloadLog\(host\)'),
                     @($loop, 'LogRemoteGunPresentation\(host, slot,', 'TakeRemoteGunPresentationLog\(host, slot\)'))) {
     $sites = [regex]::Matches($pair[0], $pair[1])
     if (!$sites.Count) { throw 'Missing diagnostic sites' }
@@ -48,18 +58,38 @@ foreach ($pair in @(@($weapons, 'LogBoth\("\[casing\]', 'TakeRemoteReloadLog\(\)
     }
 }
 $members = @(
-    Members $lease @('PlayerShotOwnerLease')
-    Members $weapons @('RemoteChargeState','RemoteChargeLevel','remoteChargeStates','UpdateRemoteChargeVisual',
+    Members $lease @('PlayerShotOwnerLease','RemoteGunOperation','RemotePlayback','LatchRemoteGunShot',
+        'ConsumeRemoteGunOperation','TakeRemoteReloadLog') EtgMultiplayerPlugin
+    'internal struct RemoteGunPlaybackHost {'
+    Members $lease @('plugin','RemoteGunPlaybackHost','FireWindow','LogLimit','State','Session','Epoch','Verbose',
+        'Owner','LeaseCurrent','LocalGun','ProbeShots') RemoteGunPlaybackHost
+    '}'
+    'static class RemoteGunOperationPlayback {'
+    Members $playback @('ConsumeRemoteGunOperation','ResolveRemoteGunFire','LatchRemoteGunShot',
+        'RemoteGunShotSeen','TakeRemoteReloadLog','BrakeAngle180') RemoteGunOperationPlayback
+    '}'
+    Members $weapons @('PhaseFire','NoRemoteGun','RemoteGunFireSampleWindow','RemoteReloadLogLimit',
+        'RemoteReloadLogSeconds','gunVfxSpawnScope','weaponsState','ChargeCloneCapacity') EtgMultiplayerPlugin
+    Members $native 'GunVfxSpawnScope' EtgMultiplayerPlugin
+    Members $shoot @('RemoteChargeState','RemoteChargeLevel','ChargePoolKey') EtgMultiplayerPlugin
+    Members $visual @('UpdateRemoteChargeVisual','ResolveChargedModule','GetRemoteChargeClone',
         'RetireRemoteCharge','ReleaseRemoteCharge','EnsureRemoteChargeAnchor','FlipRemoteChargeAnchor',
-        'LevelIndexOf','SpawnRemoteChargeLevel','DestroyRemoteChargeLevel','RemoteGunOperation',
-        'RemoteGunFireSampleWindow','RemoteGunShotSeen','ConsumeRemoteGunOperation','ResolveRemoteGunFire',
-        'TakeRemoteReloadLog','RemoteReloadLogLimit','RemoteReloadLogSeconds','GunVfxSpawnScope','gunVfxSpawnScope')
+        'LevelIndexOf','SpawnRemoteChargeLevel','DestroyRemoteChargeLevel') RemoteWeaponVisualRuntime
     Members $loop @('RemoteGunPresentation','RemoteGunPresentationLogSeconds','remoteGunPresentationLogAt',
-        'TakeRemoteGunPresentationLog','LogRemoteGunPresentation','StartRemoteGunPresentation')
-    Members $child @('RemoteGunChildPresentation','TickRemoteGunChildGunderfury','ApplyGunderfuryTier')
+        'TakeRemoteGunPresentationLog','LogRemoteGunPresentation','StartRemoteGunPresentation') RemoteGunPresentationService
+    Members $child @('RemoteGunChildPresentation','TickRemoteGunChildGunderfury','ApplyGunderfuryTier') RemoteGunChildFlow
+    '}'
+    'internal sealed class EtgMultiplayerWeaponsState {'
+    Members (Read-Source 'WeaponsState') @('remoteChargeStates','remoteChargePools','remoteChargeStarts',
+        'remoteChargeLastFlags','remoteChargeLastAnchorOffset','remoteChargeLastRetire','remoteGunOperations',
+        'remoteGunEmptyGuardedSamples','operationReplay','remoteReloadLogs','remoteReloadLogAt') EtgMultiplayerWeaponsState
+    '}'
+    'internal sealed class WeaponOperationReplayCore {'
+    Members (Read-Source 'WeaponOperationReplayCore') @('remoteGunOperationResets','OperationResets','RecordOperationReset') WeaponOperationReplayCore
+    '} }'
 )
 $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($child)
-$follower = $tree.GetRoot().Members[0].Members[1].ToFullString().Replace('private void LateUpdate()', 'internal void LateUpdate()')
+$follower = ($tree.GetRoot().Members.Members | Where-Object { $_.Identifier.ValueText -ceq 'EtgmRemoteGunChildFollower' }).ToFullString().Replace('private void LateUpdate()', 'internal void LateUpdate()')
 $stubs = @'
 namespace UnityEngine {
     public class MonoBehaviour {}
@@ -101,6 +131,7 @@ namespace UnityEngine {
 }
 namespace EtgMultiplayer {
     using UnityEngine;
+    using Host = EtgMultiplayerPlugin.RemoteGunPlaybackHost;
     public struct PeerHandle {}
     class tk2dBaseSprite {
         bool flip; public bool FlipY {get{return flip;} set{Probe.Writes++;flip=value;}}
@@ -120,36 +151,33 @@ namespace EtgMultiplayer {
         public void SpawnAtPosition(Vector3 p,float a,Transform t,Vector2 v,Vector2 w,float z,bool keep){}
     }
     class ProjectileModule {
-        public enum ShootStyle { Other,Beam }
-        public ShootStyle shootStyle;
+        public enum ShootStyle { Other,Beam,Charged }
+        public ShootStyle shootStyle=ShootStyle.Charged;
         public class ChargeProjectile {
             public bool DelayedVFXDestruction; public bool UsesVfx=true; public VFXPool VfxPool=new VFXPool();
         }
         public List<ChargeProjectile> chargeProjectiles=new List<ChargeProjectile>{new ChargeProjectile()};
         public ChargeProjectile GetChargeProjectile(float elapsed){return chargeProjectiles[0];}
     }
+    class ProjectileVolleyData { public List<ProjectileModule> projectiles; }
     class Gun {
+        public ProjectileVolleyData Volley;
         public bool IsTrickGun,usesContinuousMuzzleFlash,preventRotation;
         public Gun alternateVolley; public List<ProjectileModule> projectiles;
         public ProjectileModule DefaultModule=new ProjectileModule(); public VFXPool muzzleFlashEffects;
     }
     static class Time {public static float unscaledTime;}
     static class BraveTime {public static float DeltaTime=0.01f;}
-    static class PlayerStatsWire {public const int ChargeAmountPosition=0;}
-    static class statsTable {public static float ValueFor(int slot,int pos,float value){return value;}}
 '@
 $fixture = @'
-    public class R3 {
-        const byte PhaseFire=1,PhaseCharge=3;
-        bool PlayerShotOwnerCurrent(PlayerShotOwnerLease lease) { return true; }
-        bool LatchRemoteGunShot(PlayerShot shot, RemoteGunOperation probe = null) {
-            return shot != null && shot.frame != null && probe != null
-                && shot.frame.owner == probe.slot && shot.firstSeen <= probe.fireDeadline
-                && shot.firstSeen >= probe.fireStartedAt - RemoteGunFireSampleWindow;
-        }
-        const ushort NoRemoteGun=65535;
+    public class EtgMultiplayerPlugin {
+        const int MaxPeers=3;
+        PlayerShotOwnerLease currentLease;
+        bool PlayerShotOwnerCurrent(PlayerShotOwnerLease lease) { return lease!=null && ReferenceEquals(currentLease,lease); }
+        Peer WeaponOwnerForSlot(int slot){return currentLease.slot==slot ? currentLease.owner : null;}
+        ushort FromWireGunId(int id){return (ushort)id;}
         bool verboseLogs;
-        class Peer {public int assignedSlot;public uint originBinding;public byte remotePhase,remoteOperationFlags; public ushort remoteGunId,remoteOperationId,remoteGunAngle;}
+        internal class Peer {public int assignedSlot;public uint originBinding;public byte remotePhase,remoteOperationFlags; public ushort remoteGunId,remoteOperationId,remoteGunAngle;}
         class RemoteGunVisual {public int spriteId;public GameObject go;}
         class RemoteWeaponDescriptor {public Vector2 muzzleAnchor,handAnchor;}
         class GunVisualResource {public Gun nativeGun=new Gun();}
@@ -157,34 +185,37 @@ $fixture = @'
         GunVisualResource ResolveGunVisual(ushort gunId){return resource;}
         // Only host boundaries used by the projected methods; create outside the warm loop.
         sealed class IHost {
-            readonly R3 fixture;
-            public IHost(R3 fixture){this.fixture=fixture;}
+            readonly EtgMultiplayerPlugin fixture;
+            public IHost(EtgMultiplayerPlugin fixture){this.fixture=fixture;}
             public bool Verbose {get{return fixture.verboseLogs;}}
             public GunVisualResource ResolveGun(ushort id){return fixture.ResolveGunVisual(id);}
-            public float SignedAngle(float angle){return BrakeAngle180(angle);}
+            public float SignedAngle(float angle){return RemoteGunOperationPlayback.BrakeAngle180(angle);}
             public void Log(string message){fixture.LogBoth(message);}
         }
-        ProjectileModule ResolveChargedModule(Gun g){return g.DefaultModule;}
-        static float BrakeAngle180(float a){return a;}
+        struct Port {
+            public const byte ChargePhase=PhaseCharge;
+            public const int ChargeCloneLimit=ChargeCloneCapacity;
+            public EtgMultiplayerWeaponsState State;
+            public IHost Presentation;
+            public float ChargeRate(int slot){return 1f;}
+        }
         VFXPool ownPool=new VFXPool();
-        VFXPool GetRemoteChargeClone(int slot,ushort id,int level,VFXPool source){return ownPool;}
+        VFXPool CloneChargePool(VFXPool template){return ownPool;}
         VFXPool CreateRemoteMuzzlePool(VFXPool source){return source;}
         Vector3 RemoteGunMuzzlePosition(RemoteWeaponDescriptor d,RemoteGunVisual v){return new Vector3();}
-        long remoteChargeStarts,remoteChargeLevelChanges,remoteChargeUnresolved,remoteChargeErrors,remoteChargeSpawns,remoteChargeRetires;
-        byte remoteChargeLastFlags; string remoteChargeLastRetire; Vector2 remoteChargeLastAnchorOffset;
-        int remoteGunChildFailures,remoteReloadLogs,logs; float remoteReloadLogAt;
+        int logs;
         void LogBoth(string message){logs++;}
-        void LogRemoteGunChild(RemoteGunChildPresentation c,string message){}
-        Dictionary<int,int> BuildGunderfuryTierSpriteMap(GunderfuryController c,Gun g,RemoteGunChildPresentation r){throw new Exception("Unexpected lookup");}
-        class Frame {public int owner;}
-        class PlayerShot {public Frame frame; public float firstSeen;}
+        struct GunChildPort {public bool Verbose; public void Failed(){throw new Exception("child failed");}}
+        static void LogRemoteGunChild(GunChildPort host,RemoteGunChildPresentation child,string message){}
+        static Dictionary<int,int> BuildGunderfuryTierSpriteMap(GunderfuryController controller,Gun gun,RemoteGunChildPresentation record){throw new Exception("Unexpected lookup");}
+        class NetworkProjectile {public int owner,template;}
+        class PlayerShot {public NetworkProjectile frame; public float firstSeen; public PlayerShotOwnerLease ownerLease; public bool shell,derivedVisual;}
         class Shots:Dictionary<ulong,PlayerShot> {
             public int scans;
             public new Dictionary<ulong,PlayerShot>.Enumerator GetEnumerator(){scans++;return base.GetEnumerator();}
         }
         Shots teammateShots=new Shots();
-        Dictionary<int,RemoteGunOperation> remoteGunOperations=new Dictionary<int,RemoteGunOperation>();
-        Guid wireSessionId; uint sessionEpoch; int remoteGunOperationResets,remoteGunEmptyGuardedSamples;
+        Guid wireSessionId=Guid.NewGuid(); uint sessionEpoch=1;
         static void Check(bool ok,string why){if(!ok)throw new Exception(why);}
         static long Motion() {
             var history=new ProjectileMotionHistory();
@@ -216,10 +247,12 @@ $fixture = @'
             Check(bytes==0,"motion allocated");return bytes;
         }
         void Charge() {
+            var port=new Port{State=weaponsState,Presentation=new IHost(this)};
+            var remoteChargeStates=weaponsState.remoteChargeStates;
             var peer=new Peer{remoteGunId=2,remotePhase=PhaseCharge};
             var root=new GameObject("root");
             var d=new RemoteWeaponDescriptor{muzzleAnchor=new Vector2(1,2)};
-            UpdateRemoteChargeVisual(1,peer,root,resource,d,0,false);
+            UpdateRemoteChargeVisual(port,1,peer,root,resource,d,0,false);
             var state=remoteChargeStates[1]; var anchor=state.anchor;
             Check(anchor!=null && anchor.transform.parent==root.transform,"anchor");
             int created=GameObject.created;
@@ -227,37 +260,39 @@ $fixture = @'
             for(int i=1;i<=10064;i++){
                 if(i==65) baseline=GC.GetAllocatedBytesForCurrentThread();
                 peer.remoteOperationId=(ushort)i;
-                if((i&1)==0) RetireRemoteCharge(1,"release");
+                if((i&1)==0) RetireRemoteCharge(port,1,"release");
                 d.muzzleAnchor=new Vector2(i,2);
-                UpdateRemoteChargeVisual(1,peer,root,resource,d,0,false);
+                UpdateRemoteChargeVisual(port,1,peer,root,resource,d,0,false);
                 Check(state==remoteChargeStates[1] && state.anchor==anchor && anchor.activeSelf && state.elapsed==0 && state.levels.Count==1,"reuse");
                 Check(anchor.transform.localPosition.x==i && ownPool.ends==i,"context");
-                UpdateRemoteChargeVisual(1,peer,root,resource,d,0,true);
+                UpdateRemoteChargeVisual(port,1,peer,root,resource,d,0,true);
                 Check(anchor.transform.localPosition.y==-2,"mirror");
             }
             long bytes=GC.GetAllocatedBytesForCurrentThread()-baseline;
             Check(bytes==0,"warm charge allocation="+bytes);
-            RetireRemoteCharge(1,"stop"); RetireRemoteCharge(1,"stop");
-            Check(!state.active && !anchor.activeSelf && state.levels.Count==0 && ownPool.ends==10065 && remoteChargeErrors==0,"retired");
+            RetireRemoteCharge(port,1,"stop"); RetireRemoteCharge(port,1,"stop");
+            Check(!state.active && !anchor.activeSelf && state.levels.Count==0 && ownPool.ends==10065 && weaponsState.remoteChargeErrors==0,"retired");
+            Check(resource.nativeGun.DefaultModule.chargeProjectiles[0].VfxPool.ends==0,"template must not be retired");
             Check(GameObject.created==created && UnityEngine.Object.destroyed==0,"churn");
-            ReleaseRemoteCharge(1,"teardown");
+            ReleaseRemoteCharge(port,1,"teardown");
             Check(remoteChargeStates.Count==0 && UnityEngine.Object.destroyed==1,"teardown");
         }
         void Child() {
+            var port=new GunChildPort();
             var c=new GunderfuryController();
             c.tiers.Add(new GunderfuryTier{IdleVFX=""}); c.tiers.Add(new GunderfuryTier{IdleVFX="blue"});
             var r=new RemoteGunChildPresentation{gunderfury=c,root=new GameObject("child"),idleAnimator=new tk2dSpriteAnimator(),tierSpriteMap=new Dictionary<int,int>{{0,0},{1,1}}};
             var visual=new RemoteGunVisual{spriteId=1};
             var f=new EtgmRemoteGunChildFollower{mode=EtgmRemoteGunChildFollower.ModeFlipOnly,gunSprite=new tk2dBaseSprite(),idleSprite=new tk2dBaseSprite(),gunRenderer=new Renderer(),idleRenderer=new Renderer(),idleTransform=r.root.transform};
             f.gunRenderer.enabled=true; f.gunSprite.FlipY=true;
-            TickRemoteGunChildGunderfury(r,null,visual);f.LateUpdate();
+            TickRemoteGunChildGunderfury(port,r,null,visual);f.LateUpdate();
             int baseline=Probe.Writes;
-            for(int i=0;i<10000;i++){TickRemoteGunChildGunderfury(r,null,visual);f.LateUpdate();}
+            for(int i=0;i<10000;i++){TickRemoteGunChildGunderfury(port,r,null,visual);f.LateUpdate();}
             Check(Probe.Writes==baseline && r.idleAnimator.current=="blue","dirty gate");
             r.idleAnimator.enabled=false;r.root.SetActive(false);r.idleAnimator.current=null;f.idleRenderer.enabled=false;f.idleSprite.FlipY=false;
-            visual.spriteId=99;TickRemoteGunChildGunderfury(r,null,visual);f.LateUpdate();
+            visual.spriteId=99;TickRemoteGunChildGunderfury(port,r,null,visual);f.LateUpdate();
             Check(r.root.activeSelf && r.idleAnimator.enabled && r.idleAnimator.current=="blue" && f.idleRenderer.enabled && f.idleSprite.FlipY,"repair");
-            visual.spriteId=0;TickRemoteGunChildGunderfury(r,null,visual);Check(!r.root.activeSelf,"empty tier");
+            visual.spriteId=0;TickRemoteGunChildGunderfury(port,r,null,visual);Check(!r.root.activeSelf,"empty tier");
             f.mode=EtgmRemoteGunChildFollower.ModeIdleVfx;
             f.idleTransform.localPosition=new Vector3(7,2,3);f.LateUpdate();baseline=Probe.Writes;
             f.LateUpdate();Check(Probe.Writes==baseline && f.idleTransform.localPosition.y==-2,"transform");
@@ -268,18 +303,32 @@ $fixture = @'
         }
         void Diagnostics() {
             var host=new IHost(this);
-            var peer=new Peer{assignedSlot=1};var rec=new RemoteGunPresentation();
-            var op=new RemoteGunOperation{owner=peer,slot=1,firePending=true,fireStartedAt=1,fireDeadline=1.25f,fireCheckAt=1};
-            remoteGunOperations[1]=op;
-            for(ulong i=0;i<1024;i++)teammateShots[i]=new PlayerShot{frame=new Frame{owner=2},firstSeen=1};
+            var peer=new Peer{assignedSlot=1,originBinding=3,remoteGunId=2,remoteOperationId=5};var rec=new RemoteGunPresentation();
+            currentLease=new PlayerShotOwnerLease{owner=peer,slot=1,session=wireSessionId,epoch=sessionEpoch,binding=peer.originBinding};
+            var op=new RemoteGunOperation{owner=peer,slot=1,firePending=true,fireStartedAt=1,fireDeadline=1.25f,fireCheckAt=1,
+                wireSession=wireSessionId,epoch=sessionEpoch,originBinding=peer.originBinding,phase=PhaseFire,fireGunId=2,operationId=5};
+            weaponsState.remoteGunOperations[1]=op;
+            for(ulong i=0;i<1024;i++)teammateShots[i]=new PlayerShot{frame=new NetworkProjectile{owner=2,template=2},firstSeen=1,ownerLease=currentLease};
             for(int i=0;i<=10000;i++){Time.unscaledTime=1+i/40000f;ConsumeRemoteGunOperation(peer);}
             Check(teammateShots.scans==4 && !op.firePending && op.emptyGuarded==1,"bounded scans");
-            op.firePending=true;teammateShots[1023].frame.owner=1;ConsumeRemoteGunOperation(peer);
+            var shot=teammateShots[1023];
+            shot.frame.owner=1;
+            shot.firstSeen=1.251f;
+            Check(!LatchRemoteGunShot(shot,op),"past deadline");
+            shot.firstSeen=.749f;
+            Check(!LatchRemoteGunShot(shot,op),"expired sample");
+            shot.firstSeen=1.25f;
+            shot.ownerLease=new PlayerShotOwnerLease{owner=peer,slot=1,session=wireSessionId,epoch=sessionEpoch,binding=peer.originBinding};
+            Check(!LatchRemoteGunShot(shot,op),"replaced lease");
+            shot.ownerLease=currentLease;
+            op.firePending=true;ConsumeRemoteGunOperation(peer);
             Check(!op.firePending && op.emptyGuarded==1,"deadline match");
+            Check(!LatchRemoteGunShot(shot,op),"already counted");
+            Time.unscaledTime=shot.firstSeen=1.26f;
             op.firePending=true;op.fireDeadline=1.5f;op.fireCheckAt=1.25f;ConsumeRemoteGunOperation(peer);
             Check(!op.firePending && teammateShots.scans==6,"immediate match");
             op.firePending=true;op.owner=new Peer();ConsumeRemoteGunOperation(peer);
-            Check(remoteGunOperations.Count==0 && teammateShots.scans==6,"stale owner");
+            Check(weaponsState.remoteGunOperations.Count==0 && teammateShots.scans==6 && weaponsState.operationReplay.OperationResets==1,"stale owner");
             Time.unscaledTime=10;
             Check(gunVfxSpawnScope.pool==null,"thread-local warmup");
             for(int k=0;k<2;k++){
@@ -300,10 +349,10 @@ $fixture = @'
             Check(rec.ineligible==20002 && gunVfxSpawnScope.pool==null,"counter/scope");
         }
         public static string Run(){
-            var r=new R3();long bytes=Motion();r.Charge();r.Child();r.Diagnostics();
+            var fixture=new EtgMultiplayerPlugin();long bytes=Motion();fixture.Charge();fixture.Child();fixture.Diagnostics();
             return "PASS SampleTarget warm=10000 allocated="+bytes+" B median+max parity=10000 split=ok\nPASS charge warm=10000 allocated=0 B anchor churn=0\nPASS Gunderfury stable=10000 writes=0 repair=ok\nPASS logs disabled/throttled=0 B pending probes=4/10001 frames native=false";
         }
 '@
-$code = "using System.Collections.Generic;" + $motion + $stubs + $follower + $fixture + ($members -join [Environment]::NewLine) + '} }'
+$code = "using System.Collections.Generic;" + $motion + $stubs + $follower + $fixture + ($members -join [Environment]::NewLine)
 Add-Type -TypeDefinition $code -CompilerOptions '/langversion:5','/optimize+','/nowarn:0649,0414,0169'
-[EtgMultiplayer.R3]::Run()
+[EtgMultiplayer.EtgMultiplayerPlugin]::Run()

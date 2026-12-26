@@ -9,7 +9,7 @@ $index = New-TestInputIndex -SourceFiles @(
     (Join-Path $SourceRoot 'src/Gameplay/ItemsAndOther/Loot/EtgMultiplayerPickupState.cs'))
 $names = @'
 RecoveryEquipment RecoveryInventory CaptureRecoveryEquipment CaptureRecoveryInventory
-ResolveRecoveryPassive RecoveryItemField RecoveryEffectValue IsReplacedItemListener
+ResolveRecoveryPassive RecoveryItemField RecoveryEffectValue ReplacedItemListeners
 ExcludeRecoveryCompanionModifiers ExcludeRecoveryGunModifiers ExcludeRecoveryModifier
 ExcludeRecoveryActiveModifiers RequireRecovery RecoveryItemMounted MountRecoveryItem
 RecoveryPluginAssembly RecoveryPluginComponent ExcludeRecoveryPlayerModifiers TransferRecoveryGunGrowth MountRecoveryGun
@@ -20,7 +20,7 @@ EncodeRecoveryInventory DecodeRecoveryInventory ValidateRecoveryAssets CreateRec
 CheckRecoveryInventoryQuarantine ApplyRecoveryInventory RecoveryApplyScopeCore applyingRecovery
 PickupState PickupStateReplayScopeCore EquipmentKind WasPlayerEquipment EquipmentModifiers AppendedCurse CapturePickupStateCore
 PickupStateEncodedSize TryMetronomeLayout TryMetronomeGun EncodePickupState EncodePickupStateCore DecodePickupStateCore
-ApplyPickupState ReconstructMergedVolley
+ApplyPickupState ReconstructMergedVolley RestoreChargeCapacityAfterStart
 '@ -split '\s+'
 $fields = 'PlatinumProgress','PlatinumDamage','PlatinumRate','PlatinumRebuild','recoveryTemporaryModifiers',
     'MaxRecoveryBytes','RecoverySelectedItem','recoveryApplyScope','recoveryInventoryQuarantine','recoveryActiveItems',
@@ -102,7 +102,38 @@ $platinum = (NativeType PlatinumBulletsItem).Members | Where-Object {
         'HandleHitEnemy','HandlePostProcessBeam','HandlePostProcessBeamTick','Drop','OnDestroy' -or
         $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax]
 }
+$flask = (NativeType EstusFlaskItem).Members | Where-Object {
+    $_.Identifier.ValueText -in 'Pickup','ResetFlaskForFloor','CanBeUsed','DoEffect','RemainingDrinks'
+}
+$sack = (NativeType RatPackItem).Members | Where-Object {
+    $_.Identifier.ValueText -in 'EatBullet','CanBeUsed','DoEffect','ContainedBullets'
+}
+$active = (NativeType PlayerItem).Members
+$cache = ($active | Where-Object { $_.Identifier.ValueText -eq 'Start' }).Body.Statements | Where-Object { $_.ToString().StartsWith('m_cachedNumberOfUses =') }
+$use = ($active | Where-Object { $_.Identifier.ValueText -eq 'Use' }).Body
+$consume = $use.DescendantNodes() | Where-Object { $_.Condition -and $_.Condition.ToString() -eq 'UsesNumberOfUsesBeforeCooldown' -and $_.ToString().Contains('numberOfUses--') }
+$cooldown = $use.Statements | Where-Object { $_.Condition -and $_.Condition.ToString().Contains('numberOfUses <= 0') }
 $native = @"
+class EstusFlaskItem : PlayerItem {
+    public int numDrinksPerFloor=2, m_remainingDrinksThisFloor;
+    public string HasDrinkSprite="full", NoDrinkSprite="empty";
+    PlayerController m_owner;
+    IEnumerator HandleDrinkEstus(PlayerController user) { yield break; }
+    $($flask -join "`n")
+}
+class RatPackItem : PlayerItem {
+    public int m_containedBullets, MaxContainedBullets=30;
+    public BurstProbe Burst=new BurstProbe();
+    public void Swallow() { EatBullet(new Projectile { Owner=new AIActor() }); }
+    $($sack -join "`n")
+}
+class FoldingTableItem : PlayerItem {
+    public void Start() { $cache }
+    public int cooldowns;
+    public void ConsumeTable(PlayerController user) { $consume $cooldown }
+    void ApplyCooldown(PlayerController user) { cooldowns++; }
+    void AfterCooldownApplied(PlayerController user) { }
+}
 $(NativeType StatModifier)
 class PlatinumBulletsItem : PassiveItem {
     $($platinum -join "`n")
@@ -220,6 +251,7 @@ namespace UnityEngine {
         public Color WithAlpha(float alpha) => this;
     }
     static class Mathf {
+        public static int Clamp(int value,int min,int max) => Math.Clamp(value,min,max);
         public static float Max(float first,float second) => Math.Max(first,second);
         public static float Min(float first,float second) => Math.Min(first,second);
         public static float Abs(float value) => Math.Abs(value);
@@ -250,9 +282,21 @@ static class GlobalSparksDoer { public enum SparksType { BLACK_PHANTOM_SMOKE } p
 static class AkSoundEngine { public static void PostEvent(string name,object source) {} }
 static class BraveTime { public static float DeltaTime=.1f; }
 class tk2dSpriteAnimator { public tk2dBaseSprite sprite; public void PlayAndDestroyObject(string clip) {} }
-class tk2dBaseSprite { public object Collection; public int spriteId; public Vector2 WorldBottomLeft,WorldTopRight; public void SetSprite(object atlas,int index) {} }
+class tk2dBaseSprite {
+    public object Collection; public int spriteId; public Vector2 WorldBottomLeft,WorldTopRight;
+    public void SetSprite(object atlas,int index) {}
+    public string frame;
+    public void SetSprite(string name) { frame=name; }
+}
 class Bloodthirst {} class HealthHaver {} class BeamController {} class SpeculativeRigidbody {}
+class AIActor {}
+class BurstProbe {
+    public int NumberWaves,MinToSpawnPerWave,MaxToSpawnPerWave,shots;
+    public bool UseShotgunStyleVelocityModifier;
+    public void DoBurst(PlayerController user,float angle) { shots+=MinToSpawnPerWave; }
+}
 class Projectile {
+    public object Owner; public void DieInAir() {}
     public void AdjustPlayerProjectileTint(Color color,int priority) {}
     public Gun PossibleSourceGun=new Gun(); public float PlayerProjectileSourceGameTimeslice;
     public Action<Projectile,SpeculativeRigidbody,bool> OnHitEnemy;
@@ -276,8 +320,16 @@ class PassiveItem : PickupObject {
 class PlayerItem : PickupObject {
     protected bool m_pickedUpThisRun; public bool ForceAsExtant; public PlayerController LastOwner;
     public float CurrentTimeCooldown,CurrentDamageCooldown; public int numberOfUses,CurrentRoomCooldown;
+    public int m_cachedNumberOfUses;
+    public bool UsesNumberOfUsesBeforeCooldown;
+    public override void Pickup(PlayerController player) { LastOwner=player; m_pickedUpThisRun=true; player.activeItems.Add(this); }
+    public virtual bool CanBeUsed(PlayerController user) => true;
+    protected virtual void DoEffect(PlayerController user) {}
+    public void Activate(PlayerController user) { DoEffect(user); }
+    public void StartCoroutine(IEnumerator routine) { LastOwner.StartCoroutine(routine); }
 }
 class Gun : PickupObject {
+    public float CurrentAngle;
     public Gun DefaultModule=>this; public float cooldownTime=1;
     public int ammo,ClipShotsRemaining,ClipCapacity;
     public bool HasBeenPickedUp,HasEverBeenAcquiredByPlayer,IsMinusOneGun,CanBeDropped,CanBeSold;
@@ -298,6 +350,9 @@ static class PickupObjectDatabase {
     public static PickupObject GetById(int id) {
         PickupObject item;
         switch(id) {
+            case 267: item=new EstusFlaskItem { sprite=new tk2dBaseSprite() }; break;
+            case 663: item=new RatPackItem(); break;
+            case 644: item=new FoldingTableItem { numberOfUses=3,UsesNumberOfUsesBeforeCooldown=true }; break;
             case 665: item=new MachoBraceItem(); break;
             case 353: item=new RagePassiveItem(); break;
             case 627: item=new PlatinumBulletsItem { MinesStartingValue=50 }; break;
@@ -308,6 +363,7 @@ static class PickupObjectDatabase {
 }
 static class TurboModeController { public const float sPlayerSpeedMultiplier=1.2f,sPlayerRollSpeedMultiplier=1.3f,sEnemyBulletSpeedMultiplier=1.4f; }
 class PlayerController : Component {
+    public Action<PlayerController> OnNewFloorLoaded;
     public bool IsDodgeRolling,IsVisible,IsFalling,IsPrimaryPlayer=true; public Color baseFlatColorOverride;
     public Vector2 CenterPosition; public tk2dBaseSprite sprite;
     public PlayerController inventory=>this; public PlayerController healthHaver=>this; public PlayerController carriedConsumables=>this;
@@ -330,6 +386,7 @@ class PlayerController : Component {
     public event Action<Projectile,float> PostProcessProjectile;
     public event Action<BeamController> PostProcessBeam;
     public event Action<PlayerController,HealthHaver> OnKilledEnemyContext;
+    public event Action<PlayerController> OnRoomClearEvent;
     public void Kill() { OnKilledEnemyContext?.Invoke(this,new HealthHaver()); }
     public event Action<Gun,Gun,bool> GunChanged;
     public string Listeners()=>string.Join("/",new Delegate[]{PostProcessProjectile,PostProcessBeam,PostProcessBeamTick,GunChanged,OnKilledEnemyContext}
@@ -386,6 +443,7 @@ namespace EtgMultiplayer {
         void ApplyTransformGunSynergyAmmo(Gun gun,int ammo) { throw new Exception(); }
         static bool IsFinite(float value)=>float.IsFinite(value);
         void LogBoth(string text) { Console.WriteLine(text); }
+        static readonly FieldInfo PlayerOnKilledEnemyContextField = typeof(PlayerController).GetField("OnKilledEnemyContext", BindingFlags.NonPublic | BindingFlags.Instance);
         __MEMBERS__
         static void Check(bool valid,string reason) { if(!valid) throw new Exception(reason); }
         static void Stat(PlayerController player,float expected,string phase,PlayerStats.StatType stat=PlayerStats.StatType.Damage) {
@@ -553,10 +611,79 @@ namespace EtgMultiplayer {
             Bonuses(restored,1.0022f,1.0044f,"beam continued");
             Check(Math.Abs(Platinum(restored).Total-1.1f)<.0001f && restored.ownerlessStatModifiers.Count==2,"beam binding");
         }
+        static void Flask() {
+            var owner=new PlayerController();
+            var flask=(EstusFlaskItem)PickupObjectDatabase.GetById(267);
+            flask.Pickup(owner);
+            flask.Activate(owner);
+            var player=Restore(owner);
+            flask=(EstusFlaskItem)player.activeItems.Single();
+            Check(flask.RemainingDrinks==1 && flask.CanBeUsed(player),"lost remaining drink");
+            flask.Activate(player);
+            player=Restore(player);
+            flask=(EstusFlaskItem)player.activeItems.Single();
+            Check(!flask.CanBeUsed(player) && flask.sprite.frame==flask.NoDrinkSprite,"empty flask");
+            player.OnNewFloorLoaded(player);
+            Check(flask.RemainingDrinks==2 && flask.sprite.frame==flask.HasDrinkSprite,"next floor");
+        }
+        static void Sack() {
+            var owner=new PlayerController();
+            var sack=(RatPackItem)PickupObjectDatabase.GetById(663);
+            sack.Pickup(owner);
+            for(int i=0;i<5;i++) sack.Swallow();
+            var player=Restore(owner);
+            sack=(RatPackItem)player.activeItems.Single();
+            Check(sack.ContainedBullets==5 && sack.CanBeUsed(player),"lost volley");
+            player.CurrentGun=new Gun();
+            sack.Activate(player);
+            Check(sack.Burst.shots==5 && !sack.CanBeUsed(player),"volley count or drain");
+            player.CurrentGun=null;
+            sack=(RatPackItem)Restore(player).activeItems.Single();
+            sack.Swallow();
+            Check(sack.ContainedBullets==1,"empty sack refill");
+        }
+        static void LegacyAndInvalidCharges() {
+            foreach(int id in new[] {267,663,644}) {
+                var owner=new PlayerController();
+                PickupObjectDatabase.GetById(id).Pickup(owner);
+                var saved=CaptureRecoveryInventory(owner);
+                var entry=saved.actives.Single();
+                entry.state.extra.Clear();
+                var target=Install(saved);
+                var original=target.activeItems.Single();
+                if(id!=644) Check(!original.CanBeUsed(target),"invented legacy charges");
+                entry.Scalar=id==267 ? -1 : 31;
+                try { Install(saved,target); throw new Exception("accepted invalid count "+id); }
+                catch(InvalidDataException) { Check(target.activeItems.Single()==original,"destroyed inventory before rejection"); }
+            }
+        }
+        static void Table(int remaining,bool legacy,int capacity=3) {
+            var owner=new PlayerController();
+            var table=(FoldingTableItem)PickupObjectDatabase.GetById(644);
+            table.numberOfUses=capacity;
+            table.Pickup(owner);
+            table.Start();
+            for(int i=remaining;i<capacity;i++) table.ConsumeTable(owner);
+            var saved=CaptureRecoveryInventory(owner);
+            if(legacy) saved.actives.Single().state.extra.Clear();
+            var player=Install(saved);
+            table=(FoldingTableItem)player.activeItems.Single();
+            table.Start();
+            player.Advance(1);
+            Check(table.numberOfUses==remaining,"remaining uses");
+            for(int i=0;i<remaining;i++) table.ConsumeTable(player);
+            Check(table.numberOfUses==capacity && table.cooldowns==1,"recharge capacity");
+            for(int i=0;i<capacity;i++) table.ConsumeTable(player);
+            Check(table.numberOfUses==capacity && table.cooldowns==2,"later charge cycle");
+        }
         public static void Run() {
             InstallRecoveryChallengeHooks(new Harmony());
             var failures=new List<string>();
             foreach(var test in new Dictionary<string,Action> {
+                {"267 same floor/reset",Flask}, {"663 volley/refill",Sack},
+                {"active legacy and bounds",LegacyAndInvalidCharges},
+                {"644 partial",()=>Table(1,false)}, {"644 legacy",()=>Table(2,true)}, {"644 full",()=>Table(3,false)},
+                {"644 saved capacity differs from prefab",()=>Table(1,false,2)},
                 {"665",()=>Timed(665,false)}, {"353",()=>Timed(353,false)},
                 {"665+permanent",()=>Timed(665,true)}, {"353+permanent",()=>Timed(353,true)},
                 {"meat/turbo/legacy",Exceptions}, {"other timers",OtherTimers}, {"solo",Solo},

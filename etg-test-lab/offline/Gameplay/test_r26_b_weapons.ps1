@@ -2,16 +2,7 @@
 # Offline: compile production members with Framework csc /langversion:5. The
 # process-local fixture supplies fake transport, catalog, clocks and Unity objects.
 $ErrorActionPreference = 'Stop'
-function Resolve-GameplaySourceLeaf([string]$directory,[string]$leaf) {
-    if ($leaf -notmatch '^EtgMultiplayer[A-Za-z0-9_]+\.cs$') { throw "Unexpected source leaf: $leaf" }
-    $hit = @(Get-ChildItem -LiteralPath $directory -File -Recurse -Filter $leaf |
-        Where-Object { $_.Name -ceq $leaf -and !($_.Attributes -band [IO.FileAttributes]::ReparsePoint) })
-    if ($hit.Count -ne 1) { throw "Expected one current source $leaf; found $($hit.Count)" }
-    $hit[0].FullName
-}
-
-$repo = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
-$src = Join-Path $repo 'src'
+. (Join-Path $PSScriptRoot 'WeaponPlaybackFixture.ps1') -OwnerLease -Reload
 function CheckPath($path) {
     for ($p = Get-Item -LiteralPath $path -Force; $p; $p = $p.Parent) {
         if ($p.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Reparse point: $p" }
@@ -19,90 +10,96 @@ function CheckPath($path) {
 }
 CheckPath $PSScriptRoot
 CheckPath $src
-Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.CSharp.dll')
-function TypeOf($file, $name = 'EtgMultiplayerPlugin') {
-    $f = Resolve-GameplaySourceLeaf $src "EtgMultiplayer$file.cs"
-    CheckPath $f
-    $text = if ($file -eq 'Weapons') {
-        & (Join-Path $PSScriptRoot '../../../tools/extract_product_members.ps1') -Source $src -Domain Weapons
-    } else { [IO.File]::ReadAllText($f) }
-    $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($text)
-    $hits = @($tree.GetRoot().Members[0].Members | Where-Object { $_.Identifier.ValueText -ceq $name })
-    if ($hits.Count -ne 1) { throw "Expected one $name in $file" }
-    $hits[0]
-}
-function Pick($type, [string[]]$names) {
-    foreach ($name in $names) {
-        $hits = @($type.Members | Where-Object {
-            $_.Identifier.ValueText -ceq $name -or $_.Declaration.Variables.Identifier.ValueText -ccontains $name
-        })
-        if ($hits.Count -ne 1) { throw "Expected one $name" }
-        $hits[0].ToString()
-    }
-}
-
-$weapons = TypeOf Weapons
-$shots = TypeOf PlayerShots
-$handler = $shots.Members | Where-Object { $_.Identifier.ValueText -ceq 'HandlePlayerShots' }
-$birth = @($handler.DescendantNodes() | Where-Object {
-    $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax] -and
-        $_.Condition.ToString() -ceq '!existing' -and $_.ToString().Contains('shot.firstSeen')
-})
-if ($birth.Count -ne 1) { throw 'Missing accepted first-arrival block' }
+$cue = Read-WeaponType ShooterContactCue
+$descriptor = Read-WeaponType WeaponDescriptorWire WeaponDescriptorFlow
+$visual = Read-WeaponType WeaponRemoteVisual RemoteWeaponVisualRuntime
+$duel = Read-WeaponType CoopPastDuel
+$fight = $duel.Members | Where-Object { $_.Identifier.ValueText -ceq 'TickHostCoopPastFight' }
 $members = @(
+    $playback
     'static class WireProtocol {'
-    Pick (TypeOf Protocol WireProtocol) @('Revision','CompatibilityRevision','BasePacketSize')
+    Pick (Read-WeaponType Protocol WireProtocol) @('Revision','CompatibilityRevision','BasePacketSize','MaxPeers','Magic')
     '}'
-    Pick (TypeOf Identity) 'ProtocolRevision'
-    Pick (TypeOf Mod) @('Magic','PacketSize','MsgWeaponDescriptor','MsgWeaponDescriptorRequest','MaxPeers')
-    Pick (TypeOf Session) 'PeerTimeout'
-    Pick (TypeOf World) 'IsWorldSessionEnvelopeReady'
-    Pick (TypeOf Blanks) 'FindPeerBySlot'
-    Pick (TypeOf PlayerShotLease) @('PlayerShotOwnerLease','playerShotOwners','playerShotLifetime',
-        'PlayerShotPeer','PlayerShotOwnerContextCurrent','PlayerShotOwnerCurrent')
-    Pick $shots @('PlayerShotKey','DestroyTeammateShot','RemoteCasingWorldPosition','PlayerShotTerminalReplay',
-        'TeammateShotCapacity','SlotEndedShots','CreateEndedTeammateShotsBySlot','endedTeammateShotsBySlot')
+    Pick (Read-WeaponType Identity ParticipantIdentityFlow) 'ProtocolRevision'
+    Pick (Read-WeaponType Mod) @('Magic','PacketSize','MsgWeaponDescriptor','MsgWeaponDescriptorRequest','MaxPeers','PluginVersion')
+    Pick (Read-WeaponType Session) 'PeerTimeout'
+    Pick (Read-WeaponType World) 'IsWorldSessionEnvelopeReady'
+    Pick (Read-WeaponType Blanks) 'FindPeerBySlot'
+    Pick $shots @('PlayerShotKey','RemoteCasingWorldPosition','PlayerShotTerminalReplay')
     'void Birth(PlayerShot shot, bool existing) { int slot=shot.frame.owner; if(!existing) endedTeammateShotsBySlot[slot].visible++;'
-    $birth[0].ToString()
+    $arrival[0].ToString()
     '}'
-    Pick (TypeOf ChallengeFriendlyFire) @('ChallengeFriendlyFireBlankPrefix','ChallengeFriendlyFireVisualEnded',
+    Pick (Read-WeaponType ChallengeFriendlyFire) @('ChallengeFriendlyFireBlankPrefix','ChallengeFriendlyFireVisualEnded',
         'ChallengeFriendlyFireGroup','ChallengeFriendlyFireVisualCurrent')
-    Pick (TypeOf ChallengeFriendlyFire ChallengeFriendlyFireWire) 'ShotData'
-    Pick (TypeOf CoopPastDuel) @('ScanIncomingDuelTeammateShots','DuelRemoteShotState','DuelPendingHit',
+    Pick (Read-WeaponType ChallengeFriendlyFire ChallengeFriendlyFireWire) 'ShotData'
+    Pick $duel @('ScanIncomingDuelTeammateShots','DuelRemoteShotState','DuelPendingHit','DuelHitDedupeKey','duelBatchKeys',
         'CoopPastDuelHitboxHalfWidth','CoopPastDuelHitboxHalfHeight','CoopPastLocalSlot')
-    'static class CoopPastDuelRules {'
-    Pick (TypeOf CoopPastDuelRules CoopPastDuelRules) @('IsSlotInMask','SegmentHitsBoxT','Finite','InsideBox','ClipAxis')
-    '} static class CoopPastDuelWire {'
-    Pick (TypeOf CoopPastDuelWire CoopPastDuelWire) 'AttackProjectile'
+    'class CoopPastDuelState {'
+    Pick ($duel.Members | Where-Object { $_.Identifier.ValueText -ceq 'CoopPastDuelState' }) @('duelConsumedHits',
+        'duelQueuedClientHits','coopPastDuelConnectedMask','coopPastDuelParticipantMask','coopPastDuelSequence','coopPastDuelRound')
+    '} void ScanBatch() {'
+    foreach ($statement in $fight.Body.Statements) {
+        if ($statement.ToString().StartsWith('int aliveCount')) { break }
+        $statement.ToString()
+    }
     '}'
-    Pick $weapons @('NoRemoteGun','FromWireGunId','PhaseFire','PhaseThrownOut','WeaponDescriptorSize',
-        'WeaponDescriptorKindGun','RemoteWeaponDescriptor','RemoteGunVisual','RemoteSecondarySample',
+    'static class CoopPastDuelRules {'
+    Pick (Read-WeaponType CoopPastDuelRules CoopPastDuelRules) @('IsSlotInMask','SegmentHitsBoxT','Finite','InsideBox','ClipAxis')
+    '} static class CoopPastDuelWire {'
+    Pick (Read-WeaponType CoopPastDuelWire CoopPastDuelWire) @('AttackProjectile','AttackBeam','BuildHit','Build',
+        'ValidMasks','ValidAliveSlot','ComputeSpectatorMask','Finite','NativeBytes','Message','Size','KindHit','PhaseFight','NoSlot')
+    '}'
+    Pick $weapons @('PhaseIdle','WeaponDescriptorSize','WeaponDescriptorKindGun','DescriptorRefusal',
         'WeaponSecondaryBlockSize','WeaponFooterSize','WeaponFooterOffset','WeaponSecondaryOffset',
         'WeaponMuzzleOverrideOffset','WeaponPhaseOffset','OverrideColorOffset','FlatColorOffset',
-        'FlagFireCaptured','FlagFinalPool','FlagCriticalPool','HandOffsetScale','ReadQuantised',
-        'WeaponOwnerForSlot','WeaponDescriptorOriginCurrent','SameWeaponIdentity','SameWeaponSample',
+        'FlagFireCaptured','FlagFinalPool','FlagCriticalPool','HandOffsetScale','SlashLatchSeconds',
+        'WeaponFooterValid','IngestWeaponFooter','RemoteAimFlipDebounceSeconds','RemoteReloadLogLimit')
+    Pick $meshes @('RemoteWeaponDescriptor','RemoteSecondarySample','ReadQuantised','WeaponDescriptorOriginCurrent',
         'IngestWeaponDescriptor','HandleClientWeaponDescriptor','HandleClientWeaponDescriptorRequest',
-        'PeerForSlot','DescriptorFor','WeaponFooterValid','IngestWeaponFooter','RemoteGunOperation',
-        'RemoteGunFireSampleWindow','remoteGunOperations','IngestRemoteGunOperation','BeginRemoteGunOperation',
-        'CloseRemoteGunReload','ResolveRemoteGunFire','LatchRemoteGunShot','RemoteGunShotSeen',
-        'ConsumeRemoteGunOperation','remoteGunOperationSegments','remoteGunReloadWindows','descriptorAccepted',
+        'PeerForSlot','DescriptorFor','WeaponDescriptorSenderCurrent','CollectionHash')
+    'internal struct WeaponDescriptorPort {'
+    Pick ($meshes.Members | Where-Object { $_.Identifier.ValueText -ceq 'WeaponDescriptorPort' }) @(
+        'owner','WeaponDescriptorPort','HandOffsetScale','Magic','MsgWeaponDescriptor','Slot','WireSession','Epoch',
+        'Ready','FromWireGunId','OwnerForSlot','PeerForSlot','OriginCurrent','SenderCurrent','ResolveGun','ResolveForm',
+        'ResolveAtlas','Send','Publish','RelayDescriptor','Log')
+    '} static class WeaponDescriptorFlow {'
+    (Pick $descriptor @('ReadQuantised','CollectionHash','SameWeaponIdentity','SameWeaponSample','IngestWeaponDescriptor',
+        'HandleClientWeaponDescriptor','HandleClientWeaponDescriptorRequest')) -creplace '\bPort\b','WeaponDescriptorPort'
+    '}'
+    Pick $state @('descriptorAccepted','descriptorResolvedByHash','descriptorRefusals','DescriptorRefusalCore',
+        'RefuseReceivedHash','RefuseReceivedCollection','RefusePrimaryDrawCollection','RefusePrimaryDrawHash',
+        'RefuseSecondaryDrawHash','descriptorHashMismatch','publication','RefuseDescriptor',
         'descriptorLastRefusal','descriptorCollectionUnresolved','remoteGunDescriptors','remoteWeaponDescriptorHeads',
         'remoteGunVisuals','remoteSecondaryGunVisuals','remoteSecondarySamples','scratchGunSlots',
         'scratchSecondaryGunSlots','scratchChargeSlots','remoteChargeStates','secondaryFooterMisses',
         'remoteSecondarySamplesReceived','remoteSecondaryAwaitingDescriptor','remoteSecondaryCollectionMismatches',
-        'remoteGunVisualsCreated','remoteGunOutOfHandFrames','remoteGunSpriteUpdates','RemoteAimFlipDebounceSeconds',
-        'UpdateRemoteGunVisual','UpdateRemotePrimaryGunVisual','UpdateRemoteSecondaryGunVisual',
-        'PruneRemoteGunVisuals','PruneRemoteGunOperations','CollectionHash','GunVisualResource',
-        'StartRemoteReloadCasings','RemoteReloadRoutineCurrent','RemoteReloadCasingRoutine',
-        'RemoteReloadContext','TakeRemoteReloadLog','RemoteReloadLogLimit','RemoteReloadLogSeconds',
-        'remoteReloadLogs','remoteReloadLogAt','remoteReloadShells','ReloadSceneRoutineCurrent',
-        'RemoteReloadOrigin','remoteReloadOrigins','DescriptorRefusal','WeaponDescriptorSenderCurrent')
+        'remoteGunVisualsCreated','remoteGunOutOfHandFrames','remoteGunSpriteUpdates','gunVisualResources',
+        'remoteReloadLogs','remoteReloadLogAt','remoteReloadShells','remoteReloadOrigins')
+    'class WeaponDescriptorPublicationCore {'
+    Pick ($state.Members | Where-Object { $_.Identifier.ValueText -ceq 'WeaponDescriptorPublicationCore' }) @('descriptorRefused','Refuse')
+    '}'
+    Pick $big @('RemoteReloadOrigin','PruneRemoteGunOperations','StartRemoteReloadCasings','TakeRemoteReloadLog')
+    Pick (Read-WeaponType WeaponReloadScene) 'ReloadSceneRoutineCurrent'
+    Pick $cue @('RemoteGunVisual','GunVisualResource','UpdateRemoteGunVisual','PruneRemoteGunVisuals')
+    'internal struct RemoteWeaponVisualPort {'
+    Pick ($cue.Members | Where-Object { $_.Identifier.ValueText -ceq 'RemoteWeaponVisualPort' }) @(
+        'owner','RemoteWeaponVisualPort','FirePhase','ChargePhase','FlipDebounce','State','TryGetGhost',
+        'DescriptorFor','EnvelopeReady','RequestDescriptor','ConsumeOperation','PruneOperations','LogRemoteGun')
+    'internal WeaponDescriptorPort Presentation { get { return new WeaponDescriptorPort(owner); } } }'
+    (Pick $visual @('UpdateRemoteGunVisual','UpdateRemotePrimaryGunVisual','UpdateRemoteSecondaryGunVisual',
+        'PruneRemoteGunVisuals')) -creplace '\bPort\b','RemoteWeaponVisualPort'
 )
 $fixture = @'
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Runtime.InteropServices;
 using EtgMultiplayer;
+using Plugin = EtgMultiplayerPlugin;
+using Host = EtgMultiplayerPlugin.RemoteGunPlaybackHost;
+using Port = EtgMultiplayerPlugin.PlayerShotLeasePort;
+using Lease = EtgMultiplayerPlugin.PlayerShotOwnerLease;
+using EtgMultiplayerWeaponsState = EtgMultiplayerPlugin;
 public class EtgMultiplayerPlugin {
     static EtgMultiplayerPlugin Instance;
     const int N=8192;
@@ -111,13 +108,13 @@ public class EtgMultiplayerPlugin {
         checks++; if (!ok) { failures++; Console.WriteLine("FAIL: "+name); }
     }
 
-    struct PeerHandle : IEquatable<PeerHandle> {
+    internal struct PeerHandle : IEquatable<PeerHandle> {
         public int id;
         public bool IsValid { get {return id!=0;} }
         public bool Equals(PeerHandle other) {return id==other.id;}
         public override int GetHashCode() {return id;}
     }
-    class Peer {
+    internal class Peer {
         public int assignedSlot;
         public uint originBinding,remoteMuzzleOverrideAddress;
         public PeerHandle handle;
@@ -145,7 +142,7 @@ public class EtgMultiplayerPlugin {
     PeerHandle manualPeer;
     Guid wireSessionId=Guid.NewGuid();
     uint sessionEpoch=2,currentEnvelopeBinding=17;
-    long teammateShotsEnded,remoteCasingMountFallbacks;
+    long remoteCasingMountFallbacks;
     int sends,answers;
     byte[] relayed;
     PeerHandle destination;
@@ -171,31 +168,31 @@ public class EtgMultiplayerPlugin {
         public Vector3(float a,float b,float c){x=a;y=b;z=c;}
         public static Vector3 operator +(Vector3 a,Vector3 b){return new Vector3(a.x+b.x,a.y+b.y,a.z+b.z);}
     }
-    struct Quaternion {
+    internal struct Quaternion {
         public static Quaternion identity;
         public static Quaternion Euler(float a,float b,float c){return identity;}
         public static Vector3 operator *(Quaternion q,Vector3 v){return v;}
     }
-    struct Color {public Color(float r,float g,float b,float a){}}
+    internal struct Color {public Color(float r,float g,float b,float a){}}
     static class Mathf {
         public static float Abs(float x){return Math.Abs(x);}
         public static float DeltaAngle(float a,float b){return b-a;}
         public static float Max(float x,float y){return Math.Max(x,y);}
     }
-    class Transform {
+    internal class Transform {
         public Vector3 position;
         public Quaternion rotation,localRotation;
         public Transform Find(string name){return null;}
         public Vector3 InverseTransformPoint(Vector3 point){return point;}
     }
-    class GameObject {
+    internal class GameObject {
         public Transform transform=new Transform();
         public bool activeSelf=true;
         public void SetActive(bool b){activeSelf=b;}
     }
     public class tk2dSpriteCollectionData {public string spriteCollectionName="a"; public object[] spriteDefinitions=new object[5];}
-    class Renderer {public bool enabled;}
-    class tk2dBaseSprite {
+    internal class Renderer {public bool enabled;}
+    internal class tk2dBaseSprite {
         public Renderer renderer=new Renderer();
         public tk2dSpriteCollectionData Collection;
         public Vector2 WorldCenter;
@@ -203,7 +200,7 @@ public class EtgMultiplayerPlugin {
         public bool FlipY;
         public void UpdateZDepth(){}
     }
-    class Gun {
+    internal class Gun {
         public GameObject shellCasing=new GameObject(),clipObject=new GameObject();
         public int shellsToLaunchOnReload=1,clipsToLaunchOnReload=1,reloadShellLaunchFrame=1,reloadClipLaunchFrame=1;
         public Transform transform,barrelOffset;
@@ -222,51 +219,58 @@ public class EtgMultiplayerPlugin {
     GunVisualResource ResolveGunVisualByHash(ushort h,ushort s){return null;}
     GunVisualResource ResolveProvenFormGunVisual(ushort id,ushort h,ushort s){return null;}
     bool GunSpriteDrawable(GunVisualResource a,ushort id){return true;}
-    bool MirrorGun(bool b,float a){return b;}
-    Action<int> remoteGunVfxReplay;
+    EtgMultiplayerPlugin remoteWeaponVisuals { get { return this; } }
+    RemoteWeaponVisualPort RemoteVisualPort { get { return new RemoteWeaponVisualPort(this); } }
+    void ObservePrimary(Peer peer,ushort floor) {}
+    void ObserveRemoteMuzzlePhases(Peer peer,RemoteSecondarySample sample) {}
+    GunVisualResource ResolveGunVisual(RemoteWeaponVisualPort port,ushort id){return ResolveGunVisual(id);}
+    GunVisualResource ResolveGunVisualByHash(RemoteWeaponVisualPort port,ushort hash,ushort sprite){return null;}
+    GunVisualResource ResolveProvenFormGunVisual(RemoteWeaponVisualPort port,ushort id,ushort hash,ushort sprite){return null;}
     void LogRemoteGun(int s,Peer p,string reason){}
-    void RetireRemoteCharge(int s,string reason){}
-    void ReleaseRemoteCharge(int s,string reason){remoteChargeStates.Remove(s);}
-    void RetireRemoteGunPresentation(int s,string reason){}
-    void TickRemoteGunPresentation(int s,Peer p,RemoteWeaponDescriptor d,RemoteGunVisual v){}
-    void UpdateRemoteChargeVisual(int s,Peer p,GameObject o,GunVisualResource a,RemoteWeaponDescriptor d,float x,bool b){}
-    class RemoteChargeState{}
+    void RetireRemoteCharge(RemoteWeaponVisualPort port,int s,string reason){}
+    void ReleaseRemoteCharge(RemoteWeaponVisualPort port,int s,string reason){remoteChargeStates.Remove(s);}
+    void UpdateRemoteChargeVisual(RemoteWeaponVisualPort port,int s,Peer p,GameObject o,GunVisualResource a,RemoteWeaponDescriptor d,float x,bool b){}
+    internal class RemoteChargeState{}
     // This fixture never starts a continuous muzzle effect (Tick above is a native-boundary
     // stand-in). The sweep still resets the shared scratch list. R19B exercises live records.
     sealed class EmptyMuzzlePresentations {
-        internal void Prune(EtgMultiplayerPlugin owner,List<int> scratch){scratch.Clear();}
+        internal void Prune(WeaponDescriptorPort owner,List<int> scratch){scratch.Clear();}
+        internal void Retire(WeaponDescriptorPort owner,int slot,string reason){}
+        internal void Tick(WeaponDescriptorPort owner,int slot,Peer peer,RemoteWeaponDescriptor descriptor,RemoteGunVisual visual,
+            Dictionary<ushort,GunVisualResource> resources,byte phase,byte flags){}
     }
     readonly EmptyMuzzlePresentations gunPresentation=new EmptyMuzzlePresentations();
-    void DisposeRemoteGunVisual(int s,string reason){remoteGunVisuals.Remove(s);}
+    void DisposeRemoteGunVisual(RemoteWeaponVisualPort port,int s,string reason){remoteGunVisuals.Remove(s);}
+    void DisposeRemoteSecondaryGunVisual(RemoteWeaponVisualPort port,int s,string reason){remoteSecondaryGunVisuals.Remove(s);}
     void DisposeRemoteSecondaryGunVisual(int s,string reason){remoteSecondaryGunVisuals.Remove(s);}
     RemoteGunVisual Visual(GameObject g,RemoteWeaponDescriptor d,ushort id,ushort sprite) {
         return new RemoteGunVisual{go=new GameObject(),body=g,origin=d,gunId=id,spriteId=sprite,
             sprite=new tk2dBaseSprite{Collection=asset.collection}};
     }
-    RemoteGunVisual CreateRemoteGunVisual(int s,Peer p,GunVisualResource a,GameObject g,RemoteWeaponDescriptor d){
+    RemoteGunVisual CreateRemoteGunVisual(RemoteWeaponVisualPort port,int s,Peer p,GunVisualResource a,GameObject g,RemoteWeaponDescriptor d){
         return Visual(g,d,d.gunId,p.remoteGunSprite);
     }
-    RemoteGunVisual CreateRemoteSecondaryGunVisual(int s,GameObject g,RemoteWeaponDescriptor d,GunVisualResource a,ushort i){
+    RemoteGunVisual CreateRemoteSecondaryGunVisual(RemoteWeaponVisualPort port,int s,GameObject g,RemoteWeaponDescriptor d,GunVisualResource a,ushort i){
         return Visual(g,d,d.secondaryGunId,i);
     }
-    bool ApplyRemoteGunSprite(int s,ref RemoteGunVisual v,GunVisualResource a,ushort i){return true;}
-    bool ApplyRemoteSecondaryGunSprite(int s,ref RemoteGunVisual v,GunVisualResource a,ushort i){return true;}
+    bool ApplyRemoteGunSprite(RemoteWeaponVisualPort port,int s,ref RemoteGunVisual v,GunVisualResource a,ushort i){return true;}
+    bool ApplyRemoteSecondaryGunSprite(RemoteWeaponVisualPort port,int s,ref RemoteGunVisual v,GunVisualResource a,ushort i){return true;}
     float RemoteGunReloadDuration(ushort id){return 1;}
     class Rate {public float Value=20;}
     readonly Rate cfgSendRateHz=new Rate();
-    float RemoteGunClipFps(Gun g,string clip,out bool fallback){fallback=false;return 10;}
+    static float RemoteGunClipFps(Gun g,string clip,out bool fallback){fallback=false;return 10;}
     readonly List<IEnumerator> routines=new List<IEnumerator>();
     void StartCoroutine(IEnumerator e){if(e.MoveNext())routines.Add(e);}
     int shells,clips;
     float shellX,clipX;
     void SpawnRemoteShellCasing(GameObject go,Vector3 p,float a){shells++;shellX=p.x;}
-    void SpawnRemoteReloadClip(GameObject go,Vector3 p,float a){clips++;clipX=p.x;}
+    static void SpawnRemoteReloadClip(GameObject go,Vector3 p,float a){Instance.clips++;Instance.clipX=p.x;}
     void Finish(){foreach(IEnumerator e in routines) Check(!e.MoveNext(),"delay tick");routines.Clear();}
 
     class NetworkProjectile {public byte owner=1,kind=1,flags,module,variant; public ushort template=7;}
     class PlayerShot {
         public PlayerShotOwnerLease ownerLease;
-        public bool shell;
+        public bool shell,derivedVisual;
         public float firstSeen;
         public NetworkProjectile frame=new NetworkProjectile();
         public tk2dBaseSprite visual=new tk2dBaseSprite();
@@ -277,9 +281,8 @@ public class EtgMultiplayerPlugin {
     }
     readonly ShotTable teammateShots=new ShotTable();
     readonly PlayerShot shot=new PlayerShot();
-    int authoritative,casing;
-    void ShotMakeLog(bool outgoing,NetworkProjectile f){}
-    void NoteTeammateAuthoritativeShot(int slot,PlayerShot s){authoritative++;}
+    int arrivals,casing;
+    void ShotMakeLog(bool outgoing,NetworkProjectile frame){if(!outgoing) arrivals++;}
     void SpawnRemoteFireCasing(PlayerShot s){casing++;}
     void ReleaseTeammateShotToPool(PlayerShot s){s.firstSeen=0;s.ownerLease=null;}
     class Health {public bool IsVulnerable=true;}
@@ -294,6 +297,10 @@ public class EtgMultiplayerPlugin {
     readonly HashSet<ulong> duelBlankTerminatedShots=new HashSet<ulong>();
     readonly Dictionary<ulong,DuelRemoteShotState> duelRemoteShotStates=new Dictionary<ulong,DuelRemoteShotState>();
     readonly List<DuelPendingHit> duelBatchHits=new List<DuelPendingHit>();
+    readonly CoopPastDuelState duelState=new CoopPastDuelState {coopPastDuelParticipantMask=3,coopPastDuelConnectedMask=3,coopPastDuelRound=1};
+    readonly List<DuelPendingHit> appliedHits=new List<DuelPendingHit>();
+    void RefreshHostAliveMaskFromVitals(){}
+    void ApplyAuthoritativeDuelHit(DuelPendingHit hit){appliedHits.Add(hit);}
     bool TryGetDuelSlotPosition(int slot,out Vector2 p){p=Vector2.zero;return true;}
     void SendClientDuelAttackUplink(DuelPendingHit hit){throw new Exception("unexpected uplink");}
     class Projectile {public tk2dBaseSprite sprite;public bool ImmuneToBlanks,ForcePlayerBlankable;}
@@ -355,10 +362,10 @@ public class EtgMultiplayerPlugin {
         var armed=new ChallengeFriendlyFireArmedShot{OwnerSlot=1,ShotId=22,RoomKey=3,Generation=2,
             Source=new ShotData{Template=shot.frame.template,Kind=shot.frame.kind}};
         challengeFriendlyFireArmed[key]=armed;
-        ScanIncomingDuelTeammateShots(false);ScanIncomingDuelTeammateShots(false);
+        ScanBatch();ScanBatch();
         ChallengeFriendlyFireBlankPrefix(Vector2.zero,1,true);
-        Check(duelBatchHits.Count==1 && duelBatchHits[0].Attacker==1 && duelBatchHits[0].ShotId==22
-            && duelBatchHits[0].Target==0 && challengeFriendlyFireBlankCapture.Count==1
+        Check(appliedHits.Count==1 && appliedHits[0].Attacker==1 && appliedHits[0].ShotId==22
+            && appliedHits[0].Target==0 && challengeFriendlyFireBlankCapture.Count==1
             && challengeFriendlyFireBlankCapture[0]==armed,"duel once, FF selects same shot");
         DestroyTeammateShot(key,shot);Check(armed.VisualEnded && teammateShots.Count==0,"FF terminal after pooling");
         Time.unscaledTime=1.125f;Pose(65535,PhaseFire);ConsumeRemoteGunOperation(body);
@@ -368,11 +375,14 @@ public class EtgMultiplayerPlugin {
         shot.ownerLease=playerShotOwners[1];teammateShots[key]=shot;
         Birth(shot,false);DestroyTeammateShot(key);
         ConsumeRemoteGunOperation(body);
-        Check(!op.firePending && op.emptyGuarded==0 && authoritative==2 && casing==2 && duelBatchHits.Count==1,
+        Check(!op.firePending && op.emptyGuarded==0 && arrivals==2 && casing==2 && appliedHits.Count==1
+            && playerShotLifecycleCounters.EndedCount==2,
             "host late pooled evidence; presentation never creates gameplay events");
         Pose(2,PhaseFire);shot.ownerLease=playerShotOwners[1];shot.firstSeen=Time.unscaledTime;
         body.originBinding++; Check(!LatchRemoteGunShot(shot),"wrong presentation binding");body.originBinding--;
-        link.originBinding++; Check(!LatchRemoteGunShot(shot),"wrong connection binding");link.originBinding--;
+        link.originBinding++;
+        Check(!PlayerShotOwnerCurrent(shot.ownerLease),"stale connection retains shot lease");
+        Check(!LatchRemoteGunShot(shot),"wrong connection binding");link.originBinding--;
         link.recoveryRequired=true;Check(!LatchRemoteGunShot(shot),"recovery");link.recoveryRequired=false;
         hostFloorCounter++; Check(!LatchRemoteGunShot(shot),"old floor");hostFloorCounter--;
         shot.shell=true;Check(!LatchRemoteGunShot(shot),"shell");shot.shell=false;
@@ -393,7 +403,9 @@ public class EtgMultiplayerPlugin {
         currentEnvelopeBinding=16;
         HandleClientWeaponDescriptor(b,link);HandleClientWeaponDescriptorRequest(ask,link);
         Check(DescriptorFor(1)==null && sends==0 && answers==0,"old envelope not installed, relayed or answered");
-        currentEnvelopeBinding=17;link.originBinding=16;HandleClientWeaponDescriptor(Packet(1,1),link);
+        link.originBinding=16;HandleClientWeaponDescriptor(Packet(1,1),link);
+        Check(sends==0 && DescriptorFor(1)==null,"connection and slot bindings differ");
+        currentEnvelopeBinding=17;HandleClientWeaponDescriptor(Packet(1,1),link);
         Check(sends==0,"wrong connection binding");
         link.originBinding=17;sends=answers=0;remoteGunDescriptors.Clear();remoteWeaponDescriptorHeads.Clear();
         var retired=new Peer{assignedSlot=1,originBinding=17,handle=link.handle};
@@ -513,7 +525,7 @@ public class EtgMultiplayerPlugin {
         return dup+shots+misses;
     }
     public static int Run(){
-        Check(ProtocolRevision==255 && WireProtocol.CompatibilityRevision==403 && WeaponDescriptorSize==58
+        Check(ProtocolRevision==255 && new Version(PluginVersion).Minor==WireProtocol.CompatibilityRevision && WeaponDescriptorSize==58
             && WeaponFooterSize==42,"wire");
         new EtgMultiplayerPlugin().SharedShots();new EtgMultiplayerPlugin().Authority();
         new EtgMultiplayerPlugin().Hands();new EtgMultiplayerPlugin().Prune();

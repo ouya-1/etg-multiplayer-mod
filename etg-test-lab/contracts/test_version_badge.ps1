@@ -127,6 +127,8 @@ public sealed class BadgeFrameProbe {
     enum SeqPastOverlayPhase { Hidden, Opaque }
     SeqPastOverlayPhase seqPastOverlayPhase;
     bool settlementVisible, blocking, panelOpen, reconnect;
+    Action<int> panelWindow;
+    string panelTitle, panelPrefix, panelTag;
     bool IsBlockingOverlayUiOpen() { return blocking; }
     class GUISkin {} struct Rect { public Rect(float x,float y,float w,float h) {} }
     class UiTheme { public static GUISkin PanelSkin() { return null; } }

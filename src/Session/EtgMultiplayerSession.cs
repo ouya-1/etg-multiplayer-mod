@@ -1341,9 +1341,9 @@ namespace EtgMultiplayer
         {
             if (!hosting || IsClient) return;
             byte mask = 1;
-            foreach (KeyValuePair<PeerHandle, Peer> connection in peers)
-                if (connection.Value.assignedSlot > 0 && connection.Value.lastRx < PeerTimeout)
-                    mask |= (byte)(1 << connection.Value.assignedSlot);
+            foreach (Peer peer in peers.Values)
+                if (peer.assignedSlot > 0 && peer.lastRx < EffectivePeerTimeout(peer))
+                    mask |= (byte)(1 << peer.assignedSlot);
             if (!EnsureIdentityAnnouncementNamespace()) return;
             byte[] packet = new byte[PacketSize + 16];
             Array.Copy(BuildPacket(MsgRoster, 0, Vector3.zero, mask), packet, PacketSize);

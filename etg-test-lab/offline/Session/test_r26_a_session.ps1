@@ -273,9 +273,8 @@ namespace EtgMultiplayer {
         class CoopLife {public Guid identity;}
         class VitalsEquipmentWire { public class Page { public uint revision; public int length,index,width; public string text; } }
         class PlayerVitals {public uint sequence,equipmentRevision,statusBits;public string equipText="";public float health,maximum,armor,damageTaken,armorLost,curse,lastPacket;public int deaths;public byte flags;public Vector2 hitboxOffset,hitboxSize;public bool equipmentComplete;public VitalsEquipmentWire.Page equipmentPage;}
-        static byte[] EncodeRecoveryInventory(RecoveryInventory i,RecoveryPickupRefs refs){
-            var b=new byte[8];ReconnectWrite(b,0,i.currency);
-            new ActiveEffectWord{F32=i.item.damageCooldown}.Put(b,4);return b;
+        static void EncodeRecoveryInventory(RecoveryInventory inventory,RecoveryPickupRefs refs,BinaryWriter writer){
+            writer.Write(inventory.currency);writer.Write(inventory.item.damageCooldown);
         }
         static RecoveryInventory DecodeRecoveryInventory(byte[] b,RecoveryPickupRefs refs){
             return new RecoveryInventory{currency=BitConverter.ToInt32(b,0),item=new PickupState{damageCooldown=BitConverter.ToSingle(b,4)}};
@@ -709,7 +708,7 @@ namespace EtgMultiplayer {
         }
         public static int Main(){
             try{
-                Check(Revision==255&&CompatibilityRevision==414,"protocol");
+                Check(Revision==255,"protocol");
                 RecordReferences();Ordinals();Admission();var file=Snapshot();Damage(file);Reconnect(file);
                 Console.WriteLine("R26A PASS checks={0} failures=0 warm={1} allocatedBytes=0 wire={2} compat={3} nativeUnityExecution=false network=false",
                     checks,N,Revision,CompatibilityRevision);

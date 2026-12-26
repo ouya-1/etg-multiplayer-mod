@@ -39,7 +39,8 @@ $production = @(
     'internal sealed class EnvironmentReplayQueueCore {'
     One $queue[0] @('replayingEnvironment','ReplayingEnvironment','BeginEnvironmentReplay','EndEnvironmentReplay','environmentColumnRegressions','ColumnRegressions','RecordColumnRegression')
     '}'
-    One $owner[0] @('replayQueue','replayingEnvironment','environmentColumnRegressions')
+    One $owner[0] @('replayQueue','replayingEnvironment','environmentColumnRegressions','pendingEnvironmentReplayAttempts','pendingEnvironmentReplayFirstAt')
+    One $plugin[0] @('EnvironmentReplayEpisodeClear')
     'private EtgMultiplayerPlugin environmentState { get { return this; } }'
     Section 'public static void MajorBreakPostfix(' 'public static bool MajorDamagePrefix('
     Section 'private bool TryReplayMajorHitPoints(' 'public static bool BreakableObjectPrefix('

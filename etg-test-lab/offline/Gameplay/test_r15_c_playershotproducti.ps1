@@ -3,93 +3,22 @@
 param([switch]$Head)
 $ErrorActionPreference = 'Stop'
 
-function Resolve-EtgmSrc([string]$Root, [string]$FileName) {
-    $hits = @(Get-ChildItem -LiteralPath (Join-Path $Root 'src') -Recurse -File -Force -Filter $FileName |
-        Where-Object Name -eq $FileName)
-    if ($hits.Count -ne 1) { throw "Expected one $FileName under src, found $($hits.Count)" }
-    $hits[0].FullName
-}
-
-function Resolve-EtgmGitSrc([string]$Root, [string]$Revision, [string]$FileName) {
-    $hits = @(git --no-pager --no-optional-locks --no-lazy-fetch -c core.quotePath=false -C $Root ls-tree -r --name-only --end-of-options $Revision -- src |
-        Where-Object { [IO.Path]::GetFileName($_) -ceq $FileName })
-    if ($LASTEXITCODE -or $hits.Count -ne 1) { throw "Expected one $FileName under src at $Revision, found $($hits.Count)" }
-    "${Revision}:$($hits[0])"
-}
-
-$root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
-function Read([string]$file) {
-    $path = if ([IO.Path]::GetDirectoryName($file)) { Join-Path $root $file } else { Resolve-EtgmSrc $root $file }
-    [IO.File]::ReadAllText($path).Replace([string][char]13, '')
-}
-function Slice($source, $start, $stop) {
-    $a = $source.IndexOf($start, [StringComparison]::Ordinal)
-    if ($a -lt 0) { throw "Missing $start" }
-    $b = $source.IndexOf($stop, $a + $start.Length, [StringComparison]::Ordinal)
-    if ($b -lt 0) { throw "Missing $stop" }
-    $source.Substring($a, $b - $a)
-}
-function Member($source, $start) {
-    (Slice $source $start ([char]10 + '        }')) + [char]10 + '        }' + [char]10
-}
-$s = Read 'EtgMultiplayerPlayerShots.cs'
-$mod = Read 'EtgMultiplayerMod.cs'
-$l = Read 'EtgMultiplayerPlayerShotLease.cs'
-$r = Read 'EtgMultiplayerReconnect.cs'
-$wire = Read 'EtgMultiplayerProtocol.cs'
-$stub = Read 'etg-test-lab/offline/Gameplay/PlayerShotProductionTests.cs'
-$clock = Read 'EtgMultiplayerProjectileMotion.cs'
-$production = Read 'EtgMultiplayerPlayerShotProduction.cs'
-if ($Head) {
-    $lines = git --no-optional-locks -C $root show (Resolve-EtgmGitSrc $root 'HEAD' 'EtgMultiplayerPlayerShotProduction.cs')
-    if ($LASTEXITCODE) { throw 'HEAD unavailable' }
-    $production = $lines -join [char]10
-}
-if (!$s.Contains('AdvanceSilence(BraveTime.DeltaTime, Time.frameCount) > 0.75f')) { throw 'Review receiver timeout' }
-$cs = 'using System.Text;' + [char]10 + (Slice $stub 'using System;' 'private SendResult TrySendTo(')
-$cs = $cs.Replace('ClientRecoveryBlocked, clientTransportReady', 'clientTransportReady')
-$cs = $cs.Replace('float unscaledTime =', 'float timeScale = 1f, unscaledTime =')
-$cs += Slice $stub 'private static Peer Member(' 'private static Projectile Shot('
-$cs += Member $r 'private bool ClientRecoveryBlocked'
-$cs += Slice $s 'private const byte MsgPlayerShots' 'private void MarkTeammateShotEnded('
-$cs += (Slice $mod 'private readonly Dictionary<PeerHandle, Peer> pendingTransportRecovery' ';') + ';' + [char]10
-$cs += Slice $s 'private const float PlayerShotReplayWindow' 'private float playerShotModelDiagAt'
-$cs += Slice $s 'private const float PlayerShotModelKeepaliveSeconds' 'private static class PlayerShotModel'
-$cs += Slice $s 'private enum PlayerShotSendDecision' 'private static readonly Dictionary<Type, System.Reflection.FieldInfo> playerShotOverrideMotionFields'
-foreach ($m in @('private static ulong PlayerShotKey(', 'private static tk2dBaseSprite PlayerShotSprite(',
-    'private static void ReadLocalPlayerShot(', 'private byte[] BuildPlayerShotPacket(', 'private void ForgetLocalPlayerShot(',
-    'private static float PlayerShotNonModelInterval(')) { $cs += Member $s $m }
-$cs += Slice $l 'private const int PlayerShotHeaderSize' 'private bool TryPlayerShotOwner('
-$cs += Slice $l 'private bool PrepareLocalPlayerShotOwner(' 'private const int SourceClockTraceCapacity'
+. (Join-Path $PSScriptRoot 'PlayerShotProductionFixture.ps1') -HeadProducer:$Head `
+    -Protocol 'EtgMultiplayerProtocol.cs' -Recovery 'EtgMultiplayerReconnect.cs' `
+    -NetworkUnits 'EtgMultiplayerProjectileWire.cs','PlayerShotShapeWire.cs','EtgMultiplayerCompatShotShellWire.cs'
 $cs += @'
-        private sealed partial class Peer { public bool playerShotShell = true; }
+        internal sealed partial class Peer { public bool playerShotShell = true, associatedMeshes; }
         static class PlayerShotModel { public static bool Legacy, Diag; }
-        static class AllocA1Pilot { public const int PlayerShotWireBit = 16; public static bool Legacy(int _) { return false; } }
-        static class CompatShotShell {
-            public const byte Kind = 5, ChargedArt = 32;
-            public static byte ArtKind(byte kind, ushort template, byte flags) { return 1; }
-        }
         static class Color { public static Color32 white; }
-        sealed class PlayerShot {
-            public NetworkProjectile frame;
-            public PlayerShotOwnerLease ownerLease;
-            public ulong productionLease;
-            public Color32 color;
-            public bool shell;
-            public float height, replayUntil;
-        }
         readonly Dictionary<uint, float> pendingPlayerShotEnds = new Dictionary<uint, float>(PlayerShotLocalCapacity);
         bool recoveryRuntimeEnabled = true, clientRecoveryRequired, clientHostResumeRequired, gunSoulWorldRecovering, verboseLogs;
-        float playerShotTimer, sinceLastRx;
-        uint nextPlayerShotId, playerShotSequence;
+        float sinceLastRx;
+        uint playerShotSequence;
         long playerShotFramesSent, playerShotEndsSent;
-        static void ResetTeammateShot(PlayerShot shot, PlayerShotOwnerLease owner, int clock, bool local) {
-            shot.productionLease = 0; shot.ownerLease = owner; shot.frame.projectile = null; shot.frame.flags = 0;
-        }
         void ShotDropLog(string label, string reason) { logs++; }
         void LogBoth(string text) { logs++; }
         Projectile ResolvePlayerShotPrefab(NetworkProjectile frame) { return null; }
-        bool PlayerShotHasBounceModifier(Projectile p) { return false; }
+        static bool PlayerShotHasBounceModifier(Projectile p) { return false; }
         bool PlayerShotModelEligible(NetworkProjectile n, Projectile p, Projectile q) { return false; }
 
         static void Check(bool ok, string message) {
@@ -99,7 +28,7 @@ $cs += @'
             PlayerShotProductionContext context;
             if (!BeginPlayerShotCapture(p, out context)) return;
             try {
-                uint id = ++nextPlayerShotId;
+                uint id = playerShotLifecycleCounters.AllocateShotId();
                 var e = productionPool.Reserve(PlayerShotKey(context.slot, id), true);
                 var ticket = e.Ticket;
                 try {
@@ -112,7 +41,7 @@ $cs += @'
                     productionPool.AbortReserved(ticket);
                     productionPool.Unpin(ticket);
                 }
-            } finally { playerShotCaptureActive = false; }
+            } finally { shotCapture.Exit(); }
         }
         void Seed(int count) {
             Time.unscaledTime = 10f;
@@ -124,7 +53,7 @@ $cs += @'
         }
         void AddOne() {
             var p = new Projectile { Owner = GameManager.Instance.PrimaryPlayer };
-            p.sprite.transform.position = new Vector3(nextPlayerShotId + 1, 2, 3);
+            p.sprite.transform.position = new Vector3(playerShotLifecycleCounters.CurrentId + 1, 2, 3);
             CaptureLocalPlayerShot(p);
         }
 
@@ -140,7 +69,7 @@ $cs += @'
         SendResult TrySendTo(byte[] packet, PeerHandle target) {
             int slot = target.id - 100;
             if (++packets == 1) { firstSlot = slot; tick++; }
-            Check(packets <= 12 && slot >= 1 && slot <= 3 && playerShotWindowScratch.Count <= 256, "budget/slot");
+            Check(packets <= 12 && slot >= 1 && slot <= 3 && shotCapture.playerShotWindowScratch.Count <= 256, "budget/slot");
             if (clearOnSend) {
                 TickPlayerShotProduction(0);
                 ClearPlayerShotProduction();
@@ -148,7 +77,7 @@ $cs += @'
             }
             if (slot == blocked) return SendResult.WouldBlock;
             WireEnvelope envelope; string reason;
-            Check(EnvelopeCodec.TryRead(packet, packet.Length, out envelope, out reason)
+            Check(EnvelopeCodec.TryRead(packet, packet.Length, out envelope, out reason) && packet.Length <= 1200
                 && envelope.OriginBindingId == localBinding && envelope.SessionEpoch == sessionEpoch
                 && envelope.Floor == hostFloorCounter && envelope.WireSessionId == wireSessionId, "envelope");
             int length = envelope.InnerLength;
@@ -245,9 +174,9 @@ $cs += @'
             Check(host.firstSlot == 3 && entry.GetTarget(2).sentVersion == entry.version, "last success priority");
 
             host = Host(); host.Seed(N); host.Render(20);
-            var cursor = host.playerShotProductionCursor;
+            var cursor = host.shotCapture.playerShotProductionCursor;
             host.TickPlayerShotProduction(1f);
-            Check(host.playerShotProductionCursor == cursor && host.packets == 12, "crowded same-clock refill");
+            Check(host.shotCapture.playerShotProductionCursor == cursor && host.packets == 12, "crowded same-clock refill");
             var carried = host.playerShotProduction[PlayerShotKey(0, 81)];
             Check(!carried.GetTarget(0).birthSent, "first window");
             carried.local.frame.projectile.sprite.transform.position = new Vector3(81, 3, 3);
@@ -256,7 +185,7 @@ $cs += @'
                 && carried.sampleMillis == SourceMillisNow(), "no fresh cross-window delivery");
             host.clearOnSend = true;
             host.Render(20);
-            Check(host.packets == 1 && host.playerShotProduction.Count == 0 && host.playerShotWindowScratch.Count == 0
+            Check(host.packets == 1 && host.playerShotProduction.Count == 0 && host.shotCapture.playerShotWindowScratch.Count == 0
                 && host.productionPool.freeLocalShots.Count == N && host.productionPool.detachedEntries == 0, "reentrant clear");
             Console.WriteLine("PASS priority / WouldBlock / same clock / fresh continuation / reentrant clear");
         }
@@ -265,7 +194,7 @@ $cs += @'
             client.sinceLastRx = 2f;
             client.Seed(2);
             var old = client.playerShotProductionContext;
-            client.ForgetLocalPlayerShot(client.playerShotProductionHead.local.frame.projectile);
+            client.ForgetLocalPlayerShot(client.playerShotProductionHead.Local.frame.projectile);
             Check(old.replayEntries.Count == 1, "replay setup");
             client.sinceLastRx = 2.01f;
             client.TickPlayerShotProduction(0f);
@@ -295,13 +224,13 @@ $cs += @'
                 total += delta;
             }
             client.clientHostResumeRequired = false;
-            Check(client.PreparePlayerShotProduction() && client.nextPlayerShotId == 2
+            Check(client.shotCapture.PreparePlayerShotProduction(new PlayerShotProductionPort(client)) && client.playerShotLifecycleCounters.CurrentId == 2
                 && client.playerShotProductionContext != old && client.packets == 0 && client.logs == 0, "recovery resume");
             Console.WriteLine("RECOVERY states=7 frames={0} allocatedBytes={1}", 7 * Warm, total);
             Check(total == 0, "blocked allocation");
         }
         public static int Run() {
-            Check(WireProtocol.Revision == 255 && WireProtocol.CompatibilityRevision == 403
+            Check(WireProtocol.Revision == 255 && WireProtocol.CompatibilityRevision == 415
                 && PlayerShotProductionScanBudget == 256 && PlayerShotSendBudget == 12, "protocol/budget");
             int failures = 0, checks = 0;
             foreach (int fps in new int[] {20, 60, 30, 45, 59, 120, 144, 19, 18, 17}) {
@@ -318,35 +247,6 @@ $cs += @'
             return failures;
         }
     }
-    static class SourceClock {
-'@
-$cs += [char]10 + (Member $clock 'internal static uint ToMillis(') + (Member $clock 'internal static float ToSeconds(')
-$cs += '}}' + [char]10
-$cs += Slice $wire 'namespace EtgMultiplayer' 'public struct WireSessionKey'
-$cs += (Slice $wire 'public struct WireEnvelope' 'public sealed class RemotePoseGate') + '}' + [char]10
-$cs += $production.Substring($production.IndexOf('namespace EtgMultiplayer'))
-
-# Compile the exact C# 5 source with Framework csc; run the assembly in PowerShell 7 for the per-thread counter.
-$csc = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
-$dir = Join-Path ([IO.Path]::GetTempPath()) ('.r15c-' + [guid]::NewGuid().ToString('N'))
-$source = Join-Path $dir 'Fixture.cs'
-$dll = Join-Path $dir 'Fixture.dll'
-$oldTemp, $oldTmp = $env:TEMP, $env:TMP
-New-Item -ItemType Directory -Path $dir -ErrorAction Stop | Out-Null
-try {
-    $env:TEMP = $env:TMP = $dir
-    [IO.File]::WriteAllText($source, $cs, [Text.UTF8Encoding]::new($true))
-    & $csc /nologo /langversion:5 /utf8output /target:library /optimize+ '/nowarn:0649,0414,0169' "/out:$dll" $source (Resolve-EtgmSrc $root 'EtgMultiplayerProjectileWire.cs')
-    if ($LASTEXITCODE) { throw "csc exit $LASTEXITCODE" }
-    $assembly = [Reflection.Assembly]::Load([IO.File]::ReadAllBytes($dll))
-    $type = $assembly.GetType('EtgMultiplayer.EtgMultiplayerPlugin', $true)
-    $failures = $type::Run()
-    if ($failures) { throw "R15C failures=$failures" }
-} finally {
-    $env:TEMP, $env:TMP = $oldTemp, $oldTmp
-    if ((Get-Item -LiteralPath $dir -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'scratch replaced' }
-    foreach ($item in @($source, $dll)) {
-        if ([IO.File]::Exists($item)) { [IO.File]::Delete($item) }
-    }
-    [IO.Directory]::Delete($dir)
 }
+'@
+Invoke-ShotFixture 'R15C'

@@ -1,11 +1,18 @@
 #requires -Version 7.0
 # Real host capture, receive, replay, tick and cleanup. Unity, transport and drawing
 # are fixtures. Compile with Framework csc C# 5 and run the assembly in pwsh.
+param([string]$Baseline, [ValidateRange(1,10)][int]$Rounds=1)
 $ErrorActionPreference = 'Stop'
 $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
 function Source([string]$suffix) {
     $hits = @(Get-ChildItem (Join-Path ([IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))) src) -Recurse -File -Filter "EtgMultiplayer$suffix.cs")
     if ($hits.Count -ne 1) { throw "Missing or ambiguous $suffix" }
+    if ($Baseline) {
+        $path = [IO.Path]::GetRelativePath($root,$hits[0].FullName).Replace('\','/')
+        $source = git --no-pager --no-optional-locks --no-replace-objects --no-lazy-fetch -C $root show "${Baseline}:$path"
+        if ($LASTEXITCODE) { throw "Missing ${Baseline}:$path" }
+        return $source -join "`n"
+    }
     [IO.File]::ReadAllText($hits[0].FullName)
 }
 function Between([string]$s, [string]$first, [string]$last) {
@@ -17,12 +24,18 @@ function Between([string]$s, [string]$first, [string]$last) {
 }
 $beam = Source 'MimicBeam'
 $wire = Source 'MimicBeamWire'
+$wire = $wire -creplace 'static bool TryReadFragment\(byte\[\] data, int offset,[^)]*\)\s*\{', '$& Probe.Envelopes++;'
 $projectile = Source 'ProjectileWire'
 $protocol = Source 'Protocol'
+$logging = Source 'ModLoggingShutdown'
+$switches = Source 'PerfSwitches'
 $constants = [regex]::Matches($protocol, '(?m)^        public const \w+ (?:Magic|MaxInnerPayload|EnvelopeSize|DatagramBudget|Revision|CompatibilityRevision) = [^;]+;').Value -join [Environment]::NewLine
 $members = @(
     Between $beam 'public const string MimicBeamGuid' 'private static bool HasCapturedEnemyBeam('
     Between $beam 'private sealed class HostMimicBeam' 'private sealed class MimicBeamSource'
+    Between $beam 'private sealed class MimicBeamView' 'private sealed class MimicBeamTemplate'
+    Between $beam 'private void UploadMimicBeamMesh(' 'private void MimicBeamResourceMiss('
+    Between $switches 'private struct StatusLogSample' 'private void LogCritical('
     Between $beam 'private readonly HashSet<int> hostMimicBeamCandidates' 'private void InstallMimicBeamHooks('
     Between $beam 'public void CaptureMimicBeam(' 'private MimicBeamTemplate GetMimicBeamTemplate('
     Between $beam 'private void TickMimicBeams(' 'private void LogMimicBeamDetails('
@@ -39,12 +52,15 @@ $fixture = @'
 namespace R19A.EtgMultiplayer {
 using System;
 using System.IO;
+using System.Diagnostics;
 using System.Collections.Generic;
 using Wire = MimicBeamWire;
 using Frame = MimicBeamWire.Frame;
 
 static class WireProtocol { CONSTANTS }
+static class ShutdownLogFlow { SHOULD_LOG }
 public sealed class Probe {
+    internal static int Envelopes;
     const byte ProtocolRevision = WireProtocol.Revision;
     const int N = 5000;
     static int checks;
@@ -73,12 +89,10 @@ public sealed class Probe {
         public bool hasCapturedBeam, visible = true, gunHidden;
     }
     class MimicBeamTemplate {}
-    class MimicBeamView {
-        public float usedAt;
-        public MeshRenderer renderer;
-        public object gameObject, mesh, material;
-    }
-    struct StatusLogSample {}
+    class Material {}
+    bool verboseLogs;
+    int logs, details;
+    string lastLog;
     static class Time { public static float unscaledTime; }
     static class UnityEngine { public static class Object { public static void Destroy(object o) {} } }
     static class Mathf { public static float Clamp01(float v) { return Math.Max(0f, Math.Min(v,1f)); } }
@@ -94,8 +108,8 @@ public sealed class Probe {
     Probe(bool client) { IsClient=client; Time.unscaledTime=0; enemyStates[7]=state; }
     void HideMimicBeam(int id) {}
     void DestroyMimicBeamView(int id) {}
-    void LogMimicBeamDetails(float now) {}
-    void LogStatusSample(ref StatusLogSample s, string msg, float now, bool quiet) {}
+    void LogMimicBeamDetails(float now) { details++; }
+    void LogBoth(string message) { logs++; lastLog=message; }
     Action<Frame> drawing;
     bool DrawMimicBeam(Frame frame) {
         draws++;
@@ -185,6 +199,11 @@ public sealed class Probe {
 
     void Headers() {
         byte[][] all=Pack(48,69,1,2,LongName);
+        var truncated=(byte[])all[0].Clone();
+        Array.Resize(ref truncated,truncated.Length-1);
+        var wrongRevision=(byte[])all[0].Clone(); wrongRevision[6]^=1;
+        HandleMimicBeam(truncated); HandleMimicBeam(wrongRevision);
+        Check(mimicBeamState.mimicBeamRejected==2 && mimicBeamPending.Count==0,"truncation and revision before admission");
         Frame f;
         Check(Wire.TryRead(all[0],255,out f),"first fragment");
         int sv,vc,si,ic;
@@ -379,13 +398,99 @@ public sealed class Probe {
             && mimicBeamState.mimicBeamPendingBytes==0,"batch counts");
         return bytes;
     }
-    public static string Run() {
-        Check(WireProtocol.Revision==255 && WireProtocol.CompatibilityRevision==414,"protocol");
+    void Diagnostics() {
+        mimicBeamState.mimicBeamSent=mimicBeamState.mimicBeamTxVisible=1;
+        Time.unscaledTime=11; TickMimicBeams(0);
+        Check(logs==1 && lastLog.Contains("txVisible=1"),"initial status");
+        Time.unscaledTime=22; TickMimicBeams(0);
+        Check(logs==1 && details==2,"quiet details preserved");
+        Time.unscaledTime=131; TickMimicBeams(0);
+        Check(logs==2,"repeat deadline");
+        mimicBeamState.mimicBeamSent++; mimicBeamState.mimicBeamTxCease++;
+        Time.unscaledTime=142; TickMimicBeams(0);
+        Check(logs==3 && lastLog.Contains("txCease=1"),"changed counts");
+        verboseLogs=true; Time.unscaledTime=153; TickMimicBeams(0);
+        verboseLogs=false; Time.unscaledTime=164; TickMimicBeams(0);
+        Check(logs==5,"verbose invalidates quiet status");
+        mimicBeamState.mimicBeamRejected++;
+        Time.unscaledTime=175; TickMimicBeams(0);
+        Time.unscaledTime=186; TickMimicBeams(0);
+        Check(logs==7 && lastLog.Contains("rejected=1"),"errors not suppressed");
+    }
+    static void Profile(string label,int count,int rounds,bool strict,Action<int> action) {
+        for(int warm=0;warm<1024;warm++) action(warm);
+        var samples=new long[rounds];
+        var elapsed=new long[rounds];
+        Stopwatch.GetTimestamp();
+        for(int trial=0;trial<rounds;trial++) {
+            long start=GC.GetAllocatedBytesForCurrentThread();
+            long begin=Stopwatch.GetTimestamp();
+            for(int index=0;index<count;index++) action(index);
+            elapsed[trial]=Stopwatch.GetTimestamp()-begin;
+            samples[trial]=GC.GetAllocatedBytesForCurrentThread()-start;
+        }
+        Array.Sort(elapsed);
+        Console.WriteLine(label+" n="+count+" bytes="+String.Join(",",samples)+" median_ns="
+            +Math.Round(elapsed[rounds/2]*1e9/Stopwatch.Frequency/count,2));
+        if(strict) foreach(long bytes in samples) Check(bytes==0,label);
+    }
+    void HotPaths(int rounds,bool candidate) {
+        Profile("empty",16000,rounds,true,delegate(int index) {});
+        var small=new Sample(7,4,6,"Default").f;
+        var buffers=new Wire.ExactBuffers<byte>(2);
+        Frame target=null;
+        byte[] packet=Wire.EncodeInto(small,255,0,1,buffers);
+        Check(packet.Length==196 && Wire.TryRead(packet,255,out target),"196 header");
+        Profile("mimic_ba_buffered_encode_read_196",16000,rounds,true,delegate(int index) {
+            small.Vertices[0].R=(byte)index;
+            byte[] encoded=Wire.EncodeInto(small,255,0,1,buffers);
+            int startVertex,vertices,startIndex,indices;
+            Check(Wire.ReadInto(encoded,255,target,out startVertex,out vertices,out startIndex,out indices)
+                && vertices==4 && indices==6 && target.Vertices[0].R==(byte)index,"encoded slice");
+        });
+        var brief=Pack(4,6,1,0,"Default");
+        var longer=Pack(48,72,2,0,"Default");
+        var mesh=new Mesh();
+        var view=new MimicBeamView { gameObject=new GameObject(),mesh=mesh };
+        uint sequence=0;
+        foreach(bool alternate in new bool[]{false,true}) {
+            int before=Envelopes;
+            Profile(alternate?"reassemble_upload_4_48":"reassemble_upload_4",N,rounds,!alternate||candidate,delegate(int index) {
+                bool useLong=alternate && (index&1)!=0;
+                byte[][] parts=useLong?longer:brief;
+                Stamp(parts,++sequence); Feed(parts);
+                var live=Entry(0).Frame;
+                UploadMimicBeamMesh(view,live);
+                int expected=useLong?48:4;
+                Check(live.Sequence==sequence && mesh.vertices.Length==expected && mesh.uv.Length==expected
+                    && mesh.normals.Length==expected && mesh.colors32.Length==expected && mesh.colors32[0].r==(byte)sequence
+                    && mesh.triangles.Length==(useLong?72:6) && mesh.triangles[mesh.triangles.Length-1]==(useLong?2:1)
+                    && mesh.vertices[expected-1].x==live.Vertices[expected-1].X,"exact upload without stale tail");
+            });
+            int fragments=(1024+N*rounds)*(alternate?3:2)/2;
+            Console.WriteLine("envelope reads="+(Envelopes-before)+" fragments="+fragments);
+            if(candidate) Check(Envelopes-before==fragments,"one envelope per fragment");
+        }
+        Check(mimicBeamState.mimicBeamRejected==0 && mimicBeamState.mimicBeamPendingBytes==0,"all frames accepted");
+        ClearMimicBeams();
+        mimicBeamState.mimicBeamSent=mimicBeamState.mimicBeamTxVisible=1;
+        Time.unscaledTime=11; TickMimicBeams(0);
+        Time.unscaledTime=22;
+        Profile("quiet_status",N,rounds,candidate,delegate(int index) {
+            mimicBeamState.mimicBeamDiagAt=0;
+            TickMimicBeams(0);
+        });
+        Check(logs==1 && details==1025+rounds*N,"quiet sample count");
+    }
+    public static string Run(int rounds,bool candidate) {
+        Check(WireProtocol.Revision==255,"protocol");
         new Probe(false).Host();
         new Probe(true).Headers();
         new Probe(true).Generations();
         new Probe(true).CompleteAtCapacity();
         new Probe(true).Capacity();
+        new Probe(true).Diagnostics();
+        new Probe(true).HotPaths(rounds,candidate);
         long host=new Probe(false).WarmHost();
         long full=new Probe(true).WarmFull();
         long batch=new Probe(true).WarmBatch();
@@ -396,6 +501,7 @@ public sealed class Probe {
 MEMBERS
 '@
 $fixture = $fixture.Replace('CONSTANTS',$constants).Replace('INPUTS',$inputs).Replace('MEMBERS',$members)
+$fixture = $fixture.Replace('SHOULD_LOG',(Between $logging 'internal static bool ShouldLog(' 'internal void WriteFileLog('))
 $source = "namespace R19A { $projectile } namespace R19A { $wire } " + $fixture
 $csc = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
 $tmp = Join-Path ([IO.Path]::GetTempPath()) ('.r19a-test-' + [guid]::NewGuid().ToString('N'))
@@ -409,7 +515,7 @@ try {
     & $csc /nologo /noconfig /codepage:65001 /langversion:5 /optimize+ /target:library /nowarn:0649,0414,0169 /r:System.dll /r:System.Core.dll "/out:$dll" $cs
     if ($LASTEXITCODE) { throw "C# 5 compiler exit $LASTEXITCODE" }
     $assembly = [Reflection.Assembly]::Load([IO.File]::ReadAllBytes($dll))
-    $assembly.GetType('R19A.EtgMultiplayer.Probe').GetMethod('Run').Invoke($null,$null)
+    $assembly.GetType('R19A.EtgMultiplayer.Probe').GetMethod('Run').Invoke($null,@($Rounds,(!$Baseline)))
 } finally {
     $env:TEMP,$env:TMP = $oldTemp,$oldTmp
     foreach ($p in $root,$tmp,$cs,$dll) {

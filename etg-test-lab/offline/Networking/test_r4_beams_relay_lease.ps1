@@ -1,13 +1,11 @@
 #requires -Version 7.0
 # Offline C# 5 projection. Run the actual relay, registry, send loops and both expiry sweeps.
+param([switch]$EmitProjection)
 $ErrorActionPreference = 'Stop'
 $root = ([IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..')))
 $src = Join-Path $root 'src'
-function CheckPath($path) {
-    $item = Get-Item -Force -LiteralPath $path
-    if ($item.LinkType -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw "Unexpected link: $path" }
-}
-function ReadSource($path) { CheckPath $path; [IO.File]::ReadAllText($path) }
+. (Join-Path $root 'tools/test_input_index.ps1')
+function ReadSource($path) { [IO.File]::ReadAllText((Get-TestInputPlainItem $path).FullName) }
 function Slice($s, $from, $until) {
     $a = $s.IndexOf($from, [StringComparison]::Ordinal)
     if ($a -lt 0) { throw "Missing start: $from" }
@@ -15,41 +13,81 @@ function Slice($s, $from, $until) {
     if ($b -lt 0) { throw "Missing end: $until" }
     $s.Substring($a, $b-$a)
 }
-foreach ($p in $root,$PSScriptRoot,$src) { CheckPath $p }
-$relay = Join-Path $src 'EtgMultiplayerCompatBeamRelay.cs'
-$packet = Join-Path $src 'EtgMultiplayerPacketSlice.cs'
-CheckPath $relay
-CheckPath $packet
-$proto = ReadSource (Join-Path $src 'EtgMultiplayerProtocol.cs')
-if ($proto -notmatch 'public const byte Revision\s*=\s*255;' -or
-    $proto -notmatch 'public const int CompatibilityRevision\s*=\s*403;') { throw 'Expected wire 255 / compat 402' }
-$m = ReadSource (Join-Path $src 'EtgMultiplayerPlayerMeshes.cs')
-$shots = ReadSource (Join-Path $src 'EtgMultiplayerPlayerShots.cs')
+$sources = foreach ($file in 'Networking/EtgMultiplayerPacketSlice.cs','Gameplay/ItemsAndOther/Runtime/EtgMultiplayerCompatBeamRelay.cs',
+    'World/EtgMultiplayerEnemyReplicaRecoveryCore.cs','Networking/EtgMultiplayerCompatShotShellWire.cs') {
+    (Get-TestInputPlainItem (Join-Path $src $file)).FullName
+}
+$inputs = foreach ($file in 'Networking/EtgMultiplayerProtocol.cs','Runtime/EtgMultiplayerMod.cs','Networking/EtgMultiplayerTeamEntryWire.cs',
+    'Gameplay/ItemsAndOther/Weapons/EtgMultiplayerWeapons.cs','World/EtgMultiplayerWorld.cs','Presentation/EtgMultiplayerShadowPlayer.cs') {
+    Join-Path $src $file
+}
+$index = New-TestInputIndex -SourceFiles $inputs
+$plugin = 'EtgMultiplayer.EtgMultiplayerPlugin'
+$m = ReadSource (Join-Path $src 'Presentation/EtgMultiplayerPlayerMeshes.cs')
+$shots = ReadSource (Join-Path $src 'Gameplay/Combat/EtgMultiplayerPlayerShots.cs')
+$shadow = ReadSource (Join-Path $src 'Presentation/EtgMultiplayerShadowPlayer.cs')
+$impact = ReadSource (Join-Path $src 'Presentation/EtgMultiplayerBeamImpact.cs')
 $f = ReadSource (Join-Path $PSScriptRoot 'CompatBeamRelayTests.cs')
-$r2 = ReadSource (Join-Path $PSScriptRoot '../Gameplay/test_r2_beams_mh_sync_stress.ps1')
 # Reuse the fixture's Unity objects, adding the nonallocating mesh reads used by the sender.
 $unity = Slice $f 'using System;' 'namespace EtgMultiplayer'
+$unity = $unity.Replace('public class Mesh : Object', 'public enum MeshTopology { Triangles, Lines } public class Mesh : Object')
 $unity = $unity.Replace('public void MarkDynamic()', @'
+    public MeshTopology GetTopology(int index) {
+        if (index != 0 || subMeshCount != 1) throw new ArgumentOutOfRangeException();
+        return MeshTopology.Triangles;
+    }
     public void GetVertices(List<Vector3> v) { v.Clear(); foreach(Vector3 p in vertices) v.Add(p); }
     public void GetUVs(int channel, List<Vector2> v) { v.Clear(); foreach(Vector2 p in uv) v.Add(p); }
     public void GetColors(List<Color32> c) { c.Clear(); foreach(Color32 p in colors32) c.Add(p); }
     public void MarkDynamic()
 '@)
 $paths = @(
+    'static class TeamEntryWire { ' + (Get-TestMember -Index $index -Id 'F:EtgMultiplayer.TeamEntryWire.AssociationTransportReady').Source + ' }'
+    'static class MeshProtocol {'
+    foreach ($field in 'Revision','CompatibilityRevision','Magic','ScopeFloor','EnvelopeSize','MaxPeers') {
+        (Get-TestMember -Index $index -Id "F:EtgMultiplayer.WireProtocol.$field").Source
+    }
+    '}'
+    @'
+    static bool MeshProtocolMatches() {
+        return ProtocolRevision==MeshProtocol.Revision && new Version(PluginVersion).Minor==MeshProtocol.CompatibilityRevision
+            && Magic==MeshProtocol.Magic && MaxPeers==MeshProtocol.MaxPeers && WireProtocol.ScopeFloor==MeshProtocol.ScopeFloor
+            && WireProtocol.EnvelopeSize==MeshProtocol.EnvelopeSize;
+    }
+'@
+    foreach ($field in 'PluginVersion','NoRemoteGun','enemyReplicaRecovery','shadowDeadBeamsScratch') {
+        (Get-TestMember -Index $index -Id "F:$plugin.$field").Source
+    }
+    Slice $impact 'private struct ImpactReceipt' 'private void BindImpactRenderer'
+    Slice $shadow 'private readonly Dictionary<ulong, HashSet<uint>> primaryBeamMeshes' 'private void UpdatePrimaryBeamMesh'
+    Slice $shadow 'private void ReleasePrimaryBeamMesh' 'private void SyncShadowPrimaryBeams'
+    Slice $shadow 'private static void RestoreShadowPrimaryBeam' 'private static void RestoreShadowGunPrimaryBeams'
+    'class Operations { public ushort PrimaryId,SecondaryId; public Operations operationReplay {get{return this;}} } readonly Operations weaponsState=new Operations();'
+    'class BraveTime { public static float DeltaTime=.016f; } class RaidenCurve { public void Advance(Mesh mesh,float dt){throw new Exception("unexpected curve");} } readonly Dictionary<Mesh,RaidenCurve> raidenCurves=new Dictionary<Mesh,RaidenCurve>();'
+    'void CaptureDawnColumns(PlayerController player) {} bool TrailScopeCurrent(PlayerTrailSource trail) { throw new Exception("unexpected registered trail"); }'
+    'readonly List<int> forcedMeshRelayBeams=new List<int>(), firedShotSources=new List<int>(); void PerfP2ForgetTrailSprites(Projectile p) {}'
     Slice $m 'private const byte MsgPlayerMesh' 'private static void EnsureMeshShaderProps'
     Slice $m 'private byte[] RentPacketBuffer' 'private void InstallPlayerMeshHooks'
     Slice $m 'private static tk2dBaseSprite ResolveBeamMainSprite' 'public static void LocalBeamStarted'
     Slice $m '[System.Runtime.InteropServices.StructLayout' 'private tk2dTiledSprite ResolveDefaultChainLightningVfxSprite'
     Slice $m 'private tk2dBaseSprite ResolvePlayerMeshSprite' 'private void DiscoverLocalPlayerMeshes()'
+    Slice $m 'private static bool SameTrailBinding' 'private void CaptureRegisteredPlayerTrail'
     Slice $m 'private void CaptureLocalPlayerMeshInternal' 'private int ResolveLocalBeamGunId('
     Slice $m 'private static readonly FieldInfo StraightReflection' 'private static bool SpriteDefMatchesFrameUv'
     Slice $m 'private void OnGenericBeamDirty' 'private void ApplyPlayerMeshVisual'
-    Slice $m 'private void RelayPlayerMeshPacket' 'private void ForgetReusedPlayerMeshes'
-    Slice $m 'private bool HandlePlayerMeshEnds' 'private void ClearPlayerMeshState()'
+    Slice $m 'private void RelayPlayerMeshPacket' 'private void ForgetDestroyedPlayerShot'
+    Slice $m 'private void ForgetReusedPlayerMeshes' 'internal struct RemoteSecondarySample'
     Slice $shots 'private static ulong PlayerShotKey' 'private static tk2dBaseSprite PlayerShotSprite'
-    Slice $f 'private sealed class NetworkProjectile' 'private bool GhostWantsShip()'
+    Slice $f 'private sealed class NetworkProjectile' 'private sealed class PlayerShotOwnerLease'
     Slice $f 'private static byte[] MakeRawGenericBeamPacket' 'private static int totalChecks'
-    Slice $r2 'private static void Require(' 'private void SendWorldPacket('
+) -join [Environment]::NewLine
+if ($EmitProjection) {
+    return [pscustomobject]@{ Unity=$unity; Members=$paths; Sources=$sources }
+}
+$r2 = ReadSource (Join-Path $PSScriptRoot '../Gameplay/test_r2_beams_mh_sync_stress.ps1')
+$paths += @(
+    (Slice $f 'private sealed class PlayerShotOwnerLease' 'private bool GhostWantsShip()').Replace('public int assignedSlot;', 'public int assignedSlot; public bool associatedMeshes;')
+    (Slice $r2 'private static void Require(' 'private void SendWorldPacket(').Replace('private enum PeerHandle', 'internal enum PeerHandle')
     Slice $r2 'private struct TransportSendPolicy' 'private int batches;'
 ) -join [Environment]::NewLine
 $body = @'
@@ -61,7 +99,7 @@ class CompatPickupWireMap {
 }
 class EtgMultiplayerPlugin {
     const int MaxPeers=3;
-    const uint Magic=0x4554474D;
+    const uint Magic=0x4D475445;
     const byte ProtocolRevision=255;
     const ushort QuadPattern=0x0E24;
     bool IsClient, perfP2Patched, sessionStarted=true, acceptOwner=true;
@@ -88,7 +126,7 @@ class EtgMultiplayerPlugin {
         public TimeSpan Elapsed { get { return TimeSpan.Zero; } }
         public void Reset() {} public void Start() {} public void Stop() {}
     }
-    class WireProtocol { public const int EnvelopeSize=36; public const byte ScopeFloor=1; }
+    class WireProtocol { public const int EnvelopeSize=36; public const byte ScopeFloor=2; }
     class EnvelopeCodec {
         public static byte[] RentForSend(byte[] b,int n,byte scope,ushort floor,uint epoch,Guid session,uint binding) { return b; }
         public static void ReturnAfterSend(byte[] b) {}
@@ -134,6 +172,7 @@ class EtgMultiplayerPlugin {
         Require(forwarded==before+(expectForward ? 1 : 0),"relay decision for packet "+p[4]+" id="+BitConverter.ToUInt32(p,8));
     }
     void CheckRelay() {
+        Require(MeshProtocolMatches(),"mesh protocol mismatch");
         peers[PeerHandle.Source]=new Peer { assignedSlot=2, handle=PeerHandle.Source };
         peers[PeerHandle.Recipient]=new Peer { assignedSlot=3, handle=PeerHandle.Recipient };
         byte[] early=MakeEndsPacket(1,90);
@@ -238,27 +277,33 @@ class EtgMultiplayerPlugin {
 }
 '@
 $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
-$out = Join-Path $PSScriptRoot ('beam-r4-' + [guid]::NewGuid().ToString('N'))
+$body = $body.Replace('class RemoteDispersalParticleEmitter {','class RemoteDispersalParticleEmitter { public void Clear() {}')
+$out = Join-Path (Get-TestInputPlainItem $env:TEMP).FullName ('beam-r4-' + [guid]::NewGuid().ToString('N'))
 $source = Join-Path $out 'BeamR4.cs'
 $exe = Join-Path $out 'BeamR4.exe'
 $oldTemp = $env:TEMP
 $oldTmp = $env:TMP
 $null = New-Item -ItemType Directory -Path $out
+$owner = (Get-Acl -LiteralPath $out).Owner
 try {
-    CheckPath $out
     $env:TEMP = $env:TMP = $out
     [IO.File]::WriteAllText($source, $unity + $body.Replace('/*PATHS*/',$paths))
-    & $csc /nologo /noconfig /langversion:5 /optimize+ /nowarn:0649,0169,0414 /define:R2_STRESS /r:System.dll /r:System.Core.dll "/out:$exe" $source $packet $relay
+    & $csc /nologo /noconfig /utf8output /langversion:5 /optimize+ /nowarn:0649,0169,0414 /define:R2_STRESS /r:System.dll /r:System.Core.dll "/out:$exe" $source @sources
     if ($LASTEXITCODE -ne 0) { throw 'R4 compilation failed' }
-    CheckPath $exe
+    $null = Get-TestInputPlainItem $exe
     & $exe
     if ($LASTEXITCODE -ne 0) { throw 'R4 regression failed' }
 } finally {
     $env:TEMP = $oldTemp
     $env:TMP = $oldTmp
-    CheckPath $out
+    $null = Get-TestInputPlainItem $out
+    if ((Get-Acl -LiteralPath $out).Owner -cne $owner) { throw 'Scratch owner changed' }
     foreach ($file in $source,$exe) {
-        if (Test-Path -LiteralPath $file) { CheckPath $file; [IO.File]::Delete($file) }
+        if (Test-Path -LiteralPath $file) {
+            $null = Get-TestInputPlainItem $file
+            [IO.File]::Open($file,'Open','Read','None').Dispose()
+            [IO.File]::Delete($file)
+        }
     }
     [IO.Directory]::Delete($out,$false)
 }

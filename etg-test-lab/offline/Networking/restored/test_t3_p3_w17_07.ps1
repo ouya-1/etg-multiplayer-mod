@@ -229,7 +229,7 @@ namespace EtgMultiplayer
         }
         private void Prune(bool cutting)
         {
-            var s=goopState; int cap=cutting ? 1024 : 512;
+            var s=goopState; int cap=cutting ? 1536 : 768;
             if(cutting) { goopCutStage=1; s.Capture.BeginCut(); }
             for(int i=0;i<cap+64;i++) Cell(null,0);
             GoopOp head=s.goopJournal[0];
@@ -240,12 +240,15 @@ namespace EtgMultiplayer
             Check(s.goopBatch.Count==Math.Min(1024,cap+65) && s.Capture.DeferredLiveFrom==(cutting ? 1025UL : 0UL),"live cap/defer cursor");
             Check(s.goopGlobalClearWatermark==(ulong)(cap+65),"static force-clear watermark");
             if(!cutting) return;
-            for(int i=cap+65;i<2200;i++) Cell(null,0);
+            for(int i=cap+65;i<2575;i++) Cell(null,0);
+            Check(s.goopJournal[0].opId==976 && s.Capture.DeferredLiveFrom==1025 && s.goopBatch.Count==1024,"deferred op still replayable at 2575");
+            Cell(null,0);
+            Check(s.goopJournal[0].opId==1041 && s.goopJournal.Count==cap && s.goopBatch.Count==1024,"deferred op evicted at 2576");
             var peer=new Peer { assignedSlot=1, incarnationId=Guid.NewGuid() };
             peers.Add(new PeerHandle {id=1}, peer);
             PrepareGoopLiveBatch();
             var coverage=s.goopLiveCoverage[1];
-            Check(coverage.peer==peer && coverage.debtThrough==s.goopJournal[0].opId-1 && coverage.debtThrough>1024 && s.Capture.LiveDebtPending,
+            Check(coverage.peer==peer && coverage.debtThrough==1040 && s.Capture.LiveDebtPending,
                 "lost prefix not retained per peer");
             Check(debtCalls==0 && s.Capture.DeferredLiveFrom==s.goopJournal[0].opId,"active cut opened fresh debt or lost cursor");
             goopCutStage=0; s.Capture.EndCut(); PrepareGoopLiveBatch();

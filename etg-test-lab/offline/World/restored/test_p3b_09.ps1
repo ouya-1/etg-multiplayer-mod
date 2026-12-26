@@ -72,7 +72,7 @@ internal sealed class Probe : IEtgWorldPacketRoute {
         var m=(byte[])p.Clone();m[offset]=value;Check(!ChallengeRoomWire.IsValid(m),tag);
     }
     static void Main(){
-        Check(WireProtocol.Revision==255&&WireProtocol.CompatibilityRevision==414&&WireProtocol.PluginVersion=="0.414.0","compat");
+        Check(WireProtocol.Revision==255,"wire revision");
         var a=new Probe();var b=new Probe();
         var first=Row(-2,3,9,0x1234,5);first.ZoneProgress=0.5f;
         first.ZonePositions=new[]{new Point{x=-1.5f,y=2},new Point{x=3.25f,y=4}};

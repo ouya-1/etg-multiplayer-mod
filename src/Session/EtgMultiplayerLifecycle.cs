@@ -519,6 +519,19 @@ namespace EtgMultiplayer
             return true;
         }
 
+        private bool HasLivingRecoveringPeer()
+        {
+            if (IsClient) return false;
+            foreach (Peer peer in peers.Values)
+            {
+                if (!peer.recoveryRequired || peer.assignedSlot <= 0 || peer.lastRx >= EffectivePeerTimeout(peer))
+                    continue;
+                CoopLife life;
+                if (!coopLives.TryGetValue(peer.assignedSlot, out life) || !life.downed) return true;
+            }
+            return false;
+        }
+
         // 队伍是不是**全灭**了。判据是"除了正要倒下的这一位，别人都已经倒着"——
         // 也就是**这一位倒下之后**就没人站着。
         //
@@ -528,6 +541,7 @@ namespace EtgMultiplayer
         // 于是 `wiped=0`，全灭放行这条分支一次都没走到。
         private bool CoopTeamWiped(int fallingSlot)
         {
+            if (HasLivingRecoveringPeer()) return false;
             int connected = 0;
             for (int slot = 0; slot <= MaxPeers; slot++)
             {
@@ -575,7 +589,8 @@ namespace EtgMultiplayer
         // victories and defeats now render via our custom brass-plum settlement view.
         private void RequestVictorySettlement(byte reason = 2, bool nativeVictoryPage = false)
         {
-            bool settlementStarted = settlementPending || settlementFinalized;
+            bool clientVictory = IsClient && reason == 2 && !nativeVictoryPage;
+            bool settlementStarted = settlementFinalized || (settlementPending && !clientVictory);
             if (!victorySettlementGate.TryRequest(settlementStarted, nativeVictoryPage)) return;
             bool customPage = reason == 3 || !nativeVictoryPage;
             settlementDisplay.SelectResultPage(customPage);
@@ -1939,6 +1954,7 @@ namespace EtgMultiplayer
                 coopRecoveryInteraction.CloseNetworkPanel();
             }
             ApplyHeroSacrificePause();
+            if (localDowned && reconnectWait.Slot != 0) return;
             ApplyHostDirectedGhostWait();
             ApplyLocalCoopRevival();
         }

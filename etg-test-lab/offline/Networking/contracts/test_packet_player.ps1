@@ -358,7 +358,7 @@ static class PlayerMatrix
             case 0x2A: return Packet(op, 248, 1, r, 1, 16,1, 20,182, 21,1, 96,36, 172,37);
             case 0x2B: return Packet(op, 104, 1, r, 1, 18,1);
             case 0x2D: return Packet(op, 47, 1, r, 1, 12,1, 16,82, 17,1, 44,1, 46,65);
-            case 0x34: return Packet(op, 124, 1, 0, 0);
+            case 0x34: return Packet(op, 128, 1, 0, 0);
             case 0x35: return Packet(op, 116, 0, 1, 0);
             case 0x60: return Packet(op, 256, 0, 4, 0);
             case 0x61: return Packet(op, 24, 0, 0, 0);
@@ -403,12 +403,15 @@ static class PlayerMatrix
         int now = New.Probe(packet, offset, length, entry, instance);
         bool copy = op == 0x0A && entry != 0 && length <= Before.WireProtocol.MaxInnerPayload;
         if (op == 0x0A) scratchChecks++;
-        if ((prior & 1) == 0 || prior != now || ((prior & 4) != 0) != copy
-            || (expected.HasValue && ((prior & 2) != 0) != expected.Value))
+        bool matches = op == 0x34
+            ? prior == (length == 124 ? 3 : 1) && now == (length == 128 ? 3 : 1)
+            : prior == now;
+        if ((prior & 1) == 0 || !matches || ((prior & 4) != 0) != copy
+            || (expected.HasValue && ((now & 2) != 0) != expected.Value))
             throw new Exception(String.Format("0x{0:X2} n={1} offset={2} capacity={3} entry={4} before={5} after={6} expected={7} copy={8}",
                 op, length, offset, packet.Length, entry, prior, now, expected, copy));
         checks[entry]++;
-        if ((prior & 2) == 0) rejected++; else accepted++;
+        if ((now & 2) == 0) rejected++; else accepted++;
     }
 
     static void Check(byte[] p, bool? expected = null, bool instance = true)
@@ -446,7 +449,8 @@ static class PlayerMatrix
         Check(Packet(0x18, 58, 0, r, 1), true);
         Check(Packet(0x22, 1084, 0, 4, r), true);
         Check(Packet(0x22, 1352, 0, 5, r), false);
-        Check(Packet(0x34, 125, 0, 0, 0), false);
+        Check(Packet(0x34, 124, 0, 0, 0), false);
+        Check(Packet(0x34, 129, 0, 0, 0), false);
         Check(Packet(0x35, 12, 0, 0, 0), true);
         Check(Packet(0x35, 428, 0, 4, 0), true);
         Check(Packet(0x35, 1201, 0, 4, 0), true);
