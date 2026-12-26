@@ -640,6 +640,7 @@ namespace EtgMultiplayer
                 return;
             }
             int count = data[5];
+            int lastBody = -1;
             for (int i = 0; i < count; i++)
             {
                 EnemyDeathDropWire.Record record;
@@ -649,6 +650,10 @@ namespace EtgMultiplayer
                     continue;
                 }
                 enemyDeathDropState.deathDropReceived++;
+                // 建体可能晚于上次重试。先回放这具身体已就绪的旧记录，其他身体仍按帧重试。
+                if (record.id != lastBody && enemyDeathDropState.deathDropPending.Count != 0)
+                    RetryPendingDeathDrops(record.id);
+                lastBody = record.id;
                 bool replayed = ReplayDeathDrop(record, true);
                 if (CanTraceDeathDrop())
                     DeathDropTrace("rx id=" + record.id + " guid=" + DeathDropGuidFor(record.id)
@@ -829,6 +834,11 @@ namespace EtgMultiplayer
         private void TickEnemyDeathDrop()
         {
             LogEnemyDeathDropClient();
+            RetryPendingDeathDrops(-1);
+        }
+
+        private void RetryPendingDeathDrops(int bodyId)
+        {
             List<EnemyDeathDropWire.Record> pending = enemyDeathDropState.deathDropPending;
             List<float> deadlines = enemyDeathDropState.deathDropPendingAt;
             if (pending.Count == 0) return;
@@ -843,7 +853,7 @@ namespace EtgMultiplayer
                     continue;
                 }
                 EnemyDeathDropWire.Record record = pending[i];
-                if (!ReplayDeathDrop(record, false))
+                if ((bodyId >= 0 && record.id != bodyId) || !ReplayDeathDrop(record, false))
                 {
                     if (kept != i)
                     {
