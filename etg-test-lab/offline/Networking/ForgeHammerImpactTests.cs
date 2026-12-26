@@ -237,12 +237,12 @@ namespace EtgMultiplayer
         {
             failures = 0;
             BraveTime.DeltaTime = 0.05f;
-            foreach (string scenario in new[] { "enter", "immune", "immobile", "miss", "center", "blink", "no-collision", "outside", "protected-start" })
+            foreach (string scenario in new[] { "enter", "immune", "immobile", "miss", "center", "blink", "no-collision", "outside", "protected-start", "first-rescue" })
             {
                 var host = Swing(scenario, true);
                 var guest = Swing(scenario, false);
                 Console.WriteLine(FormattableString.Invariant($"hammer {scenario} queue={host.count}/{guest.count} dx={host.shift.x:F3}/{guest.shift.x:F3}"));
-                bool pushed = scenario == "enter" || scenario == "immune" || scenario == "outside";
+                bool pushed = scenario == "enter" || scenario == "immune" || scenario == "outside" || scenario == "first-rescue";
                 Check(host.count == (pushed || scenario == "center" ? 1 : 0) && host.count == guest.count, scenario + " queue");
                 Check(host.first == guest.first && host.first == new Vector2(pushed ? 50 : 0, 0), scenario + " impulse");
                 Check(host.shift == guest.shift && host.shift.y == 0 && (pushed ? host.shift.x > 0 : host.shift.x == 0), scenario + " movement");
@@ -258,7 +258,8 @@ namespace EtgMultiplayer
             var target = new PlayerController();
             var observer = new PlayerController();
             observer.specRigidbody.UnitCenter = ghost;
-            var start = corpse + new Vector2(scenario == "protected-start" ? 1 : 4, 0);
+            bool firstRescue = scenario == "first-rescue";
+            var start = corpse + new Vector2(scenario == "protected-start" || firstRescue ? 1 : 4, 0);
             target.specRigidbody.UnitCenter = start;
             target.specRigidbody.knockbackDoer.Bind(target.specRigidbody);
             target.healthHaver.IsVulnerable = scenario != "immune";
@@ -281,10 +282,28 @@ namespace EtgMultiplayer
             Instance = guest;
             ForgeHammerStartPostfix(replica);
             Instance = host;
+            if (firstRescue)
+            {
+                hammer.m_state = ForgeHammerController.HammerState.InitialDelay;
+                hammer.m_timer = BraveTime.DeltaTime;
+                hammer.Tick();
+                hammer.Tick();
+                Check(hammer.m_isActive && host.forgeHammers[hammer].TargetSlot == byte.MaxValue
+                    && host.forgeHammers[hammer].Impact == 0, "first swing waits for rescuer " + (localTarget ? "host" : "guest"));
+                if (!hammer.m_isActive) return default;
+                start = corpse + new Vector2(4, 0);
+                target.specRigidbody.UnitCenter = start;
+                if (!localTarget) remote.netPos = start;
+            }
             hammer.Tick();
             if (scenario == "protected-start")
             {
                 Check(hammer.m_state == ForgeHammerController.HammerState.Gone && hammer.m_isActive && host.forgeHammerTargets.Count == 0, "protected target not selected");
+                target.specRigidbody.UnitCenter = ghost;
+                if (!localTarget) remote.netPos = ghost;
+                hammer.m_state = ForgeHammerController.HammerState.InitialDelay;
+                hammer.Tick();
+                Check(!hammer.m_isActive && hammer.m_state == ForgeHammerController.HammerState.Gone, "empty room deactivates on first swing");
                 return default;
             }
             var binding = host.forgeHammers[hammer];
@@ -294,7 +313,8 @@ namespace EtgMultiplayer
                 Time.unscaledTime += BraveTime.DeltaTime;
                 hammer.Tick();
             }
-            var tracked = scenario == "outside" ? start : corpse + new Vector2(1, 0);
+            bool outside = scenario == "outside" || firstRescue;
+            var tracked = outside ? start : corpse + new Vector2(1, 0);
             target.specRigidbody.UnitCenter = tracked;
             if (!localTarget) remote.netPos = tracked;
             hammer.Tick();
@@ -323,6 +343,8 @@ namespace EtgMultiplayer
             Check(view.AppliedImpact == 1 && view.Latest.Sequence == binding.Sequence && replica.specRigidbody.UnitCenter == tracked, "client replay grounded once");
             if (scenario == "immune") Check(target.healthHaver.applied.Count == 0, "forced damage immunity");
             if (scenario == "enter" && !localTarget) Check(target.healthHaver.attempted.Count == 0, "client rescue damage guard");
+            Check(target.healthHaver.health == (outside ? 9.5f : 10f) && target.healthHaver.applied.Count == (outside ? 1 : 0),
+                scenario + (localTarget ? " host" : " guest") + " health=" + target.healthHaver.health);
             var queue = target.specRigidbody.knockbackDoer;
             int count = queue.Count;
             Vector2 first = queue.First;
