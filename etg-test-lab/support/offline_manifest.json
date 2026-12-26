@@ -2498,6 +2498,11 @@
       "review": "Checks remote visual bridge, native catalog and display callbacks."
     },
     {
+      "path": "offline/Presentation/test_bug_3554_secondary_charge_vfx.ps1",
+      "capabilities": ["offline", "source", "compiler"],
+      "review": "Exercises per-hand charge levels, effects and cleanup with the in-memory remote visual fixture."
+    },
+    {
       "path": "offline/Gameplay/test_t3_p3_w22_06.ps1",
       "capabilities": [
         "offline",

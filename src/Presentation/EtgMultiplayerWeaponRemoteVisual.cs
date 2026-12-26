@@ -37,6 +37,7 @@ namespace EtgMultiplayer
             if (ghost == null)
             {
                 RetireRemoteCharge(port, slot, "ghost-missing");
+                RetireRemoteCharge(port, ~slot, "ghost-missing");
                 gunPresentation.Retire(port.Presentation, slot, "ghost-missing");
                 return;
             }
@@ -266,11 +267,10 @@ namespace EtgMultiplayer
             // spawn work itself lives in ReplayRemoteGunVfx, wired by InstallGunPresentationHooks.
             weaponsState.operationReplay.Replay(slot);
             // Lane #221: the charge VFX consumer runs only after the gun this process draws is
-            // placed, so its anchor rides the same sample and aim as the gun.  It is the merged
-            // file's only charge consumer and shares no mutable state with the #217/#222/#228
-            // pool replay above.
+            // placed, so its anchor rides the same sample and aim as the gun.
             // Charge/VFX 仍读最新 footer 的角度，不跟随身体播放延迟。
-            UpdateRemoteChargeVisual(port, slot, peer, visual.go, resource, descriptor, footerAngle, footerMirrored);
+            UpdateRemoteChargeVisual(port, slot, ref visual, resource, descriptor, peer.remoteOperationFlags,
+                footerAngle, footerMirrored);
             port.LogRemoteGun(slot, peer, "drawn");
             gunPresentation.Tick(port.Presentation, slot, peer, descriptor, visual,
                 weaponsState.gunVisualResources, Port.FirePhase, Port.CapturedFire);
@@ -286,7 +286,7 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerWeaponsState weaponsState = port.State;
             RemoteGunVisual visual;
-            bool exists = weaponsState.remoteSecondaryGunVisuals.TryGetValue(slot, out visual) && visual.go != null;
+            bool exists = weaponsState.remoteSecondaryGunVisuals.TryGetValue(slot, out visual);
             bool wasDrawReady = exists && visual.drawReady;
             if (exists)
             {
@@ -341,7 +341,7 @@ namespace EtgMultiplayer
                 if (exists) DisposeRemoteSecondaryGunVisual(port, slot, "sprite-unavailable");
                 return;
             }
-            if (!exists || visual.gunId != descriptor.secondaryGunId
+            if (!exists || visual.go == null || visual.gunId != descriptor.secondaryGunId
                 || !object.ReferenceEquals(visual.body, ghost) || !port.Presentation.OriginCurrent(peer, visual.origin)
                 || visual.origin.equipmentRevision != descriptor.equipmentRevision)
             {
@@ -353,7 +353,11 @@ namespace EtgMultiplayer
             else if (visual.sprite == null || visual.spriteId != sample.spriteId
                 || !object.ReferenceEquals(visual.sprite.Collection, resource.collection))
             {
-                if (!ApplyRemoteSecondaryGunSprite(port, slot, ref visual, resource, sample.spriteId)) return;
+                if (!ApplyRemoteSecondaryGunSprite(port, slot, ref visual, resource, sample.spriteId))
+                {
+                    RetireRemoteCharge(port, ~slot, "sprite-unavailable");
+                    return;
+                }
             }
             Vector2 centre = ghost.transform.position;
             float angle = sample.angle * 360f / 65535f;
@@ -399,6 +403,7 @@ namespace EtgMultiplayer
                 if (visual.sprite != null && visual.sprite.renderer != null) visual.sprite.renderer.enabled = false;
                 if (++weaponsState.remoteSecondarySpriteFallbacks <= 8)
                     port.Presentation.Log("remote secondary gun placement failed: " + e.Message);
+                RetireRemoteCharge(port, ~slot, "placement-failed");
                 return;
             }
             visual.mirrored = mirrored;
@@ -412,6 +417,7 @@ namespace EtgMultiplayer
             // #1512: replay the secondary gun's own fire/reload VFX and reload casings using its
             // own negative lease key (~slot), separate from the primary hand's slot lease.
             weaponsState.operationReplay.Replay(~slot);
+            UpdateRemoteChargeVisual(port, ~slot, ref visual, resource, descriptor, sample.operationFlags, angle, mirrored);
         }
 
         private RemoteGunVisual CreateRemoteSecondaryGunVisual(Port port, int slot, GameObject body,
@@ -473,6 +479,7 @@ namespace EtgMultiplayer
         internal void DisposeRemoteSecondaryGunVisual(Port port, int slot, string reason)
         {
             EtgMultiplayerWeaponsState weaponsState = port.State;
+            ReleaseRemoteCharge(port, ~slot, reason);
             RemoteGunVisual visual;
             if (!weaponsState.remoteSecondaryGunVisuals.TryGetValue(slot, out visual)) return;
             if (weaponsState.remoteGunVfxRetire != null) { try { weaponsState.remoteGunVfxRetire(~slot); } catch (Exception) { } }
@@ -520,15 +527,17 @@ namespace EtgMultiplayer
         // retirement signal: release, cancel, fire, throw and transform all leave phase 3, so the
         // old operation's effects go away before a new operation can start.  A changed operation id
         // is the defensive second trigger (a new charge whose phase edge was never sampled).
-        private void UpdateRemoteChargeVisual(Port port, int slot, Peer peer, GameObject go,
-            GunVisualResource resource, RemoteWeaponDescriptor descriptor, float angle, bool mirrored)
+        // The lease key is slot for primary and ~slot for secondary. Both use the owner's stats.
+        private void UpdateRemoteChargeVisual(Port port, int slot, ref RemoteGunVisual visual,
+            GunVisualResource resource, RemoteWeaponDescriptor descriptor, byte operationFlags, float angle, bool mirrored)
         {
             EtgMultiplayerWeaponsState weaponsState = port.State;
-            if (peer == null || go == null) return;
+            GameObject go = visual.go;
+            if (go == null) return;
             try
             {
-                weaponsState.remoteChargeLastFlags = peer.remoteOperationFlags;
-                if (peer.remotePhase != Port.ChargePhase)
+                weaponsState.remoteChargeLastFlags = operationFlags;
+                if (visual.lastPhase != Port.ChargePhase)
                 {
                     RetireRemoteCharge(port, slot, "phase-left");
                     return;
@@ -539,12 +548,12 @@ namespace EtgMultiplayer
                     state = new RemoteChargeState { slot = slot };
                     weaponsState.remoteChargeStates[slot] = state;
                 }
-                if (!state.active || state.gunId != peer.remoteGunId
-                    || state.operationId != peer.remoteOperationId)
+                if (!state.active || state.gunId != visual.gunId
+                    || state.operationId != visual.lastOperationId)
                 {
                     if (state.active) RetireRemoteCharge(port, slot, "operation-changed");
-                    state.gunId = peer.remoteGunId;
-                    state.operationId = peer.remoteOperationId;
+                    state.gunId = visual.gunId;
+                    state.operationId = visual.lastOperationId;
                     state.active = true;
                     weaponsState.remoteChargeStarts++;
                 }
@@ -552,8 +561,8 @@ namespace EtgMultiplayer
                 {
                     // The native gun scales BraveTime.DeltaTime by the owner's final charge stat
                     // (Gun.cs:4131); the existing stats table supplies the corresponding remote slot.
-                    state.elapsed += BraveTime.DeltaTime
-                        * port.ChargeRate(slot);
+                    int ownerSlot = slot < 0 ? ~slot : slot;
+                    state.elapsed += BraveTime.DeltaTime * port.ChargeRate(ownerSlot);
                 }
                 ProjectileModule module = ResolveChargedModule(resource != null ? resource.nativeGun : null);
                 if (module == null)
@@ -767,7 +776,9 @@ namespace EtgMultiplayer
             Vector2 local = Vector2.zero;
             if (descriptor != null)
             {
-                Vector2 delta = descriptor.muzzleAnchor - descriptor.handAnchor;
+                Vector2 delta = state.slot < 0
+                    ? descriptor.secondaryMuzzleAnchor - descriptor.secondaryHandAnchor
+                    : descriptor.muzzleAnchor - descriptor.handAnchor;
                 // A descriptor without a barrel anchor has no usable offset; falling back to the gun
                 // root is the plan's stated fallback.
                 if (delta.sqrMagnitude > 1e-6f)
@@ -1294,7 +1305,7 @@ namespace EtgMultiplayer
             foreach (KeyValuePair<int, RemoteGunVisual> kv in weaponsState.remoteSecondaryGunVisuals)
             {
                 GameObject ghost;
-                if (!port.TryGetGhost(kv.Key, out ghost) || ghost == null
+                if (kv.Value.go == null || !port.TryGetGhost(kv.Key, out ghost) || ghost == null
                     || !ReferenceEquals(kv.Value.body, ghost)
                     || !port.Presentation.OriginCurrent(port.Presentation.OwnerForSlot(kv.Key), kv.Value.origin))
                     weaponsState.scratchSecondaryGunSlots.Add(kv.Key);
@@ -1307,7 +1318,12 @@ namespace EtgMultiplayer
             // Lane #221: body-gone also retires a charge state whose visual record is already gone.
             weaponsState.scratchChargeSlots.Clear();
             foreach (KeyValuePair<int, RemoteChargeState> kv in weaponsState.remoteChargeStates)
-                if (!weaponsState.remoteGunVisuals.ContainsKey(kv.Key)) weaponsState.scratchChargeSlots.Add(kv.Key);
+            {
+                bool hasVisual = kv.Key < 0
+                    ? weaponsState.remoteSecondaryGunVisuals.ContainsKey(~kv.Key)
+                    : weaponsState.remoteGunVisuals.ContainsKey(kv.Key);
+                if (!hasVisual) weaponsState.scratchChargeSlots.Add(kv.Key);
+            }
             for (int i = 0; i < weaponsState.scratchChargeSlots.Count; i++)
                 ReleaseRemoteCharge(port, weaponsState.scratchChargeSlots[i], "body-gone");
             port.PruneOperations();
