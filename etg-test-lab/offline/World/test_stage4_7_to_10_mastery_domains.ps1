@@ -90,7 +90,7 @@ $members = @(
     Member (Source RoomDamageControlSummons) ClientYellowChamberEnteredCombatPrefix
     Member $status SendSniperWolfOnEngagement
     Member $status ApplyClientCharmStatusTrapPrefix
-    foreach($name in 'FindSleepingEnvTarget','FindSleepingHangingPostfix') { Member $sleep $name }
+    foreach($name in 'FindSleepingEnvTarget','FindSleepingHangingPostfix','FindSleepingGungeonEggPostfix') { Member $sleep $name }
     foreach($name in 'MirrorProjectileCollisionPrefix','ClientChestFuseTimeoutPrefix') { Member $envSource $name }
     foreach($name in 'HostChestMimicPrefirePrefix','HostChestMimicPrefirePostfix') { Member $chests $name }
     foreach($name in 'CountRemotePeersHoldingAnyPickupId','ResetRemoteGlobalStatPassivesOnHost','ReconcileRemoteGlobalStatPassivesOnHost') { Member $remote $name }
@@ -145,6 +145,7 @@ $($guards -join "`n")
     sealed class Transform {public Vector2 position;}
     class Component {public Obj gameObject=new Obj();public Transform transform=new Transform();public int id;}
     sealed class HangingObjectController : Component {}
+    sealed class GungeonEggItem : Component {}
     sealed class Dungeon {public object data=new object(); public Settings sharedSettingsPrefab=new Settings();}
     sealed class GameManager {public static bool HasInstance=true;public static GameManager Instance=new GameManager();public Dungeon Dungeon=new Dungeon();public PlayerController PrimaryPlayer=new PlayerController();}
     sealed class Projectile {public static float BaseEnemyBulletSpeedMultiplier=1.2f;}
@@ -167,7 +168,7 @@ $($guards -join "`n")
     readonly EnvironmentState environmentState=new EnvironmentState();
     readonly ProjectilesState projectilesState=new ProjectilesState();
     static int scans;
-    static HangingObjectController[] candidates;
+    static Component[] candidates;
     int wakes,achievements;
     readonly HashSet<int> clientChestFuseTimedOut=new HashSet<int>();
     readonly Dictionary<int,PlayerVitals> playerVitals=new Dictionary<int,PlayerVitals>();
@@ -175,7 +176,7 @@ $($guards -join "`n")
     readonly GundromedaStrain cachedGundromedaPrefab=new GundromedaStrain();
     readonly EnemyBulletSpeedItem cachedEnemyBulletSpeedPrefab=new EnemyBulletSpeedItem();
     float appliedRemoteGundromedaFactor=1f,appliedRemoteEnemyBulletSpeedFactor=1f;
-    static T[] HiddenFloorCandidates<T>() where T:Component{scans++;return (T[])(object)candidates;}
+    static T[] HiddenFloorCandidates<T>() where T:Component{scans++;return (T[])candidates;}
     static int EnvironmentId(byte kind,Component c){return c.id;}
     static object ResolveHiddenFloorRoom(Component c,Dungeon d){return d.data;}
     void WakeHiddenFloorRoom(object room,Transform t){wakes++;}
@@ -205,6 +206,28 @@ $($guardChecks -join "`n")
         Check(resolved==replacement&&scans==2,"new floor does not reuse old target");
         resolved=null;plugin.IsClient=true;FindSleepingHangingPostfix(7,new Vector2(),ref resolved);
         Check(resolved==null&&scans==2,"guest does not wake scene targets");
+        var neighbor = new GungeonEggItem { id = 99 };
+        neighbor.transform.position = new Vector2 { x = 0.5f };
+        candidates = new[] { neighbor };
+        GungeonEggItem egg = null;
+        int priorWakes = plugin.wakes;
+        plugin.IsClient = false;
+        FindSleepingGungeonEggPostfix(17, new Vector2(), ref egg);
+        Check(egg == null && plugin.wakes == priorWakes, "missing egg must not select or wake a different-ID neighbor");
+
+        var target = new GungeonEggItem { id = 17 };
+        target.transform.position = new Vector2 { x = 10f };
+        candidates = new[] { neighbor, target };
+        FindSleepingGungeonEggPostfix(17, new Vector2(), ref egg);
+        Check(egg == target && plugin.wakes == priorWakes + 1, "wake the exact sleeping egg even beyond the old fallback radius");
+        int priorScans = scans;
+        FindSleepingGungeonEggPostfix(17, new Vector2(), ref egg);
+        Check(egg == target && scans == priorScans && plugin.wakes == priorWakes + 1, "resolved egg bypasses sleeping lookup");
+        plugin.IsClient = true;
+        egg = null;
+        FindSleepingGungeonEggPostfix(17, new Vector2(), ref egg);
+        Check(egg == null && scans == priorScans && plugin.wakes == priorWakes + 1, "client cannot wake a sleeping egg");
+
         var hit=new CollisionData{OtherRigidbody=new Body{projectile=new Projectile()}};
         Check(!MirrorProjectileCollisionPrefix(hit),"guest mirror collision is not authoritative");
         plugin.IsClient=false;
