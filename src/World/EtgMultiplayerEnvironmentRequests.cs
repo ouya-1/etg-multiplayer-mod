@@ -605,6 +605,11 @@ namespace EtgMultiplayer
                 HandleRoomClearDrop(packet, connection);
                 return;
             }
+            if (packet[25] == EnvironmentChestPreview)
+            {
+                HandleChestPreviewRequest(packet, connection);
+                return;
+            }
             if (packet.Length == EnvironmentPacketSize && packet[25] == 0 && packet[24] == EnvironmentAppliedReceipt)
             {
                 HandleTerminalReceipt(packet, connection);
@@ -1745,6 +1750,11 @@ namespace EtgMultiplayer
             uint txn = BitConverter.ToUInt32(packet, 8);
             byte status = packet[6];
             if (status < EnvironmentAckApplied || status > EnvironmentAckBusy) return;
+            if (packet[25] == EnvironmentChestPreview)
+            {
+                HandleChestPreviewAck(packet, txn);
+                return;
+            }
             if (packet[25] == EnvironmentChest)
             {
                 ApplyChestAcquisition(packet, txn);

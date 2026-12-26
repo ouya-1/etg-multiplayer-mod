@@ -26,6 +26,7 @@ function Get-Members([string]$path, [string[]]$names, [string]$owner = 'EtgMulti
 }
 
 $members = @(
+    Get-Members (Join-Path $world 'EtgMultiplayerChestPreview.cs') 'EnvironmentChestPreview'
     Get-Members ($environment + '.cs') @(
         'ResetEnvironmentIdentityStorm', 'MsgEnvironmentState', 'MsgEnvironmentAck', 'EnvironmentPacketSize',
         'EnvironmentMinor', 'EnvironmentMajor', 'EnvironmentObject', 'EnvironmentTableSpawn', 'EnvironmentChest',
@@ -357,6 +358,7 @@ namespace EtgMultiplayer
         void CancelUnsentChestKeys(float now) { }
         void ApplyModuleRevisionAck(ClientEnvironmentRequest pending, byte[] ack) { }
         void ApplyChestAcquisition(byte[] packet, uint txn) { }
+        void HandleChestPreviewAck(byte[] packet, uint txn) { throw new InvalidOperationException("unexpected chest preview"); }
         void SettleChestKey(uint txn, byte status) { }
         void LogChestDiagThrottled(string tag, string msg) { }
         void CompleteBigShotgun(uint txn, byte status) { }

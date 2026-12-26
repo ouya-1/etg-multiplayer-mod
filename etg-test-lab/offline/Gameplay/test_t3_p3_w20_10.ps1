@@ -102,6 +102,8 @@ $actual = @(
     Pick $combat 'StatsBytes combatHitScope IsFinite PendingEnemyHit HitTicket'
     Pick ($W+'EtgMultiplayerWorldLoot.cs') EnvironmentRoomClearDrop
     Double ($W+'EtgMultiplayerWorldLoot.cs') HandleRoomClearDrop
+    Pick ($W+'EtgMultiplayerChestPreview.cs') EnvironmentChestPreview
+    Double ($W+'EtgMultiplayerChestPreview.cs') HandleChestPreviewRequest
     Pick $proj 'projectilesState'
     Pick ($T+'EtgMultiplayerDrillParticipants.cs') 'drillRequest'
     Pick 'src/Runtime/EtgMultiplayerMod.cs' 'Magic MaxPeers'
