@@ -288,18 +288,39 @@ $driver = @'
             a.Put(i,3,20); a.HandleEnemyHealth(Packet(i,10,20,10,2));
         }
         b.HandleEnemyHealth(Packet(1,1,2,1,2)); b.HandleEnemyHealth(Packet(90,4,5,7,0));
-        for (int i = 1; i <= 32; i++) a.enemyStates.Remove(i);
-        a.TickPendingEnemyHealth(.5f); Check(s.enemyHealthMirrored.Count == 35 && s.enemyHealthSeqSeen.Count == 35, "client retirement threshold equality");
-        a.enemyStates.Remove(33); a.TickPendingEnemyHealth(.5f);
-        Check(s.enemyHealthMirrored.Count == 2 && s.enemyHealthSeqSeen.Count == 2 && s.enemyHealthLogAt.Count == 2 &&
+        for (int i = 1; i <= 32; i++) {
+            a.DiscardPendingEnemyUpdates(i);
+            a.tombstones.Add(i);
+            a.enemyStates.Remove(i);
+        }
+        a.DiscardPendingEnemyUpdates(1);
+        Check(s.enemyHealthSeqSeen.Count == 3 && s.enemyHealthMirrored.Count == 3 && s.enemyHealthLogAt.Count == 3,
+            "permanent retirement must release only retired records before the next sweep");
+        a.TickPendingEnemyHealth(.5f);
+        // A timed-out replica can be rebuilt under the same ID on this floor.
+        a.enemyStates.Remove(33);
+        a.HandleEnemyHealth(Packet(33,17,20,9,0));
+        a.TickPendingEnemyHealth(.5f);
+        var rebound = a.Put(33,20,20);
+        a.ApplyPendingEnemyHealth(33,a.enemyStates[33].actor);
+        Check(rebound.writes == "" && s.enemyHealthStale == 1 && s.enemyHealthSeqSeen[33] == 10 &&
+            s.enemyHealthDeferredApplied == 0, "stale health after sweep: hp=" + rebound.current + ", applied=" + s.enemyHealthDeferredApplied);
+        a.ReapplyEnemyHealthMirror(33,a.enemyStates[33].actor);
+        Check(rebound.current == 10 && s.enemyHealthReapplied == 1, "lost mirror after temporary unbind");
+        Check(s.enemyHealthMirrored.Count == 3 && s.enemyHealthSeqSeen.Count == 3 && s.enemyHealthLogAt.Count == 3 &&
             s.enemyHealthLoggedOnce.Count == 35 && s.enemyHealthMirrored.ContainsKey(35), "retired ids removed, live ids and log-once kept");
+        a.HandleEnemyHealth(Packet(33,8,20,11,0));
+        Check(rebound.current == 8 && s.enemyHealthSeqSeen[33] == 11, "new health after rebind");
+        a.HandleEnemyHealth(Packet(1,5,20,11,0));
+        Check(!s.enemyHealthPending.ContainsKey(1) && !s.enemyHealthMirrored.ContainsKey(1), "retired health recreated");
+        a.HandleEnemyHealth(Packet(90,3,3,1,2)); a.ResetEnemyHealthState(); a.ResetEnemyHealthState();
+        Check(s.enemyHealthPending.Count == 0 && s.enemyHealthMirrored.Count == 0 && s.enemyHealthSeqSeen.Count == 0 &&
+            s.enemyHealthLoggedOnce.Count == 0 && s.enemyHealthApplied == 36, "floor reset clears records, retains totals");
+        a.tombstones.Clear();
         var replacement = a.Put(1,1,2); a.ReapplyEnemyHealthMirror(1,a.enemyStates[1].actor);
         Check(replacement.writes == "", "retired mirror cannot write replacement");
         a.HandleEnemyHealth(Packet(1,2,3,1,2));
         Check(replacement.current == 2 && bHp.current == 1 && b.enemyHealthState.enemyHealthApplied == 1, "reused id, same-id instances isolated");
-        a.HandleEnemyHealth(Packet(90,3,3,1,2)); a.ResetEnemyHealthState(); a.ResetEnemyHealthState();
-        Check(s.enemyHealthPending.Count == 0 && s.enemyHealthMirrored.Count == 0 && s.enemyHealthSeqSeen.Count == 0 &&
-            s.enemyHealthLoggedOnce.Count == 0 && s.enemyHealthApplied == 36, "floor reset clears records, retains totals");
         Check(b.enemyHealthState.enemyHealthSeqSeen[1] == 1 && b.enemyHealthState.enemyHealthPending[90].seq == 7 &&
             !object.ReferenceEquals(s.enemyHealthSpawnBatch,b.enemyHealthState.enemyHealthSpawnBatch), "reset/buffers isolated");
         var late = b.Put(90,1,1); b.ApplyPendingEnemyHealth(90,b.enemyStates[90].actor);

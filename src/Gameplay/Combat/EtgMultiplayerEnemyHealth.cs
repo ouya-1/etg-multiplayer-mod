@@ -232,24 +232,6 @@ namespace EtgMultiplayer
             enemyHealthState.enemyHealthScratchIds.Clear();
         }
 
-        private static void PruneEnemyHealthClientMaps(HealthPort port)
-        {
-            HealthState enemyHealthState = port.State;
-            enemyHealthState.enemyHealthScratchIds.Clear();
-            foreach (KeyValuePair<int, uint> kv in enemyHealthState.enemyHealthSeqSeen)
-                if (!port.ContainsEnemy(kv.Key)) enemyHealthState.enemyHealthScratchIds.Add(kv.Key);
-            for (int i = 0; i < enemyHealthState.enemyHealthScratchIds.Count; i++) enemyHealthState.enemyHealthSeqSeen.Remove(enemyHealthState.enemyHealthScratchIds[i]);
-            enemyHealthState.enemyHealthScratchIds.Clear();
-            foreach (KeyValuePair<int, EnemyHealthLast> kv in enemyHealthState.enemyHealthMirrored)
-                if (!port.ContainsEnemy(kv.Key)) enemyHealthState.enemyHealthScratchIds.Add(kv.Key);
-            for (int i = 0; i < enemyHealthState.enemyHealthScratchIds.Count; i++) enemyHealthState.enemyHealthMirrored.Remove(enemyHealthState.enemyHealthScratchIds[i]);
-            enemyHealthState.enemyHealthScratchIds.Clear();
-            foreach (KeyValuePair<int, float> kv in enemyHealthState.enemyHealthLogAt)
-                if (!port.ContainsEnemy(kv.Key)) enemyHealthState.enemyHealthScratchIds.Add(kv.Key);
-            for (int i = 0; i < enemyHealthState.enemyHealthScratchIds.Count; i++) enemyHealthState.enemyHealthLogAt.Remove(enemyHealthState.enemyHealthScratchIds[i]);
-            enemyHealthState.enemyHealthScratchIds.Clear();
-        }
-
         // 接收端：按**实例级线上 id**落写。找不到这一具（定义还没到）就先存起来。
         internal static void Receive(HealthPort port, byte[] data)
         {
@@ -341,10 +323,6 @@ namespace EtgMultiplayer
                     enemyHealthState.enemyHealthDeferredExpired++;
                 }
             }
-            if (enemyHealthState.enemyHealthSeqSeen.Count > port.EnemyCount + 32
-                || enemyHealthState.enemyHealthMirrored.Count > port.EnemyCount + 32
-                || enemyHealthState.enemyHealthLogAt.Count > port.EnemyCount + 32)
-                PruneEnemyHealthClientMaps(port);
         }
 
         // 同一个原生入口（`EtgMultiplayerBosses.cs:426-427`）：**先上限、再当前值**。
