@@ -2741,7 +2741,15 @@ namespace EtgMultiplayer
                 DropEnemyFlash(gone[i], null);
                 DropEnemyStatusVfx(gone[i]);
                 DropEnemyLaser(gone[i]);
+                DropMeduziRoot(gone[i]);
+                DropBossActorVisual(gone[i]);
+                RestoreLichCosmic(gone[i]);
                 DropMimicBeam(gone[i]);
+                DropDaggerReticles(gone[i]);
+                DropTreadnaughtPresentation(gone[i]);
+                DropBeholsterCharge(gone[i]);
+                DropBossChildren(gone[i], true);
+                RemoveSpectreView(gone[i]);
                 DropReplicaBodyParts(gone[i]);
                 DropClientSpecialEnemyReplica(gone[i]);
                 RemoveEnemyState(gone[i]);
