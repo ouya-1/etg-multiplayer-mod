@@ -661,9 +661,15 @@ namespace EtgMultiplayer
             RoomHandler room = sw.GetAbsoluteParentRoom();
             if (room == null) return false;
             List<PathMover> movers = room.GetComponentsInRoom<PathMover>();
+            bool applied = false;
             for (int i = 0; i < movers.Count; i++)
-                if (movers[i] != null) movers[i].IsUsingAlternateTargets = useAlternate;
-            return true;
+            {
+                PathMover mover = movers[i];
+                if (mover == null) continue;
+                mover.IsUsingAlternateTargets = useAlternate;
+                applied = true;
+            }
+            return applied;
         }
 
         private void PublishChestFuseState(Chest chest, byte status)

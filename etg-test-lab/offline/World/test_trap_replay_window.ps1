@@ -2,14 +2,14 @@
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path "$PSScriptRoot/../../..").Path
 . "$root/tools/test_input_index.ps1"
-$sources = foreach ($unit in 'Environment','EnvironmentRequests','EnvironmentReplayViews','TrapAndFuseRules') {
+$sources = foreach ($unit in 'Environment','EnvironmentRequests','EnvironmentReplayViews','EnvironmentSceneObjects','TrapAndFuseRules') {
     $path = "World/EtgMultiplayer$unit.cs"
     @{Path=$path;Text=[IO.File]::ReadAllText("$root/src/$path")}
 }
-$index = New-TestInputIndex -VirtualSource ($sources + @{Path='Unity.cs';Text='namespace UnityEngine { public class Component {} }'})
+$index = New-TestInputIndex -VirtualSource ($sources + @{Path='Unity.cs';Text='namespace UnityEngine { public class Component {} } public class MineCartSwitch {}'})
 $plugin = 'EtgMultiplayer.EtgMultiplayerPlugin'
 $members = foreach ($name in 'DeferEnvironmentReplay','DrainEnvironmentReplays','ClearPendingEnvironmentReplay',
-    'EnvironmentReplayEpisodeExhausted','EnvironmentReplayEpisodeClear','DiscardExpiredTrapReplay') {
+    'EnvironmentReplayEpisodeExhausted','EnvironmentReplayEpisodeClear','DiscardExpiredTrapReplay','ApplyMineCartSwitchRoomState') {
     (Get-TestMember -Index $index -TypeName $plugin -Kind Method -Name $name).Source
 }
 foreach ($name in 'EnvironmentReplayRetrySeconds','EnvironmentTerminalReplayRetrySeconds','EnvironmentReplayAttemptWindowSeconds',
@@ -52,7 +52,7 @@ public class TrapReplay {
     const byte EnvironmentChest=5,EnvironmentTableSpawn=4,EnvironmentMajor=2,EnvironmentPedestal=8,
         EnvironmentTriggered=5,EnvironmentSpawned=2,EnvironmentOpened=3,EnvironmentAlive=0,EnvironmentBroken=1,EnvironmentChestCarried=8,EnvironmentChestMimicTransformed=9;
     uint sessionEpoch=1;
-    int myFloor=1,receipts,switches,crushes;
+    int myFloor=1,receipts,crushes;
     bool awake,persistent,door;
     System.Diagnostics.Stopwatch profileClock=new System.Diagnostics.Stopwatch();
     double ProfileSeconds(long ticks){return 0;}
@@ -74,7 +74,20 @@ public class TrapReplay {
     class ProjectileTrapController : BasicTrapController {}
     class HangingObjectController {}
     class ForgeCrushDoorController {}
-    class MineCartSwitch {}
+    class PathMover {
+        public int writes;
+        public bool alternate;
+        public bool IsUsingAlternateTargets { set { alternate=value; writes++; } }
+    }
+    class RoomHandler {
+        public List<PathMover> movers=new List<PathMover>();
+        public List<T> GetComponentsInRoom<T>() { return (List<T>)(object)movers; }
+    }
+    class MineCartSwitch {
+        public RoomHandler room=new RoomHandler();
+        public RoomHandler GetAbsoluteParentRoom() { return room; }
+    }
+    MineCartSwitch mineSwitch=new MineCartSwitch();
     class GungeonEggItem {public int hatches;}
     GungeonEggItem egg;
     GungeonEggItem FindGungeonEgg(int id,Vector2 point){return egg;}
@@ -102,10 +115,8 @@ public class TrapReplay {
     ForgeCrushDoorController FindCrushDoor(int id,Vector2 point,float refresh){return door ? new ForgeCrushDoorController() : null;}
     bool TryStartCrushDoor(ForgeCrushDoorController found){crushes++;return true;}
     MineCartSwitch FindMineCartSwitch(int id,Vector2 point,float refresh){
-        return persistent && refresh!=trapIndexRefreshAt ? new MineCartSwitch() : null;
+        return persistent && refresh!=trapIndexRefreshAt ? mineSwitch : null;
     }
-    bool branch;
-    bool ApplyMineCartSwitchRoomState(MineCartSwitch found,bool alternate){switches++;branch=alternate;return true;}
     class Body {public bool enabled=true;}
     class BrazierController {public Body specRigidbody=new Body();}
     class ForgeFlamePipeController {
@@ -173,9 +184,11 @@ public class TrapReplay {
         Check(target.triggers==1 && receipts==1,"same revision cannot renew expired attack");
         door=true;Revision();Drain(2f);Check(crushes==0 && receipts==1,"expired door stays idle");
         Revision();Drain(.25f);Check(crushes==1 && receipts==2,"timely door fires");
-        door=false;persistent=true;Revision();Drain(7f);Check(switches==1 && receipts==3,"persistent switch sees original refresh time");
+        var mover=new PathMover();
+        mineSwitch.room.movers.Add(mover);
+        door=false;persistent=true;Revision();Drain(7f);Check(mover.writes==1 && mover.alternate && receipts==3,"persistent switch sees original refresh time");
         Revision();myFloor++;Drain(.25f);Revision();sessionEpoch++;Drain(.25f);
-        Check(switches==1 && receipts==3 && environmentState.environmentReplaysStale==6,"floor and session isolation");
+        Check(mover.writes==1 && receipts==3 && environmentState.environmentReplaysStale==6,"floor and session isolation");
         persistent=false;Revision(GungeonEggActionHatch);Drain(.25f);
         Check(receipts==3 && target.triggers==1 && environmentState.pendingEnvironmentReplays.ContainsKey(7),"missing egg stays pending without ACK");
         egg=new GungeonEggItem();Drain(.25f);Drain(.25f);
@@ -196,13 +209,26 @@ public class TrapReplay {
         Check(crushes==0 && opened==0 && receipts==0 && environmentState.pendingEnvironmentReplays.ContainsKey(7),
             "dedicated action must wait for its own target");
         persistent=action==1 || action==2;
-        if(!persistent) brazierTarget=new BrazierController();
+        if(persistent){
+            var movers=mineSwitch.room.movers;
+            Drain(.25f);
+            Console.WriteLine("switch action={0} empty room ACK={1} pending={2}",
+                action,receipts,environmentState.pendingEnvironmentReplays.Count);
+            Check(receipts==0 && environmentState.pendingEnvironmentReplays.ContainsKey(7),"empty room must wait for track movers");
+            movers.Add(null);
+            Drain(.25f);
+            Check(receipts==0 && environmentState.pendingEnvironmentReplays.ContainsKey(7),"missing movers cannot apply a branch");
+            movers.Add(new PathMover { alternate=action!=2 });
+            movers.Add(new PathMover { alternate=action!=2 });
+        } else brazierTarget=new BrazierController();
         Drain(.25f);
         Drain(.25f);
         Check(receipts==1 && crushes==0 && opened==0 && environmentState.pendingEnvironmentReplays.Count==0,
             "successful retry acknowledges once without triggering a neighbor");
-        if(persistent) Check(switches==1 && branch==(action==2),"apply requested track branch");
-        else Check(flips+breaks==1 && (breaks==1)==(action==BrazierActionBreak),"apply requested brazier action");
+        if(persistent){
+            foreach(var mover in mineSwitch.room.movers)
+                if(mover!=null) Check(mover.writes==1 && mover.alternate==(action==2),"apply requested branch once per mover");
+        } else Check(flips+breaks==1 && (breaks==1)==(action==BrazierActionBreak),"apply requested brazier action");
         Check(environmentState.depth==0,"restore trap scope after retry");
     }
     void CheckLocalBrazierBreak(){
