@@ -2799,10 +2799,22 @@ namespace EtgMultiplayer
         referenceRoots[modes]=Parse(modes,ReplaceOnce(referenceRoots[modes].ToFullString(),
             @"AccessTools.Method(typeof(EtgMultiplayerPlugin), ""LayoutRuleCard"")",
             @"AccessTools.Method(typeof(EtgMultiplayerPlugin), ""LayoutSteamBoard"")",modes+".challenge"));
+        // The old board implementation is no longer the plugin entry. Project the
+        // wrapper in the menu's import scope, with the namespace-level layout type.
         const string panel="Session/EtgMultiplayerLobbyPanel.cs";
         referenceRoots[panel]=Parse(panel,ReplaceOnce(referenceRoots[panel].ToFullString(),
             "LayoutSteamBoard(LobbyLayout page, float w, Vector2 screen, float s)",
-            "LayoutSteamBoard(EtgMultiplayer.LobbyLayout page, float w, UnityEngine.Vector2 screen, float s)",panel+".board-signature"));
+            "LayoutSteamBoardPresentation(LobbyLayout page, float w, Vector2 screen, float s)",panel+".board-implementation"));
+        const string menu="Gameplay/ItemsAndOther/UI/EtgMultiplayerMenu.cs";
+        referenceRoots[menu]=Parse(menu,referenceRoots[menu].ToFullString()+@"
+namespace EtgMultiplayer
+{
+    internal struct LobbyLayout {}
+    public partial class EtgMultiplayerPlugin
+    {
+        private void LayoutSteamBoard(EtgMultiplayer.LobbyLayout page, float w, UnityEngine.Vector2 screen, float s) {}
+    }
+}");
         // #3546: both native dynamic speed writers use the same store-site scaling hook.
         const string scaling="Session/EtgMultiplayerDifficultyScaling.cs";
         const string speedHook=@"postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), ""DifficultyDynamicSpeedPostfix""));";
