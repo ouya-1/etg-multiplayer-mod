@@ -68,14 +68,19 @@ namespace EtgMultiplayer
                         return null;
                 address = new IPAddress(octets);
             }
-            else if (IPAddress.TryParse(host, out address))
+            else if (!IPAddress.TryParse(host, out address))
             {
-                if (address.AddressFamily != AddressFamily.InterNetwork) return null;
+                // Uri.CheckHostName accepts labels ending in a hyphen, including incomplete names like 123-.
+                if (host.Length > 254 || host.EndsWith("-", StringComparison.Ordinal) || host.Contains("-.")
+                    || Uri.CheckHostName(host) != UriHostNameType.Dns) return null;
             }
-            // Uri.CheckHostName accepts labels ending in a hyphen, including incomplete names like 123-.
-            else if (host.Length > 254 || host.EndsWith("-", StringComparison.Ordinal) || host.Contains("-.")
-                || Uri.CheckHostName(host) != UriHostNameType.Dns) return null;
+            if (address != null && !IsPeerAddress(address)) return null;
             return new UdpConnectTarget(value, host, port, address);
+        }
+
+        private static bool IsPeerAddress(IPAddress address)
+        {
+            return address.AddressFamily == AddressFamily.InterNetwork && !address.Equals(IPAddress.Any);
         }
 
         internal IAsyncResult BeginLookup()
@@ -88,7 +93,7 @@ namespace EtgMultiplayer
             try
             {
                 foreach (IPAddress address in Dns.EndGetHostAddresses(lookup))
-                    if (address.AddressFamily == AddressFamily.InterNetwork)
+                    if (IsPeerAddress(address))
                     {
                         Endpoint = new DirectEndpoint(address, port, Text);
                         break;

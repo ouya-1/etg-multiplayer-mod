@@ -377,6 +377,8 @@ namespace EtgMultiplayer {
             calls++;
             if(host=="missing.example") throw new SocketException((int)SocketError.HostNotFound);
             if(host=="v6.example") return new[]{IPAddress.IPv6Loopback};
+            if(host=="any.example") return new[]{IPAddress.Any};
+            if(host=="mixed.example") return new[]{IPAddress.Any, IPAddress.Parse("192.0.2.44")};
             if(host!="play.example.org" && host!="123-456") throw new Exception("unexpected DNS query: "+host);
             return new[]{IPAddress.IPv6Loopback,IPAddress.Parse("192.0.2.44"),IPAddress.Parse("192.0.2.45")};
         }
@@ -646,19 +648,28 @@ $fixture = @'
     }
     static void CheckHostnames()
     {
+        var current = new EtgMultiplayerPlugin();
+        current.hosting = true;
+        current.coopRecoveryInteraction.OpenNetworkPanel();
+        GUILayout.next = "0.0.0.0:7777";
+        GUILayout.click = true;
+        current.DrawPanel(0);
+        GUILayout.click = false;
+        Check(current.udpTransport.last == null && current.waiting == null && current.events.Single().StartsWith("reject="),
+            "wildcard replaced session: " + current.udpTransport.last + " " + string.Join(",", current.events));
         foreach(string invalid in new[]{null,"",":7777","play.example.org:","play.example.org:0","play.example.org:65536",
             "play.example.org:abc","play.example.org:+80","play.example.org:80:81","https://play.example.org:7777",
             "bad host","bad..host","-123","123-","123-.456","123-456:0",
             "999.0.0.1:80","127.0.0.1:0","127.0.0.1:99999","::1","[::1]:7777","steam:76561198000000001"})
             Check(UdpConnectTarget.Parse(invalid,7777)==null,"invalid target: "+invalid);
         Check(UdpConnectTarget.Parse("127.0.0.1",7777).Endpoint.ToString()=="127.0.0.1:7777","IPv4 default port");
-        foreach (string input in new[]{"192.168.1:9000", "192.168", "7777"})
+        foreach (string input in new[]{"192.168.1:9000", "192.168", "7777", "0.0.0.0", "000.000.000.000:7777"})
         {
             var incomplete = new EtgMultiplayerPlugin();
             incomplete.Cli(new[]{"-etgm-connect", input}, 0);
             incomplete.ApplyPendingConnectTarget();
             Check(incomplete.udpTransport.last == null && incomplete.waiting == null && incomplete.events.Count == 0
-                && incomplete.ipField == "127.0.0.1", "incomplete CLI address " + input + " became " + incomplete.udpTransport.last);
+                && incomplete.ipField == "127.0.0.1", "invalid CLI address " + input + " became " + incomplete.udpTransport.last);
         }
         var padded = new EtgMultiplayerPlugin();
         padded.Cli(new[]{"-etgm-connect","192.168.001.010:9000"},0);
@@ -731,7 +742,12 @@ $fixture = @'
         Check(!join.MoveNext() && menu.udpTransport.last.ToString()=="192.0.2.44:30020" && menu.ipField=="play.example.org"
             && menu.networkMenuView==NetworkMenuView.Connecting && menu.networkMenuJoinView.direct && menu.joinClock.ConnectStarted==10f,
             "menu uses configured port and starts handshake clock after resolution");
-        foreach(string host in new[]{"missing.example","v6.example","play.example.org"}) {
+        var mixed = UdpConnectTarget.Parse("mixed.example:9000", 7777);
+        var lookup = mixed.BeginLookup();
+        Dns.lookup.SetResult(Dns.requested);
+        mixed.FinishLookup(lookup);
+        Check(mixed.Endpoint.ToString() == "192.0.2.44:9000", "skip wildcard before a usable IPv4");
+        foreach(string host in new[]{"missing.example","v6.example","any.example","play.example.org"}) {
             var rejected=new EtgMultiplayerPlugin();
             rejected.sessionAdmission.ObserveTeamEntryGrant(1);
             rejected.networkMenuView=NetworkMenuView.Join;
