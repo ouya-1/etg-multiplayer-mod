@@ -229,6 +229,7 @@ namespace EtgMultiplayer
                     + ((flags & CorpseBlastRequestShoot) != 0 ? 1 : 0) + " shield="
                     + ((flags & CorpseBlastRequestShield) != 0 ? 1 : 0));
             plugin.SubmitActiveProfile(__instance, ActiveProfileCorpseBlast, owner.CenterPosition, true, flags);
+            AkSoundEngine.PostEvent("Play_OBJ_dead_again_01", __instance.gameObject);
             return false;
         }
 
