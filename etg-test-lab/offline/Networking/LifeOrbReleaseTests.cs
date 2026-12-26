@@ -38,11 +38,20 @@ public class tk2dBaseSprite
 }
 public class Gun
 {
+    public int PickupObjectId;
+    public string idleAnimation;
+    public PlayerController CurrentOwner;
     public UnityEngine.Transform barrelOffset = new UnityEngine.Transform();
     public LifeOrbGunModifier modifier;
     public T GetComponent<T>() where T : class { return modifier as T; }
 }
 public class LifeOrbGunModifier { public UnityEngine.GameObject OverheadVFX, OnBurstGunVFX; }
+public class PlayerController { public Gun CurrentGun; }
+public class HealthHaver { }
+public class GameManager {
+    public static GameManager Instance = new GameManager();
+    public PlayerController PrimaryPlayer;
+}
 public class SpawnManager
 {
     public static readonly SpawnManager Instance = new SpawnManager();
@@ -82,8 +91,44 @@ namespace EtgMultiplayer
         private void LogBoth(string message) { if (message.StartsWith("lifeorb template unavailable")) missingLogs++; }
         private static int checks;
         private static void Check(bool ok, string label) { if (!ok) throw new Exception(label); checks++; }
+        private static EtgMultiplayerPlugin Instance;
+        private bool sessionStarted;
+        private int releases;
+        private readonly Counters activeEffectsState = new Counters();
+        private class Counters { public long lifeOrbStored, lifeOrbCleared, lifeOrbHookLogs; }
+        private void QueueGunVfxEvent(Gun gun, byte kind) {
+            if (gun == GameManager.Instance.PrimaryPlayer.CurrentGun && kind == GunVfxLifeOrbRelease) releases++;
+        }
+        private static void VerifySoulOwner() {
+            var sender = new EtgMultiplayerPlugin { sessionStarted = true };
+            Instance = sender;
+            var player = new PlayerController();
+            GameManager.Instance.PrimaryPlayer = player;
+            var held = new Gun { PickupObjectId = LifeOrbGunId, CurrentOwner = player,
+                modifier = new LifeOrbGunModifier(), idleAnimation = "life_orb_full_idle" };
+            player.CurrentGun = held;
+            LifeOrbSoulStoredPostfix(held.modifier, player, 10f, true, null);
+            Check(sender.weaponsState.lifeOrbStateBits == LifeOrbSoulStateBit, "stored soul missing");
+            var other = new Gun { PickupObjectId = LifeOrbGunId, modifier = new LifeOrbGunModifier() };
+            LifeOrbSoulClearedPostfix(other.modifier, true, other);
+            Check(sender.weaponsState.lifeOrbStateBits == LifeOrbSoulStateBit && sender.releases == 0,
+                "unrelated Life Orb disable cleared the held soul");
+            held.idleAnimation = string.Empty;
+            LifeOrbSoulClearedPostfix(held.modifier, false, held);
+            Check(sender.weaponsState.lifeOrbStateBits == 0 && sender.releases == 1, "held orb release");
+            held.idleAnimation = "life_orb_full_idle";
+            LifeOrbSoulStoredPostfix(held.modifier, player, 10f, true, null);
+            player.CurrentGun = null;
+            held.idleAnimation = string.Empty;
+            LifeOrbSoulClearedPostfix(held.modifier, true, held);
+            LifeOrbSoulClearedPostfix(held.modifier, true, held);
+            Check(sender.weaponsState.lifeOrbStateBits == 0 && sender.releases == 1
+                && sender.activeEffectsState.lifeOrbCleared == 2, "unequip must retire once without a burst");
+            Instance = null;
+        }
         public static string VerifyRemoteOrbDisplay()
         {
+            VerifySoulOwner();
             var host = new EtgMultiplayerPlugin(); var display = host.weaponsState.lifeOrb;
             var peer = new Peer { remoteGunId = LifeOrbGunId, remoteGunState = LifeOrbSoulStateBit };
             var sprite = new tk2dBaseSprite { WorldCenter = new Vector3 { y = 3 } };

@@ -57,10 +57,14 @@ if ($RemoteDisplayOnly) {
     }
     $inputText = @(
         $domain
-        'namespace EtgMultiplayer { internal sealed class WeaponsFixture {'
-        & $members WeaponsState EtgMultiplayerWeaponsState @('lifeOrb')
+        'namespace EtgMultiplayer { internal static class WireProtocol {'
+        & $members Protocol WireProtocol @('MaxPeers')
+        '} internal sealed class WeaponsFixture {'
+        & $members WeaponsState EtgMultiplayerWeaponsState @('lifeOrb','lifeOrbStateBits')
         '} public partial class EtgMultiplayerPlugin : RemoteLifeOrbDisplay.IHost {'
         & $members Mod EtgMultiplayerPlugin @('MaxPeers')
+        & $members ActiveEffectFeedback EtgMultiplayerPlugin @('LifeOrbSoulStoredPostfix','LifeOrbSoulClearedPostfix')
+        & $members Weapons EtgMultiplayerPlugin @('GunVfxLifeOrbRelease')
         & $members Weapons EtgMultiplayerPlugin @('LifeOrbGunId','LifeOrbSoulStateBit','PhaseFire','FlagFireCaptured','FlagLifeOrbRelease')
         & $members WeaponNativeVfx EtgMultiplayerPlugin @('ReplayRemoteLifeOrb','GunTemplate','BodySprite','Log','NativeGunTemplateFor','GunTemplateFor')
         '} }'

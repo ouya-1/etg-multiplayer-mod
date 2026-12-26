@@ -287,10 +287,7 @@ namespace EtgMultiplayer
             catch (Exception) { }
         }
 
-        // ClearSoul is the only native reset of the stored soul, and the modifier belongs to this
-        // player's own 595 gun, so the bit is cleared on every path it takes (reload release,
-        // OnDisable while switching away, a lost/disabled gun).  A null current gun is accepted:
-        // that is exactly the 'gun gone' case the ticket calls out.
+        // ClearSoul also runs on other instances when they are disabled during pickup.
         public static void LifeOrbSoulClearedPostfix(LifeOrbGunModifier __instance, bool disabling, Gun ___m_gun)
         {
             EtgMultiplayerPlugin plugin = Instance;
@@ -299,9 +296,10 @@ namespace EtgMultiplayer
             {
                 GameManager manager = GameManager.Instance;
                 PlayerController player = manager != null ? manager.PrimaryPlayer : null;
-                if (!disabling && plugin.sessionStarted && player != null && ___m_gun != null
-                    && ___m_gun.PickupObjectId == LifeOrbGunId && ___m_gun.CurrentOwner == player
-                    && player.CurrentGun == ___m_gun)
+                Gun current = player != null ? player.CurrentGun : null;
+                if (current != null && current != ___m_gun && current.idleAnimation == "life_orb_full_idle") return;
+                if (!disabling && plugin.sessionStarted && current != null && current == ___m_gun
+                    && current.PickupObjectId == LifeOrbGunId && current.CurrentOwner == player)
                     plugin.QueueGunVfxEvent(___m_gun, GunVfxLifeOrbRelease);
                 if (plugin.weaponsState.lifeOrbStateBits == 0) return;
                 plugin.weaponsState.lifeOrbStateBits = 0;
