@@ -34,7 +34,12 @@ $bridges = foreach ($name in 'EnsureHiddenFloorSceneCache','HiddenFloorCandidate
 }
 $sceneObjects = Classes (Join-Path $world 'EtgMultiplayerEnvironmentSceneObjects.cs')
 $bridges += $sceneObjects.Members | Where-Object {
-    $_.Identifier.ValueText -cin 'EnsureExtraTrapLookupCache','FindInteractableDoor','FindComplexSecretTrigger'
+    $_.Identifier.ValueText -cin 'EnsureExtraTrapLookupCache','FindInteractableDoor','FindComplexSecretTrigger',
+        'FindSimpleSecretSwitch','ApplySimpleSecretSwitch'
+} | ForEach-Object { $_.ToString() }
+$sleeping = Classes (Join-Path $world 'EtgMultiplayerSleepingEnvFinders.cs')
+$bridges += $sleeping.Members | Where-Object {
+    $_.Identifier.ValueText -ceq 'FindSleepingSimpleSecretSwitchPostfix'
 } | ForEach-Object { $_.ToString() }
 $fixture = @'
 using System;
@@ -96,7 +101,17 @@ class FireplaceController : MonoBehaviour {}
 class SellCellController : MonoBehaviour {}
 class HellDragZoneController : MonoBehaviour {}
 class ResourcefulRatMinesHiddenTrapdoor : MonoBehaviour {}
-class SimpleSecretRoomTrigger : MonoBehaviour {}
+class SecretRoom {
+    public bool IsOpen;
+    public void OpenDoor() { IsOpen = true; }
+    public void DeregisterInteractable(SimpleSecretRoomTrigger item) {}
+}
+class SwitchAnimator { public void Play() {} }
+class SimpleSecretRoomTrigger : MonoBehaviour {
+    public SecretRoom referencedSecretRoom = new SecretRoom();
+    public SecretRoom parentRoom;
+    public SwitchAnimator spriteAnimator;
+}
 class InteractableDoorController : MonoBehaviour {}
 class ComplexSecretRoomTrigger : MonoBehaviour {}
 class InvisibleBridgeMaker : MonoBehaviour {}
@@ -109,7 +124,10 @@ namespace EtgMultiplayer {
     class EtgMultiplayerPlugin {
         static readonly Func<Component, int> extraTrapNetworkId = item => item.Id;
         static EtgMultiplayerPlugin Instance;
-        bool IsClient;
+        bool IsClient, hosting, sessionStarted;
+        static Transform woken;
+        static Component ResolveHiddenFloorRoom(Component item, Dungeon dungeon) { return item; }
+        void WakeHiddenFloorRoom(Component room, Transform target) { woken = target; }
         int myFloor, hostFloorCounter;
 '@ + [char]10 + ($bridges -join [char]10) + [char]10 + @'
         static int checks;
@@ -118,6 +136,39 @@ namespace EtgMultiplayer {
             GameObject root = new GameObject { scene = new Scene(), Children = children };
             root.scene.Roots.Add(root);
             return root;
+        }
+        static SimpleSecretRoomTrigger LookupSwitch(int id, Vector2 at) {
+            woken = null;
+            var found = FindSimpleSecretSwitch(id, at);
+            FindSleepingSimpleSecretSwitchPostfix(id, at, ref found);
+            return found;
+        }
+        static void CheckSimpleSwitch(bool client) {
+            Instance = new EtgMultiplayerPlugin { IsClient = client, hosting = !client, sessionStarted = true };
+            var root = Root();
+            var sleeping = new GameObject { scene = root.scene, activeInHierarchy = false };
+            var target = new SimpleSecretRoomTrigger { Id = 30, gameObject = sleeping };
+            var neighbor = new SimpleSecretRoomTrigger { Id = 31, gameObject = root };
+            neighbor.transform.position.x = 1;
+            root.Children = new MonoBehaviour[] { neighbor, target };
+            GameManager.Instance.Dungeon = new Dungeon { gameObject = root };
+            var at = target.transform.position;
+            var found = LookupSwitch(target.Id, at);
+            Check(ApplySimpleSecretSwitch(found) && target.referencedSecretRoom.IsOpen && !neighbor.referencedSecretRoom.IsOpen,
+                String.Format("{0} switch 30: target open={1}, neighbor open={2}", client ? "client" : "host",
+                    target.referencedSecretRoom.IsOpen, neighbor.referencedSecretRoom.IsOpen));
+            Check(woken == (client ? null : target.transform), "only host wakes the sleeping switch");
+            Check(LookupSwitch(neighbor.Id, at) == neighbor && woken == null, "active exact switch needs no wake");
+            neighbor.transform.position.x = 2;
+            Check(LookupSwitch(99, at) == neighbor && woken == null, "missing ID prefers an active neighbor");
+            Instance.sessionStarted = false;
+            Check(LookupSwitch(target.Id, at) == neighbor && woken == null, "inactive session only uses active switches");
+            Instance.sessionStarted = true;
+            neighbor.transform.position.x = 3;
+            Check(LookupSwitch(99, at) == target && woken == (client ? null : target.transform), "sleeping fallback");
+            sleeping.scene = new Scene { Valid = false };
+            Check(LookupSwitch(target.Id, at) == null && woken == null, "invalid scene and distant switch excluded");
+            Check(root.Scans == 1, "switch lookups reuse the floor scan");
         }
         static void CheckTrapLookup() {
             var root = Root();
@@ -200,6 +251,8 @@ namespace EtgMultiplayer {
             GameManager.Instance.Dungeon = null;
             Check(!EnsureHiddenFloorSceneCache(null) && HiddenFloorCandidates<CrestDoorController>() == empty && cache.CrestDoors == empty, "null dungeon clears populated cache and reuses typed empty");
             CheckTrapLookup();
+            CheckSimpleSwitch(true);
+            CheckSimpleSwitch(false);
             Console.WriteLine("PASS T3-P3-W9-07: {0} C#5 cache/entry checks; offline", checks);
         }
     }
