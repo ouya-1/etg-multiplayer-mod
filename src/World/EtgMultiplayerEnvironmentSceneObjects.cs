@@ -28,6 +28,7 @@ namespace EtgMultiplayer
             state.terminalTrigger = true;
             state.kind = EnvironmentTrap;
             state.position = pipe.transform.position;
+            state.flamePipeEndsAt = BraveTime.ScaledTimeSinceStartup + pipe.TimeToSpew;
             state.revision++;
             if (state.revision == 0) state.revision = 1;
             if (verboseLogs) LogBoth("Environment publish id=" + id + " kind=" + EnvironmentTrap + " flamePipeBurst revision=" + state.revision);
@@ -518,11 +519,19 @@ namespace EtgMultiplayer
             return FindFloorTrap(cachedFlamePipes, id, position, false, lookupRefreshAt);
         }
 
-        private static bool TryBurstFlamePipe(ForgeFlamePipeController pipe)
+        private static bool TryBurstFlamePipe(ForgeFlamePipeController pipe, float? remaining = null)
         {
             if (pipe == null) return false;
             if (pipe.m_hasBurst) return true;
             pipe.m_hasBurst = true;
+            if (remaining <= 0f)
+            {
+                if (!string.IsNullOrEmpty(pipe.EndSpriteName)) pipe.sprite.SetSprite(pipe.EndSpriteName);
+                foreach (var animator in pipe.vfxAnimators)
+                    if (animator.renderer.enabled) animator.PlayAndDisableRenderer(pipe.OutAnimationName);
+                return true;
+            }
+            if (remaining.HasValue) pipe.TimeToSpew = remaining.Value;
             pipe.StartCoroutine(pipe.HandleBurst());
             return true;
         }

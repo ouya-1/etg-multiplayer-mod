@@ -462,6 +462,7 @@ namespace EtgMultiplayer
         public Vector2 position;
         public Vector2? majorBreakDirection;
         public float hitPoints, fuseEndsAt, replayOnSnapshotAt, dragunBridgeDiscoveryAt;
+        public float? flamePipeEndsAt;
         public bool destroyed, terminalTrigger, chestRevival, truthChest, chestCarryApplied, terminalApplied;
         public ShrineChestResult bossRewardChest;
         public bool bossRewardChestSpawned;

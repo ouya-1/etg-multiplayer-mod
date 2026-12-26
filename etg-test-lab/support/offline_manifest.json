@@ -5780,6 +5780,15 @@
       "review": "Trap cache and request projection"
     },
     {
+      "path": "offline/World/test_flame_pipe_terminal_replay.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Host flame pipe duration and late terminal replay in memory"
+    },
+    {
       "path": "offline/World/test_floor5_past_perf_cache.ps1",
       "capabilities": [
         "offline",

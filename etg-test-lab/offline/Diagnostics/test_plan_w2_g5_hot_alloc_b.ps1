@@ -59,7 +59,11 @@ foreach($contract in @(@{Expected=$oldPackets;Pattern=$packetPattern},@{Expected
     $rows=$expected['BuildEnvironmentStatePacket/3']
     $hp=[Array]::IndexOf($rows,'ProjectileWire.WriteSingle(packet, 28, state.hitPoints);')
     if($hp -lt 0){throw 'Historical hit-point write missing'}
-    $rows=@($rows[0..$hp])+'ProjectileWire.WriteUInt32(packet, 36, state.moduleShotHash);'+@($rows[($hp+1)..($rows.Count-1)])
+    $rows=@($rows[0..$hp])+@(
+        'packet[27] = 1;',
+        'ProjectileWire.WriteSingle(packet, 32, Math.Max(0f, state.flamePipeEndsAt.Value - BraveTime.ScaledTimeSinceStartup));',
+        'ProjectileWire.WriteUInt32(packet, 36, state.moduleShotHash);'
+    )+@($rows[($hp+1)..($rows.Count-1)])
     $ack=$expected['SendEnvironmentAck/7']
     if(!$expected.Remove('SendEnvironmentAck/7')){throw 'Historical ACK missing'}
     $expected.Add('SendEnvironmentAck/8',[string[]]($ack+'ProjectileWire.WriteUInt32(packet, 32, moduleRevision);'))
