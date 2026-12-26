@@ -96,6 +96,7 @@ $code = @(
     }
     class EnemyStatusVfx {} class Sprite {} class SpriteRenderer {} class GameActorEffect {}
     class EnemyFormWire { public struct Record {} } class Material {}
+    class EnemyFormPendingCore { public void Clear() {} }
     readonly List<int> difficultyActors = new List<int>();
     readonly Dictionary<int,EnemyState> enemyStates = new Dictionary<int,EnemyState>();
     bool IsClient, sessionStarted = true;

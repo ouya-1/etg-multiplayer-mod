@@ -6,7 +6,7 @@ namespace EtgMultiplayer
     // Keep the latest record for that identity until the normal bind path replays it.
     internal sealed class EnemyFormPendingCore
     {
-        internal const float Lifetime = 2f;
+        private const float Lifetime = 2f;
         private const int Capacity = 512;
 
         private struct PendingRecord
@@ -18,14 +18,13 @@ namespace EtgMultiplayer
         private readonly Dictionary<int, PendingRecord> pending = new Dictionary<int, PendingRecord>();
         private readonly List<int> expired = new List<int>();
 
-        internal int Count { get { return pending.Count; } }
-
         internal bool Put(EnemyFormWire.Record record, float now)
         {
             PendingRecord current;
             if (pending.TryGetValue(record.id, out current))
             {
-                if (!IsNewer(record.seq, current.record.seq)) return false;
+                // The host refreshes unchanged forms with the same sequence number.
+                if (!EnemyFormReplication.AcceptSequence(record.seq, current.record.seq)) return false;
             }
             else if (pending.Count >= Capacity)
             {
@@ -49,26 +48,18 @@ namespace EtgMultiplayer
             return true;
         }
 
-        internal int Expire(float now)
+        internal void Expire(float now)
         {
             expired.Clear();
             foreach (KeyValuePair<int, PendingRecord> entry in pending)
                 if (now - entry.Value.receivedAt >= Lifetime) expired.Add(entry.Key);
             for (int i = 0; i < expired.Count; i++) pending.Remove(expired[i]);
-            return expired.Count;
         }
 
         internal void Clear()
         {
             pending.Clear();
             expired.Clear();
-        }
-
-        private static bool IsNewer(byte next, byte previous)
-        {
-            int delta = next - previous;
-            if (delta < 0) delta += 255;
-            return delta > 0 && delta <= 127;
         }
     }
 }

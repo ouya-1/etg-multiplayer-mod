@@ -949,6 +949,15 @@
       "review": "Checks effect attribution scope nesting and exception cleanup."
     },
     {
+      "path": "offline/Gameplay/test_enemy_form_pending.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Exercises enemy form wire receive, replay on spawn, sequencing and cleanup in memory."
+    },
+    {
       "path": "offline/Gameplay/test_ghost_shot_delivery.ps1",
       "capabilities": [
         "offline",

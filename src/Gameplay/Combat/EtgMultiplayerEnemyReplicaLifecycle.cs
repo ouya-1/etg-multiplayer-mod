@@ -331,28 +331,17 @@ namespace EtgMultiplayer
                 if (!EnemyFormWire.TryRead(data, i, out record)) { enemyFormState.Invalid++; continue; }
                 enemyFormState.Received++;
                 if (!EnemyFormWire.StateKnown(record.adapter, record.state)) { enemyFormState.Unknown++; continue; }
+                byte previous;
+                if (enemyFormState.SeqSeen.TryGetValue(record.id, out previous)
+                    && !EnemyFormReplication.AcceptSequence(record.seq, previous)) continue;
                 EnemyState state;
                 if (!enemyStates.TryGetValue(record.id, out state) || state == null || state.actor == null)
                 {
                     if (!enemyFormState.Pending.Put(record, Time.unscaledTime)) enemyFormState.Unknown++;
                     continue;
                 }
-                byte previous;
-                if (enemyFormState.SeqSeen.TryGetValue(record.id, out previous))
-                {
-                    if (!EnemyFormReplication.AcceptSequence(record.seq, previous)) continue;
-                }
                 ApplyEnemyForm(state, record);
             }
-        }
-
-        private void ApplyPendingEnemyForm(int id)
-        {
-            EnemyFormWire.Record record;
-            if (!enemyFormState.Pending.TryTake(id, out record)) return;
-            EnemyState state;
-            if (!enemyStates.TryGetValue(id, out state) || state == null || state.actor == null) return;
-            ApplyEnemyForm(state, record);
         }
 
         private void ApplyEnemyForm(EnemyState enemy, EnemyFormWire.Record record)

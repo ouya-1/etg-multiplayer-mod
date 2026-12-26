@@ -1,93 +1,129 @@
 #requires -Version 7.0
-[CmdletBinding()] param([ValidateNotNullOrEmpty()][string]$CoreDir)
+[CmdletBinding()]
+param([ValidatePattern('^[0-9a-f]{8,40}$')][string]$Baseline)
 $ErrorActionPreference = 'Stop'
-$root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
-$core = [IO.File]::ReadAllText((Join-Path $root 'src/Gameplay/Combat/EtgMultiplayerEnemyFormPendingCore.cs'))
-$core = $core -replace '^using System.Collections.Generic;\r?\n', ''
-$replicaLifecycle = [IO.File]::ReadAllText((Join-Path $root 'src/Gameplay/Combat/EtgMultiplayerEnemyReplicaLifecycle.cs'))
-$enemyLifecycle = [IO.File]::ReadAllText((Join-Path $root 'src/Gameplay/Combat/EtgMultiplayerModEnemyLifecycle.cs'))
-foreach ($needle in @(
-    'public readonly EnemyFormPendingCore Pending = new EnemyFormPendingCore();',
-    'if (!enemyFormState.Pending.Put(record, Time.unscaledTime)) enemyFormState.Unknown++;',
-    'private void ApplyPendingEnemyForm(int id)',
-    'enemyFormState.Pending.Expire(Time.unscaledTime);',
-    'enemyFormState.Pending.Clear();')) {
-    if (-not $replicaLifecycle.Contains($needle)) { throw "Missing form pending wiring: $needle" }
+. (Join-Path $PSScriptRoot '../../contracts/PacketDomainProjection.ps1')
+$index = New-PacketDomainIndex @PSBoundParameters
+$plugin = 'EtgMultiplayer.EtgMultiplayerPlugin'
+function Source([string]$id) { (Get-TestMember -Index $index -Id $id).Source }
+
+$protocol = foreach ($name in 'Magic','Revision','DatagramBudget','EnvelopeSize','MaxInnerPayload') {
+    Source "F:EtgMultiplayer.WireProtocol.$name"
 }
-if (-not $enemyLifecycle.Contains('ApplyPendingEnemyForm(id);')) { throw 'Missing enemy spawn form replay' }
-$fixture = @'
+$writers = foreach ($name in 'WriteUInt16','WriteUInt32') {
+    (Get-TestMember -Index $index -TypeName EtgMultiplayer.ProjectileWire -Kind Method -Name $name).Source
+}
+$members = @(
+    Source "T:$plugin.EnemyFormState"
+    Source "F:$plugin.enemyFormState"
+    Source "T:$plugin.EnemyFormDiagnosticBudgetCore"
+    Source "F:$plugin.enemyFormDiagnosticBudget"
+    foreach ($name in 'HandleEnemyForm','ApplyEnemyForm','TickEnemyFormClient','ClearEnemyForm') {
+        (Get-TestMember -Index $index -TypeName $plugin -Kind Method -Name $name).Source
+    }
+)
+# Project the spawn path in execution order, leaving unrelated Unity setup out of the fixture.
+$owner = $index.Compilation.GetTypeByMetadataName($plugin)
+$lookup = [Microsoft.CodeAnalysis.INamespaceOrTypeSymbol].GetMethod('GetMembers', [type[]]@([string]))
+$method = $lookup.Invoke($owner, [object[]]@('MaterializeEnemySpawn'))[0]
+$spawn = $method.DeclaringSyntaxReferences[0].GetSyntax([Threading.CancellationToken]::None)
+$binding = $spawn.Body.Statements | Where-Object { $_.ToString() -cmatch 'BindEnemyState|EnemyForm|enemyFormState' }
+$pending = if ($index.Compilation.GetTypeByMetadataName('EtgMultiplayer.EnemyFormPendingCore')) {
+    Source 'T:EtgMultiplayer.EnemyFormPendingCore'
+}
+$fixture = @"
 using System;
 using System.Collections.Generic;
-
-namespace EtgMultiplayer
-{
-    public static class EnemyFormWire
-    {
-        public struct Record
-        {
-            public ushort id;
-            public byte adapter;
-            public byte state;
-            public byte flags;
-            public byte seq;
-            public byte shadowAlpha;
-        }
+namespace EtgMultiplayer {
+    static class WireProtocol { $($protocol -join "`n") }
+    static class ProjectileWire { $($writers -join "`n") }
+    $(Source 'T:EtgMultiplayer.EnemyFormWire')
+    static class EnemyFormReplication {
+        $(Source 'M:EtgMultiplayer.EnemyFormReplication.AcceptSequence(System.Byte,System.Byte)')
     }
-
-    public static class Entry
-    {
-        private static void Require(bool condition, string message)
-        {
-            if (!condition) throw new InvalidOperationException(message);
+    $pending
+    public class FormReceiver {
+        $($members -join "`n")
+        const byte ProtocolRevision = WireProtocol.Revision;
+        bool IsClient = true, verboseLogs = false;
+        static class Time { public static float unscaledTime; }
+        class Material {}
+        class Collider { public bool Enabled; }
+        class Body { public bool CollideWithOthers = true; public Collider[] PixelColliders = new Collider[3]; }
+        class AIActor {
+            public object gameObject = new object();
+            public bool IsGone;
+            public Body specRigidbody = new Body();
         }
-
-        public static int Main()
-        {
-            EnemyFormPendingCore pending = new EnemyFormPendingCore();
-            EnemyFormWire.Record first = new EnemyFormWire.Record { id = 17, adapter = 1, state = 2, flags = 4, seq = 1 };
-            Require(pending.Put(first, 10f), "first record was not queued");
-            Require(pending.Count == 1, "queued record was not counted");
-
-            EnemyFormWire.Record stale = first;
-            stale.state = 0;
-            Require(!pending.Put(stale, 10.1f), "stale record replaced pending state");
-
-            EnemyFormWire.Record newer = first;
-            newer.state = 1;
-            newer.seq = 2;
-            Require(pending.Put(newer, 10.2f), "newer record was not retained");
-            EnemyFormWire.Record replay;
-            Require(pending.TryTake(17, out replay), "pending record was not replayable");
-            Require(replay.state == 1 && replay.seq == 2, "latest pending record was not replayed");
-            Require(pending.Count == 0, "replayed record remained pending");
-            Require(!pending.TryTake(17, out replay), "replayed record was delivered twice");
-
-            EnemyFormWire.Record expiring = first;
-            Require(pending.Put(expiring, 20f), "expiry record was not queued");
-            Require(pending.Expire(21.9f) == 0, "live pending record expired early");
-            Require(pending.Expire(22f) == 1, "expired pending record was not removed");
-
-            Require(pending.Put(first, 30f), "clear record was not queued");
-            pending.Clear();
-            Require(pending.Count == 0 && !pending.TryTake(17, out replay), "clear retained pending form state");
-            Console.WriteLine("PASS enemy form pending replay, sequencing, expiry and clear");
-            return 0;
+        class EnemyState {
+            public AIActor actor = new AIActor();
+            public bool displacerImage, wizardSpinCharmed;
+            public byte wizardSpinPhase;
         }
+        void LogEnemyFormClient() {}
+        void LogBoth(string message) { throw new Exception(message); }
+        bool EnemyFormTraceAll() { return false; }
+        void EnemyFormTrace(string line) {}
+        string EnemyFormGuid(AIActor actor) { return ""; }
+        int EnemyFormClock() { return 0; }
+        void ApplyDisplacerVisual(AIActor actor, EnemyFormWire.Record record) {}
+        void ApplyKeybulletFade(AIActor actor, byte adapter, byte state) {}
+        void TrackClientGunjurerSpin(int id, EnemyState state) {}
+
+        readonly Dictionary<int, EnemyState> enemyStates = new Dictionary<int, EnemyState>();
+        void BindEnemyState(int id, EnemyState st) { enemyStates[id] = st; }
+        AIActor Spawn(int id) {
+            EnemyState st = new EnemyState();
+            $($binding -join "`n")
+            return st.actor;
+        }
+        void Send(ushort id, byte seq, bool hidden, byte state = 1) {
+            var record = new EnemyFormWire.Record {
+                id = id, seq = seq, state = state, adapter = EnemyFormWire.AdapterBloodbulon,
+                flags = hidden ? (byte)(EnemyFormWire.FlagHidden | EnemyFormWire.FlagNoCollision) : (byte)0
+            };
+            HandleEnemyForm(EnemyFormWire.Build(ProtocolRevision, new[] { record }, 0, 1));
+        }
+        static void Check(bool ok, string reason) {
+            if (!ok) throw new InvalidOperationException(reason);
+        }
+        void Exercise() {
+            Time.unscaledTime = 10f;
+            Send(17, 255, false);
+            Send(18, 7, true);
+            Send(17, 1, true);
+            Send(17, 254, false);
+            Send(17, 2, false, 99);
+            Check(enemyFormState.Received == 5 && enemyFormState.Applied == 0, "receive before binding");
+            var actor = Spawn(17);
+            Check(actor.IsGone && !actor.specRigidbody.CollideWithOthers && enemyFormState.Applied == 1,
+                "latest valid 0xD4 form lost at replica bind");
+            Send(17, 255, false);
+            Check(actor.IsGone && enemyFormState.Applied == 1, "old packet overrode replay");
+            Send(17, 2, false);
+            Check(!actor.IsGone && actor.specRigidbody.CollideWithOthers, "live update lost after replay");
+            Check(!Spawn(17).IsGone && enemyFormState.Applied == 2, "replayed twice");
+            Check(Spawn(18).IsGone, "binding consumed another entity's record");
+            enemyStates.Remove(18);
+            Send(18, 6, true);
+            Check(!Spawn(18).IsGone, "old packet reused after unbind");
+
+            Send(19, 3, true);
+            Send(20, 3, true);
+            Time.unscaledTime = 11f;
+            Send(19, 3, true);
+            Time.unscaledTime = 12f;
+            TickEnemyFormClient();
+            Check(!Spawn(20).IsGone, "expired record replayed");
+            Check(Spawn(19).IsGone, "valid same-sequence refresh expired early");
+            Send(21, 4, true);
+            ClearEnemyForm();
+            Check(!Spawn(21).IsGone, "pending record crossed floor boundary");
+        }
+        public static void Run() { new FormReceiver().Exercise(); }
     }
 }
-'@
-$dir = [IO.Directory]::CreateDirectory((Join-Path ([IO.Path]::GetTempPath()) ('etgm-enemy-form-pending-' + [guid]::NewGuid().ToString('N')))).FullName
-$cs = Join-Path $dir 'EnemyFormPending.cs'
-$exe = Join-Path $dir 'EnemyFormPending.exe'
-try {
-    [IO.File]::WriteAllText($cs, $fixture + [Environment]::NewLine + $core)
-    & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /optimize+ /target:exe /langversion:5 "/out:$exe" $cs
-    if ($LASTEXITCODE -ne 0) { throw "Compile exit $LASTEXITCODE" }
-    & $exe
-    if ($LASTEXITCODE -ne 0) { throw "Fixture exit $LASTEXITCODE" }
-}
-finally {
-    if ([IO.File]::Exists($exe)) { [IO.File]::Delete($exe) }
-    if ([IO.File]::Exists($cs)) { [IO.File]::Delete($cs) }
-    if ([IO.Directory]::Exists($dir)) { [IO.Directory]::Delete($dir, $false) }
-}
+"@
+Add-Type -TypeDefinition $fixture -CompilerOptions '/langversion:5','/nowarn:0649'
+[EtgMultiplayer.FormReceiver]::Run()
+'PASS enemy form receive, bind, sequence wrap, refresh, expiry and reset'
