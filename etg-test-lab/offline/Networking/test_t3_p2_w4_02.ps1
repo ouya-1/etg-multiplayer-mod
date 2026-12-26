@@ -60,6 +60,9 @@ public static class SteamBoardAudit2667
         }
     }
     static MethodDeclarationSyntax M(ClassDeclarationSyntax c,string name) { return c.Members.OfType<MethodDeclarationSyntax>().Single(m=>m.Identifier.ValueText==name); }
+    static string Methods(ClassDeclarationSyntax type,params string[] names) {
+        return string.Join("\n", type.Members.OfType<MethodDeclarationSyntax>().Where(m=>names.Contains(m.Identifier.ValueText)));
+    }
     public static string Project(string src,out string summary)
     {
         var files=Directory.GetFiles(src,"*.cs",SearchOption.AllDirectories); ClassDeclarationSyntax core=null,panel=null,menu=null,session=null,join=null,navigation=null;
@@ -67,10 +70,18 @@ public static class SteamBoardAudit2667
         MethodDeclarationSyntax preview=null;
         EnumDeclarationSyntax origin=null;
         NamespaceDeclarationSyntax metrics=null;
+        ClassDeclarationSyntax roster=null, chrome=null, roomText=null;
         foreach(var f in files)
         {
             var root=CSharpSyntaxTree.ParseText(File.ReadAllText(f),options,f).GetRoot();
             var cs=root.DescendantNodes().OfType<ClassDeclarationSyntax>().ToArray();
+            foreach(var type in cs) {
+                switch(type.Identifier.ValueText) {
+                    case "SteamRoster": roster=type; break;
+                    case "LobbyChromePresentation": chrome=type; break;
+                    case "SteamRoomText": roomText=type; break;
+                }
+            }
             var c=cs.SingleOrDefault(x=>x.Identifier.ValueText==Owner);
             if(c!=null) { Check(core==null,"duplicate core"); core=c; }
             if(Path.GetFileName(f)=="EtgMultiplayerLobbyPanel.cs") panel=cs.Single(x=>x.Identifier.ValueText=="LobbyBoardPresentation");
@@ -137,7 +148,9 @@ public static class SteamBoardAudit2667
         var entry=panel.SyntaxTree.GetRoot().DescendantNodes().OfType<StructDeclarationSyntax>().Single(node=>node.Identifier.ValueText=="LobbyBoardEntry");
         var member=session.SyntaxTree.GetRoot().DescendantNodes().OfType<StructDeclarationSyntax>().Single(node=>node.Identifier.ValueText=="SteamRosterMember");
         return metrics+"\nnamespace EtgMultiplayer {\nclass SteamLobbySession {"+cap+"}\n"+origin+"\n"+entry+"\n"+member+"\n"+core+"\n"+navigation+"\n"+(peerJoin?join.ToString():"")+
-            "\npublic class SteamBoardProjection2667 {\n"+holder+"\n"+(peerJoin?"":join.ToString())+"\n"+BoardFixture(build.ToString().Replace("internal void EnsureSteamBoardControls(LobbyBoardPort boardPort)","private void EnsureSteamBoardControls()"))+"\n"+clear+
+            "\nstatic class SteamRoster { public static string CleanName(string text){return text;}\n"+Methods(roster,"FitDisplayWidth","DisplayWidth")+"}\n"+
+            "static class SteamRoomText {"+Methods(roomText,"Clean")+"}\n"+
+            "\npublic class SteamBoardProjection2667 {\n"+M(chrome,"FitLobbyLabel")+"\n"+holder+"\n"+(peerJoin?"":join.ToString())+"\n"+BoardFixture(build.ToString().Replace("internal void EnsureSteamBoardControls(LobbyBoardPort boardPort)","private void EnsureSteamBoardControls()"))+"\n"+clear+
             "\n"+preview+"\n"+M(panel,"TickSteamBoardPage")+"\n"+M(panel,"LayoutSteamBoard")+"\n"+M(panel,"BoardSubtitle")+"\n"+M(panel,"UpdateSteamBoardSlots");
     }
 }
@@ -147,16 +160,34 @@ $members = [SteamBoardAudit2667]::Project($src,[ref]$summary)
 $stubs = @'
 using System;
 using System.Reflection;
+using System.Text;
 using System.Collections.Generic;
 using LobbyBoardPort = EtgMultiplayer.SteamBoardProjection2667;
 struct Color { public static Color white; public static implicit operator Color(int value){return new Color();} }
 class Widget { public string name, Text; public bool IsVisible, IsEnabled, WordWrap, IsInteractive, CanFocus; public Vector2 Size; public Vector3 RelativePosition; public Color Color; }
-class dfLabel : Widget { public TextAlignment TextAlignment; public dfVerticalAlignment VerticalAlignment; }
+class dfLabel : Widget {
+    public TextAlignment TextAlignment; public dfVerticalAlignment VerticalAlignment;
+    public string Tooltip; public float TextScale=1f; public float Width { get { return Size.x; } }
+    public FontStub Font=new FontStub();
+}
+class FontStub {
+    public bool IsValid=true;
+    public dfFontRendererBase ObtainRenderer(){return new dfFontRendererBase();}
+}
+class dfFontRendererBase : IDisposable {
+    public float TextScale,PixelRatio; public Vector2 MaxSize; public bool ProcessMarkup,WordWrap;
+    public float[] GetCharacterWidths(string text){
+        float[] result=new float[text.Length];
+        for(int i=0;i<result.Length;i++)result[i]=10f;
+        return result;
+    }
+    public void Dispose(){}
+}
 class dfTextureSprite : Widget {public object Texture;}
 class dfButton : Widget { public Action Click; }
 class MainMenuFoyerController {}
 class dfPanel { public object gameObject {get {return this;}} public T AddControl<T>() where T:new(){return new T();} }
-struct Vector2 { public float y; public Vector2(float width,float height){y=height;} }
+struct Vector2 { public float x,y; public Vector2(float width,float height){x=width;y=height;} }
 struct Vector3 { public Vector3(float left,float top,float depth){} }
 struct Rect { public Rect(float left,float top,float width,float height){} }
 enum TextAlignment {Center,Left} enum dfVerticalAlignment {Middle}
@@ -170,7 +201,6 @@ static class Mathf {
     public static float Max(float left,float right){return Math.Max(left,right);}
     public static float Min(float left,float right){return Math.Min(left,right);}
 }
-static class SteamRoster { public static string CleanName(string text){return text;} public static string FitDisplayWidth(string text,int limit){return text;} }
 static class FoyerLobbyRules { public static bool FriendlyGoopDamageAllowed(int rules){return false;} }
 class Texture2D { public static readonly object whiteTexture=new object(); }
 class UiTheme { public const int Border=1,SurfaceRaised=2,Sky=3,Brass=4,Surface=5,Line=6,Backdrop=7; public static int WithAlpha(int color,float alpha){return color;} }
@@ -237,7 +267,7 @@ $fixture = @'
     static void LobbyHeading(dfLabel label,int pixels){} static void LobbyLabelStyle(dfLabel label,int pixels){}
     static int SlotColor(int slot){return slot;} static float LobbyLine(float scale){return scale;}
     static void LobbyFrameColors(LobbyFrame frame,int edge,int fill){}
-    static string MenuText(string english,string chinese){return english;} static string FitLobbyLabel(dfLabel label,string text){return text;}
+    static string MenuText(string english,string chinese){return english;}
     LobbyBoardEntry[] rows;
     LobbyBoardEntry[] TeamRoomEntries(){reads++;return SteamHasLobby ? SteamLobbyBoardEntries() : rows;}
     void ClearBrowserPresentation(){ Empty(false); }
@@ -325,6 +355,17 @@ $fixture = @'
             new LobbyBoardEntry{Present=true,Name="Guest",Reconnecting=true,Origin=PeerTransportOrigin.Lan}};
         Refresh(KeyCode.None,"HOST server  2/4","PLAYER · LAN · RECONNECTING",true);
         Check(lobbyPanelState.steamBoardChipText[1].IsVisible && steamBoardCache.NameAt(1).Text=="Guest","held card");
+        const string prefix="01234567890123456789012345";
+        rows[0].Name=prefix+"A";
+        rows[1].Name=prefix+"B";
+        rows[1].Reconnecting=false;
+        Refresh(KeyCode.None,"HOST server  2/4","PLAYER · LAN",true);
+        dfLabel first=steamBoardCache.NameAt(0), second=steamBoardCache.NameAt(1);
+        Check(first.Text==rows[0].Name && second.Text==rows[1].Name,"wide seats lost distinct suffixes: "+first.Text+" / "+second.Text);
+        rows[1].Reconnecting=true;
+        Refresh(KeyCode.None,"HOST server  2/4","PLAYER · LAN · RECONNECTING",true);
+        Check(second.Text.EndsWith("...") && second.Text.Length*10<=second.Width && second.Tooltip==rows[1].Name,
+            "rejoin chip reduces available width but keeps full nickname in tooltip");
         rows=new[]{rows[0],default(LobbyBoardEntry),new LobbyBoardEntry{Present=true,Self=true,Name="Local",Origin=PeerTransportOrigin.Steam}};
         Refresh(KeyCode.None,"HOST server  2/4","OPEN SEAT",false);
         Check(!lobbyPanelState.steamBoardChipText[1].IsVisible && steamBoardCache.RoleAt(2).Text=="PLAYER · YOU · Steam","standalone layout replaces held card");
