@@ -227,8 +227,8 @@ Add-Type -CompilerOptions '/langversion:5' -TypeDefinition $project
 
 $src = Join-Path $PSScriptRoot '../../../src'
 $members = @{
-    'Gameplay/ItemsAndOther/Coop/EtgMultiplayerSequentialPasts.cs' = 'SavedGunEntry PreArkLoadoutSnapshot SequentialPastPhase SequentialPastTransitionStateCore SequentialPastEntry pastTransition preArkLoadoutSnapshot CapturePreArkLoadoutSnapshot RestorePreArkLoadoutSnapshot IsSequentialPastEntryEligible HasEligibleQueuedSequentialPast NotifyHostCustomLevelLoadedForSequentialPast IsSequentialPastTransitionLocked RestorePastChargeCapacity TryAdvanceToNextQueuedPast AdvanceToNextQueuedPastCR'
-    'Gameplay/ItemsAndOther/Loot/EtgMultiplayerPickupState.cs' = 'PickupState PickupStateReplayScopeCore pickupStateReplay ActivePickedThisRun PassivePickedThisRun EquipmentKind EquipmentModifiers AppendedCurse WasPlayerEquipment CapturePickupStateCore ApplyPickupState'
+    'Gameplay/ItemsAndOther/Coop/EtgMultiplayerSequentialPasts.cs' = 'SavedGunEntry PreArkLoadoutSnapshot SequentialPastPhase SequentialPastTransitionStateCore SequentialPastEntry pastTransition preArkLoadoutSnapshot CapturePreArkLoadoutSnapshot RestorePreArkLoadoutSnapshot IsSequentialPastEntryEligible HasEligibleQueuedSequentialPast NotifyHostCustomLevelLoadedForSequentialPast IsSequentialPastTransitionLocked TryAdvanceToNextQueuedPast AdvanceToNextQueuedPastCR'
+    'Gameplay/ItemsAndOther/Loot/EtgMultiplayerPickupState.cs' = 'PickupState PickupStateReplayScopeCore pickupStateReplay ActivePickedThisRun PassivePickedThisRun EquipmentKind EquipmentModifiers AppendedCurse WasPlayerEquipment CapturePickupStateCore ApplyPickupState RestoreChargeCapacityAfterStart'
     'World/EtgMultiplayerFloors.cs' = 'ResetArkPlayer'
     'World/EtgMultiplayerFloorArrivalHandoffCore.cs' = 'pendingArkReset ArkReset QueueArkReset'
 }

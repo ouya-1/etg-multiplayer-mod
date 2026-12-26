@@ -479,6 +479,12 @@ namespace EtgMultiplayer
             }
         }
 
+        private static System.Collections.IEnumerator RestoreChargeCapacityAfterStart(PlayerItem active, int capacity)
+        {
+            yield return null;
+            active.m_cachedNumberOfUses = capacity;
+        }
+
         private void ApplyPickupState(PickupObject pickup, PickupState state, bool inventory, bool acquired = false)
         {
             if (state.kind == 4)
