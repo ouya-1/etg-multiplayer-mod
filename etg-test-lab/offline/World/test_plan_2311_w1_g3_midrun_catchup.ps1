@@ -57,12 +57,10 @@ $broadcast = New-TestProjection -Index $index -Prefix 'private sealed class Coop
     "F:$rep.coopLifeSendTimer", "M:$rep.RequestBroadcast"
 )
 $methods = @(
-    'EnsureMidRunCatchUpRun','PruneVacatedMidRunJoinSlots','NoteMidRunJoinAdmitted','TickMidRunJoiners',
+    'EnsureMidRunCatchUpRun','GrantMidRunFloorCatchUp','PruneVacatedMidRunJoinSlots','NoteMidRunJoinAdmitted','TickMidRunJoiners',
     'EnterMidRunGhostWait','ReleaseMidRunGhostWait','ResetMidRunJoinState','ReleaseMidRunHydrateInputLock',
     'ResetJoinState','BeginHostDirectedWait','EndWait','ClearLockedPlayerInput','ClearPrimaryPlayerInput'
 ) | ForEach-Object { Method $_ }
-# Execute the actual commit point, substituting only the native pickup creation below it.
-$grant = ProjectFlow (Extract '^        internal void GrantMidRunFloorCatchUp\(.*?^            port\.CatchUp\.RecordGrant\(winner, floorNumber\);')
 $code = @"
 $state
 namespace EtgMultiplayer { $($warpReset.Code) }
@@ -78,9 +76,8 @@ $($broadcast.Code)
 $($isolator[0].Value)
 $($methods -join "`n")
 $prepareCredit
-$grant
-        grants++;
-    }
+$(Extract '^        internal static [^\n]+ QualityFromIndex\b.*?^        \}')
+$(Extract '^        private static [^\n]+ RollCatchUp\b.*?^        \}')
     const int MaxPeers = 3;
     class ActiveEffectsFixture {
         $($creditQueue.Code)
@@ -128,7 +125,50 @@ $grant
             if (fail) throw new Exception("injected unlock");
         }
     }
-    class RewardManager {}
+    internal class PickupObject {
+        public enum ItemQuality { D = 1, C, B, A }
+        public ItemQuality quality = ItemQuality.C;
+    }
+    class Gun : PickupObject {}
+    class PassiveItem : PickupObject {}
+    class PlayerItem : PickupObject {}
+    class SpiceItem : PlayerItem {}
+    class GameObject {
+        public PickupObject pickup;
+        public T GetComponent<T>() where T : class { return pickup as T; }
+    }
+    class WeightedGameObject { public GameObject gameObject; }
+    class GenericLootTable {
+        readonly List<WeightedGameObject> entries = new List<WeightedGameObject>();
+        public GenericLootTable(params PickupObject[] items) {
+            foreach (var item in items)
+                entries.Add(new WeightedGameObject { gameObject = new GameObject { pickup = item } });
+        }
+        public List<WeightedGameObject> GetCompiledRawItems() { return entries; }
+    }
+    class RewardManager {
+        public GenericLootTable GunsLootTable = new GenericLootTable(new SpiceItem(), new Gun());
+        public GenericLootTable ItemsLootTable = new GenericLootTable(new PlayerItem(), new SpiceItem(), new PassiveItem());
+
+        // Force the first eligible roll. Spice can compete at any tier in both compiled tables.
+        public GameObject GetItemForPlayer(PlayerController host, GenericLootTable table,
+            PickupObject.ItemQuality quality, List<GameObject> excluded) {
+            for (var tier = quality; tier >= PickupObject.ItemQuality.D; tier--) {
+                foreach (var entry in table.GetCompiledRawItems()) {
+                    var obj = entry.gameObject;
+                    if (excluded != null && excluded.Contains(obj)) continue;
+                    if (obj.pickup is SpiceItem || obj.pickup.quality == tier) return obj;
+                }
+            }
+            return null;
+        }
+    }
+    readonly List<string> deliveries = new List<string>();
+    bool CommitDirectHostPickup(PickupObject item, byte slot, Vector2 position) {
+        deliveries.Add(slot + "/" + item.GetType().Name);
+        if (item is Gun) grants++;
+        return true;
+    }
     class GameManager {
         public static bool HasInstance = true;
         public static GameManager Instance = new GameManager();
@@ -174,6 +214,25 @@ $grant
     }
     static int checks;
     static void Check(bool ok, string label) { checks++; if (!ok) throw new Exception(label); }
+    void CheckDeliveries(int floor, string expected) {
+        hostFloorCounter = floor;
+        GrantMidRunFloorCatchUp(2, null, Vector2.zero);
+        GrantMidRunFloorCatchUp(2, null, Vector2.zero);
+        string actual = string.Join(",", deliveries);
+        Check(actual == expected, "floor " + floor + " expected " + expected + ", received " + actual);
+    }
+    static void RewardKinds() {
+        new Probe().CheckDeliveries(2, "2/Gun");
+        new Probe().CheckDeliveries(3, "2/Gun,2/PassiveItem");
+        new Probe().CheckDeliveries(5, "2/Gun,2/PassiveItem,2/PassiveItem");
+        var rewards = GameManager.Instance.RewardManager;
+        rewards.GunsLootTable = new GenericLootTable(new Gun());
+        rewards.ItemsLootTable = new GenericLootTable(new PlayerItem(), new PassiveItem());
+        new Probe().CheckDeliveries(3, "2/Gun,2/PassiveItem");
+        rewards.ItemsLootTable = new GenericLootTable(new PlayerItem());
+        new Probe().CheckDeliveries(3, "2/Gun");
+        GameManager.Instance = new GameManager();
+    }
     void BeginWait(int floor) {
         hostFloorCounter = remotePlayers[1].floor = floor;
         combat = true;
@@ -290,6 +349,7 @@ $grant
             "credit cuts do not escape the plugin instance");
     }
     public static int Run() {
+        RewardKinds();
         new Probe().CreditCuts();
         new Probe().FirstBinding();
         new Probe().CrossRun();
@@ -317,6 +377,7 @@ $grant
         Check(p.grants == 0 && p.midRunCatchUpState.IsPending(1), "capacity retry");
         Check(!p.midRunCatchUpState.HasGranted(p.participant, 3), "no premature commit");
         p.capacity = true; p.TickMidRunJoiners(); p.TickMidRunJoiners(); Check(p.grants == 1, "capacity restored");
+        Check(string.Join(",", p.deliveries) == "1/Gun,1/PassiveItem", "one complete package on capacity retry");
         p = new Probe(); p.BeginWait(3); p.participant = Guid.NewGuid(); p.TickMidRunJoiners();
         Check(!p.midRunCatchUpState.HasWork && p.grants == 0 && p.releases == 0, "rebind while waiting");
         p = new Probe(); p.capacity = false; p.NoteMidRunJoinAdmitted(1); p.TickMidRunJoiners();
