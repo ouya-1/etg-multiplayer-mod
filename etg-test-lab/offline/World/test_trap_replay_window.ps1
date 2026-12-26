@@ -20,6 +20,7 @@ foreach ($name in 'EnvironmentReplayRetrySeconds','EnvironmentTerminalReplayRetr
 foreach ($name in 'ClassifyBasicTrapReplayState','TryDecodeMineCartSwitchDirection') {
     $members += (Get-TestMember -Index $index -TypeName 'EtgMultiplayer.TrapAndFuseRules' -Kind Method -Name $name).Source
 }
+$members += (Get-TestMember -Index $index -TypeName 'EtgMultiplayer.TrapAndFuseRules' -Kind Field -Name GungeonEggActionHatch).Source
 $dispatch = (Get-TestMember -Index $index -TypeName $plugin -Kind Method -Name TryReplayEnvironmentState).Node
 $trap = $dispatch.Body.Statements | Where-Object { [string]$_.Condition -eq 'kind == EnvironmentTrap' }
 $replay = foreach ($statement in $trap.Statement.Statements) {
@@ -72,6 +73,10 @@ public class TrapReplay {
     class HangingObjectController {}
     class ForgeCrushDoorController {}
     class MineCartSwitch {}
+    class GungeonEggItem {public int hatches;}
+    GungeonEggItem egg;
+    GungeonEggItem FindGungeonEgg(int id,Vector2 point){return egg;}
+    bool TryReplayGungeonEggHatch(GungeonEggItem found){found.hatches++;return true;}
     ProjectileTrapController target=new ProjectileTrapController(),replayingModuleTrap;
     uint replayingModuleHash;
     float trapIndexRefreshAt;
@@ -98,10 +103,10 @@ public class TrapReplay {
     }
 '@ + ($members -join "`n") + @'
     byte[] packet=new byte[40];
-    void Revision(){
+    void Revision(byte action=0){
         ClearPendingEnvironmentReplay(7);
         environmentState.environmentStates[7]=new EnvironmentState();
-        packet[8]=7;packet[24]=EnvironmentTriggered;packet[25]=EnvironmentTrap;packet[26]=(byte)(persistent ? 2 : 0);
+        packet[8]=7;packet[24]=EnvironmentTriggered;packet[25]=EnvironmentTrap;packet[EnvironmentFlipDirectionOffset]=persistent ? (byte)2 : action;
         DeferEnvironmentReplay(7,packet);
     }
     void Drain(float after){Time.unscaledTime+=after;DrainEnvironmentReplays(1);}
@@ -121,6 +126,10 @@ public class TrapReplay {
         door=false;persistent=true;Revision();Drain(7f);Check(switches==1 && receipts==3,"persistent switch sees original refresh time");
         Revision();myFloor++;Drain(.25f);Revision();sessionEpoch++;Drain(.25f);
         Check(switches==1 && receipts==3 && environmentState.environmentReplaysStale==6,"floor and session isolation");
+        persistent=false;Revision(GungeonEggActionHatch);Drain(.25f);
+        Check(receipts==3 && target.triggers==1 && environmentState.pendingEnvironmentReplays.ContainsKey(7),"missing egg stays pending without ACK");
+        egg=new GungeonEggItem();Drain(.25f);Drain(.25f);
+        Check(egg.hatches==1 && receipts==4 && target.triggers==1 && environmentState.pendingEnvironmentReplays.Count==0,"egg retry hatches and ACKs once");
         Check(environmentState.depth==0 && replayingModuleTrap==null && replayingModuleHash==0,"native scope restored");
     }
     public static void Run(){new TrapReplay().Cases();}
