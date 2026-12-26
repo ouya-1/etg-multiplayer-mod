@@ -487,18 +487,13 @@ namespace EtgMultiplayer
         private static GungeonEggItem FindGungeonEgg(int id, Vector2 position)
         {
             if (!EnsureExtraTrapLookupCache()) return null;
-            GungeonEggItem nearest = null;
-            float best = 9f;
             for (int i = 0; i < ExtraTrapLookupCache.GungeonEggs.Count; i++)
             {
                 GungeonEggItem egg = ExtraTrapLookupCache.GungeonEggs[i];
                 if (egg == null || egg.transform == null || !egg.gameObject.activeInHierarchy) continue;
                 if (EnvironmentId(EnvironmentTrap, egg) == id) return egg;
-                if (egg.m_isBroken) continue;
-                float sq = ((Vector2)egg.transform.position - position).sqrMagnitude;
-                if (sq <= best) { best = sq; nearest = egg; }
             }
-            return nearest;
+            return null;
         }
 
         private bool TryReplayGungeonEggHatch(GungeonEggItem egg)
