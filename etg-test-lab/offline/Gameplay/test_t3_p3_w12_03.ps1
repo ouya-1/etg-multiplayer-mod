@@ -60,6 +60,9 @@ public sealed class HealthHaver {
 }
 '@
 $driver = @'
+    readonly HashSet<int> pendingToadieEvents = new HashSet<int>();
+    readonly HashSet<int> pendingEnemySpawnAt = new HashSet<int>();
+    readonly HashSet<int> pendingEnemyPoses = new HashSet<int>();
     sealed class EnemyState { public AIActor actor; public int floor; }
     readonly Dictionary<int, EnemyState> enemyStates = new Dictionary<int, EnemyState>();
     readonly HashSet<int> tombstones = new HashSet<int>();
@@ -220,6 +223,19 @@ $driver = @'
         a.HandleEnemyHealth(Packet(138,2,3,1,2)); a.HandleEnemyHealth(Packet(10,1,3,2,0));
         Check(s.enemyHealthPending.Count == 128 && !s.enemyHealthPending.ContainsKey(138) &&
             s.enemyHealthPending[10].seq == 2 && s.enemyHealthDeferredExpired == 3, "capacity refuses new id, allows existing id update");
+        a.DiscardPendingEnemyUpdates(11);
+        a.DiscardPendingEnemyUpdates(11);
+        Check(s.enemyHealthPending.Count == 127 && !s.enemyHealthPending.ContainsKey(11) &&
+            s.enemyHealthDeferredExpired == 3, "retirement frees one slot without expiring health");
+        a.HandleEnemyHealth(Packet(138,2,3,1,2));
+        Check(s.enemyHealthPending.Count == 128 && s.enemyHealthPending.ContainsKey(138) &&
+            s.enemyHealthDeferredExpired == 3, "live health reuses the slot before the next sweep");
+        var existing = a.Put(10,3,3);
+        var incoming = a.Put(138,3,3);
+        a.ApplyPendingEnemyHealth(10,a.enemyStates[10].actor);
+        a.ApplyPendingEnemyHealth(138,a.enemyStates[138].actor);
+        Check(existing.current == 1 && incoming.current == 2 && s.enemyHealthDeferredApplied == 2,
+            "existing and newly admitted live health both replay");
     }
     static void ClientRetirementAndIsolation() {
         Time.unscaledTime = 50;
@@ -278,6 +294,6 @@ $source = (@($unit.Usings.ToString(), 'using System.Runtime.InteropServices;', $
     'internal static class ProjectileWire {') + $projectile +
     @('}', (Source 'T:EtgMultiplayer.EnemyHealthWire'), $domain.Source, 'public partial class EtgMultiplayerPlugin {',
     (Source "F:$owner.ProtocolRevision"), (Source "M:$owner.IsEnemySampleNewer(System.UInt32,System.UInt32)")) +
-    $bridge + @($driver, '}', '}')) -join [Environment]::NewLine
+    $bridge + @((Source "M:$owner.DiscardPendingEnemyUpdates(System.Int32)"), $driver, '}', '}')) -join [Environment]::NewLine
 Add-Type -TypeDefinition $source -CompilerOptions '/langversion:5' -ErrorAction Stop
 [EtgMultiplayer.EtgMultiplayerPlugin]::RunHealthChecks()
