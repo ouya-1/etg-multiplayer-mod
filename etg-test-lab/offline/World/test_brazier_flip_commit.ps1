@@ -153,7 +153,7 @@ public class EtgMultiplayerPlugin {
     static int routedSimpleApplications, routedDoorApplications, routedBridgeApplications;
     BasicTrapController cachedBasicTraps; ForgeCrushDoorController cachedCrushDoors; MineCartSwitch cachedMineCartSwitches;
     ForgeFlamePipeController cachedFlamePipes; AlarmMushroom cachedAlarmMushrooms; BrazierController cachedBraziers;
-    T FindFloorTrap<T>(T target,int id,Vector2 position,bool wake,float refresh) { return target; }
+    T FindFloorTrap<T>(T target,int id,Vector2 position,bool wake,float refresh,bool dedicatedAction=false) { return target; }
     int EnvironmentId(byte kind,BrazierController target) { return 501; }
     void SendSellPitSnapshot(EnvironmentState state,byte[] packet) { throw new Exception(); }
     bool IsChestCarrySourceTerminal(int id) { throw new Exception(); }

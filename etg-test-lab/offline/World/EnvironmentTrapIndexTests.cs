@@ -63,7 +63,7 @@ namespace EtgMultiplayer
         private const uint Magic = WireProtocol.Magic;
         private const byte ProtocolRevision = WireProtocol.Revision, MsgEnvironmentAck = 0x85;
         private const byte EnvironmentAckApplied = 1, EnvironmentAckTerminal = 2, EnvironmentAckUnknown = 3,
-            EnvironmentAckBusy = 4, BrazierActionBreak = 1;
+            EnvironmentAckBusy = 4, BrazierActionBreak = TrapAndFuseRules.BrazierActionBreak;
         private bool IsClient, hosting = true, sessionStarted = true;
         private int replies, lastAck, environmentAcksSent;
         private readonly EnvironmentAttributionCore environmentAttribution = new EnvironmentAttributionCore();
@@ -156,11 +156,30 @@ namespace EtgMultiplayer
         }
         private static bool TryBurstFlamePipe(ForgeFlamePipeController target) { throw new NotSupportedException(); }
         private void PublishFlamePipeBurst(ForgeFlamePipeController target) { throw new NotSupportedException(); }
-        private static bool TryDecodeBrazierAction(byte action, out bool broken, out float dx, out float dy) { throw new NotSupportedException(); }
-        private static bool ApplyBrazierBreak(BrazierController target) { throw new NotSupportedException(); }
-        private static bool ApplyBrazierFlip(BrazierController target, Vector2 direction, bool native) { throw new NotSupportedException(); }
-        private static byte EncodeBrazierFlipVector(float dx, float dy) { throw new NotSupportedException(); }
-        private void PublishBrazierState(BrazierController target, byte action, bool terminal) { throw new NotSupportedException(); }
+        private static bool TryDecodeBrazierAction(byte action, out bool broken, out float dx, out float dy)
+        { return TrapAndFuseRules.TryDecodeBrazierAction(action, out broken, out dx, out dy); }
+        private static bool ApplyBrazierBreak(BrazierController target)
+        {
+            target.specRigidbody.enabled = false;
+            return true;
+        }
+        private static bool ApplyBrazierFlip(BrazierController target, Vector2 direction, bool native)
+        {
+            target.m_cachedFlipVector = direction;
+            target.m_flipped = true;
+            return true;
+        }
+        private static byte EncodeBrazierFlipVector(float dx, float dy)
+        { return TrapAndFuseRules.EncodeBrazierFlipVector(dx, dy); }
+        private BrazierController publishedBrazier;
+        private byte publishedBrazierAction;
+        private bool publishedBrazierTerminal;
+        private void PublishBrazierState(BrazierController target, byte action, bool terminal)
+        {
+            publishedBrazier = target;
+            publishedBrazierAction = action;
+            publishedBrazierTerminal = terminal;
+        }
         private static void TryStartHostAlarmMushroom(AlarmMushroom target) { throw new NotSupportedException(); }
         private static bool ApplySimpleSecretSwitch(SimpleSecretRoomTrigger target)
         { routedSimpleApplications++; return true; }
@@ -357,6 +376,53 @@ namespace EtgMultiplayer
             routedSimple = null;
             routedDoor = null;
             routedBridge = null;
+        }
+
+        private static void TestHostBrazierRouting()
+        {
+            foreach (byte action in new[] { TrapAndFuseRules.BrazierActionFlipEast, BrazierActionBreak })
+            {
+                Scene scene = NewTrapFloor();
+                var root = new GameObject { scene = scene };
+                scene.Roots.Add(root);
+                var neighbor = SpawnTrap<MineCartSwitch>(root, 42, 39.5f);
+                var mover = new PathMover();
+                neighbor.room = new RoomHandler { components = new List<PathMover> { mover } };
+                var host = new EtgMultiplayerPlugin();
+                host.remotePlayers[2] = new Peer { hasPos = true, netPos = new Vector3(40f, 0f, 0f) };
+                Time.unscaledTime = trapIndexRefreshAt;
+                bool breaking = action == BrazierActionBreak;
+                neighbor.gameObject.activeInHierarchy = !breaking;
+                var missing = TrapRequest(100 + action, 40f);
+                missing.packet = host.BuildEnvironmentTrapRequestPacket(100 + action, new Vector2(40f, 0f), missing.txn, action);
+                bool done = host.ApplyAdmittedTrapRequest(missing);
+                Check(!done && missing.trapAck == EnvironmentAckBusy && host.testLedger.StatusOf(missing.txn) == EnvironmentAckBusy
+                    && missing.trapRetryAt > Time.unscaledTime && neighbor.gameObject.activeInHierarchy == !breaking
+                    && !mover.IsUsingAlternateTargets && host.publishedMineSwitch == null,
+                    String.Format("missing brazier action {0}: ack={1}, mine 42 active={2}, toggled={3}, published={4}",
+                        action, missing.trapAck, neighbor.gameObject.activeInHierarchy, mover.IsUsingAlternateTargets,
+                        host.publishedMineSwitch == neighbor));
+                var brazier = SpawnTrap<BrazierController>(root, breaking ? 100 + action : 55, 41f);
+                brazier.gameObject.activeInHierarchy = !breaking;
+                brazier.specRigidbody = new GameObjectBody { enabled = true };
+                if (!done)
+                {
+                    Time.unscaledTime = missing.trapRetryAt;
+                    Check(host.ApplyAdmittedTrapRequest(missing) && host.lastAck == EnvironmentAckApplied
+                        && host.testLedger.StatusOf(missing.txn) == EnvironmentAckApplied && brazier.gameObject.activeInHierarchy
+                        && host.publishedBrazier == brazier && host.publishedBrazierAction == action
+                        && host.publishedBrazierTerminal == breaking && brazier.m_flipped == !breaking
+                        && brazier.specRigidbody.enabled == !breaking && neighbor.gameObject.activeInHierarchy == !breaking
+                        && !mover.IsUsingAlternateTargets && host.publishedMineSwitch == null,
+                        breaking ? "retry wakes and breaks the exact brazier" : "retry flips a nearby brazier despite a nearer switch");
+                }
+
+                Time.unscaledTime = trapIndexRefreshAt;
+                brazier.gameObject.activeInHierarchy = false;
+                var ordinary = TrapRequest(200 + action, 42f);
+                Check(!host.ApplyAdmittedTrapRequest(ordinary) && ordinary.trapAck == EnvironmentAckBusy
+                    && !brazier.gameObject.activeInHierarchy, "ordinary request skips a sleeping brazier");
+            }
         }
 
         private static void TestClientCrossTypeRouting()
@@ -606,6 +672,7 @@ namespace EtgMultiplayer
             TestMineCartVolley();
             TestInvisibleBridgeRetry();
             TestHostCrossTypeRouting();
+            TestHostBrazierRouting();
             TestClientCrossTypeRouting();
 #endif
         }
