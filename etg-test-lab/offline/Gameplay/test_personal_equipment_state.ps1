@@ -64,13 +64,25 @@ public class EtgMultiplayerPlugin {
     internal class tk2dBaseSprite {
         public object Collection;
         public int spriteId;
+        public string current;
+        public void SetSprite(string name){current=name;}
         public void SetSprite(object collection,int id){throw new Exception("unexpected sprite update");}
     }
     class PlayerItem:PickupObject {
-        bool m_pickedUpThisRun;
+        protected bool m_pickedUpThisRun;
         public StatModifier[] passiveStatModifiers;
         public float CurrentTimeCooldown,CurrentDamageCooldown;
         public int CurrentRoomCooldown,numberOfUses,m_cachedNumberOfUses;
+    }
+    class EstusFlaskItem:PlayerItem {
+        public int numDrinksPerFloor=2, m_remainingDrinksThisFloor;
+        public int RemainingDrinks { get { return m_remainingDrinksThisFloor; } }
+        public string HasDrinkSprite="full", NoDrinkSprite="empty";
+        public EstusFlaskItem(){PickupObjectId=267; sprite=new tk2dBaseSprite();}
+        public void Pickup(){
+            if(!m_pickedUpThisRun) m_remainingDrinksThisFloor=numDrinksPerFloor;
+            m_pickedUpThisRun=true;
+        }
     }
     class MetronomeItem:PassiveItem {}
     class EmptyBottleItem:PlayerItem {public enum EmptyBottleContents {NONE,KEY=8} public EmptyBottleContents Contents; public bool ForceAsExtant;}
@@ -207,9 +219,48 @@ public class EtgMultiplayerPlugin {
         if(kind==2)return new PassiveItem{PickupObjectId=kind,passiveStatModifiers=stats};
         return new PlayerItem{PickupObjectId=kind,passiveStatModifiers=stats};
     }
+    void CheckFlaskTransfer(){
+        var prefab=new EstusFlaskItem();
+        PickupObjectDatabase.items[267]=prefab;
+        var fresh=CapturePickupState(prefab);
+        var first=new EstusFlaskItem();
+        ApplyPickupState(first,fresh,false);
+        first.Pickup();
+        ApplyPickupState(first,fresh,true,true);
+        Check(first.RemainingDrinks==2 && fresh.extra.Count==0,"fresh flask starts full");
+
+        foreach(int remaining in new[]{1,0,2}){
+            var dropped=new EstusFlaskItem {m_remainingDrinksThisFloor=remaining};
+            ActivePickedThisRun.SetValue(dropped,true);
+            var state=CapturePickupState(dropped);
+            var bytes=EncodePickupStateCore(state,pickupWireMap);
+            var received=DecodePickupStateCore(bytes,0,bytes.Length,pickupWireMap);
+            var remote=new EstusFlaskItem();
+            ApplyPickupState(remote,received,false);
+            remote.Pickup();
+            ApplyPickupState(remote,received,true,true);
+            Check(remote.RemainingDrinks==remaining,"remote flask lost remaining drinks: "+remaining+" -> "+remote.RemainingDrinks);
+            Check(remote.sprite.current==(remaining==0?remote.NoDrinkSprite:remote.HasDrinkSprite),"flask sprite");
+            Check(prefab.RemainingDrinks==0 && dropped.RemainingDrinks==remaining,"transfer mutated source");
+        }
+        var legacy=CapturePickupState(first);
+        legacy.extra.Clear();
+        var old=new EstusFlaskItem();
+        ApplyPickupState(old,legacy,false);
+        old.Pickup();
+        Check(old.RemainingDrinks==0,"missing legacy count must not refill a used flask");
+        foreach(object invalid in new object[]{-1,3,true}){
+            var bad=legacy.CopyForAcquisition();
+            bad.extra.Add(invalid);
+            var target=new EstusFlaskItem {m_remainingDrinksThisFloor=1};
+            ApplyPickupState(target,bad,false);
+            Check(target.RemainingDrinks==1 && target.sprite.current==null,"invalid flask count");
+        }
+    }
     public static void Run(){
         var host=Instance=new EtgMultiplayerPlugin();
         host.environmentState=host.personalLootCounters=host.pickupGrantAndIdentity=host.pickupsLocalState=host;
+        host.CheckFlaskTransfer();
         var inherent=new StatModifier{amount=2};
         for(int kind=1;kind<=3;kind++){
             var stock=new[]{inherent};
@@ -282,4 +333,4 @@ public class EtgMultiplayerPlugin {
 $code=(@($fixture)+$codec+$cases+@('}}',$wire)) -join "`n"
 Add-Type -TypeDefinition $code -CompilerOptions '/langversion:5','/nowarn:0649,0414,0169'
 [EtgMultiplayer.EtgMultiplayerPlugin]::Run()
-'PASS personal equipment: airborne rat protection, native pedestal outcomes, curse capture/wire/replay, old state and negatives'
+'PASS personal equipment: airborne rat protection, native pedestal outcomes, flask transfer, curse capture/wire/replay, old state and negatives'

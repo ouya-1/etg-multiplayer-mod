@@ -1,5 +1,13 @@
 # 玩家丢武器、丢道具与共享审查
 
+## #3504 旧骑士药瓶跨席转交
+
+原生 Drop 复制本层余量，队友从预制体重建药瓶时却只收到本局已拾取标记，跳过首次补满。基线 e329ff84f，普通个人装备回归和接入原生方法的对照均重现剩一次变零。候选用现有 PickupState.extra 保存已拾取药瓶余量，在地面重建时恢复次数和图标。原生参考的复制、再喝、跨层重置及满、空、部分通过，首次、旧值、非法值、无关装备负控通过。旧记录缺失的余量无法追溯。BuildOnly 通过（41 条警告），Harmony 2706 对，0 错误、0 警告、30 项既有审计例外，Core 11/11，含 Stage1.6、Stage6.16。
+
+Affected 传入生产文件及五个变动测试路径，-MaxParallel 1 -FailFast。820 项中 104 PASS，offline/Gameplay/test_chaingunner_chain_spin_options.ps1 未准入（BLOCKED），715 NOT_RUN_FAILFAST，退出 1。未跑项不计通过。个人装备、房间清理掉落与瓶子、连续过去和原生恢复参考均另行单跑通过。 两条按包创建路径经静态核查，实测范围为捕获、编解码、落地和领取回填，原生行为对照在内存提取 Pickup、CopyStateFrom、OnPreDrop、DoEffect、CanBeUsed、ResetFlaskForFloor。未实机、未部署、未用 WINDOW。
+
+## 既有审查
+
 起始基线 main `7339027c`，最终产品main `b00bb011`，wire255 / compat316。本次玩家丢弃/共享源码审查已收口：相关入口、原生机制、网络、恢复与展示的确定错误、不一致、浪费和退役共12票均有对应修复PR并合关，包括#1208/PR1210和#1209/PR1211。存心保2/3且runner清理BLOCKED；未知触发与实机缺证如实保留，不代表全产品终验。本轮不实机、不部署发行，正式安装271、发行315保持。
 
 父游戏目录 `AGENTS.md` 当前缺失；使用 PowerShell 7 / 禁profile，现有CodeGraph优先导航，旧索引以当前源码复核。已fetch并安全快进到最新main；原未提交codegraph.json、历史证据、OFFLINE_FAST文件保留。两份与新main同名的原untracked测试移至 `%TEMP%/etg-drop-share-20261117-preserved`，保原件供人工比较，不覆盖或暂存。
