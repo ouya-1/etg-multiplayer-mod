@@ -651,6 +651,13 @@ $fixture = @'
             "bad host","bad..host","999.0.0.1:80","127.0.0.1:0","127.0.0.1:99999","::1","[::1]:7777","steam:76561198000000001"})
             Check(UdpConnectTarget.Parse(invalid,7777)==null,"invalid target: "+invalid);
         Check(UdpConnectTarget.Parse("127.0.0.1",7777).Endpoint.ToString()=="127.0.0.1:7777","IPv4 default port");
+        var padded = new EtgMultiplayerPlugin();
+        padded.Cli(new[]{"-etgm-connect","192.168.001.010:9000"},0);
+        padded.ApplyPendingConnectTarget();
+        Check(padded.udpTransport.last.ToString()=="192.168.1.10:9000", "padded CLI IPv4 must be decimal: " + padded.udpTransport.last);
+        var eight = UdpConnectTarget.Parse("192.168.001.008", 7777);
+        Check(eight != null && eight.Endpoint.ToString()=="192.168.1.8:7777", "padded decimal IPv4 with default port");
+        Check(UdpConnectTarget.Parse("192.168.001.0300",7777)==null, "out-of-range decimal must not fall back to octal");
         Check(UdpConnectTarget.Parse("play.example.org",0)==null,"invalid configured port");
         Check(UdpConnectTarget.Parse("play.example.org:1",0)!=null,"explicit port overrides default");
         var cli=new EtgMultiplayerPlugin();
