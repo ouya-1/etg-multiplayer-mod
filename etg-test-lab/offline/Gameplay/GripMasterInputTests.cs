@@ -3,13 +3,23 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Reflection;
 using System.Reflection.Emit;
+using Dungeonator;
 using EtgMultiplayer;
 using HarmonyLib;
 using UnityEngine;
 
 namespace HarmonyLib
 {
-    public class CodeInstruction { public object operand; public OpCode opcode; }
+    public class CodeInstruction
+    {
+        public object operand;
+        public OpCode opcode;
+        public List<object> labels, blocks;
+        public CodeInstruction() { }
+        public CodeInstruction(CodeInstruction source) { throw new NotSupportedException(); }
+        public CodeInstruction(OpCode code, object value = null) { throw new NotSupportedException(); }
+        public bool Calls(MethodInfo method) { throw new NotSupportedException(); }
+    }
     public static class AccessTools
     {
         public static FieldInfo Field(Type type, string name) { return type.GetField(name); }
@@ -29,6 +39,7 @@ namespace UnityEngine
     }
     public struct Vector2
     {
+        public RoomHandler GetAbsoluteRoom() { throw new NotSupportedException(); }
         public float x, y;
         public static Vector2 zero;
         public Vector2(float left, float bottom) { x = left; y = bottom; }
@@ -54,18 +65,35 @@ public class CameraController
     public int writes;
     public void SetManualControl(bool manual, bool lerp) { writes++; ManualControl = manual; }
 }
-public class RoomHandler
+namespace Dungeonator
 {
-    public enum ActiveEnemyType { RoomClear }
-    public RoomHandler area { get { return this; } }
-    public IntVector2 basePosition;
-    public bool hasEverBeenVisited = true, IsSealed = true, IsProceduralRoom, EverHadEnemies = true;
-    public object proceduralCells;
-    public int distanceFromEntrance, resets;
-    public List<RoomHandler> connectedRooms = new List<RoomHandler>();
-    public void UnsealRoom() { IsSealed = false; }
-    public bool HasActiveEnemies(ActiveEnemyType type) { return IsSealed; }
-    public void ResetPredefinedRoomLikeDarkSouls() { resets++; }
+    public class RoomHandler
+    {
+        public enum ActiveEnemyType { RoomClear }
+        public RoomHandler area { get { return this; } }
+        public IntVector2 basePosition;
+        public bool hasEverBeenVisited = true, IsSealed = true, IsProceduralRoom, EverHadEnemies = true;
+        public object proceduralCells;
+        public int distanceFromEntrance, resets;
+        public List<RoomHandler> connectedRooms = new List<RoomHandler>();
+        public List<RoomHandler> DarkSoulsRoomResetDependencies;
+        public void UnsealRoom() { IsSealed = false; }
+        public bool HasActiveEnemies(ActiveEnemyType type) { return IsSealed; }
+        public void ResetPredefinedRoomLikeDarkSouls() { resets++; }
+    }
+}
+public class Projectile
+{
+    public readonly Projectile transform, position;
+    readonly RoomHandler room;
+    public int deaths;
+    public Projectile(RoomHandler room) { this.room = room; transform = position = this; }
+    public RoomHandler GetAbsoluteRoom() { return room; }
+    public void DieInAir() { deaths++; }
+}
+public static class StaticReferenceManager
+{
+    public static System.Collections.ObjectModel.ReadOnlyCollection<Projectile> AllProjectiles { get; set; }
 }
 public class GameManager
 {
@@ -98,7 +126,7 @@ public class Pixelator
 }
 public class PlayerController
 {
-    public enum EscapeSealedRoomStyle { GRIP_MASTER }
+    public enum EscapeSealedRoomStyle { GRIP_MASTER, TELEPORTER, ESCAPE_SPIN }
     public RoomHandler CurrentRoom;
     public SpeculativeRigidbody specRigidbody = new SpeculativeRigidbody();
     public bool vulnerable = true, falling, ghost, ethereal;
@@ -227,8 +255,14 @@ namespace EtgMultiplayer
     {
         class EnemyState { internal AIActor actor; }
         class PeerHandle { }
-        class Peer { internal PeerHandle handle = new PeerHandle(); }
-        static EtgMultiplayerPlugin Instance;
+        class Peer { internal PeerHandle handle = new PeerHandle(); internal RoomHandler room; }
+        internal static EtgMultiplayerPlugin Instance;
+        internal const int MaxPeers = 3;
+        internal bool EscapeWorldIsCoopDown(int slot) { throw new NotSupportedException(); }
+        internal bool EscapeWorldTryCoopPosition(int slot, out Vector2 position) { throw new NotSupportedException(); }
+        bool EscapeRoomOccupied(RoomHandler room, bool dependencies) { return false; }
+        bool IsLivingLocalRoomOccupant(PlayerController player) { return true; }
+        RoomHandler ResolveRemoteRoom(Peer peer) { return peer.room; }
         const float PeerTimeout = 5f;
         const byte ProtocolRevision = 255, mySlot = 2;
         bool hosting, IsClient, sessionStarted = true;
@@ -252,7 +286,10 @@ namespace EtgMultiplayer
         public static int Main()
         {
             int failed = 0;
-            foreach (string scenario in new[] { "rope-first", "reject-first", "reject-cancel", "reject-clear", "close", "cancel", "timeout", "clear", "other-writer", "raw-lock", "commit", "commit-cancel", "commit-clear", "commit-writer", "commit-close", "commit-camera", "commit-reentry", "commit-manual" })
+            foreach (string scenario in new[] {
+                "rope-first", "reject-first", "reject-cancel", "reject-clear", "close", "cancel", "timeout", "clear",
+                "other-writer", "raw-lock", "commit", "commit-cancel", "commit-clear", "commit-writer", "commit-close",
+                "commit-camera", "commit-reentry", "commit-manual", "commit-occupied", "commit-replay" })
             {
                 try { Run(scenario); Console.WriteLine("PASS " + scenario); }
                 catch (Exception error) { failed++; Console.WriteLine("FAIL " + scenario + ": " + error.Message); }
@@ -277,6 +314,12 @@ namespace EtgMultiplayer
             var destination = game.Entrance = new RoomHandler();
             origin.connectedRooms.Add(destination);
             game.rooms.AddRange(new[] { origin, destination });
+            var firstShot = new Projectile(origin);
+            var secondShot = new Projectile(origin);
+            var arrival = new Projectile(destination);
+            var unrelated = new Projectile(new RoomHandler());
+            StaticReferenceManager.AllProjectiles = Array.AsReadOnly(new[] { firstShot, arrival, secondShot, unrelated });
+            if (scenario == "commit-occupied") host.remotePlayers.Add(1, new Peer { room = origin });
             var player = game.PrimaryPlayer;
             player.CurrentRoom = origin;
             PlayerController.OtherInput(player, PlayerInputState.NoMovement);
@@ -337,7 +380,9 @@ namespace EtgMultiplayer
                     if (scenario == "commit-manual") player.otherPlayer = new PlayerController();
                     camera.ManualControl = scenario == "commit-manual";
                     camera.OverridePosition = new Vector3 { x = 11 };
+                    Instance = host;
                     host.TickGripMasterBanish();
+                    Require(firstShot.deaths == 0 && secondShot.deaths == 0, "cleared on Commit before transfer");
                     var commit = Receive(host, client, GripMasterBanishKind.Commit);
                     client.HandleGripMasterBanish(commit, 0);
                     Require(game.paused && !player.visible && player.routine != null && player.immunity == 1, "commit start");
@@ -355,6 +400,13 @@ namespace EtgMultiplayer
                         var stale = player.routine;
                         if (scenario == "commit-camera") camera.OverridePosition = new Vector3 { x = 29 };
                         if (scenario == "commit-clear") client.ClearGripMasterBanish();
+                        else if (scenario == "commit-cancel")
+                        {
+                            Instance = host;
+                            Time.unscaledTime = 13f;
+                            host.TickGripMasterBanish();
+                            Receive(host, client, GripMasterBanishKind.Cancel);
+                        }
                         else client.HandleGripMasterBanish(offer.WithKind(scenario == "commit-close" ? GripMasterBanishKind.Closed : GripMasterBanishKind.Cancel), 0);
                         Require(player.routine == null && player.moves == 0 && player.writes == before + 1 && player.CurrentInputState == PlayerInputState.NoMovement, "did not retire running grab once");
                         Require(!game.paused && camera.ManualControl == (scenario == "commit-camera"), "camera ownership lost on cancellation");
@@ -382,9 +434,16 @@ namespace EtgMultiplayer
                         Require(player.rawDuringRespawn[1] == (scenario == "commit-writer" ? PlayerInputState.NoInput : PlayerInputState.NoMovement), "owned setter wrote raw AllInput");
                         if (player.otherPlayer != null) Require(player.otherPlayer.writes == 2 && player.otherPlayer.CurrentInputState == PlayerInputState.AllInput, "unowned player unlock suppressed");
                         Require(camera.ManualControl == (scenario == "commit-manual") && (!camera.ManualControl || camera.OverridePosition.x == 11), "initial camera not restored");
-                        Receive(client, host, GripMasterBanishKind.Applied);
+                        Require(EscapeWorldProjectiles(origin, PlayerController.EscapeSealedRoomStyle.GRIP_MASTER).Count == 0,
+                            "client selected authoritative projectiles");
+                        var applied = Receive(client, host, GripMasterBanishKind.Applied);
                         Require(behavior.m_sentPlayerBack, "missing Applied");
                         host.TickGripMasterBanish();
+                        if (scenario == "commit-replay")
+                        {
+                            host.HandleGripMasterBanish(applied, mySlot);
+                            host.TickGripMasterBanish();
+                        }
                         Receive(host, client, GripMasterBanishKind.Closed);
                     }
                     Require(!game.paused && player.visible && player.hand && player.gun, "respawn cleanup");
@@ -404,6 +463,10 @@ namespace EtgMultiplayer
                     scenario == "raw-lock" || scenario == "commit-writer" ? PlayerInputState.NoInput : PlayerInputState.NoMovement;
                 Require(player.CurrentInputState == expected && player.overrides.Count == 0, "lost input owner: expected " + expected + ", got " + player.CurrentInputState);
             }
+            int expectedDeaths = behavior.m_sentPlayerBack && scenario != "commit-occupied" ? 1 : 0;
+            Require(firstShot.deaths == expectedDeaths && secondShot.deaths == expectedDeaths,
+                "origin projectile deaths: expected " + expectedDeaths + " each, got " + firstShot.deaths + "," + secondShot.deaths);
+            Require(arrival.deaths == 0 && unrelated.deaths == 0, "cleared outside the origin");
             before = player.writes;
             client.HandleGripMasterBanish(offer.WithKind(GripMasterBanishKind.Closed), 0);
             client.HandleGripMasterBanish(offer.WithKind(GripMasterBanishKind.Closed), 0);
