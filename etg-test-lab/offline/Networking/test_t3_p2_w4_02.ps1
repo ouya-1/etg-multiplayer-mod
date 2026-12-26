@@ -284,7 +284,7 @@ $fixture = @'
         return new dfLabel{name=n,IsVisible=true};
     }
     void BeforeSlots() {Check(steamBoardCache.Notice!=null && !steamBoardCache.Notice.IsVisible && !steamBoardCache.HasSlots,"notice before buttons and slot allocation");}
-    dfButton CreateNetworkMenuButton(string n,Action onClick){BeforeSlots();return new dfButton{Click=onClick};}
+    dfButton CreateNetworkMenuButton(string n,Action onClick){BeforeSlots();return new dfButton{Click=onClick,IsEnabled=true};}
     void EnsureMidRunJoinButton(){BeforeSlots();} void EnsureRuleCard(){BeforeSlots();}
     static void LobbyShowFrame(LobbyFrame f,bool v) {f.Fill.IsVisible=v;}
     dfTextureSprite LobbyImage(dfPanel p,string n,object tex,int color){return new dfTextureSprite{name=n};}
@@ -318,8 +318,31 @@ $fixture = @'
         hosting=SteamHasLobby=UsesUdpTransport=cfgDebugFakeJoin.Value=true;
         steamLobby.CurrentLobbyId="42";boundPort=1234;
         steamBridgeState.steamRosterMembers.Add(new SteamRosterMember{Name="Host",IsOwner=true,IsSelf=true});
+        foyerLanScanned=true;
+        Refresh(KeyCode.None,"Steam+LAN · Room 42 · --:1234  1/4 · Mid-Run:OFF","OPEN SEAT",true);
+        bool hybridLanEnabled=networkLanCopyButton.IsEnabled;
+        Check(networkSteamCopyButton.IsEnabled,"room ID available without local IPv4");
+        networkSteamCopyButton.Click();
+        Check(ClipboardBridge.Text=="42","room ID copied without local IPv4");
+        SteamHasLobby=false;
+        Refresh(KeyCode.None,"LAN --:1234  0/4 · Mid-Run:OFF","OPEN SEAT",true);
+        Check(!hybridLanEnabled && !networkSteamCopyButton.IsEnabled,
+            "no local IPv4: hybrid LAN enabled="+hybridLanEnabled+", LAN host enabled="+networkSteamCopyButton.IsEnabled);
+        hosting=false;IsClient=true;ipField="server";
+        TickSteamBoardPage(this);
+        Check(networkSteamCopyButton.IsEnabled,"guest uses the host address without a local IPv4");
+        networkSteamCopyButton.Click();
+        Check(ClipboardBridge.Text=="server","guest copies the remote host");
+        hosting=true;IsClient=false;
+        TickSteamBoardPage(this);
+        Check(!networkSteamCopyButton.IsEnabled,"host still has no local address");
+        foyerLanScanned=false;
+        TickSteamBoardPage(this);
+        Check(networkSteamCopyButton.IsEnabled,"LAN host copy available after address discovery");
+        SteamHasLobby=true;
         const string hybrid="Steam+LAN · Room 42 · lan-a:1234  ";
         Refresh(KeyCode.F7,hybrid+"2/4 · Mid-Run:OFF","PLAYER",true);
+        Check(networkLanCopyButton.IsEnabled,"hybrid LAN copy available after address discovery");
         Check(steamBoardCache.NameAt(1).Text=="GUEST 1" && networkLanSwitchButton.IsVisible,"preview and NIC available immediately");
         Refresh(KeyCode.F8,hybrid+"1/4 · Mid-Run:OFF","OPEN SEAT",true);
         networkSteamCopyButton.Click();
