@@ -35,19 +35,25 @@ namespace EtgMultiplayer
                     return null;
             }
             if (host.Length == 0 || port <= 0 || port > 65535) return null;
+            bool hasLetter = false;
+            foreach (char character in host)
+                if (char.IsLetter(character)) { hasLetter = true; break; }
             IPAddress address;
-            if (IPAddress.TryParse(host, out address))
+            string[] parts = host.Split('.');
+            if (!hasLetter && parts.Length == 4)
+            {
+                // IPAddress.TryParse interprets zero-padded octets as octal.
+                byte[] octets = new byte[4];
+                for (int i = 0; i < parts.Length; i++)
+                    if (!byte.TryParse(parts[i], NumberStyles.None, CultureInfo.InvariantCulture, out octets[i]))
+                        return null;
+                address = new IPAddress(octets);
+            }
+            else if (IPAddress.TryParse(host, out address))
             {
                 if (address.AddressFamily != AddressFamily.InterNetwork) return null;
             }
-            else
-            {
-                if (host.Length > 254 || Uri.CheckHostName(host) != UriHostNameType.Dns) return null;
-                bool hasLetter = false;
-                foreach (char character in host)
-                    if (char.IsLetter(character)) { hasLetter = true; break; }
-                if (!hasLetter) return null;
-            }
+            else if (!hasLetter || host.Length > 254 || Uri.CheckHostName(host) != UriHostNameType.Dns) return null;
             return new UdpConnectTarget(value, host, port, address);
         }
 
