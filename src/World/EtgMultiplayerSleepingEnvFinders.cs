@@ -238,38 +238,9 @@ namespace EtgMultiplayer
 
         private static void FindSleepingSimpleSecretSwitchPostfix(int id, Vector2 position, ref SimpleSecretRoomTrigger __result)
         {
-            EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || !plugin.sessionStarted || __result != null) return;
-            bool hostWake = MasteryHiddenFloorRules.ShouldWakeSleepingTargetOnHost(
-                !plugin.IsClient && plugin.hosting, plugin.sessionStarted, __result != null);
-            if (!hostWake && !plugin.IsClient) return;
-            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
-            if (gm == null || gm.Dungeon == null || gm.Dungeon.data == null) return;
-            SimpleSecretRoomTrigger nearest = null;
-            float best = 4f;
-            SimpleSecretRoomTrigger[] switches = HiddenFloorCandidates<SimpleSecretRoomTrigger>();
-            for (int i = 0; i < switches.Length; i++)
-            {
-                SimpleSecretRoomTrigger sw = switches[i];
-                if (sw == null || !sw.gameObject.scene.IsValid()) continue;
-                if (EnvironmentId(EnvironmentTrap, sw) == id)
-                {
-                    nearest = sw;
-                    break;
-                }
-                float sq = ((Vector2)sw.transform.position - position).sqrMagnitude;
-                if (sq <= best)
-                {
-                    best = sq;
-                    nearest = sw;
-                }
-            }
-            if (nearest != null)
-            {
-                if (hostWake)
-                    plugin.WakeHiddenFloorRoom(ResolveHiddenFloorRoom(nearest, gm.Dungeon), nearest.transform);
-                __result = nearest;
-            }
+            // Only a live host or client lookup can return a sleeping switch.
+            if (__result == null || __result.gameObject.activeInHierarchy || Instance.IsClient) return;
+            Instance.WakeHiddenFloorRoom(ResolveHiddenFloorRoom(__result, GameManager.Instance.Dungeon), __result.transform);
         }
 
         private static void FindSleepingBabyDragunJailPostfix(int id, Vector2 position, ref BabyDragunJailController __result)

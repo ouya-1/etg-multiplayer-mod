@@ -305,7 +305,9 @@ namespace EtgMultiplayer
         private static SimpleSecretRoomTrigger FindSimpleSecretSwitch(int id, Vector2 position)
         {
             if (!EnsureExtraTrapLookupCache()) return null;
-            return ExtraTrapLookupCache.Find(ExtraTrapLookupCache.SimpleSecretSwitches, id, position, 4f, false, extraTrapNetworkId);
+            EtgMultiplayerPlugin plugin = Instance;
+            bool includeSleeping = plugin != null && plugin.sessionStarted && (plugin.IsClient || plugin.hosting);
+            return ExtraTrapLookupCache.Find(ExtraTrapLookupCache.SimpleSecretSwitches, id, position, 4f, includeSleeping, extraTrapNetworkId);
         }
 
         private static bool ApplySimpleSecretSwitch(SimpleSecretRoomTrigger sw)
