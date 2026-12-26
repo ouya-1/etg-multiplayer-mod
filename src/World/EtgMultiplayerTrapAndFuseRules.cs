@@ -59,7 +59,7 @@ namespace EtgMultiplayer
 
         internal static byte EncodeBrazierFlipVector(float dx, float dy)
         {
-            if (Math.Abs(dx) >= Math.Abs(dy))
+            if (Math.Abs(dx) > Math.Abs(dy))
                 return dx >= 0f ? BrazierActionFlipEast : BrazierActionFlipWest;
             return dy >= 0f ? BrazierActionFlipNorth : BrazierActionFlipSouth;
         }
