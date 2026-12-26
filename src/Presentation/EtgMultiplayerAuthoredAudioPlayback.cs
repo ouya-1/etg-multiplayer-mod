@@ -777,6 +777,7 @@ namespace EtgMultiplayer
             }
             // A gun lease can first appear as a duck (Site 6) frame, which owns no object; the
             // first gun frame of that same tenure upgrades the entry to a registered emitter.
+            // A rejected registration must leave the manager's outstanding Lower on this lease.
             if (emitter.gameObject == null && frame.Site != 6
                 && (frame.Kind == AuthoredAudioDeliveryWire.Event || frame.Kind == AuthoredAudioDeliveryWire.Switch))
             {
@@ -784,13 +785,15 @@ namespace EtgMultiplayer
                     >= AuthoredAudioPlaybackEmitterLimit)
                     return RecoverAuthoredAudioPlayback(host, stream, frame, packet, held);
                 emitter.gameObject = new GameObject("EtgmAudio_" + stream + "_" + frame.EmitterLease);
-                emitter.site = frame.Site;
                 emitter.registrationAttempted = true;
                 if (AkSoundEngine.RegisterGameObj(emitter.gameObject) != AKRESULT.AK_Success)
                 {
-                    QueueAuthoredAudioPlaybackCleanup(frame.EmitterLease, emitter);
+                    emitter.registrationAttempted = false;
+                    UnityEngine.Object.Destroy(emitter.gameObject);
+                    emitter.gameObject = null;
                     return RecoverAuthoredAudioPlayback(host, stream, frame, packet, held);
                 }
+                emitter.site = frame.Site;
                 emitter.registered = true;
                 host.Mark(emitter.gameObject, true);
             }
@@ -1108,13 +1111,15 @@ namespace EtgMultiplayer
                 {
                     if (host.UplinkTotal() >= AuthoredAudioPlaybackEmitterLimit) return false;
                     emitter.gameObject = new GameObject("EtgmAudioUp_" + slot + "_" + frame.EmitterLease);
-                    emitter.site = frame.Site;
                     emitter.registrationAttempted = true;
                     if (AkSoundEngine.RegisterGameObj(emitter.gameObject) != AKRESULT.AK_Success)
                     {
-                        QueueAuthoredAudioUplinkCleanup(lane, frame.EmitterLease, emitter);
+                        emitter.registrationAttempted = false;
+                        UnityEngine.Object.Destroy(emitter.gameObject);
+                        emitter.gameObject = null;
                         return false;
                     }
+                    emitter.site = frame.Site;
                     emitter.registered = true;
                     host.Mark(emitter.gameObject, true);
                 }
