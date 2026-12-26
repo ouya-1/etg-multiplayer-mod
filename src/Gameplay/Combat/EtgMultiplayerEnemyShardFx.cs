@@ -302,11 +302,11 @@ namespace EtgMultiplayer
             if (owner == null) return -1;
             AIActor actor = ShardOwnerActor(owner);
             if (actor == null || actor.gameObject == null) return -1;
-            int instance = actor.gameObject.GetInstanceID();
-            ushort wireId;
-            if (shardDeathWireIds.TryGetValue(instance, out wireId)) return wireId;
+            // OnDeath 可早于本次死亡登记，复用的实例号此时仍指向上一具身体。
             int resolved = EnemyIdForActor(actor);
-            return resolved >= 0 && resolved <= UInt16.MaxValue ? resolved : -1;
+            if (resolved >= 0 && resolved <= UInt16.MaxValue) return resolved;
+            ushort wireId;
+            return shardDeathWireIds.TryGetValue(actor.gameObject.GetInstanceID(), out wireId) ? wireId : -1;
         }
 
         public static void ShardSpawnPrefix(SpawnShardsOnDeath __instance)
