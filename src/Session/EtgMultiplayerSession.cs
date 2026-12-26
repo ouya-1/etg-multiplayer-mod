@@ -1923,7 +1923,7 @@ namespace EtgMultiplayer
                 ClearSlotVitalsEquipment(slot);
                 ReleasePersonalLootSlot(slot);
                 statsTable.Remove(slot);
-                curseBySlot.Remove(slot);
+                if (curseBySlot.Remove(slot)) curseRevision++;
                 coopLives[slot] = new CoopLife { lifeRevision = GetCoopLife(slot).lifeRevision + 1u };
                 rescueSequences.Remove(slot);
                 finalReadyVitals.Remove(slot);
