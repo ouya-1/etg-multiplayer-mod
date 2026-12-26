@@ -35,3 +35,9 @@
 客机接管折叠桌使用时跳过了原版的放桌音效。现在发起者提交摆放请求后，在道具自身对象上调用一次 `Play_ITM_Folding_Table_Use_01`。主机、使用者不符和缺少桌子预制体时仍走原生逻辑。
 
 [离线回归](../../etg-test-lab/offline/Gameplay/test_t3_p3_w20_10.ps1) 在旧基线复现漏发，修复后核对了请求次数与落点、事件名、发送次数和对象。BuildOnly 与单并发 Core 通过。实机听感未验，未用 WINDOW。
+
+## [#3600 客机 Melted Rock 使用音效](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/3600)（2026-12-26）
+
+房内有尸体时，客机接管使用会跳过原版的本地音效。现在每次提交尸爆请求后，向道具自身发送一次 `Play_OBJ_dead_again_01`。主机与空房放行原生逻辑。#6 的远端爆炸声仍待核实。
+
+[R29-B](../../etg-test-lab/offline/Gameplay/test_r29_b_playerexplosiondam.ps1) 在旧版四次使用均复现漏发。修复后核对了事件名、调用次数、发声对象、原生放行和重复回执。共用夹具的 R32-C、BuildOnly 与单并发 Core 通过。实机听感未验，未用 WINDOW。

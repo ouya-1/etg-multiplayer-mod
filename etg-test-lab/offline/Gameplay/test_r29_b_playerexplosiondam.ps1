@@ -160,6 +160,16 @@ public class tk2dBaseSprite {public Vector2 WorldCenter;}
 static class StaticReferenceManager {public static List<GameObject> AllCorpses = new List<GameObject>();}
 static class SpawnManager {public static int despawns;public static void Despawn(GameObject g){despawns++;}}
 enum CustomSynergyType {CORPSE_EXPLOSHOOT,CRISIS_ROCK}
+static class AkSoundEngine {
+    public static int calls;
+    public static string lastEvent;
+    public static GameObject lastTarget;
+    public static void PostEvent(string name, GameObject target){
+        calls++;
+        lastEvent = name;
+        lastTarget = target;
+    }
+}
 public class PlayerItem {
     public int PickupObjectId=403,numberOfUses=3,CurrentRoomCooldown;
     public float CurrentTimeCooldown,CurrentDamageCooldown;
@@ -414,7 +424,7 @@ Span $receive '            bool ackPending = false;' '                // A first
     readonly Dictionary<int,DrillTransitionContext> drillClientRooms=new Dictionary<int,DrillTransitionContext>();
     const byte TeleporterDestinationMask=15,TeleporterRoom=1;
     byte pendingTeleporterResult;
-    readonly CorpseExplodeActiveItem template=new CorpseExplodeActiveItem();
+    readonly CorpseExplodeActiveItem template=new CorpseExplodeActiveItem { gameObject = new GameObject() };
     byte[] answer,request,receipt,fx;
     int sends; bool throwFx,revive;
     PlayerItem ReadActiveItem(int item){return item==403?template:null;}
@@ -599,7 +609,10 @@ Span $receive '            bool ackPending = false;' '                // A first
         Instance=this;
         var player=GameManager.Instance.PrimaryPlayer;
         if(!player.activeItems.Contains(template))player.activeItems.Add(template);
+        int sounds = AkSoundEngine.calls;
         Check(!ActiveItemCorpseBlastPrefix(template,player),"submitted from local registry");
+        Check(AkSoundEngine.calls == sounds + 1 && AkSoundEngine.lastEvent == "Play_OBJ_dead_again_01"
+            && AkSoundEngine.lastTarget == template.gameObject,"corpse blast plays once on the initiating item");
         template.numberOfUses--;template.CurrentDamageCooldown=120;template.CurrentRoomCooldown=3;template.CurrentTimeCooldown=8;
         ActiveItemUsePostfix(template,false);
         return request;
@@ -616,7 +629,12 @@ Span $receive '            bool ackPending = false;' '                // A first
         var list=StaticReferenceManager.AllCorpses;list.Clear();
         GameObject other=Corpse(new RoomHandler()),missing=new GameObject();
         list.Add(other);list.Add(Corpse(player.CurrentRoom));list.Add(missing);
+        Instance = h;
+        int sounds = AkSoundEngine.calls;
+        Check(ActiveItemCorpseBlastPrefix(h.template,player) && AkSoundEngine.calls == sounds,
+            "host keeps native corpse blast sound");
         byte[] ra=a.Press(),rb=b.Press();
+        sounds = AkSoundEngine.calls;
         Check(ra[26]==1 && rb[26]==1 && ra[5]==1 && rb[5]==2 && ra[12]==rb[12],"same ordinal, distinct origins");
         byte[] win=h.Apply(ra);var delayed=Exploder.last;
         Check(win[5]==ActiveItemResultExecuted && win[25]==1 && list.Count==2 && list[0]==other && list[1]==missing
@@ -640,10 +658,12 @@ Span $receive '            bool ackPending = false;' '                // A first
             && b.template.numberOfUses==3 && b.activeEffectsState.activeItemPending.Count==0 && b.receipt[6]==3,"loser cooldown restored");
         Instance=b;
         Check(ActiveItemCorpseBlastPrefix(b.template,player),"local no-target keeps native path");
+        Check(AkSoundEngine.calls == sounds,"settlement and empty room do not add a use sound");
         list.Add(Corpse(player.CurrentRoom));
         Check(h.Apply(rb)==lose && list.Count==3 && h.sends==1,"same request replays rejection after new corpse");
         b.template.CurrentDamageCooldown=45;b.Receive(lose);
         Check(b.template.CurrentDamageCooldown==45 && b.activeEffectsState.activeItemAnswerReacks==1,"duplicate cannot refund again");
+        Check(AkSoundEngine.calls == sounds,"duplicate result cannot replay the use sound");
         b.template.CurrentDamageCooldown=0;
         byte[] next=b.Press();
         h.throwFx=true;
