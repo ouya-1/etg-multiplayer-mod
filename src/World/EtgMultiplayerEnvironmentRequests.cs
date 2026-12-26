@@ -952,6 +952,14 @@ namespace EtgMultiplayer
         private void ApplyEnvironmentTrapRequest(int id, int slot, uint txn, PeerHandle source, Vector2 position,
             byte direction, byte[] packet, bool retryOnIndexMiss)
         {
+            // A retired one-shot trap must not redirect a late request to its nearest neighbor.
+            EnvironmentState known;
+            environmentState.environmentStates.TryGetValue(id, out known);
+            if (known != null && known.kind == EnvironmentTrap && known.terminalTrigger)
+            {
+                SendEnvironmentAck(source, EnvironmentAckApplied, txn, id, 0f);
+                return;
+            }
             float lookupRefreshAt = trapIndexRefreshAt;
             bool wakeSleeping = MasteryHiddenFloorRules.ShouldWakeSleepingTargetOnHost(!IsClient && hosting, sessionStarted, false);
             bool isBreak;
@@ -980,9 +988,8 @@ namespace EtgMultiplayer
             }
             if (target == null)
             {
-                EnvironmentState known;
                 if (retryOnIndexMiss && lookupRefreshAt == trapIndexRefreshAt && trapIndexDungeon != null
-                    && (!environmentState.environmentStates.TryGetValue(id, out known) || !known.destroyed)) return;
+                    && (known == null || !known.destroyed)) return;
                 ReplyEnvironmentTerminalState(id, txn, source);
                 return;
             }
@@ -1013,13 +1020,11 @@ namespace EtgMultiplayer
                 if (trap != null)
                 {
                     // Ready may already have been restored after an independent host trigger.
-                    EnvironmentState last;
                     if (!(trap is ProjectileTrapController) || trap.triggerMethod == BasicTrapController.TriggerMethod.Timer
-                        || !environmentState.environmentStates.TryGetValue(id, out last)
-                        || ModuleRequestIsCurrent(last.revision, packet)) trap.Trigger();
+                        || known == null || ModuleRequestIsCurrent(known.revision, packet)) trap.Trigger();
                     else if (packet[27] == 1)
                     {
-                        SendEnvironmentAck(source, EnvironmentAckApplied, txn, id, 0f, moduleRevision: last.revision);
+                        SendEnvironmentAck(source, EnvironmentAckApplied, txn, id, 0f, moduleRevision: known.revision);
                         return;
                     }
                 }
