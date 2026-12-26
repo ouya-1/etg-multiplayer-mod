@@ -39,10 +39,11 @@ namespace EtgMultiplayer
             foreach (char character in host)
                 if (char.IsLetter(character)) { hasLetter = true; break; }
             IPAddress address;
-            string[] parts = host.Split('.');
-            if (!hasLetter && parts.Length == 4)
+            if (!hasLetter)
             {
-                // IPAddress.TryParse interprets zero-padded octets as octal.
+                // IPAddress.TryParse expands short addresses and reads padded octets as octal.
+                string[] parts = host.Split('.');
+                if (parts.Length != 4) return null;
                 byte[] octets = new byte[4];
                 for (int i = 0; i < parts.Length; i++)
                     if (!byte.TryParse(parts[i], NumberStyles.None, CultureInfo.InvariantCulture, out octets[i]))
@@ -53,7 +54,7 @@ namespace EtgMultiplayer
             {
                 if (address.AddressFamily != AddressFamily.InterNetwork) return null;
             }
-            else if (!hasLetter || host.Length > 254 || Uri.CheckHostName(host) != UriHostNameType.Dns) return null;
+            else if (host.Length > 254 || Uri.CheckHostName(host) != UriHostNameType.Dns) return null;
             return new UdpConnectTarget(value, host, port, address);
         }
 

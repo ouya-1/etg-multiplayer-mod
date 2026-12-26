@@ -651,6 +651,14 @@ $fixture = @'
             "bad host","bad..host","999.0.0.1:80","127.0.0.1:0","127.0.0.1:99999","::1","[::1]:7777","steam:76561198000000001"})
             Check(UdpConnectTarget.Parse(invalid,7777)==null,"invalid target: "+invalid);
         Check(UdpConnectTarget.Parse("127.0.0.1",7777).Endpoint.ToString()=="127.0.0.1:7777","IPv4 default port");
+        foreach (string input in new[]{"192.168.1:9000", "192.168", "7777"})
+        {
+            var incomplete = new EtgMultiplayerPlugin();
+            incomplete.Cli(new[]{"-etgm-connect", input}, 0);
+            incomplete.ApplyPendingConnectTarget();
+            Check(incomplete.udpTransport.last == null && incomplete.waiting == null && incomplete.events.Count == 0
+                && incomplete.ipField == "127.0.0.1", "incomplete CLI address " + input + " became " + incomplete.udpTransport.last);
+        }
         var padded = new EtgMultiplayerPlugin();
         padded.Cli(new[]{"-etgm-connect","192.168.001.010:9000"},0);
         padded.ApplyPendingConnectTarget();
