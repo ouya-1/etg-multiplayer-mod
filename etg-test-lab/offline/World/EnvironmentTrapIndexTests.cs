@@ -70,7 +70,14 @@ namespace EtgMultiplayer
             public bool trapDeferredToExternalQueue;
         }
 
-        private sealed class EnvironmentState { public bool destroyed; }
+        private sealed class EnvironmentState
+        {
+            public int id;
+            public byte kind;
+            public Vector2 position;
+            public uint revision;
+            public bool destroyed, terminalTrigger;
+        }
         private sealed class Peer { public bool hasPos; public Vector3 netPos; }
         private readonly Dictionary<int, EnvironmentState> environmentStates = new Dictionary<int, EnvironmentState>();
         private readonly Dictionary<int, Peer> remotePlayers = new Dictionary<int, Peer>();
@@ -198,7 +205,14 @@ namespace EtgMultiplayer
             publishedBrazierAction = action;
             publishedBrazierTerminal = terminal;
         }
-        private static void TryStartHostAlarmMushroom(AlarmMushroom target) { throw new NotSupportedException(); }
+        private AlarmMushroom startedAlarm;
+        private int alarmPublications;
+        private void TryStartHostAlarmMushroom(AlarmMushroom target) { startedAlarm = target; }
+        private void PublishEnvironmentState(EnvironmentState state, byte status)
+        {
+            if (state.kind != EnvironmentTrap || status != EnvironmentTriggered) throw new NotSupportedException();
+            alarmPublications++;
+        }
         private void PublishSimpleSecretSwitch(SimpleSecretRoomTrigger target) { secretPublications++; }
         private bool replayingTrap = false;
         private int doorPublications;
@@ -271,6 +285,34 @@ namespace EtgMultiplayer
             Time.unscaledTime += EnvironmentRequestTotalTimeout;
             Check(host.ApplyAdmittedTrapRequest(expired) && host.lastAck == EnvironmentAckUnknown
                 && host.testLedger.StatusOf(expired.txn) == EnvironmentAckUnknown, "expired miss leaves no permanent busy ledger row");
+        }
+
+        private static void TestLateAlarmRequest()
+        {
+            Scene scene = NewTrapFloor();
+            var root = new GameObject { scene = scene };
+            scene.Roots.Add(root);
+            var original = SpawnTrap<AlarmMushroom>(root, 501, 40f);
+            var neighbor = SpawnTrap<AlarmMushroom>(root, 502, 41f);
+            var client = new EtgMultiplayerPlugin { IsClient = true, hosting = false };
+            var host = new EtgMultiplayerPlugin();
+            host.remotePlayers[2] = new Peer { hasPos = true, netPos = original.transform.position };
+            client.SendEnvironmentTrapRequest(original);
+            var late = client.dispatched[0];
+            host.PublishAlarmMushroomTriggered(original);
+            root.Children.Remove(original);
+            Time.unscaledTime += 3f;
+
+            bool done = host.ApplyAdmittedTrapRequest(late);
+            Check(done && host.lastAck == EnvironmentAckApplied && host.testLedger.StatusOf(late.txn) == EnvironmentAckApplied
+                && host.replies == 1 && host.startedAlarm == null && host.alarmPublications == 1,
+                String.Format("retired alarm: done={0} ack={1} startedNeighbor={2}", done, host.lastAck, host.startedAlarm == neighbor));
+
+            host.startedAlarm = null;
+            var direct = TrapRequest(502, 41f);
+            direct.packet = host.BuildEnvironmentTrapRequestPacket(502, new Vector2(41f, 0f), direct.txn);
+            Check(host.ApplyAdmittedTrapRequest(direct) && host.startedAlarm == neighbor && host.lastAck == EnvironmentAckApplied,
+                "the adjacent alarm still starts on its own request");
         }
 
         private static void TestMineCartRequestWithoutMovers()
@@ -885,6 +927,7 @@ namespace EtgMultiplayer
             Check(FindMineCartSwitch(104, new Vector2()) == lastMine && FindCrushDoor(103, new Vector2()) == firstDoor,
                 "same ID still resolves to a surviving active candidate");
             TestHostTrapRefresh();
+            TestLateAlarmRequest();
             TestNewMineCartSwitchNearCachedSwitch();
             TestMineCartRequestWithoutMovers();
             TestMineCartVolley();

@@ -8,13 +8,10 @@ $c1Options = [Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default.WithLan
 # Keep the extracted product methods unchanged; take their new predicates from production.
 function Add-C1FloorTrapInputs([string[]]$Texts, [string]$SourceRoot) {
     $basic = 'public class BasicTrapController : BraveBehaviour {'
-    $state = 'private sealed class EnvironmentState { public bool destroyed; }'
-    if (@($Texts | Where-Object { $_.Contains($basic) }).Count -ne 1 -or
-        @($Texts | Where-Object { $_.Contains($state) }).Count -ne 1) { throw 'Missing or ambiguous floor trap fixture units' }
+    if (@($Texts | Where-Object { $_.Contains($basic) }).Count -ne 1) { throw 'Missing or ambiguous floor trap fixture unit' }
     foreach ($unit in $Texts) {
         $unit.Replace($basic, 'public class ProjectileTrapController : BasicTrapController {} ' + $basic +
-            ' public enum TriggerMethod { Timer, Other } public TriggerMethod triggerMethod; public bool triggerOnBlank; public UnityEngine.Vector2 CenterPoint() { return transform.position; }').Replace($state,
-            'private sealed class EnvironmentState { public bool destroyed; public uint revision; }')
+            ' public enum TriggerMethod { Timer, Other } public TriggerMethod triggerMethod; public bool triggerOnBlank; public UnityEngine.Vector2 CenterPoint() { return transform.position; }')
     }
     $requests = [IO.File]::ReadAllText((Get-C1Source $SourceRoot 'EtgMultiplayerEnvironmentRequests.cs'))
     $hooks = [IO.File]::ReadAllText((Get-C1Source $SourceRoot 'EtgMultiplayerEnvironmentNativeHooks.cs'))
@@ -32,7 +29,8 @@ function Add-C1FloorTrapInputs([string[]]$Texts, [string]$SourceRoot) {
             'TickEnvironmentRequests','TickEnvironmentSends','ClassifyEnvironmentRequest','HandleEnvironmentAck',
             'TryDecodeMineCartSwitchDirection','TryDecodeInvisibleBridgeGeneration')
         Get-C1Members $hooks @('MineCartSwitchCollisionPrefix','InteractableDoorIsOpen','InteractableDoorCanOpen','InteractableDoorInteractPrefix')
-        Get-C1Members $scene @('FindSimpleSecretSwitch','ApplySimpleSecretSwitch','FindInteractableDoor','HasExactComplexTriggerOrBridge','HasExactSceneTrap')
+        Get-C1Members $scene @('FindSimpleSecretSwitch','ApplySimpleSecretSwitch','FindInteractableDoor','HasExactComplexTriggerOrBridge','HasExactSceneTrap',
+            'PublishAlarmMushroomTriggered')
         Get-C1Members $environment @('MsgEnvironmentState','EnvironmentTrapRequest','ResolveEnvironmentTransaction','EnvironmentAlive',
             'EnvironmentChest','EnvironmentTriggered','ClientEnvironmentRequest','EnvironmentSendBurst','EnvironmentSendRatePerSecond',
             'PendingEnvironmentSendsCapacity','EnvironmentRequestRetryInterval','EnvironmentRequestWait','EnvironmentRequestResend',

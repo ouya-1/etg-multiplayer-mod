@@ -35,7 +35,7 @@ $members = @(
     Project $requests 'BuildEnvironmentTrapRequestPacket'
     Project ($environment+'SceneObjects') 'ApplyBrazierFlip ApplyBrazierBreak PublishBrazierState'
     Project $views 'PublishEnvironmentState BuildEnvironmentStatePacket'
-    Project $ports 'FindInvisibleBridge TryStartCrushDoor PublishTrapTriggered TryBurstFlamePipe PublishFlamePipeBurst TryStartHostAlarmMushroom AdvanceHostInvisibleBridge'
+    Project $ports 'FindInvisibleBridge TryStartCrushDoor PublishTrapTriggered TryBurstFlamePipe PublishFlamePipeBurst AdvanceHostInvisibleBridge'
     Project $ports 'IsNpcPersonalVariantPacket SettleChestKey LogChestDiagThrottled CompleteBigShotgun CompleteNpcPersonalVariant ApplyModuleRevisionAck ApplyChestAcquisition ClearPredictedCheeseEat RecordKnownUnknownBreakable ReplayRejectedModuleTrigger EnvironmentLogThrottled'
     Project 'World/EtgMultiplayerChestPreview' 'EnvironmentChestPreview'
     Project $ports 'HandleChestPreviewAck'
@@ -172,6 +172,7 @@ public class EtgMultiplayerPlugin {
     void SendSellPitSnapshot(EnvironmentState state,byte[] packet) { throw new Exception(); }
     bool IsChestCarrySourceTerminal(int id) { throw new Exception(); }
     byte ReplyEnvironmentTerminalState(int id,uint txn,PeerHandle source) { throw new Exception(); }
+    void TryStartHostAlarmMushroom(AlarmMushroom target) { throw new NotSupportedException(); }
     bool ModuleRequestIsCurrent(uint revision,byte[] packet) { throw new Exception(); }
     bool ModuleBlankInRange(bool blank,float range) { throw new Exception(); }
     void PublishMineCartSwitchState(MineCartSwitch target,bool alternate) { throw new Exception(); }
