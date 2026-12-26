@@ -1229,25 +1229,19 @@ namespace EtgMultiplayer
                     }
                     finally { environmentState.replayQueue.EndTrapReplay(); }
                 }
-                ForgeCrushDoorController crushDoor = FindCrushDoor(id, position, lookupRefreshAt);
-                if (crushDoor != null)
-                {
-                    if (DiscardExpiredTrapReplay(id)) return false;
-                    try { environmentState.replayQueue.BeginTrapReplay(); return TryStartCrushDoor(crushDoor); }
-                    finally { environmentState.replayQueue.EndTrapReplay(); }
-                }
-                MineCartSwitch mineSwitch = FindMineCartSwitch(id, position, lookupRefreshAt);
+                // Hanging objects also send an index in this byte. Resolve them before decoding dedicated actions.
                 bool altState;
-                if (mineSwitch != null && TryDecodeMineCartSwitchDirection(packet[EnvironmentFlipDirectionOffset], out altState))
-                    return ApplyMineCartSwitchRoomState(mineSwitch, altState);
-                ForgeFlamePipeController flamePipe = FindFlamePipe(id, position, lookupRefreshAt);
-                if (flamePipe != null)
-                    return TryBurstFlamePipe(flamePipe, environmentState.environmentStates[id].flamePipeEndsAt - BraveTime.ScaledTimeSinceStartup);
-                BrazierController brazier = FindBrazier(id, position, lookupRefreshAt);
+                if (TryDecodeMineCartSwitchDirection(packet[EnvironmentFlipDirectionOffset], out altState))
+                {
+                    MineCartSwitch mineSwitch = FindMineCartSwitch(id, position, lookupRefreshAt);
+                    return mineSwitch != null && ApplyMineCartSwitchRoomState(mineSwitch, altState);
+                }
                 bool brazierBreak;
                 float bx, by;
-                if (brazier != null && TryDecodeBrazierAction(packet[EnvironmentFlipDirectionOffset], out brazierBreak, out bx, out by))
+                if (TryDecodeBrazierAction(packet[EnvironmentFlipDirectionOffset], out brazierBreak, out bx, out by))
                 {
+                    BrazierController brazier = FindBrazier(id, position, lookupRefreshAt);
+                    if (brazier == null) return false;
                     try
                     {
                         environmentState.replayQueue.BeginTrapReplay();
@@ -1255,6 +1249,16 @@ namespace EtgMultiplayer
                     }
                     finally { environmentState.replayQueue.EndTrapReplay(); }
                 }
+                ForgeCrushDoorController crushDoor = FindCrushDoor(id, position, lookupRefreshAt);
+                if (crushDoor != null)
+                {
+                    if (DiscardExpiredTrapReplay(id)) return false;
+                    try { environmentState.replayQueue.BeginTrapReplay(); return TryStartCrushDoor(crushDoor); }
+                    finally { environmentState.replayQueue.EndTrapReplay(); }
+                }
+                ForgeFlamePipeController flamePipe = FindFlamePipe(id, position, lookupRefreshAt);
+                if (flamePipe != null)
+                    return TryBurstFlamePipe(flamePipe, environmentState.environmentStates[id].flamePipeEndsAt - BraveTime.ScaledTimeSinceStartup);
                 AlarmMushroom alarm = FindAlarmMushroom(id, position, lookupRefreshAt);
                 if (alarm != null) return TryReplayAlarmMushroomVisuals(alarm);
                 SimpleSecretRoomTrigger secretSwitch = FindSimpleSecretSwitch(id, position);
