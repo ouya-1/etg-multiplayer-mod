@@ -2393,7 +2393,12 @@ namespace EtgMultiplayer
             internal float Scale(UnityEngine.Vector2 screen) { return PanelLayoutScale(screen); }
             internal void LayoutBrowser(LobbyLayout page, float right, UnityEngine.Vector2 screen, float s) { owner.LayoutBrowser(page, right, screen, s); }
             internal void UpdateBrowser() { owner.UpdateBrowser(); }
-            internal void LayoutBoard(LobbyLayout page, float right, UnityEngine.Vector2 screen, float s) { owner.LayoutSteamBoard(page, right, screen, s); }
+            internal void LayoutBoard(LobbyLayout page, float right, UnityEngine.Vector2 screen, float s)
+            {
+                var endpoint = owner.manualPeer.endpoint;
+                owner.lobbyPanelState.Presentation.ClientHostPort = endpoint == null ? 0 : endpoint.Port;
+                owner.LayoutSteamBoard(page, right, screen, s);
+            }
             internal void MatchLayer(dfControl menu) { owner.MatchMenuLayer(menu); }
         }
         private dfButton CreateChromeNavigationButton(string name, NetworkMenuView view)
