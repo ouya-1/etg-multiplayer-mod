@@ -376,13 +376,18 @@ namespace EtgMultiplayer
                 doorLockState.doorLockStateDuplicates++;
                 return false;
             }
-            if (IsClient) SendDoorLockRequest(doorClass, lockMode, DoorLockWire.WantKey, id, position);
-            else if (TryOpenSharedKeyLock(target, 0, id))
+            if (IsClient)
+            {
+                SendDoorLockRequest(doorClass, lockMode, DoorLockWire.WantKey, id, position);
+                return false;
+            }
+            if (TryOpenSharedKeyLock(target, 0, id))
             {
                 doorLockUnlocksApplied++;
                 PublishDoorState(doorClass, lockMode, DoorLockWire.StateUnlocked, id, position, 0, 0u, 0);
+                return false;
             }
-            return false;
+            return true;
         }
 
         public static bool DoorControllerUnlockPrefix(DungeonDoorController __instance)
