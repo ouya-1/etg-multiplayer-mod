@@ -2156,7 +2156,10 @@ namespace EtgMultiplayer
             PendingEnemyPose pose;
             if (!pendingEnemyPoses.TryGetValue(id, out pose)) return false;
             bool applied = false;
-            if (!state.hasSampleSeq || IsEnemySampleNewer(pose.seq, state.sampleSeq))
+            // 建体可能落在两次缓存清理之间，按回放时刻判断待定姿态是否仍有效。
+            if (Time.unscaledTime - pose.receivedAt > PendingEnemyPoseSeconds)
+                enemyPoseExpiries++;
+            else if (!state.hasSampleSeq || IsEnemySampleNewer(pose.seq, state.sampleSeq))
             {
                 state.lastPacket = pose.receivedAt;
                 state.flip = pose.flip;
