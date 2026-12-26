@@ -41,6 +41,12 @@
   4. `POST https://thunderstore.io/api/experimental/submission/submit/`：提交 `{"author_name": "ouya_1", "communities": ["enter-the-gungeon"], "community_categories": {"enter-the-gungeon": ["mods", "misc", "ai-generated"]}, "has_nsfw_content": false, "upload_uuid": "<uuid>"}`（注意分类必须写在 `community_categories` 字典内，不要用全局旧字段 `categories`）。
 - **上传后复核**：查询 `GET https://thunderstore.io/api/experimental/package/ouya_1/EtgMultiplayerMod/<Version>/`，确认 `is_active == true` 且主页 `https://thunderstore.io/c/enter-the-gungeon/p/ouya_1/EtgMultiplayerMod/` 正常。
 
+## 2026-12-26 v0.417.1正式发行
+
+- 覆盖自 `v0.417.0` 以来合入主线的全部 **80 余项边界深度修复**（`#3516`–`#3700`，212 个提交）：涵盖战斗/敌人形态与超时清理/枪巫双巫妖星空材质、道具/武器音效/双持副手蓄力/空响护符/逃生绳/地面液体离滩、全地牢机关精确目标路由与休眠查找、小地图与结算页/大厅昵称与挑战入口，以及客机下行静默防误断连、UDP 直连地址解析与大厅复制提示全场景修复。兼容代保持 **417 / wire255**（与 `v0.417.0` 底层互通，建议全员升级），tag `v0.417.1` 固定 `29e7a4f4c14fdda554befa60868b1ccaa9002286`。[发布说明（大白话版）](RELEASE-v0.417.1.md)。
+- 原生桥沿用 ABI 5 / `buildId=2026120301`；`EtgMultiplayerMod.dll` = `9,002,496` B，SHA256 `1082AF81827B25A49415B29259E9611D8D46DD49D060566818777D5CC927C771`；Harmony 静态校验 1,619 补丁点 / 2,710 补丁对 / 19,426 成员引用 0 错 0 警告；Core 离线套件 11/11 全通；`Build` 470 项、本地 `Verify` 462 项、下载回读 `Verify` 462 项均通过。
+- Gitea Release `id=85`（asset `228`/`229`/`230`）、GitHub Release `id=498813663`（asset `948402319`/`948402457`/`948402590`，脱敏提交 `42ec7f45`）、Thunderstore `ouya_1-EtgMultiplayerMod-0.417.1`（`is_active=true`；Thunderstore 包内 `CHANGELOG.md` 为 77,980 字符）三平台同步完成。
+
 ## 2026-12-26 v0.417.0正式发行
 
 - 覆盖自 `v0.416.0` 以来合入主线的全部 **6 项双人实机深度修复**（PR `#3515`，关闭 `#3509`–`#3514`）：客机连续打过去关抢在切层清场前锁存原装备快照、宝箱透视随从改走 `0x7D`/`0x85` subtype 26 向房主查询个人专属首件预览奖励、海绵清液由房主按 0.15s 节奏权威执行并消除客机刷屏请求、未同步大型可破坏物受击防编号/队列爆炸且同步后补结伤害方向、金币吸引与房主距离核验统一对齐碰撞体中心，以及 UDP 收包复用 IPv4 端点模板消除每包堆分配。兼容代升级至 **417 / wire255**（**不再与 `v0.416.0` 及更早版本互通**），tag `v0.417.0` 固定 `bfccafad4d375562f734c9ef269ea10c230fec38`。[发布说明（大白话版）](RELEASE-v0.417.0.md)。
