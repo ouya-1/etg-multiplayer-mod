@@ -2731,6 +2731,7 @@ namespace EtgMultiplayer
             for (int i = 0; i < gone.Count; i++)
             {
                 DropEnemyStatusVfx(gone[i]);
+                DropEnemyLaser(gone[i]);
                 DropReplicaBodyParts(gone[i]);
                 DropClientSpecialEnemyReplica(gone[i]);
                 RemoveEnemyState(gone[i]);
