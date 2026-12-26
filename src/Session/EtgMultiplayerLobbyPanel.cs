@@ -479,7 +479,10 @@ namespace EtgMultiplayer
                 string address = boardPort.SteamHasLobby ? boardPort.steamLobby.CurrentLobbyId
                     : boardPort.IsClient ? boardPort.ipField : boardPort.foyerLanAddresses.Count > 0 ? boardPort.foyerLanAddresses[boardPort.foyerLanIndex] + ":" + boardPort.boundPort : "";
                 if (address.Length > 0 && ClipboardBridge.SetText(address))
+                {
+                    boardPort.lobbyPanelState.lanCopyFeedbackUntil = 0f;
                     boardPort.steamBoardCopyFeedbackUntil = Time.unscaledTime + 2f;
+                }
             }));
             boardPort.networkLanCopyButton = boardPort.CreateNetworkMenuButton("EtgmLanCopy", delegate
             {
@@ -487,7 +490,10 @@ namespace EtgMultiplayer
                 boardPort.ScanFoyerLanAddresses();
                 string lanAddr = boardPort.foyerLanAddresses.Count > 0 ? boardPort.foyerLanAddresses[boardPort.foyerLanIndex] + ":" + boardPort.boundPort : "";
                 if (lanAddr.Length > 0 && ClipboardBridge.SetText(lanAddr))
+                {
+                    boardPort.steamBoardCopyFeedbackUntil = 0f;
                     boardPort.lobbyPanelState.lanCopyFeedbackUntil = Time.unscaledTime + 2f;
+                }
             });
             boardPort.networkLanCopyButton.IsVisible = false;
             boardPort.networkLanSwitchButton = boardPort.CreateNetworkMenuButton("EtgmLanSwitch", delegate

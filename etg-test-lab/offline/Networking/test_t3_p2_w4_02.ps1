@@ -153,7 +153,7 @@ struct Color { public static Color white; public static implicit operator Color(
 class Widget { public string name, Text; public bool IsVisible, IsEnabled, WordWrap, IsInteractive, CanFocus; public Vector2 Size; public Vector3 RelativePosition; public Color Color; }
 class dfLabel : Widget { public TextAlignment TextAlignment; public dfVerticalAlignment VerticalAlignment; }
 class dfTextureSprite : Widget {public object Texture;}
-class dfButton : Widget {}
+class dfButton : Widget { public Action Click; }
 class MainMenuFoyerController {}
 class dfPanel { public object gameObject {get {return this;}} public T AddControl<T>() where T:new(){return new T();} }
 struct Vector2 { public float y; public Vector2(float width,float height){y=height;} }
@@ -175,8 +175,16 @@ static class FoyerLobbyRules { public static bool FriendlyGoopDamageAllowed(int 
 class Texture2D { public static readonly object whiteTexture=new object(); }
 class UiTheme { public const int Border=1,SurfaceRaised=2,Sky=3,Brass=4,Surface=5,Line=6,Backdrop=7; public static int WithAlpha(int color,float alpha){return color;} }
 class LobbyFrame { public bool HasValue=true; public dfTextureSprite Fill=new dfTextureSprite(); }
-class ClipboardBridge { public static bool SetText(string s){return true;} }
-class Time { public const float unscaledTime=1; }
+class ClipboardBridge {
+    public static string Text;
+    public static bool Fail;
+    public static bool SetText(string text){
+        if(Fail) return false;
+        Text=text;
+        return true;
+    }
+}
+class Time { public static float unscaledTime=1; }
 namespace UnityEngine { class Object { public static void Destroy(object o){} } }
 '@
 $fixture = @'
@@ -241,7 +249,7 @@ $fixture = @'
         return new dfLabel{name=n,IsVisible=true};
     }
     void BeforeSlots() {Check(steamBoardCache.Notice!=null && !steamBoardCache.Notice.IsVisible && !steamBoardCache.HasSlots,"notice before buttons and slot allocation");}
-    dfButton CreateNetworkMenuButton(string n,Action onClick){BeforeSlots();return new dfButton();}
+    dfButton CreateNetworkMenuButton(string n,Action onClick){BeforeSlots();return new dfButton{Click=onClick};}
     void EnsureMidRunJoinButton(){BeforeSlots();} void EnsureRuleCard(){BeforeSlots();}
     static void LobbyShowFrame(LobbyFrame f,bool v) {f.Fill.IsVisible=v;}
     dfTextureSprite LobbyImage(dfPanel p,string n,object tex,int color){return new dfTextureSprite{name=n};}
@@ -279,6 +287,32 @@ $fixture = @'
         Refresh(KeyCode.F7,hybrid+"2/4 · Mid-Run:OFF","PLAYER",true);
         Check(steamBoardCache.NameAt(1).Text=="GUEST 1" && networkLanSwitchButton.IsVisible,"preview and NIC available immediately");
         Refresh(KeyCode.F8,hybrid+"1/4 · Mid-Run:OFF","OPEN SEAT",true);
+        networkSteamCopyButton.Click();
+        TickSteamBoardPage(this);
+        Check(ClipboardBridge.Text=="42" && networkSteamCopyButton.Text=="COPIED", "room id copied");
+        networkLanCopyButton.Click();
+        TickSteamBoardPage(this);
+        Check(ClipboardBridge.Text=="lan-a:1234" && networkLanCopyButton.Text=="LAN COPIED" && networkSteamCopyButton.Text=="COPY ROOM ID",
+            "LAN replaces room id: "+ClipboardBridge.Text+" / "+networkSteamCopyButton.Text+" / "+networkLanCopyButton.Text);
+        ClipboardBridge.Fail=true;
+        networkSteamCopyButton.Click();
+        TickSteamBoardPage(this);
+        Check(ClipboardBridge.Text=="lan-a:1234" && networkLanCopyButton.Text=="LAN COPIED" && networkSteamCopyButton.Text=="COPY ROOM ID",
+            "failed room copy preserves LAN feedback");
+        ClipboardBridge.Fail=false;
+        networkSteamCopyButton.Click();
+        TickSteamBoardPage(this);
+        Check(ClipboardBridge.Text=="42" && networkSteamCopyButton.Text=="COPIED" && networkLanCopyButton.Text=="COPY LAN IP",
+            "room id replaces LAN address");
+        ClipboardBridge.Fail=true;
+        networkLanCopyButton.Click();
+        TickSteamBoardPage(this);
+        Check(ClipboardBridge.Text=="42" && networkSteamCopyButton.Text=="COPIED" && networkLanCopyButton.Text=="COPY LAN IP",
+            "failed LAN copy preserves room feedback");
+        ClipboardBridge.Fail=false;
+        Time.unscaledTime+=2f;
+        TickSteamBoardPage(this);
+        Check(networkSteamCopyButton.Text=="COPY ROOM ID" && networkLanCopyButton.Text=="COPY LAN IP", "copy feedback expires");
         UsesUdpTransport=false;allowMidRunJoin=true;
         Refresh(KeyCode.F7,"ROOM 42  2/4 · Mid-Run:ON","PLAYER",true);
         cfgDebugFakeJoin.Value=false;
