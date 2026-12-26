@@ -18,6 +18,8 @@ $members = @(
     Source "F:$plugin.enemyFormState"
     Source "T:$plugin.EnemyFormDiagnosticBudgetCore"
     Source "F:$plugin.enemyFormDiagnosticBudget"
+    Source "M:$plugin.DiscardPendingEnemyUpdates(System.Int32)"
+    Source "M:$plugin.IsEnemyTombstoned(System.Int32)"
     foreach ($name in 'HandleEnemyForm','ApplyEnemyForm','TickEnemyFormClient','ClearEnemyForm','ApplyEnemyTerminal','ConfigureEnemyHitCollider') {
         (Get-TestMember -Index $index -TypeName $plugin -Kind Method -Name $name).Source
     }
@@ -85,6 +87,13 @@ namespace EtgMultiplayer {
         void TrackClientGunjurerSpin(int id, EnemyState state) {}
 
         readonly Dictionary<int, EnemyState> enemyStates = new Dictionary<int, EnemyState>();
+        readonly Dictionary<int, float> removedEnemyIds = new Dictionary<int, float>();
+        readonly HashSet<int> exactDeadEnemyIds = new HashSet<int>();
+        readonly HashSet<int> pendingToadieEvents = new HashSet<int>();
+        readonly HashSet<int> pendingEnemySpawnAt = new HashSet<int>();
+        readonly HashSet<int> pendingEnemyPoses = new HashSet<int>();
+        class HealthState { public readonly HashSet<int> enemyHealthPending = new HashSet<int>(); }
+        readonly HealthState enemyHealthState = new HealthState();
         void BindEnemyState(int id, EnemyState st) { enemyStates[id] = st; }
         AIActor Spawn(int id) {
             EnemyState st = new EnemyState { wireId = (ushort)id };
@@ -141,6 +150,25 @@ namespace EtgMultiplayer {
                 " pending=" + deferred.IsGone + "/" + deferred.specRigidbody.CollideWithOthers +
                 "/" + deferred.specRigidbody.enabled);
         }
+        void ExerciseRetirement() {
+            // Leave two slots for live births. Exercise both packet orders in one frame.
+            for (ushort id = 1; id <= 510; id++) Send(id, 1, true);
+            Send(511, 1, true);
+            DiscardPendingEnemyUpdates(511);
+            exactDeadEnemyIds.Add(511);
+            DiscardPendingEnemyUpdates(511);
+            Send(511, 1, true);
+            removedEnemyIds[512] = Time.unscaledTime;
+            Send(512, 1, true);
+            Send(513, 1, true);
+            Send(514, 1, true);
+            var first = Spawn(513);
+            var second = Spawn(514);
+            Check(first.IsGone && second.IsGone && enemyFormState.Received == 515 && enemyFormState.Unknown == 0,
+                "retired forms displaced live births: hidden=" + first.IsGone + "/" + second.IsGone +
+                " unknown=" + enemyFormState.Unknown);
+            Check(Spawn(1).IsGone && Spawn(510).IsGone, "retirement discarded another pending form");
+        }
         void Exercise() {
             Time.unscaledTime = 10f;
             Send(17, 255, false);
@@ -177,10 +205,13 @@ namespace EtgMultiplayer {
             ExerciseTerminal();
             ExerciseCollisionBeforeSnapshot();
         }
-        public static void Run() { new FormReceiver().Exercise(); }
+        public static void Run() {
+            new FormReceiver().Exercise();
+            new FormReceiver().ExerciseRetirement();
+        }
     }
 }
 "@
 Add-Type -TypeDefinition $fixture -CompilerOptions '/langversion:5','/nowarn:0649'
 [EtgMultiplayer.FormReceiver]::Run()
-'PASS enemy form receive, bind, sequence wrap, refresh, expiry, reset, terminal and pre-snapshot collision'
+'PASS enemy form receive, bind, sequence wrap, refresh, expiry, reset, terminal, pre-snapshot collision and retirement capacity'

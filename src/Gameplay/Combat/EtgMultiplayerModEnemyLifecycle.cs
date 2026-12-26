@@ -2390,6 +2390,7 @@ namespace EtgMultiplayer
             pendingEnemySpawnAt.Remove(id);
             pendingEnemyPoses.Remove(id);
             enemyHealthState.enemyHealthPending.Remove(id);
+            enemyFormState.Pending.Remove(id);
         }
 
         private void HandleEnemyRemove(byte[] data)

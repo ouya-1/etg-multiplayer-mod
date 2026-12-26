@@ -63,6 +63,8 @@ $driver = @'
     readonly HashSet<int> pendingToadieEvents = new HashSet<int>();
     readonly HashSet<int> pendingEnemySpawnAt = new HashSet<int>();
     readonly HashSet<int> pendingEnemyPoses = new HashSet<int>();
+    sealed class FormState { public readonly HashSet<int> Pending = new HashSet<int>(); }
+    readonly FormState enemyFormState = new FormState();
     sealed class EnemyState { public AIActor actor; public int floor; }
     readonly Dictionary<int, EnemyState> enemyStates = new Dictionary<int, EnemyState>();
     readonly HashSet<int> tombstones = new HashSet<int>();
