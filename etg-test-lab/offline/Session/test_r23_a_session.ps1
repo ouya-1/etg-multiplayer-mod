@@ -520,6 +520,13 @@ namespace EtgMultiplayer {
             priorHost.HandleSessionHello(prior,priorPeer.handle);
             Check(BitConverter.ToInt32(prior,60)==403&&priorHost.admitted==0
                 &&priorHost.protocolMismatchRejects==1,"C403 Hello rejected before admission");
+            byte[] previousRevision = BitConverter.GetBytes(WireProtocol.CompatibilityRevision - 1);
+            Array.Copy(previousRevision, 0, prior, 60, 4);
+            priorHost.HandleSessionHello(prior, priorPeer.handle);
+            Check(priorHost.admitted == 0 && priorHost.protocolMismatchRejects == 2, "previous Hello admitted");
+            byte[] previousAssignment = (byte[])assignment.Clone();
+            Array.Copy(previousRevision, 0, previousAssignment, 48, 4);
+            Check(!TeamEntryWire.Valid(previousAssignment, WireProtocol.Revision), "previous SlotAssign passed wire validation");
             Check(BitConverter.ToUInt64(offer,64)==BitConverter.ToUInt64(oldHello,64)
                 &&BitConverter.ToUInt64(offer,72)!=BitConverter.ToUInt64(oldHello,72),"online layout only");
             h.HandleSessionHello(oldHello,p.handle);

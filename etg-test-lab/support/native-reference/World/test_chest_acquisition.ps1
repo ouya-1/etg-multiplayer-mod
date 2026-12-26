@@ -28,6 +28,8 @@ $source = @(
     Get-T3Members EnvironmentSceneObjects 'OpenChestForClient ChestBecameMimic RemoteChestAcquisition
         remoteChestAcquisitions appliedChestAcquisitions ChestItemAcquisition ChestSynergyStarted'
     Get-T3Members ChestCarrySource EnvironmentChestCarried
+    Get-T3Members ChestPreview EnvironmentChestPreview
+    'void HandleChestPreviewAck(byte[] packet, uint txn) { throw new InvalidOperationException("unexpected chest preview"); }'
     Get-T3Members EnvironmentRequests 'RegisterEnvironmentRequest BuildEnvironmentRequestPacket SendEnvironmentAck HandleEnvironmentAck
         SendChestAcquisition ApplyChestAcquisition'
     Get-T3Members ChestRevival 'NativeCoopChestMode CoopChestTranspiler CoopChestModeTranspiler CoopChestModeForChest

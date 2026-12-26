@@ -596,7 +596,7 @@ Include-Members ShrineTransactions 'shrineTickActive ShrineDeliverySendsPerTick 
 Include-Members ShrineTransactions 'ShrineLease CaptureShrineLease ShrineNativeContextCurrent ShrineLeaseCurrent ShrineSettlementIdentityCurrent ShrineDeliveryTarget ShrineDelivery CaptureShrineAudience ShrineDeliveryTargetCurrent ShrineDeliveryCurrent FlushShrineDeliveries'
 Include-Members ShrineTransactions 'ShrineReplayEntry PendingShrineInteraction RollbackLocalShrine ReleaseShrineConversationLock ShrineHeldStateCurrent'
 Include-Members ShrineTransactions 'RetireShrineWork RefillShrineReplays QueueShrineReplay ShrineReplayDue'
-Include-Members WorldLoot 'WorldLootTailState worldLootTail bossRewardRooms adoptedSecretRooms SecretRoomSpawnRecord clientSecretRoomSpawns clientSweptSecretRooms convertedBossPedestals personalRewardRolls pendingRatChests ratChestDrops personalLootCounters personalLootTemplates'
+Include-Members WorldLoot 'WorldLootTailState worldLootTail bossRewardRooms adoptedSecretRooms SecretRoomSpawnRecord clientSecretRoomSpawns clientSweptSecretRooms convertedBossPedestals personalRewardRolls pendingRatChests previewedChests chestDrops personalLootCounters personalLootTemplates'
 Include-Members WorldLoot 'groundLootSweeps groundLootTracePath groundLootTraceLines groundLootTracePickups DebrisTriggerPostfix NoteCoinSource TickGroundLootSweep ClearWorldLootState pendingRoomClearDrops recentOwnerClears dispenserBottles DigBudget digBudgets'
 Include-Members ModLoggingShutdown 'TickLog DescribeDatagramLoss DescribePeerLinks'
 
@@ -1158,6 +1158,7 @@ $fixture += @'
         }
 
         struct Vector2 {} class Chest {} class PersonalLootTemplate {}
+        object clientChestPreview;
         class OwnerRoomClearDrop {} class OwnerRoomClear {} class EmptyBottleItem {}
         internal class PickupObject {
             public int PickupObjectId;
@@ -1209,7 +1210,11 @@ $fixture += @'
             IsClient = true; DebrisTriggerPostfix(d); TickGroundLootSweep();
             Check(clientScans == 1 && s.clientSecretRoomSweepTimer == .5f && s.triggeredGroundLootSeen.Count == 0, "client path");
             adoptedSecretRooms.Add(new RoomHandler()); clientSecretRoomSpawns.Add(new SecretRoomSpawnRecord());
+            clientChestPreview = new object();
+            previewedChests.Add(new Chest(), new PersonalLootTemplate());
+            chestDrops.Add(new PickupObject(), new PersonalLootTemplate());
             clientSweptSecretRooms.Add(new RoomHandler()); ClearWorldLootState(); ClearWorldLootState();
+            Check(clientChestPreview == null && previewedChests.Count + chestDrops.Count == 0, "floor clears chest predictions and in-flight drops");
             Check(s.clientSecretRoomSweepTimer == 0 && adoptedSecretRooms.Count + clientSecretRoomSpawns.Count +
                 clientSweptSecretRooms.Count == 0 && s.metaCoinsAdopted == 1 && s.groundLootSweepTimer == 1, "only floor-scoped state reset");
         }

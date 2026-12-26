@@ -2804,6 +2804,26 @@ namespace EtgMultiplayer
         referenceRoots[generation]=Parse(generation,ReplaceOnce(chestHooks,"private void InstallGenerationAuthorityHooks(Harmony harmony)",
             @"private static IEnumerable<CodeInstruction> GenerationChestTranspiler(IEnumerable<CodeInstruction> instructions) { return instructions; }
         private void InstallGenerationAuthorityHooks(Harmony harmony)", generation+".chest-signature"));
+        // #3513: predict the viewing player's first reward before the native draw.
+        const string worldLoot="World/EtgMultiplayerWorldLoot.cs";
+        const string rainbowPrefix=@"prefix: new HarmonyMethod(hooks, ""RainbowLootProcessingPrefix""));";
+        string previewHooks=ReplaceOnce(referenceRoots[worldLoot].ToFullString(),rainbowPrefix,rainbowPrefix+@"
+            harmony.Patch(AccessTools.Method(typeof(Chest), ""PredictContents"", new Type[] { typeof(PlayerController) }),
+                prefix: new HarmonyMethod(hooks, ""ChestPreviewPrefix""));",worldLoot+".preview");
+        referenceRoots[worldLoot]=Parse(worldLoot,previewHooks);
+        const string previewSource="World/EtgMultiplayerChestPreview.cs";
+        referenceRoots[previewSource]=Parse(previewSource,@"using System;
+using System.Collections.Generic;
+using System.Reflection;
+using HarmonyLib;
+using UnityEngine;
+namespace EtgMultiplayer
+{
+    public partial class EtgMultiplayerPlugin
+    {
+        private static bool ChestPreviewPrefix(Chest __instance, PlayerController __0, ref List<PickupObject> __result) { return true; }
+    }
+}");
         ReviewedRoleFiveControls();
         var expected=new Wiring(referenceRoots,Gates);
         SwapProductionFinders(referenceRoots,expected);
@@ -2829,7 +2849,7 @@ namespace EtgMultiplayer
         bool audit=AuditPair(ReviewedReflection,ReviewedUncalled,expected.ReflectionRecords,expected.UncalledRecords,actual.ReflectionRecords,actual.UncalledRecords,true) && FourRoles(actual.Rows);
         foreach(string row in actual.Errors)Console.WriteLine("WIRING-DIAGNOSTIC "+row);
         foreach(string row in actual.HardErrors)Console.WriteLine("WIRING-ERROR "+row);
-        Console.WriteLine("PINNED {0} + reviewed #3281/#3285/#3296-#3309/#3340/#3342/#3459/#3470/#3472/#3479/#3483/#3484/#3487 rows={1} anomalies={2}; candidate rows={3}; missing={4} extra={5} orderedMultisetEqual={6}",
+        Console.WriteLine("PINNED {0} + reviewed #3281/#3285/#3296-#3309/#3340/#3342/#3459/#3470/#3472/#3479/#3483/#3484/#3487/#3502/#3513 rows={1} anomalies={2}; candidate rows={3}; missing={4} extra={5} orderedMultisetEqual={6}",
             commit,expected.Rows.Count,expected.Errors.Count,actual.Rows.Count,missing.Length,extra.Length,same);
         Console.WriteLine("SOURCE INVENTORY reached={0}, expandedPatchCalls={1}, roleRows={2} [prefix/postfix/transpiler/finalizer/ilmanipulator={3}]; unresolvedPhysicalSites={4}, distinctDiagnostics={5}, externalNameOnlySelectors={6}, negativesRejected={7}",
             actual.Reach,actual.Instances,actual.Rows.Count,string.Join("/",actual.RoleCounts.Skip(1)),actual.OpenSites,actual.Errors.Count,actual.ExternalNameOnly,negatives);

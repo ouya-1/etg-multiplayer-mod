@@ -38,6 +38,9 @@ $claims = Owner CurrencyClaims CurrencyClaimCoordinator
 $attract = Owner CoinAttract EtgMultiplayerPlugin
 $viewBridge = Owner PickupState EtgMultiplayerPlugin
 $view = Owner CurrencyWorldView WorldCoinPresentation
+# The claim path expires a personal coin through the state-only overload.
+$hostExpiry = $view.Members | Where-Object { $_.Identifier.ValueText -ceq 'TryExpireWorldCoin' -and $_.ParameterList.Parameters.Count -eq 3 }
+$view = $view.WithMembers($view.Members.Remove($hostExpiry))
 $baselineBridge = Owner ShopStealable EtgMultiplayerPlugin
 $baseline = Owner CurrencyBaseline CurrencyBaselineFlow
 $journal = Owner RecoveryCompletion EtgMultiplayerPlugin
@@ -65,6 +68,7 @@ struct Vector2 {
     public float magnitude { get { return (float)Math.Sqrt(sqrMagnitude); } }
     public Vector2 normalized { get { return this*(1f/magnitude); } }
     public static float Distance(Vector2 a,Vector2 b) { return (a-b).magnitude; }
+    public static Vector2 operator +(Vector2 a,Vector2 b) { return new Vector2(a.x+b.x,a.y+b.y); }
     public static Vector2 operator -(Vector2 a,Vector2 b) { return new Vector2(a.x-b.x,a.y-b.y); }
     public static Vector2 operator *(Vector2 a,float f) { return new Vector2(a.x*f,a.y*f); }
 }
@@ -81,7 +85,12 @@ static class Mathf {
 }
 class Renderer {} class tk2dBaseSprite {}
 class DebrisObject { public bool Static=true; }
-class Body { public Vector2 Velocity; public void Reinitialize() {} }
+enum ColliderType { HitBox }
+class Body {
+    public Vector2 Velocity;
+    public void Reinitialize() {}
+    public Vector2 GetUnitCenter(ColliderType type) { throw new Exception("unexpected local body lookup"); }
+}
 class PickupMover { public bool enabled=true; public Body specRigidbody=new Body(); }
 class CurrencyPickup {
     public int PickupObjectId;
@@ -94,7 +103,7 @@ class CurrencyPickup {
 }
 class GameObject {}
 class Consumables { public int Currency; }
-class PlayerController { public Vector2 CenterPosition; public GameObject gameObject; public Consumables carriedConsumables=new Consumables(); }
+class PlayerController { public Vector2 CenterPosition; public GameObject gameObject; public Body specRigidbody; public Consumables carriedConsumables=new Consumables(); }
 class GameManager {
     public static bool HasInstance { get { return Instance!=null; } }
     public static GameManager Instance=new GameManager();
@@ -107,6 +116,7 @@ class Peer {
     public int assignedSlot, floor=8, originBinding; public Guid incarnationId=Guid.NewGuid();
     public PeerHandle handle=new PeerHandle { IsValid=true };
     public bool hasPos=true; public float poseUpdatedAt, lastRx;
+    public float lastPacketTime { get { return poseUpdatedAt; } }
     public Vector2 lastPos,netPos; public RoomHandler remoteOccupiedRoom;
 }
 static class BankBagItem { public static float cachedCoinLifespan; }
@@ -132,6 +142,9 @@ public partial class EtgMultiplayerPlugin {
     PeerHandle manualPeer;
     RecoveryReadiness recoveryReadiness=new RecoveryReadiness();
     Dictionary<int,Peer> remotePlayers=new Dictionary<int,Peer>();
+    class PlayerVitals { public Vector2 hitboxOffset; }
+    Dictionary<int,PlayerVitals> playerVitals=new Dictionary<int,PlayerVitals>();
+    bool CoopSlotConnected(int slot) { return remotePlayers.ContainsKey(slot); }
     Dictionary<PeerHandle,Peer> peers=new Dictionary<PeerHandle,Peer>();
     bool ShouldLogCoinClaim() { return false; }
     void LogBoth(string message) {}
@@ -171,7 +184,7 @@ $baselinePortMembers = 'Namespace','Progress','Ledger','Floor','Frontier','CoinS
 $viewRoutes = 'HandleCoinSpawn','FollowCoinWirePose','ResendGroundedCoinSpawns'
 $viewPortMembers = 'owner','WorldCoinViewPort','State','IsClient','Hosting','HostFloor','LocalFloor','Now',
     'PersonalLifespan','Finite','PickupFromWire','AcceptPacket','RequestBaseline','CompleteAdopted','PublishSpawn',
-    'CoinSpawnPacketSize','CoinPhaseGrounded','CoinWirePoseDeadZoneSq','CoinSpawnResendSeconds',
+    'CoinSpawnPacketSize','CoinPhaseGrounded','CoinPhaseExpired','CoinWirePoseDeadZoneSq','CoinSpawnResendSeconds',
     'CoinSpawnResendWindowSeconds','CoinSpawnResendBudget','MoveRestingReplica'
 $claimNames = @('BeginLocalCoinClaim','HandleCoinClaim','HandleCoinResult','ReleaseRejectedCoinClaim',
     'RecordAndSendClaimAnswer','GrantTeamIncome','GrantPersonalCoinReturn','PreparePersonalCredit','SweepFloorCoins','FinishCoin','BuildCoinResult','BuildClaimAnswer')
@@ -204,6 +217,7 @@ $claimBody = $claimBody.Insert($claimBody.LastIndexOf('}'), @'
 $parts = @(
     $source
     OwnedMember (Owner Session EtgMultiplayerPlugin) PeerTimeout
+    OwnedMember (Owner Lifecycle EtgMultiplayerPlugin) TryCoopPosition
     foreach ($name in 'currencyState','WorldCoin','CoinFlight','CoinNativeWords','PendingPersonalCoinCredit','NextCoinClaimId','OnNativeMetaPickup',
             'CoinWirePose','BuildCoinClaim','BuildCoinSpawn','BuildCoinGrant') { OwnedMember $currency $name }
     foreach ($name in 'CurrencyClaims','BeginLocalCoinClaim','HandleCoinClaim','HandleCoinResult','GrantTeamIncome') {
@@ -214,14 +228,14 @@ $parts = @(
     # Keep production constants, including cutoffs, budget, packet lengths and the pose dead zone.
     [regex]::Matches($currency.ToFullString(), '(?m)^        private const (?:byte|float|int) (?:MsgCoin|Coin)(?:Phase|Claim|Result|Grant|Spawn|RejectedTouch|Magnet|WirePose|Baseline)\w*\s*=[^;]+;') | ForEach-Object { $_.Value }
     foreach ($name in $viewRoutes) { OwnedMember $viewBridge $name }
-    Project-Type (OwnedMember $viewBridge WorldCoinViewPort -Node) $viewPortMembers
+    Project-Type (OwnedMember $viewBridge WorldCoinViewPort -Node) $viewPortMembers 'internal static void Destroy(CurrencyPickup pickup) { throw new Exception("unexpected native destruction"); }'
     foreach ($name in $baselineRoutes) { OwnedMember $baselineBridge $name }
     Project-Type (OwnedMember $baselineBridge CurrencyBaselinePort -Node) (@('p','CurrencyBaselinePort') + $baselinePortMembers)
     foreach ($name in 'CommitContentHash','PutIncomeWord32','PutIncomeWord64') { OwnedMember $journal $name }
     OwnedMember (Owner Combat EtgMultiplayerPlugin) StatsBytes
     foreach ($name in 'CoinAttractSwitchMargin','CoinAttractDwellSeconds','CoinAttractHostLeaseSeconds',
             'CoinAttractCloseLockDistSq','CoinAttractPoseFreshSeconds','CoinAttractMaxCandidates','CoinAttractLogLimit',
-            'CoinAttractTickBudget','CoinAttractCacheLimit','CoinAttractCandidate','CoinAttractNearer','PickCoinAttractSlot',
+            'CoinAttractTickBudget','CoinAttractCacheLimit','CoinAttractCandidate','CoinAttractNearer','PickCoinAttractTarget',
             'coinAttractScratch','CoinAttractSnapshotFrameCore','coinAttractSnapshot','CoinAttractLocalState',
             'coinAttractLocalState','coinAttractErrors','ReleaseHostCoinAttract','CoinAttractPostfix') { OwnedMember $attract $name }
 )
@@ -249,7 +263,7 @@ $fixture = @'
     // Each sampled rejection is an independent checkpoint, not a fabricated
     // sequence of 53 positions. Only distances were logged, so use an x-axis
     // displacement with the observed magnitude for each player position.
-    static void Sample(int attempt,int slot,float x,float y,float distance,float reported,float age) {
+    static void Sample(int attempt,int slot,float x,float y,float distance,float reported,float age,Vector2? registered=null) {
         Time.unscaledTime=100;
         Vector2 live=new Vector2(x,y);
         Vector2 at=new Vector2(x+reported,y);
@@ -259,6 +273,7 @@ $fixture = @'
         host.remotePlayers[slot]=peer;
         client.remotePlayers[0]=At(0,entry,0);
         var coin=host.AddCoin(live);
+        coin.position=registered ?? entry;
         var view=client.AddCoin(at);
         coin.claimRejects=attempt-1;
         coin.attractSlot=slot;
@@ -301,6 +316,64 @@ $fixture = @'
               host.currencyState.incomeLedger.CommitSeq==1 && host.currencyState.coinTerminals.CollectedCount==1 &&
               host.currencyState.worldCoins.Count==0,"expected one +5 commit and one terminal");
         Check(host.sent.FindAll(delegate(byte[] b){return b[4]==MsgCoinGrant;}).Count==1,"grant count");
+    }
+    static void CenteredMagnet(bool enabled, bool personal) {
+        Time.unscaledTime=100;
+        var host=new EtgMultiplayerPlugin { hosting=true };
+        var coin=host.AddCoin(entry);
+        coin.cachedMover.enabled=enabled;
+        if (personal) coin.personalOwnerSlot=0;
+        var peer=At(1,new Vector2(entry.x-9.6f,entry.y),.01f);
+        host.remotePlayers[1]=peer;
+        host.playerVitals[1]=new PlayerVitals { hitboxOffset=new Vector2(1.1f,0f) };
+        var center=peer.lastPos+host.playerVitals[1].hitboxOffset;
+        var packet=host.BuildCoinClaim(coin.coinId,CoinClaimIdNamespace.Compose(1,1),center);
+        host.HandleCoinClaim(packet,peer);
+        if (enabled && !personal)
+            Check(host.applied==1 && host.currencyState.incomeLedger.TotalCommitted==5,"valid center inside 9 rejected");
+        else
+            Check(host.sent[0][14]==CoinClaimOutcome.Rejected && host.applied==0 &&
+                  host.currencyState.worldCoins.ContainsKey(coin.coinId),"personal or disabled mover used magnet range");
+    }
+    static void HitboxRange() {
+        // Synthetic offsets: the logs give the two distances but not the player's direction or hitbox.
+        Time.unscaledTime=100;
+        var host=new EtgMultiplayerPlugin { hosting=true };
+        var client=new EtgMultiplayerPlugin { mySlot=1 };
+        var live=new Vector2(120.1f,31.9f);
+        var coin=host.AddCoin(live);
+        coin.position=new Vector2(81.2f,28.8f);
+        var view=client.AddCoin(live);
+        var peer=At(1,new Vector2(live.x+8.5f,live.y-.6f),.01f);
+        host.remotePlayers[1]=peer;
+        host.playerVitals[1]=new PlayerVitals { hitboxOffset=new Vector2(1.1f,.6f) };
+        Move(host,coin);
+        Vector2 velocity=coin.cachedMover.specRigidbody.Velocity;
+        Check(velocity.x>0 && Math.Abs(velocity.y)<.001f,"magnet must aim at the remote hitbox center");
+
+        // Origin inside 9, center outside: even a claimed touch at the live coin cannot pay.
+        var player=new PlayerController { CenterPosition=live };
+        client.BeginLocalCoinClaim(view,player);
+        host.HandleCoinClaim(client.sent[0],peer);
+        Check(host.sent[0][14]==CoinClaimOutcome.Rejected && host.applied==0,"origin-only magnet admission");
+        client.HandleCoinResult(host.sent[0]);
+        client.HandleCoinSpawn(host.sent[1]);
+        Check(!view.pickup.PreventPickup && client.currencyState.clientClaims.Count==0,"retry latch");
+
+        // Origin 9.6 away, center 8.5 away. The previous receipt must stay rejected.
+        Time.unscaledTime+=1.1f;
+        peer.lastPos=peer.netPos=new Vector2(live.x-9.6f,live.y-.6f);
+        peer.poseUpdatedAt=Time.unscaledTime-.01f;
+        player.CenterPosition=peer.lastPos+host.playerVitals[1].hitboxOffset;
+        host.HandleCoinClaim(client.sent[0],peer);
+        Check(host.sent[2][14]==CoinClaimOutcome.Rejected && host.applied==0,"replayed refusal changed");
+        client.BeginLocalCoinClaim(view,player);
+        Check(client.sent.Count==2,"corrected touch did not open a new claim");
+        host.HandleCoinClaim(client.sent[1],peer);
+        host.HandleCoinClaim(client.sent[1],peer);
+        Check(host.applied==1 && host.currencyState.incomeLedger.TotalCommitted==5 &&
+              host.currencyState.coinTerminals.CollectedCount==1 && host.currencyState.coinClaimDuplicatesAnswered==2,
+              "center within magnet radius must settle once");
     }
     static void Lag(bool otherRoom) {
         Time.unscaledTime=110;
@@ -565,6 +638,15 @@ $fixture = @'
             Sample(53,2,193.1f,127.3f,32f,33f,.03f);
             Console.WriteLine("PASS 2066: 12 logged checkpoints (attempts 1..53); pose repair, loss and reordering");
             Console.WriteLine("PASS 1 x +5, 1 terminal, 1 grant per case; 0 extra credits");
+            Sample(1,1,120.1f,31.9f,9.6f,8.5f,.01f,new Vector2(81.2f,28.8f));
+            Sample(1,1,134.1f,100.2f,12f,11.3f,.02f,new Vector2(141f,110.3f));
+            Sample(1,1,174.7f,179.8f,62.5f,62.7f,.01f,new Vector2(182f,180.1f));
+            Console.WriteLine("PASS no offset: reject 9.6, 12.0 and 62.5; lost correction replay and next touch");
+            CenteredMagnet(true,false);
+            CenteredMagnet(false,false);
+            CenteredMagnet(true,true);
+            HitboxRange();
+            Console.WriteLine("PASS synchronized center for attraction and range; duplicate refusal and grant");
             TransientRefusal();
             Console.WriteLine("PASS transient refusal: no stale snap; native magnet and next touch recover after 1s");
             DelayedMetaBaseline();
@@ -582,7 +664,9 @@ $standalone = @(
     $claimBody
     Project-Type $durability @('CommitContentHash')
     Project-Type (Owner CurrencyPacketAdapters CoinPacketBodyCodec) @('SelectPose','Spawn','Claim','Grant')
-    Project-Type $view $viewRoutes 'private static void CreateCoinReplica(Port port, WorldCoin coin, CurrencyPickup template) { throw new Exception("unexpected new replica"); }'
+    Project-Type $view ($viewRoutes + @('IsPersonalCoinExpired','TryExpireWorldCoin','RetireCoinView')) 'private static void CreateCoinReplica(Port port, WorldCoin coin, CurrencyPickup template) { throw new Exception("unexpected new replica"); }'
+    (Owner PersonalCoinRules PersonalCoinPitfallRespawnState).ToString()
+    (Owner PersonalCoinRules PersonalCoinPitfallRespawnScope).ToString()
     $contract = Project-Type (OwnedMember $baseline IPort -Node) $baselinePortMembers
     Project-Type $baseline $baselineRoutes $contract
     Project-Type (Owner CoinNamespace CoinNamespaceInstallCore) @('coinNamespace','installingCoinNamespace',
@@ -590,7 +674,8 @@ $standalone = @(
         'ApplyPreparedClientNamespace','EndCoinStateInstall','EndClientInstall','ResetIncome')
     Project-Type (Owner CurrencyState EtgMultiplayerCurrencyState) @('coinRegistration','nextCoinId','nextCoinClaimId',
         'coinIncomeProgress','liveBaselineCoins','liveBaselineInstalls','coinSpawnResendAt','localCollectedMetaCoins',
-        'coinIdByObject','metaCoinsCollectedNative','coinSpawnResendIds','worldCoins','clientClaims','coinTerminals',
+        'coinIdByObject','pendingCoinExpirations','personalSpawnedCoinIds','rejectedCoinObjects',
+        'metaCoinsCollectedNative','coinSpawnResendIds','worldCoins','clientClaims','coinTerminals',
         'coinClaims','incomeLedger','coinFlights','coinClaimDuplicatesAnswered','coinClaimsReceived','coinClaimStalePoseAccepts',
         'coinCollectRejects','coinClaimLateAccepts','metaCoinClaimsServed','coinClaimRejects','coinClaimTerminalRejects',
         'coinClaimGoneRejects','coinTerminalStaleRejects','coinSpawnResends','coinClaimMismatched','pendingPersonalCoinCredits','personalCoinsReturned')

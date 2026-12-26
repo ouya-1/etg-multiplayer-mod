@@ -41,19 +41,19 @@ namespace EtgMultiplayer
         }
 
         // 纯策略（只依赖 Vector2）：候选都是已经过滤好的远端位姿；本端玩家由参数给出。
-        // 返回 -1 表示没有可用玩家；返回 localSlot 表示原生 magnet 的目标已经正确，postfix 不动。
-        private static int PickCoinAttractSlot(Vector2 coinPos, int localSlot, bool hasLocalPlayer, Vector2 localPlayerPos, int currentSlot, CoinAttractCandidate[] candidates, int candidateCount, float switchMargin)
+        // 选槽、锁定和重定向使用同一帧的命中盒中心。
+        private static CoinAttractCandidate PickCoinAttractTarget(Vector2 coinPos, int localSlot,
+            bool hasLocalPlayer, Vector2 localPlayerPos, int currentSlot, bool dwelling,
+            CoinAttractCandidate[] candidates, int candidateCount)
         {
-            int bestSlot = -1;
+            CoinAttractCandidate best = new CoinAttractCandidate { slot = -1 };
+            CoinAttractCandidate current = best;
             float bestDistance = float.MaxValue;
             if (hasLocalPlayer && localSlot >= 0)
             {
-                float localDistance = (localPlayerPos - coinPos).magnitude;
-                if (CoinAttractNearer(localDistance, localSlot, bestDistance, bestSlot))
-                {
-                    bestSlot = localSlot;
-                    bestDistance = localDistance;
-                }
+                best = new CoinAttractCandidate { slot = localSlot, position = localPlayerPos };
+                bestDistance = (localPlayerPos - coinPos).magnitude;
+                if (currentSlot == localSlot) current = best;
             }
             for (int i = 0; i < candidateCount; i++)
             {
@@ -61,24 +61,21 @@ namespace EtgMultiplayer
                 if (candidate.slot < 0 || candidate.slot == localSlot) continue;
                 if (float.IsNaN(candidate.position.x) || float.IsNaN(candidate.position.y)) continue;
                 if (float.IsInfinity(candidate.position.x) || float.IsInfinity(candidate.position.y)) continue;
+                if (candidate.slot == currentSlot) current = candidate;
                 float distance = (candidate.position - coinPos).magnitude;
-                if (CoinAttractNearer(distance, candidate.slot, bestDistance, bestSlot))
+                if (CoinAttractNearer(distance, candidate.slot, bestDistance, best.slot))
                 {
-                    bestSlot = candidate.slot;
+                    best = candidate;
                     bestDistance = distance;
                 }
             }
-            if (bestSlot < 0) return -1;
-            // 滞后：当前目标仍在 margin 内就保持，避免两端口径微小差异引起目标抖动。
-            if (currentSlot >= 0 && currentSlot != bestSlot)
+            if (current.slot >= 0 && current.slot != best.slot)
             {
-                float currentDistance = float.MaxValue;
-                if (hasLocalPlayer && currentSlot == localSlot) currentDistance = (localPlayerPos - coinPos).magnitude;
-                for (int i = 0; i < candidateCount; i++)
-                    if (candidates[i].slot == currentSlot) currentDistance = (candidates[i].position - coinPos).magnitude;
-                if (currentDistance < float.MaxValue && bestDistance + switchMargin > currentDistance) return currentSlot;
+                Vector2 delta = current.position - coinPos;
+                if (dwelling || delta.sqrMagnitude <= CoinAttractCloseLockDistSq
+                    || bestDistance + CoinAttractSwitchMargin > delta.magnitude) return current;
             }
-            return bestSlot;
+            return best;
         }
 
         // ---- 运行时侧（不进离线抽取）：缓存、重定向、归零、有界计数、目标清理 ----
@@ -235,46 +232,16 @@ namespace EtgMultiplayer
                         if (now - peer.poseUpdatedAt > CoinAttractPoseFreshSeconds) continue;
                         if (plugin.IsCoopDown(peer.assignedSlot)) continue;
                         if (count >= CoinAttractMaxCandidates) break;
+                        if (!plugin.TryCoopPosition(peer.assignedSlot, out coinAttractScratch[count].position)) continue;
                         coinAttractScratch[count].slot = peer.assignedSlot;
-                        coinAttractScratch[count].position = peer.netPos;
                         count++;
                     }
                     plugin.coinAttractLocalState.coinAttractSnapshotCount = count;
                 }
                 int candidateCount = plugin.coinAttractLocalState.coinAttractSnapshotCount;
-                int chosen;
-                bool keepCurrent = false;
-                if (coin.attractSlot >= 0)
-                {
-                    Vector2 curPos = Vector2.zero;
-                    bool curValid = false;
-                    if (coin.attractSlot == localSlot)
-                    {
-                        if (hasLocal) { curPos = localPos; curValid = true; }
-                    }
-                    else
-                    {
-                        for (int i = 0; i < candidateCount; i++)
-                        {
-                            if (coinAttractScratch[i].slot == coin.attractSlot)
-                            {
-                                curPos = coinAttractScratch[i].position;
-                                curValid = true;
-                                break;
-                            }
-                        }
-                    }
-                    if (curValid && ((curPos - coinPos).sqrMagnitude <= CoinAttractCloseLockDistSq
-                        || (now - coin.attractSince) < CoinAttractDwellSeconds))
-                    {
-                        keepCurrent = true;
-                    }
-                }
-                if (keepCurrent)
-                    chosen = coin.attractSlot;
-                else
-                    chosen = PickCoinAttractSlot(coinPos, localSlot, hasLocal, localPos, coin.attractSlot,
-                        coinAttractScratch, candidateCount, CoinAttractSwitchMargin);
+                CoinAttractCandidate selected = PickCoinAttractTarget(coinPos, localSlot, hasLocal, localPos,
+                    coin.attractSlot, now - coin.attractSince < CoinAttractDwellSeconds, coinAttractScratch, candidateCount);
+                int chosen = selected.slot;
                 if (chosen < 0) { coin.attractSlot = -1; return; }
                 if (chosen == localSlot)
                 {
@@ -293,7 +260,7 @@ namespace EtgMultiplayer
                     coin.remoteAttractUntil = now + CoinAttractHostLeaseSeconds;
                 RoomHandler coinRoom = CoinAttractRoomAt(coinPos);
                 RoomHandler remoteRoom = target.remoteOccupiedRoom;
-                if (remoteRoom == null) remoteRoom = CoinAttractRoomAt(target.netPos);
+                if (remoteRoom == null) remoteRoom = CoinAttractRoomAt(selected.position);
                 if (coinRoom == null || remoteRoom == null) plugin.coinAttractLocalState.coinAttractRoomUnknown++;
                 if (coinRoom != null && remoteRoom != null && !ReferenceEquals(coinRoom, remoteRoom))
                 {
@@ -308,7 +275,7 @@ namespace EtgMultiplayer
                     plugin.coinAttractLocalState.coinAttractFreezes++;
                     return;
                 }
-                Vector2 direction = (Vector2)target.netPos - coinPos;
+                Vector2 direction = selected.position - coinPos;
                 if (direction.sqrMagnitude < 0.0001f)
                 {
                     __instance.specRigidbody.Velocity = Vector2.zero;

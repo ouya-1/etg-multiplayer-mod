@@ -162,8 +162,11 @@ $flows = @(
     Flow CurrencyAnnounceRuntime CurrencyAnnounceCoordinator 'internal static class CurrencyAnnounceCoordinator {' $ann '}'
     '}'
     'namespace EtgMultiplayer { using Port = EtgMultiplayer.EtgMultiplayerPlugin.WorldCoinViewPort; using WorldCoin = EtgMultiplayer.EtgMultiplayerPlugin.WorldCoin;'
-    Flow CurrencyWorldView WorldCoinPresentation 'internal static class WorldCoinPresentation {' 'TryExpireWorldCoin RetireCoinView' '}'
-    '}'
+    'internal static class WorldCoinPresentation {'
+    (Get-C6Type CurrencyWorldView WorldCoinPresentation).Members |
+        Where-Object { $_.Identifier.ValueText -cin 'TryExpireWorldCoin','RetireCoinView' } |
+        ForEach-Object { $_.ToString() }
+    '} }'
     'namespace EtgMultiplayer { using Port = EtgMultiplayer.EtgMultiplayerPlugin.CurrencyClaimPort; using WorldCoin = EtgMultiplayer.EtgMultiplayerPlugin.WorldCoin;'
     Flow CurrencyClaims CurrencyClaimCoordinator 'internal sealed class CurrencyClaimCoordinator {' 'FinishCoin ApplyIncomeCommit HoldCoinGrant' 'internal void CollectForTest(Port p, WorldCoin c, byte slot, ulong seq) { FinishCoin(p,c,slot,seq); } private void SendIncomeAck(Port p, ulong seq, byte state) { throw new Exception("unexpected immediate ack for undurable grant"); } }'
     '} namespace EtgMultiplayer { internal static class CurrencyBaselineFlow { internal interface IPort {'

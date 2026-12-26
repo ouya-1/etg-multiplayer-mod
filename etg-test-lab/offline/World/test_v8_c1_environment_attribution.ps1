@@ -25,6 +25,7 @@ function Add-C1FloorTrapInputs([string[]]$Texts, [string]$SourceRoot) {
         Where-Object { $_.ToString().Contains('ClearPendingEnvironmentRequestsForObject') -and $_.Condition.ToString().Contains('EnvironmentAlive') })
     if ($cleanup.Count -ne 1) { throw 'Missing environment state receipt handling' }
     $rules = @(
+        Get-C1Members ([IO.File]::ReadAllText((Get-C1Source $SourceRoot 'EtgMultiplayerChestPreview.cs'))) 'EnvironmentChestPreview'
         Get-C1Members $requests @('ModuleBlankInRange','ModuleRequestIsCurrent','SendEnvironmentTrapRequest','BuildEnvironmentTrapRequestPacket',
             'DispatchEnvironmentRequest','RefillEnvironmentSendTokens','RegisterEnvironmentRequest','ClearPendingEnvironmentRequestsForObject',
             'TickEnvironmentRequests','TickEnvironmentSends','ClassifyEnvironmentRequest','HandleEnvironmentAck','TryDecodeMineCartSwitchDirection')

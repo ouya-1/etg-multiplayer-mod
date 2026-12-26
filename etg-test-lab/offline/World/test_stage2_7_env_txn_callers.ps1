@@ -3,14 +3,9 @@ using namespace Microsoft.CodeAnalysis.CSharp
 using namespace Microsoft.CodeAnalysis.CSharp.Syntax
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path "$PSScriptRoot/../../..").Path
-$callers = [ordered]@{
-    BigShotgun = 'transaction'; CrestConversation = 'request'; DemonFaceWater = 'transaction'
-    DoorLock = 'txn'; Fireplace = 'txn'; HangingInteraction = 'transaction'; Kickable = 'txn'
-    EnvActionSendSynergies = 'txn'; NpcBlockner = 'transaction'; NpcPersonalRewards = 'request'
-    RatTrapdoor = 'value.Sequence'; Torch = 'transaction'; TruthChest = 'txn'; CursePots = 'txn'
-}
-$viaPlugin = 'DemonFaceWater','Torch','TruthChest'
-$sites = @{}
+$sites = [Collections.Generic.List[string]]::new()
+$curseSite = -1
+$crestSites = 0
 . (Join-Path $root 'tools/test_input_index.ps1')
 $files = @(Get-EtgmSourceFile (Join-Path $root 'src'))
 $sourceByName = @{}
@@ -64,33 +59,32 @@ foreach ($file in $files) {
         if ($node.Parent -is [MemberAccessExpressionSyntax]) { $node = $node.Parent }
         while ($node.Parent -is [ParenthesizedExpressionSyntax]) { $node = $node.Parent }
         $expr = $node.Parent
-        $name = if ($hangingSender) { 'HangingInteraction' } else { $file.Name -creplace '^EtgMultiplayer(\w+)\.cs$', '$1' }
-        if (!$callers.Contains($name) -or $sites.ContainsKey($name)) { throw "Unexpected site in $path : $expr" }
         # The coordinator does not allocate IDs. Its host adapter still owns this one request.
-        if ($name -ceq 'CrestConversation') {
+        if ($file.Name -ceq 'EtgMultiplayerCrestConversation.cs') {
+            $crestSites++
             $method = $expr.Ancestors() | Where-Object { $_ -is [MethodDeclarationSyntax] } | Select-Object -First 1
             if ($method.Identifier.ValueText -cne 'RequestCrestOffering' -or $method.Parent.Identifier.ValueText -cne 'EtgMultiplayerPlugin') {
                 throw "Crest resolver outside the request adapter in $path : $expr"
             }
         }
-        $rhs = if ($name -ceq 'CursePots') { 'plugin.NextEnvironmentRequestId()' }
-               elseif ($name -cin $viaPlugin) { 'plugin.ResolveEnvironmentTransaction()' }
-               else { 'ResolveEnvironmentTransaction()' }
-        $assignment = $expr.Parent
-        if ($assignment -is [EqualsValueClauseSyntax]) { $assignment = $assignment.Parent }
-        $actual = ($assignment.DescendantTokens() | ForEach-Object Text) -join ''
-        if ($actual -cne "$($callers[$name])=$rhs") { throw "Wrong assignment in $path : $assignment" }
-        $sites[$name] = $expr.ToString()
+        # Exercise every sender's allocator, including assignments to pending request fields.
+        if ($expr -isnot [InvocationExpressionSyntax] -or $expr.ArgumentList.Arguments.Count -ne 0 -or
+            ($expr.Parent -isnot [EqualsValueClauseSyntax] -and $expr.Parent.RawKind -ne [int][SyntaxKind]::SimpleAssignmentExpression)) {
+            throw "Request must capture a fresh transaction in $path : $expr"
+        }
+        if ($file.Name -ceq 'EtgMultiplayerCursePots.cs') {
+            if ($id -cne 'NextEnvironmentRequestId' -or $curseSite -ge 0) { throw 'CursePots must take one ID' }
+            $curseSite = $sites.Count
+        }
+        $sites.Add($expr.ToString())
     }
 }
 if (!$cursorField -or !$resolve -or !$nextId) { throw 'Missing environment cursor, resolver or next-ID wrapper' }
-$i = 0
-$cases = foreach ($name in $callers.Keys) {
-    if (!$sites.ContainsKey($name)) { throw "Missing site: $name" }
-    "case $i : return $($sites[$name]);"
-    $i++
+if ($curseSite -lt 0 -or $crestSites -ne 1) { throw 'Expected a CursePots wrap control and one Crest request adapter' }
+$cases = for ($i = 0; $i -lt $sites.Count; $i++) {
+    "case $i : return $($sites[$i]);"
 }
-"PASS Stage 2.7 static: $($files.Count) C# files, 13 resolver calls, 1 CursePots wrapper, 0 external cursor writes"
+"PASS Stage 2.7 static: $($files.Count) C# files, $($sites.Count) request sites, 0 external cursor writes"
 
 # Compile the real assignment expressions, field, wrapper and cursor together.
 # Each site starts at each seed; all following calls share the same counter.
@@ -118,7 +112,7 @@ namespace EtgMultiplayer
         public static void Run()
         {
             const int count = $($sites.Count);
-            int curseSite = $([array]::IndexOf(@($callers.Keys), 'CursePots'));
+            int curseSite = $curseSite;
             int rejectedLegacyZero = 0;
             uint[] seeds = { 0u, 1u, 0x7fffffffu, uint.MaxValue - 1u, uint.MaxValue };
             int steps = 0;

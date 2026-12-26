@@ -62,7 +62,13 @@ namespace EtgMultiplayer
         // reward token, slot) so a re-publish or recovery replay never re-rolls;
         // only the host ever calls this because clients receive their own
         // owner-scoped definition through the existing pickup protocol.
+        // The Boss Rush pedestal hook intercepts this three-argument settlement entry.
         private PickupState RollPersonalRewardState(PickupState original, int slot, string token)
+        {
+            return ResolvePersonalRewardState(original, slot, token, recordSeen: true);
+        }
+
+        private PickupState ResolvePersonalRewardState(PickupState original, int slot, string token, bool recordSeen)
         {
             if (original == null || slot <= 0 || slot > MaxPeers) return original;
             // World consumables (hearts, keys, ammo, currency) are exact-copy
@@ -91,7 +97,8 @@ namespace EtgMultiplayer
                 pickupId = RollRewardPickupId(original, slot, token, rolled);
                 rolled[slot] = pickupId;
             }
-            if (pickupId > 0)
+            // An unopened chest reserves its own roll, but isn't yet part of the player's loot history.
+            if (recordSeen && pickupId > 0)
             {
                 HashSet<int> seenBySlot;
                 if (!personalSlotSeenPickups.TryGetValue(slot, out seenBySlot))
@@ -431,6 +438,8 @@ namespace EtgMultiplayer
             InstallPedestalHooks(harmony);
             harmony.Patch(AccessTools.Method(typeof(Chest), "HandleRainbowRunLootProcessing"),
                 prefix: new HarmonyMethod(hooks, "RainbowLootProcessingPrefix"));
+            harmony.Patch(AccessTools.Method(typeof(Chest), "PredictContents", new Type[] { typeof(PlayerController) }),
+                prefix: new HarmonyMethod(hooks, "ChestPreviewPrefix"));
             harmony.Patch(typeof(RewardPedestal).GetMethod("MaybeBecomeMimic"),
                 prefix: new HarmonyMethod(hooks.GetMethod("ConvertedPedestalMimicGuard")),
                 postfix: new HarmonyMethod(hooks.GetMethod("BossPedestalContentsPostfix")));
@@ -1841,21 +1850,34 @@ namespace EtgMultiplayer
         // Chest.Open and the grounded-drop callback can be many frames apart.
         // Link by the actual chest and spawned object, never by proximity or item ID alone.
         private readonly Dictionary<Chest, int> pendingRatChests = new Dictionary<Chest, int>();
-        private readonly Dictionary<PickupObject, PersonalLootTemplate> ratChestDrops = new Dictionary<PickupObject, PersonalLootTemplate>();
+        private readonly Dictionary<Chest, PersonalLootTemplate> previewedChests = new Dictionary<Chest, PersonalLootTemplate>();
+        private readonly Dictionary<PickupObject, PersonalLootTemplate> chestDrops = new Dictionary<PickupObject, PersonalLootTemplate>();
 
-        private void TrackRatChestDrop(Chest chest, List<DebrisObject> spawned)
+        private void TrackPersonalChestDrop(Chest chest, List<DebrisObject> spawned)
         {
+            if (chest == null || spawned == null) return;
             int pieceId;
-            if (chest == null || spawned == null || !pendingRatChests.TryGetValue(chest, out pieceId)) return;
+            PersonalLootTemplate preview = null;
+            if (!pendingRatChests.TryGetValue(chest, out pieceId))
+            {
+                if (!previewedChests.TryGetValue(chest, out preview) || chest.IsBroken) return;
+                pieceId = preview.state.pickupId;
+            }
             foreach (DebrisObject debris in spawned)
             {
                 PickupObject pickup = debris == null ? null : debris.GetComponentInChildren<PickupObject>();
                 if (pickup == null || pickup.PickupObjectId != pieceId) continue;
+                if (preview != null)
+                {
+                    previewedChests.Remove(chest);
+                    chestDrops[pickup] = preview;
+                    return;
+                }
                 pendingRatChests.Remove(chest);
                 // Keep Rat provenance even if the chest's loot data isn't available yet.
                 PersonalLootTemplate drop = new PersonalLootTemplate { ratChestLoot = chest.lootTable };
                 if (drop.ratChestLoot == null) drop.ratChestSource = chest;
-                ratChestDrops[pickup] = drop;
+                chestDrops[pickup] = drop;
                 return;
             }
         }
@@ -1949,7 +1971,7 @@ namespace EtgMultiplayer
             {
                 if (HasHostPickupCapacity())
                 {
-                    ratChestDrops.Remove(original);
+                    chestDrops.Remove(original);
                     RegisterOwnedHostPickup(state.pickupId, original, Guid.Empty, rainbowGroup);
                 }
                 return;
@@ -1964,9 +1986,11 @@ namespace EtgMultiplayer
             // P2-5: remember the template so a later-registering participant can still be given
             // its personal copy (the host is the only author of personal copies).
             PersonalLootTemplate template;
-            if (ratChestDrops.TryGetValue(original, out template))
+            if (chestDrops.TryGetValue(original, out template))
             {
-                if (rainbowGroup == null)
+                // Keep the ordinary world sequence for later drops, even for a reserved chest.
+                if (template.token != null) token = template.token;
+                else if (rainbowGroup == null)
                 {
                     template.ratRewards = new Dictionary<Guid, PickupState>();
                     template.ratRollRetryAt = new Dictionary<Guid, float>();
@@ -1982,7 +2006,7 @@ namespace EtgMultiplayer
             // If every slot is pinned, keep this grounded Rat drop in its existing
             // provenance entry. Backfill admits it when a slot becomes evictable.
             if (!TryRememberPersonalLootTemplate(template) && template.ratRewards != null) return;
-            ratChestDrops.Remove(original);
+            chestDrops.Remove(original);
             for (int slot = 0; slot <= MaxPeers; slot++)
                 MaterializePersonalLoot(template, slot);
         }
@@ -2025,7 +2049,7 @@ namespace EtgMultiplayer
         private bool IsPendingPersonalLoot(PickupObject pickup)
         {
             PersonalLootTemplate waiting;
-            if (ratChestDrops.TryGetValue(pickup, out waiting) && waiting.ratRewards != null) return true;
+            if (chestDrops.TryGetValue(pickup, out waiting) && waiting.ratRewards != null) return true;
             foreach (PersonalLootTemplate template in personalLootTemplates)
                 if (template.original == pickup && !template.materializedOwners.Contains(participantId)) return true;
             return false;
@@ -2115,13 +2139,13 @@ namespace EtgMultiplayer
         private void BackfillPersonalLootForLateJoins()
         {
             if (IsClient || !sessionStarted) return;
-            if (ratChestDrops.Count != 0)
+            if (chestDrops.Count != 0)
             {
                 PersonalLootTemplate waiting = null;
-                foreach (PersonalLootTemplate drop in ratChestDrops.Values)
+                foreach (PersonalLootTemplate drop in chestDrops.Values)
                     if (drop.ratRewards != null) { waiting = drop; break; }
                 if (waiting != null && TryRememberPersonalLootTemplate(waiting))
-                    ratChestDrops.Remove(waiting.original);
+                    chestDrops.Remove(waiting.original);
             }
             for (int t = 0; t < personalLootTemplates.Count; t++)
             {
@@ -2438,7 +2462,9 @@ namespace EtgMultiplayer
             convertedBossPedestals.Clear();
             personalRewardRolls.Clear();
             pendingRatChests.Clear();
-            ratChestDrops.Clear();
+            previewedChests.Clear();
+            chestDrops.Clear();
+            clientChestPreview = null;
             personalLootCounters.ResetWorldSequence();
             // P2-5: the templates describe loot authored on the floor that just ended; a new
             // floor authors its own.

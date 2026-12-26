@@ -26,6 +26,7 @@ function Get-Members([string]$path, [string[]]$names, [string]$owner = 'EtgMulti
 }
 
 $members = @(
+    Get-Members (Join-Path $world 'EtgMultiplayerChestPreview.cs') 'EnvironmentChestPreview'
     Get-Members ($environment + '.cs') @(
         'ResetEnvironmentIdentityStorm', 'MsgEnvironmentState', 'MsgEnvironmentAck', 'EnvironmentPacketSize',
         'EnvironmentMinor', 'EnvironmentMajor', 'EnvironmentObject', 'EnvironmentTableSpawn', 'EnvironmentChest',
@@ -45,7 +46,8 @@ $members = @(
         'SendEnvironmentRequest', 'ApplyEnvironmentRequest', 'ReplyEnvironmentTerminalState', 'EnvironmentIndexedTerminal',
         'DispatchEnvironmentRequest', 'RefillEnvironmentSendTokens', 'RegisterEnvironmentRequest', 'SendEnvironmentAck',
         'TickEnvironmentSends', 'HandleEnvironmentAck', 'RecordKnownUnknownBreakable', 'IsTerminalEnvironmentRequest',
-        'IsKnownUnknownBreakableRequest', 'IsBreakableEnvironmentKind', 'UnknownBreakableKey', 'BuildEnvironmentTrapRequestPacket',
+        'SuppressBreakableHit', 'BreakableInBackoff', 'TryStartBreakableSend', 'IsBreakableEnvironmentKind',
+        'UnknownBreakableKey', 'BuildEnvironmentTrapRequestPacket',
         'ClassifyEnvironmentRequest', 'TickEnvironmentRequests', 'ClearPendingEnvironmentRequestsForObject',
         'EnvironmentRequestAnswersWithoutWork', 'BuildEnvironmentRequestPacket', 'EnvironmentChestFuseLit',
         'EnvironmentChestFuseKilled', 'EnvironmentChestFuseExploded', 'EnvironmentChestMimicTransformed', 'IsChestFuseStatus'
@@ -53,7 +55,7 @@ $members = @(
     Get-Members ($environment + 'IdentityIndex.cs') @(
         'EnvironmentId', 'ComputeEnvironmentId', 'TableId', 'FrozenEnvironmentIdOf', 'FreezeEnvironmentId',
         'PruneFrozenEnvironmentIds', 'EnvironmentObjectStarted', 'SeedEnvironmentKindIndex',
-        'SyncHostEnvironmentMissesOnEmptyCache', 'NoteHostEnvironmentResolveFound', 'NoteHostEnvironmentResolveMiss',
+        'NoteHostEnvironmentResolveFound', 'NoteHostEnvironmentResolveMiss',
         'FindEnvironmentObject', 'EnvironmentIndexRebuild', 'CollectEnvironmentSceneObjects', 'MergeStaticMinorBreakables',
         'MergeStaticMajorBreakables', 'SearchEnvironmentLists', 'IsLiveEnvironmentTarget', 'IndexEnvironmentObject'
     )
@@ -356,6 +358,7 @@ namespace EtgMultiplayer
         void CancelUnsentChestKeys(float now) { }
         void ApplyModuleRevisionAck(ClientEnvironmentRequest pending, byte[] ack) { }
         void ApplyChestAcquisition(byte[] packet, uint txn) { }
+        void HandleChestPreviewAck(byte[] packet, uint txn) { throw new InvalidOperationException("unexpected chest preview"); }
         void SettleChestKey(uint txn, byte status) { }
         void LogChestDiagThrottled(string tag, string msg) { }
         void CompleteBigShotgun(uint txn, byte status) { }
@@ -445,7 +448,8 @@ namespace EtgMultiplayer
                 "native client prefix sends the frozen identity with the current position");
             for (int i = 0; i < 30; i++) client.Request(prop);
             Check(client.sentPackets.Count == 1 && client.environmentState.pendingEnvironmentRequests.Count == 1
-                && client.environmentState.pendingEnvironmentSends.Count == 0, "continuous contact merges into one transaction");
+                && client.environmentState.pendingEnvironmentSends.Count == 0
+                && client.environmentState.environmentRequestCursor.Current == 1, "continuous contact consumes only one transaction");
             client.Receive(host.Process(first, EnvironmentAckBusy));
             Time.unscaledTime += 0.6f;
             client.TickEnvironmentRequests();
@@ -614,6 +618,81 @@ namespace EtgMultiplayer
             StaticReferenceManager.AllMajorBreakables.Clear();
         }
 
+        static void MissingMajorUnderContinuousDamage()
+        {
+            Time.unscaledTime = 350f;
+            var client = new EtgMultiplayerPlugin { IsClient = true };
+            var host = new EtgMultiplayerPlugin();
+            var prop = Prop<MajorBreakable>(37f);
+            int id = client.Register(prop, EnvironmentMajor);
+            int delivered = 0;
+            for (int tick = 0; tick < 80; tick++)
+            {
+                Time.unscaledTime += 0.25f;
+                Instance = host;
+                EnvironmentObjectStarted(Prop<MinorBreakable>(50f + tick));
+                for (int hit = 0; hit < 60; hit++) client.Request(prop, EnvironmentMajor, 2f);
+                client.TickEnvironmentRequests();
+                Check(client.environmentState.pendingEnvironmentSends.Count < PendingEnvironmentSendsCapacity,
+                    "one unresolved Major leaves room for unrelated actions");
+                while (delivered < client.sentPackets.Count)
+                {
+                    byte[] request = client.sentPackets[delivered++];
+                    Instance = host;
+                    host.ApplyEnvironmentRequest(request, request[5], BitConverter.ToUInt32(request, 12), host.manualPeer);
+                    client.Receive(host.sentPackets[delivered - 1]);
+                }
+            }
+            Check(client.environmentState.environmentRequestUnknown > 0 && host.environmentIdentityStorm.HostMissConfirmed(id)
+                && client.environmentState.environmentRequestExpired == 0, "retries reach a real host rejection after a warm miss");
+            uint used = client.environmentState.environmentRequestCursor.Current;
+            Check(used <= 2 * EnvironmentSendBurst && delivered <= 10 * EnvironmentSendBurst
+                && client.environmentState.pendingEnvironmentRequests.Count == 0 && client.environmentState.pendingEnvironmentSends.Count == 0,
+                "repeated partial hits stay bounded across cooldown and re-probe");
+            Check(prop.HitPoints == 100f && host.broadcasts.Count == 0, "no client damage or false terminal publication");
+            byte[] neighbor = client.Request(Prop<MinorBreakable>(38f));
+            Check(neighbor != null && BitConverter.ToUInt32(neighbor, 12) == used + 1,
+                "suppressed hits do not displace other actions from the host transaction window");
+            var match = Prop<MajorBreakable>(37f);
+            host.Register(match, EnvironmentMajor);
+            Time.unscaledTime += 16f;
+            client.Receive(host.Process(client.Request(prop, EnvironmentMajor, 7f), EnvironmentAckApplied));
+            client.Receive(host.broadcasts[0]);
+            Check(match.HitPoints == 93f && prop.HitPoints == 93f && !host.environmentIdentityStorm.HostMissConfirmed(id),
+                "late Major resolves and only host damage reaches the client");
+        }
+
+        static void DeferredMajorHits()
+        {
+            Time.unscaledTime = 380f;
+            var client = new EtgMultiplayerPlugin { IsClient = true };
+            var host = new EtgMultiplayerPlugin();
+            var prop = Prop<MajorBreakable>(40f);
+            var match = Prop<MajorBreakable>(40f);
+            client.Register(prop, EnvironmentMajor);
+            host.Register(match, EnvironmentMajor);
+            for (int i = 0; i < 6; i++)
+            {
+                Instance = client;
+                client.SendEnvironmentRequest(prop, EnvironmentMajor, i + 1f, new Vector2(i, -i), false, true);
+                Time.unscaledTime += 0.06f;
+            }
+            Check(client.sentPackets.Count == 4 && client.environmentState.pendingEnvironmentSends.Count == 2,
+                "unanswered Major hits pace independently of token refill");
+            for (int i = 0; i < 6; i++)
+            {
+                byte[] request = client.sentPackets[i];
+                Check(BitConverter.ToSingle(request, 28) == i + 1f && BitConverter.ToSingle(request, 32) == i
+                    && request[27] == 2 && BitConverter.ToUInt32(request, 12) == i + 1,
+                    "each ordinary hit keeps damage, direction, flags and its own transaction");
+                client.Receive(host.Process(request, EnvironmentAckApplied));
+                client.Receive(host.broadcasts[i]);
+                if (i == 3) client.TickEnvironmentRequests();
+            }
+            Check(match.HitPoints == 79f && prop.HitPoints == 79f && client.environmentState.pendingEnvironmentRequests.Count == 0,
+                "all six hits apply and converge in order");
+        }
+
         static void QueuedObjectAndStart()
         {
             Time.unscaledTime = 400f;
@@ -654,6 +733,8 @@ namespace EtgMultiplayer
             RecoveryAndRefusal();
             InterleavedTimeouts();
             MajorSnapshots();
+            MissingMajorUnderContinuousDamage();
+            DeferredMajorHits();
             QueuedObjectAndStart();
             return "ENV_IDENTITY_STORM_PASS checks=" + checks;
         }

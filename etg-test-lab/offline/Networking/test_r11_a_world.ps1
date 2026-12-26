@@ -190,6 +190,7 @@ $cs += @'
     const byte EnvironmentTruthChestUnsealed=8,EnvironmentCursePot=13,EnvironmentAppliedReceipt=254;
     const byte EnvironmentRoomClearDrop=25;
     void HandleRoomClearDrop(byte[] packet,Peer peer){throw Other();}
+    void HandleChestPreviewRequest(byte[] packet,Peer peer){throw Other();}
     const float EnvironmentRequestTotalTimeout=5,FireplacePositionWaitSeconds=1;
     internal class CrestOfferingFrame {public int operation;}
     class CrestOfferingTransaction {}
@@ -258,6 +259,7 @@ $cs += @'
     Action onApply;
     void EraseBigShotgunEnemy(AIActor a,bool b,int slot){applied++;if(onApply!=null) onApply();}
 '@
+$cs += Get-T3Members ChestPreview EnvironmentChestPreview
 $cs += $r11Environment
 $cs += @'
     BaselineTransferTracker baselineTransfers=new BaselineTransferTracker(new FrameWorkGovernor());

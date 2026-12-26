@@ -8,7 +8,7 @@ public sealed partial class EtgMultiplayerPlugin
     sealed class CrestOfferingFrame { public int operation = 0; }
     sealed class CrestOfferingTransaction { }
     enum ChestRejectReason { None }
-    sealed class ClientEnvironmentRequest { }
+    sealed class ClientEnvironmentRequest { public int id; }
     sealed class PendingEnvironmentRequest
     {
         public CrestOfferingFrame crestOffering = null;
@@ -96,7 +96,7 @@ public sealed partial class EtgMultiplayerPlugin
             ClientYellowChamberEnteredCombatPrefix(chamber);
             rollsAtSend = rolls;
             selectionsAtSend = selections;
-            client.environmentState.pendingEnvironmentRequests.Add(1, new ClientEnvironmentRequest());
+            client.environmentState.pendingEnvironmentRequests.Add(1, new ClientEnvironmentRequest { id = BitConverter.ToInt32(client.sentPacket, 8) });
             Instance = host;
             host.receiver = client;
             host.remotePlayers[1] = peer;

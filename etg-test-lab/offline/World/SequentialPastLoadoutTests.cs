@@ -22,11 +22,33 @@ public partial class PastLoadoutFixture
     {
         public static bool HasInstance = true, IsGunslingerPast, IsCoopPast;
         public static GameManager Instance = new GameManager();
+        public enum LevelOverrideState { NONE, END_TIMES }
+        public LevelOverrideState CurrentLevelOverrideState;
         public PlayerController PrimaryPlayer;
         public string loaded;
         public void LoadCustomLevel(string scene) { loaded = scene; }
     }
     static class ArkController { public static bool IsResettingPlayers; }
+    class FloorDescriptor
+    {
+        public uint epoch = 3;
+        public int generation = 8;
+        public bool resume;
+        public byte arkReset;
+    }
+    byte clientArkReset;
+    bool clientRecoveryRequired, clientRecoveryApplied, clientHostResumeRequired;
+    enum EtgCleanupReason { FloorTransition }
+    PastLoadoutFixture domainRoutes { get { return this; } }
+    PastLoadoutFixture clientRecoveryProgress { get { return this; } }
+    void RecordArkFactoryReset() { Check(clientRecoveryApplied, "reset during pending recovery"); }
+    void Cleanup(EtgCleanupReason reason)
+    {
+        if (GameManager.Instance.CurrentLevelOverrideState == GameManager.LevelOverrideState.END_TIMES)
+            Check(preArkLoadoutSnapshot != null, "client cleared Ark scene before saving inventory");
+        GameManager.Instance.CurrentLevelOverrideState = GameManager.LevelOverrideState.NONE;
+        clears++;
+    }
     class QueueState
     {
         public List<SequentialPastEntry> hostSequentialPastQueue = new List<SequentialPastEntry>();
@@ -159,8 +181,14 @@ public partial class PastLoadoutFixture
     {
         public List<Gun> AllGuns = new List<Gun>();
         public Gun CurrentGun;
-        public void DestroyAllGuns() { throw new Exception("no guns in this snapshot"); }
-        public Gun AddGunToInventory(Gun gun, bool makeActive) { throw new Exception("unexpected gun"); }
+        public void DestroyAllGuns() { AllGuns.Clear(); CurrentGun = null; }
+        public Gun AddGunToInventory(Gun gun, bool makeActive)
+        {
+            var added = (Gun)gun.Clone();
+            AllGuns.Add(added);
+            if (makeActive) CurrentGun = added;
+            return added;
+        }
         public void ChangeGun(int delta, bool instant, bool notify) { throw new Exception("unexpected switch"); }
     }
     class HealthHaver
@@ -201,6 +229,7 @@ public partial class PastLoadoutFixture
         {
             Check(force && heal && ArkController.IsResettingPlayers, "not a past reset");
             factoryResets++;
+            inventory.DestroyAllGuns();
             activeItems.RemoveAll(item => !item.PersistsOnDeath);
         }
         public DebrisObject DropPassiveItem(PassiveItem item) { throw new Exception("unexpected passive"); }
@@ -303,6 +332,9 @@ public partial class PastLoadoutFixture
     {
         Instance = new PastLoadoutFixture { IsClient = client, hosting = !client };
         var player = GameManager.Instance.PrimaryPlayer = new PlayerController { Blanks = 2 };
+        var gun = new Gun { PickupObjectId = 15, AdjustedMaxAmmo = 100 };
+        PickupObjectDatabase.templates[15] = gun;
+        player.inventory.AddGunToInventory(gun, true).ammo = 37;
         var charge = new PlayerItem { PickupObjectId = 71, UsesNumberOfUsesBeforeCooldown = true, numberOfUses = 3 };
         var flask = new EmptyBottleItem { PickupObjectId = 558 };
         var kept = new PlayerItem { PickupObjectId = 300, PersistsOnDeath = true };
@@ -323,21 +355,33 @@ public partial class PastLoadoutFixture
         charge.CurrentDamageCooldown = 36.5f;
         Check(player.firstRewards == 6 && player.grants == 3, "first pickup control not reached");
         player.grants = player.firstRewards = 0;
-        Instance.CapturePreArkLoadoutSnapshot();
+        if (client)
+        {
+            GameManager.Instance.CurrentLevelOverrideState = GameManager.LevelOverrideState.END_TIMES;
+            Instance.AcceptFloor(new FloorDescriptor { arkReset = direct ? (byte)2 : (byte)1 });
+            Check(Instance.clears == 1 && flask.writes == 1 && player.factoryResets == 0, "client missed pre-Ark snapshot at descriptor acceptance");
+            Instance.FollowFloor();
+        }
+        else Instance.CapturePreArkLoadoutSnapshot();
         if (!direct)
         {
-            ResetArkPlayer(player, 1);
+            if (!client) ResetArkPlayer(player, 1);
             Check(player.activeItems.Count == 1 && player.activeItems[0] == kept, "ordinary past did not clear");
             flask.Contents = EmptyBottleItem.EmptyBottleContents.NONE;
             Instance.sharedKeysLocalState.sharedKeyBottles.Clear();
             charge.numberOfUses = 99;
             player.activeItems.Add(new PlayerItem { PickupObjectId = 558 });
-            Instance.CapturePreArkLoadoutSnapshot();
+            player.inventory.AddGunToInventory(new Gun { PickupObjectId = 4 }, true);
+            if (client) Instance.AcceptFloor(new FloorDescriptor { generation = 9, arkReset = 2 });
+            else Instance.CapturePreArkLoadoutSnapshot();
         }
         kept.CurrentRoomCooldown = 4;
         player.carriedConsumables.KeyBullets = 13;
-        if (!direct && !client) Instance.QueueGunslinger(false);
+        if (client) Instance.FollowFloor();
+        else if (!direct) Instance.QueueGunslinger(false);
         else ResetArkPlayer(player, 2);
+        Check(player.inventory.AllGuns.Count == 1 && player.CurrentGun.PickupObjectId == 15 && player.CurrentGun.ammo == 37,
+            "ordinary past gun survived or original ammo lost");
         var restored = (EmptyBottleItem)player.activeItems.Find(item => item.PickupObjectId == 558);
         var charges = player.activeItems.Find(item => item.PickupObjectId == charge.PickupObjectId);
         ResetArkPlayer(player, 2);
@@ -363,6 +407,19 @@ public partial class PastLoadoutFixture
     public static void Run()
     {
         int failures = 0;
+        Instance = new PastLoadoutFixture { IsClient = true, hosting = false, myFloor = 7 };
+        GameManager.Instance.PrimaryPlayer = new PlayerController();
+        Instance.AcceptFloor(new FloorDescriptor());
+        Instance.AcceptFloor(new FloorDescriptor { generation = 7, arkReset = 1 });
+        Instance.AcceptFloor(new FloorDescriptor { epoch = 4, arkReset = 1 });
+        Instance.AcceptFloor(new FloorDescriptor { resume = true, arkReset = 1 });
+        Instance.clientRecoveryRequired = true;
+        Instance.AcceptFloor(new FloorDescriptor { arkReset = 1 });
+        Check(Instance.preArkLoadoutSnapshot == null && Instance.clientArkReset == 0, "ineligible descriptor captured inventory");
+        Instance.clientRecoveryApplied = true;
+        Instance.AcceptFloor(new FloorDescriptor { arkReset = 1 });
+        Instance.FollowFloor();
+        Check(Instance.preArkLoadoutSnapshot != null && GameManager.Instance.PrimaryPlayer.factoryResets == 1, "applied recovery missed Ark reset");
         foreach (bool direct in new[] { true, false })
             foreach (var contents in new[] { EmptyBottleItem.EmptyBottleContents.BLANK, EmptyBottleItem.EmptyBottleContents.NONE, EmptyBottleItem.EmptyBottleContents.KEY })
                 foreach (bool client in new[] { false, true })

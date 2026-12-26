@@ -2,15 +2,37 @@
 
 ## 实机反馈 20261226-2
 
-[#3509 连续过去](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/3509) 0/1。v0.414.0 同机 UDP，主机 19080 猎人、客机 1380 枪手。对照主线 d8667bb88（0.416.0）。行号取自各自的 etgm_pid 日志。仅分析既有记录，未用 WINDOW。
+[#3509 连续过去](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/3509) 0/1。v0.414.0 同机 UDP，主机 19080 猎人、客机 1380 枪手。修复基线 9991de443（0.416.0）。行号取自各自的 etgm_pid 日志。仅离线，未用 WINDOW。
+
+0.417.0（compat 417，内包 255）各端同更。主机接管持续海绵清除，个人探箱使用 40 字节环境请求与回复（0x7D/0x85，子类 26）。旧版 Hello、SlotAssign 拒绝回归通过。#3512 仅离线分配项 1/2，其余五票各 0/1，实机待验。
 
 ### 客机错过保存装备的时机
 
 1. 主机 11158–11159 在方舟开箱时保存 3 枪、5 被动、3 主动，排定猎人 → 枪手。客机 11987 在 16:52:05 显示 `END_TIMES`，12015–12025 接受第 8 层后已转为 `NONE`，12051–12052 到 16:52:16 才调用猎人过去加载。
-2. 客机接受新楼层时先清理旧场景，`ClearEnemies → ClearBossState → ClearPastScene` 还原临时的 `IsEndTimes`。稍后加载前才按当前状态判断能否保存，因而跳过快照。普通过去重置装备，切到枪手过去时缺快照会直接返回。主线仍有此顺序。见 [楼层切换](../../src/World/EtgMultiplayerFloors.cs#L1416)、[场景清理](../../src/Gameplay/ItemsAndOther/Coop/EtgMultiplayerPastScene.cs#L2655)、[保存条件](../../src/World/EtgMultiplayerFloors.cs#L2259)、[恢复入口](../../src/Gameplay/ItemsAndOther/Coop/EtgMultiplayerSequentialPasts.cs#L350)。
+2. 客机接受新楼层时先清理旧场景，`ClearEnemies → ClearBossState → ClearPastScene` 还原临时的 `IsEndTimes`。稍后加载前才按当前状态判断能否保存，因而跳过快照。普通过去重置装备，切到枪手过去时缺快照会直接返回。0.416.0 仍有此顺序。见 [楼层切换](../../src/World/EtgMultiplayerFloors.cs#L1416)、[场景清理](../../src/Gameplay/ItemsAndOther/Coop/EtgMultiplayerPastScene.cs#L2655)、[保存条件](../../src/World/EtgMultiplayerFloors.cs#L1371)、[恢复入口](../../src/Gameplay/ItemsAndOther/Coop/EtgMultiplayerSequentialPasts.cs#L350)。
 3. 主机 11331–11337 将第 8 层爆炸弩（物品 4，网络编号 195）共享并判给客机。客机 12177–12179 确认发放。主机 11476–11480 转入枪手过去前恢复快照。客机 12342、12428–12437 进第 9 层并就绪，全程缺保存和恢复记录。客机沿用猎人过去装备来自玩家观察，日志缺逐件背包清单。
 
-修复方向是客机在首段过去清场前保存自己的方舟装备，后续沿用同一份。现有[离线用例](../../etg-test-lab/offline/World/SequentialPastLoadoutTests.cs#L326)直接调用保存，跳过了这段时序。复验需经过真实描述符接收、清场、清装和恢复。
+客机现在接受首个有效方舟描述符就保存装备，后续过去复用同一份。[离线用例](../../etg-test-lab/offline/World/SequentialPastLoadoutTests.cs)从生产方法提取描述符和跟随加载的方舟分支，模拟清场还原 END_TIMES。基线在恢复放行后漏存，修复后主客机直进枪手和清装后再进枪手共 12 组通过，含爆炸弩换回原枪与弹药、瓶内物和主动冷却。新会话、旧楼层、续局及恢复未完成时跳过。未验证原生背包。
+
+### UDP 收包分配 #3512
+
+客机离场累计接收 1,146,169 包。97 个长帧中 19 个插件耗时过半且伴 GC。按每个 ALLOC-ATTR 窗口帧数加权，客机插件段 2.48 KB/帧，其他段 21.28 KB/帧。游戏所用 Mono 的 ReceiveFrom 通过 EndPoint.Create 返回发送者，适配器现在复用 IPv4 模板，排队包仍各自持有发送者。
+
+[分配回归](../../etg-test-lab/offline/Networking/test_udp_receive_alloc.ps1)交替两个来源并持有首包，暖态 16,384 包从 524,288 B 降至 0 B。独立 .NET 本机 UDP 回环每包 128 B，预热后各三轮 4,096 包，收包每次从 176 B 降至 144 B。#2363 积压回归通过。实机 GC 和长帧变化待复测。
+
+### 环境请求 #3510、#3511
+
+- [大型易碎物](../../src/World/EtgMultiplayerEnvironmentRequests.cs)实发才取号，主机跨无关物体生成保留查无记录。单个大型目标最多 4 笔在途，普通伤害按原包排队。未见 Alive 的同一目标最多排 100 笔，超出会舍弃额外命中，给其他动作留空间。[连续触发回归](../../etg-test-lab/offline/World/test_environment_identity_request_storm.ps1)模拟 20 秒 4,800 次命中、不断生成邻近物体，主机确认查无后退避，无过期。迟到物体恢复同步，6 笔有效伤害逐项保留方向和标志。未复原现场伤害序列。
+- [海绵](../../src/World/EtgMultiplayerEnvActionSendSynergies.cs)由主机每 0.15 秒按装备、同层有效中心和原生半径清除，客机保留本地弹药协同。[被动回归](../../etg-test-lab/offline/World/test_passive_gooper.ps1)连续 1,200 帧未发持续请求，核双持有者、移动、倒地、丢弃、恢复中、过期数据及其他被动。装备变化有上报时差，现场 452 缺动作码与拒因。
+
+### 个人探箱 #3513、金币 #3514
+
+- 原版爱的霰弹枪、魅惑弓和塞壬女妖枪相关协同经跟随物读取 PredictContents 首件。两种跟随组件都会先检查数量。客机等[主机回复](../../src/World/EtgMultiplayerChestPreview.cs)后刷新仍在看该箱的跟随物。主机保留基础物品和随机状态，预留个人重掷，落地时以实际箱与掉落物关联。超时需重新看箱。[回归](../../etg-test-lab/offline/Gameplay/PersonalChestPreviewTests.cs)覆盖三类装备、重试、席位重用、发放；特殊鼠箱、拟态、彩虹模式和 NPC 走原路径。缺实机图标对照。
+- [金币回归](../../etg-test-lab/offline/Gameplay/test_plan_2361_coin_claim_orbit.ps1)用合成碰撞盒偏移复现原点距 9.6、中心距 8.5 的误拒及反向误发。吸附和主机验距统一用同步中心，拒后新认领只结算一次。无偏移的 9.6、12、62.5 均拒绝。现场缺偏移方向，净损失未证。
+
+### 集成验证
+
+候选 ed8bc282e 构建通过，Harmony 2,708 对、错误和警告均为 0，保留 30 项既有审计例外。定向离线 27/27、Core 11/11。初次集成暴露 Boss Rush 三参反射挂点丢失、事务测试拒绝新入口、Stage 1.6 缺预测前缀及类型上下文。已恢复原签名，测试按实际调用检查取号和回绕，补齐独立挂点契约后复跑。未启动游戏、未部署，未用 WINDOW。
 
 ### 同局其他观察
 
