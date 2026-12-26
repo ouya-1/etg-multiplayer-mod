@@ -98,7 +98,8 @@ namespace EtgMultiplayer
                 transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ChallengeSaveTranspiler"));
             h.Patch(AccessTools.PropertyGetter(typeof(GameManager), "IsTurboMode"),
                 postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ChallengeClientTurboPostfix"));
-            h.Patch(AccessTools.Method(typeof(EtgMultiplayerPlugin), "LayoutRuleCard"),
+            // The board presentation lays out its rule card directly, bypassing the plugin's card wrapper.
+            h.Patch(AccessTools.Method(typeof(EtgMultiplayerPlugin), "LayoutSteamBoard"),
                 postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "LayoutLobbyChallengeChoices"));
         }
 
