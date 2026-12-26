@@ -28,7 +28,6 @@ namespace EtgMultiplayer
                 ghostMovementBody = player.specRigidbody;
                 ghostMovementBody.MovementRestrictor += plugin.RestrictGhostMovement;
                 ghostDepartureRoom = plugin.localDownAnchor.GetAbsoluteRoom();
-                if (ghostDepartureRoom != null && !IsPermanentSecretRoom(ghostDepartureRoom)) ghostDepartureRoom = null;
             }
 
             internal void ObserveInterior(RoomHandler interior)
