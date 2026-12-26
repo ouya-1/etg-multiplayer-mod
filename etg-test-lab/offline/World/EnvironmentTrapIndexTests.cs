@@ -30,8 +30,20 @@ namespace EtgMultiplayer
         public static float Max(float first, float second) { return Math.Max(first, second); }
         public static float Pow(float value, float exponent) { return (float)Math.Pow(value, exponent); }
     }
-    public class SimpleSecretRoomTrigger : BraveBehaviour { public SecretRoom referencedSecretRoom; }
-    public class SecretRoom { public bool IsOpen; }
+    public class SimpleSecretRoomTrigger : BraveBehaviour
+    {
+        public SecretRoom referencedSecretRoom;
+        public SwitchRoom parentRoom;
+        public SwitchAnimator spriteAnimator;
+    }
+    public class SwitchRoom { public void DeregisterInteractable(SimpleSecretRoomTrigger target) { } }
+    public class SwitchAnimator { public void Play() { } }
+    public class SecretRoom
+    {
+        public bool IsOpen;
+        public int opens;
+        public void OpenDoor() { IsOpen = true; opens++; }
+    }
     public class InteractableDoorController : BraveBehaviour { }
     public class ComplexSecretRoomTrigger : BraveBehaviour { }
     public class InvisibleBridgeMaker : BraveBehaviour { }
@@ -71,7 +83,8 @@ namespace EtgMultiplayer
         private static InteractableDoorController routedDoor;
         private static InvisibleBridgeMaker routedBridge;
         private static ComplexSecretRoomTrigger routedComplex;
-        private static int routedSimpleApplications, routedDoorApplications, routedBridgeApplications;
+        private static int routedDoorApplications, routedBridgeApplications;
+        private int secretPublications;
         private static bool EnsureExtraTrapLookupCache() { return true; }
         private static readonly Func<Component, int> extraTrapNetworkId = item => EnvironmentId(EnvironmentTrap, item);
         private static class ExtraTrapLookupCache
@@ -181,9 +194,7 @@ namespace EtgMultiplayer
             publishedBrazierTerminal = terminal;
         }
         private static void TryStartHostAlarmMushroom(AlarmMushroom target) { throw new NotSupportedException(); }
-        private static bool ApplySimpleSecretSwitch(SimpleSecretRoomTrigger target)
-        { routedSimpleApplications++; return true; }
-        private void PublishSimpleSecretSwitch(SimpleSecretRoomTrigger target) { }
+        private void PublishSimpleSecretSwitch(SimpleSecretRoomTrigger target) { secretPublications++; }
         private static bool InteractableDoorIsOpen(InteractableDoorController target) { return false; }
         private static bool InteractableDoorCanOpen(InteractableDoorController target) { return true; }
         private static bool ApplyInteractableDoor(InteractableDoorController target)
@@ -374,6 +385,44 @@ namespace EtgMultiplayer
             Instance = saved;
         }
 
+        private static void TestSecretSwitchRequest()
+        {
+            NewTrapFloor();
+            routedSimple = new SimpleSecretRoomTrigger { EnvId = 31, transform = new Transform { position = new Vector3(40f, 0f, 0f) } };
+            var host = new EtgMultiplayerPlugin();
+            host.remotePlayers[2] = new Peer { hasPos = true, netPos = new Vector3(10f, 0f, 0f) };
+            var request = TrapRequest(31, 40f);
+            request.packet = host.BuildEnvironmentTrapRequestPacket(31, new Vector2(40f, 0f), request.txn);
+            bool done = host.ApplyAdmittedTrapRequest(request);
+            Check(!done && host.testLedger.StatusOf(request.txn) == EnvironmentAckBusy && request.trapRetryAt > Time.unscaledTime
+                && host.replies == 0 && host.secretPublications == 0,
+                String.Format("unbound secret switch: done={0} ack={1} publications={2}", done, request.trapAck, host.secretPublications));
+            var room = routedSimple.referencedSecretRoom = new SecretRoom();
+            if (!done)
+            {
+                Time.unscaledTime = request.trapRetryAt;
+                Check(host.ApplyAdmittedTrapRequest(request) && host.testLedger.StatusOf(request.txn) == EnvironmentAckApplied
+                    && room.IsOpen && room.opens == 1 && host.secretPublications == 1 && host.replies == 1,
+                    "the original ranged hit opens and publishes the newly bound secret room once");
+            }
+
+            var repeat = TrapRequest(31, 40f);
+            repeat.txn++;
+            repeat.packet = host.BuildEnvironmentTrapRequestPacket(31, new Vector2(40f, 0f), repeat.txn);
+            Check(host.ApplyAdmittedTrapRequest(repeat) && host.lastAck == EnvironmentAckApplied
+                && host.replies == 2 && room.opens == 1 && host.secretPublications == 1,
+                "already open secret room acknowledges without reopening");
+            routedSimple.referencedSecretRoom = null;
+            var expired = TrapRequest(31, 40f);
+            expired.txn += 2;
+            expired.packet = host.BuildEnvironmentTrapRequestPacket(31, new Vector2(40f, 0f), expired.txn);
+            Time.unscaledTime = expired.receivedAt + EnvironmentRequestTotalTimeout;
+            Check(host.ApplyAdmittedTrapRequest(expired) && host.lastAck == EnvironmentAckUnknown
+                && host.testLedger.StatusOf(expired.txn) == EnvironmentAckUnknown && host.secretPublications == 1,
+                "unbound secret switch expires without publishing or confirming success");
+            routedSimple = null;
+        }
+
         private static void TestHostCrossTypeRouting()
         {
             Scene scene = NewTrapFloor();
@@ -394,8 +443,10 @@ namespace EtgMultiplayer
                 neighbor.gameObject.activeInHierarchy = active;
                 mover.IsUsingAlternateTargets = false;
                 host.publishedMineSwitch = null;
-                routedDoorApplications = routedSimpleApplications = routedBridgeApplications = 0;
+                routedSimple.referencedSecretRoom = new SecretRoom();
+                routedDoorApplications = routedBridgeApplications = 0;
                 bool applied = host.ApplyAdmittedTrapRequest(TrapRequest(id, 40f));
+                int routedSimpleApplications = routedSimple.referencedSecretRoom.opens;
                 Check(applied && host.lastAck == EnvironmentAckApplied
                     && routedDoorApplications == (id == 40 ? 1 : 0) && routedSimpleApplications == (id == 31 ? 1 : 0)
                     && routedBridgeApplications == (id == 81 ? 1 : 0) && neighbor.gameObject.activeInHierarchy == active
@@ -406,7 +457,7 @@ namespace EtgMultiplayer
             }
             mover.IsUsingAlternateTargets = false;
             host.publishedMineSwitch = null;
-            Check(host.ApplyAdmittedTrapRequest(TrapRequest(99, 40f)) && routedSimpleApplications == 1
+            Check(host.ApplyAdmittedTrapRequest(TrapRequest(99, 40f)) && routedSimple.referencedSecretRoom.opens == 1
                 && routedDoorApplications == 0, "warm host falls back to the nearby simple switch");
             Check(host.ApplyAdmittedTrapRequest(TrapRequest(42, 40f)) && mover.IsUsingAlternateTargets
                 && host.publishedMineSwitch == neighbor, "exact floor switch still wins");
@@ -796,6 +847,7 @@ namespace EtgMultiplayer
             TestMineCartVolley();
             TestBrazierBreakRetry();
             TestInvisibleBridgeRetry();
+            TestSecretSwitchRequest();
             TestHostCrossTypeRouting();
             TestHostBrazierRouting();
             TestHostModuleRouting();
