@@ -962,6 +962,11 @@ namespace EtgMultiplayer
             {
                 target = FindFloorTrap(cachedBraziers, id, position, wakeSleeping, lookupRefreshAt, dedicatedAction: true);
             }
+            else if (direction == 0 && packet[27] == 1)
+            {
+                var projectile = FindFloorTrap(cachedBasicTraps, id, position, wakeSleeping, lookupRefreshAt) as ProjectileTrapController;
+                target = projectile != null && projectile.triggerMethod != BasicTrapController.TriggerMethod.Timer ? projectile : null;
+            }
             else
             {
                 target = (Component)FindFloorTrap(cachedBasicTraps, id, position, wakeSleeping, lookupRefreshAt)

@@ -425,6 +425,43 @@ namespace EtgMultiplayer
             }
         }
 
+        private static void TestHostModuleRouting()
+        {
+            foreach (bool blank in new[] { false, true })
+            {
+                Scene scene = NewTrapFloor();
+                var root = new GameObject { scene = scene };
+                scene.Roots.Add(root);
+                var neighbor = SpawnTrap<MineCartSwitch>(root, 42, 39f);
+                neighbor.gameObject.activeInHierarchy = !blank;
+                var mover = new PathMover();
+                neighbor.room = new RoomHandler { components = new List<PathMover> { mover } };
+                var host = new EtgMultiplayerPlugin();
+                host.remotePlayers[2] = new Peer { hasPos = true, netPos = new Vector3(blank ? 60f : 48f, 0f, 0f) };
+                Time.unscaledTime = trapIndexRefreshAt;
+                var request = TrapRequest(501, 40f);
+                request.packet = host.BuildEnvironmentTrapRequestPacket(501, new Vector2(40f, 0f), request.txn);
+                request.packet[27] = 1;
+                if (blank) request.packet[36] = 1;
+                bool done = host.ApplyAdmittedTrapRequest(request);
+                Check(!done && request.trapAck == EnvironmentAckBusy && host.testLedger.StatusOf(request.txn) == EnvironmentAckBusy
+                    && request.trapRetryAt > Time.unscaledTime && neighbor.gameObject.activeInHierarchy == !blank
+                    && !mover.IsUsingAlternateTargets && host.publishedMineSwitch == null,
+                    String.Format("missing module blank={0}: ack={1}, mine 42 active={2}, toggled={3}, published={4}",
+                        blank, request.trapAck, neighbor.gameObject.activeInHierarchy, mover.IsUsingAlternateTargets,
+                        host.publishedMineSwitch == neighbor));
+                if (done) continue;
+
+                var module = SpawnTrap<ProjectileTrapController>(root, 501, 40f);
+                module.triggerMethod = BasicTrapController.TriggerMethod.Other;
+                module.triggerOnBlank = true;
+                Time.unscaledTime = request.trapRetryAt;
+                Check(host.ApplyAdmittedTrapRequest(request) && host.lastAck == EnvironmentAckApplied && module.Triggers == 1
+                    && !mover.IsUsingAlternateTargets && host.publishedMineSwitch == null,
+                    blank ? "retry triggers the exact module at blank range" : "retry triggers the exact module at contact range");
+            }
+        }
+
         private static void TestClientCrossTypeRouting()
         {
             var saved = Instance;
@@ -673,6 +710,7 @@ namespace EtgMultiplayer
             TestInvisibleBridgeRetry();
             TestHostCrossTypeRouting();
             TestHostBrazierRouting();
+            TestHostModuleRouting();
             TestClientCrossTypeRouting();
 #endif
         }
