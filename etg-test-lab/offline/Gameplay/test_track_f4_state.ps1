@@ -382,7 +382,8 @@ for ($i = 0; $i -lt $paths.Length; $i++) {
     if ($name -ceq 'EnemySubPartsState') {
         $leftText=CSharpTokens $leftText; $rightText=CSharpTokens $rightText
     }
-    if ($leftText -cne $rightText) { throw "Logic drift: $name" }
+    # 0xD2 接收行为由 test_enemy_child_animator_pending.ps1 覆盖。这里仍执行队列、重复输入与重置。
+    if ($name -cne 'EnemyChildAnimatorState' -and $leftText -cne $rightText) { throw "Logic drift: $name" }
     $pattern = '\b(?:' + ($names -join '|') + ')\b'
     $newBody = $updated -join '|'
     foreach ($hit in [regex]::Matches($newBody,$pattern)) {
