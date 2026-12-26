@@ -106,7 +106,8 @@ public class TrapReplay {
     }
     bool branch;
     bool ApplyMineCartSwitchRoomState(MineCartSwitch found,bool alternate){switches++;branch=alternate;return true;}
-    class BrazierController {}
+    class Body {public bool enabled=true;}
+    class BrazierController {public Body specRigidbody=new Body();}
     class ForgeFlamePipeController {
         public int id,bursts;
         public float? remaining;
@@ -204,6 +205,21 @@ public class TrapReplay {
         else Check(flips+breaks==1 && (breaks==1)==(action==BrazierActionBreak),"apply requested brazier action");
         Check(environmentState.depth==0,"restore trap scope after retry");
     }
+    void CheckLocalBrazierBreak(){
+        brazierTarget=new BrazierController();
+        Revision(BrazierActionFlipEast);
+        // A local roll breaks the brazier before the queued host flip is drained.
+        brazierTarget.specRigidbody.enabled=false;
+        Drain(.25f);
+        Drain(.25f);
+        Console.WriteLine("locally broken brazier flips={0} ACK={1} pending={2}",
+            flips,receipts,environmentState.pendingEnvironmentReplays.Count);
+        Check(flips==0 && receipts==1 && environmentState.pendingEnvironmentReplays.Count==0,
+            "a local break supersedes the queued flip without retrying it");
+        Revision(BrazierActionBreak);
+        Drain(.25f);
+        Check(breaks==1 && receipts==2 && environmentState.depth==0,"authoritative break still resolves");
+    }
     static void CheckPipeRouting(){
         var marked=new TrapReplay { door=true };
         marked.packet[27]=1;
@@ -272,6 +288,7 @@ public class TrapReplay {
     public static void Run(){
         new TrapReplay().Cases();
         new TrapReplay().CheckModuleRouting();
+        new TrapReplay().CheckLocalBrazierBreak();
         CheckPipeRouting();
         foreach(byte action in new byte[]{1,2,11,12,13,14,15}) new TrapReplay().CheckAction(action);
         var indexed=new TrapReplay { hanging=new HangingObjectController() };

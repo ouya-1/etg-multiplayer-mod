@@ -1251,6 +1251,8 @@ namespace EtgMultiplayer
                 {
                     BrazierController brazier = FindBrazier(id, position, lookupRefreshAt);
                     if (brazier == null) return false;
+                    // A local roll can break the brazier before the host's earlier flip is replayed.
+                    if (!brazierBreak && brazier.specRigidbody != null && !brazier.specRigidbody.enabled) return true;
                     try
                     {
                         environmentState.replayQueue.BeginTrapReplay();
