@@ -742,6 +742,31 @@ namespace EtgMultiplayer
             return newOwner != null ? newOwner.specRigidbody : null;
         }
 
+        // Mirror only the enemy effects. The native callback also runs owner-bound mods and ammo grants.
+        private static void ApplyRemoteBlankStatuses(Vector2 center, List<BlankModificationItem> items)
+        {
+            Dungeonator.RoomHandler room = GameManager.Instance.Dungeon.data.GetAbsoluteRoomFromPosition(center.ToIntVector2());
+            if (room == null) return;
+            List<AIActor> enemies = room.GetActiveEnemies(Dungeonator.RoomHandler.ActiveEnemyType.All);
+            if (enemies == null) return;
+            foreach (BlankModificationItem item in items)
+            {
+                for (int i = 0; i < enemies.Count; i++)
+                {
+                    AIActor enemy = enemies[i];
+                    if (Vector2.Distance(center, enemy.CenterPosition) > item.BlankDamageRadius) continue;
+                    if (item.BlankStunTime > 0f && enemy.behaviorSpeculator != null)
+                        enemy.behaviorSpeculator.Stun(item.BlankStunTime);
+                    if (item.BlankFireChance > 0f && UnityEngine.Random.value < item.BlankFireChance)
+                        enemy.ApplyEffect(item.BlankFireEffect);
+                    if (item.BlankPoisonChance > 0f && UnityEngine.Random.value < item.BlankPoisonChance)
+                        enemy.ApplyEffect(item.BlankPoisonEffect);
+                    if (item.BlankFreezeChance > 0f && UnityEngine.Random.value < item.BlankFreezeChance)
+                        enemy.ApplyEffect(item.BlankFreezeEffect);
+                }
+            }
+        }
+
         private static void ApplyBlankRadialDamage(float damage, Vector3 position, float radius,
             bool damagePlayers, bool damageEnemies, bool ignoreDamageCaps, VFXPool hitVFX, SilencerInstance silencer)
         {
@@ -1743,6 +1768,8 @@ namespace EtgMultiplayer
                 try
                 {
                     started = true;
+                    if (blankDamageCapability != null && blankDamageCapability.items.Count > 0)
+                        ApplyRemoteBlankStatuses(center, blankDamageCapability.items);
                     silencer.TriggerSilencer(center, 50f, radius, vfx, silent ? 0f : 0.15f,
                         silent ? 0f : 0.2f, silent ? 0f : 50f, silent ? 0f : 10f,
                         silent ? 0f : 140f * (capability != null ? capability.forceMultiplier : 1f),
