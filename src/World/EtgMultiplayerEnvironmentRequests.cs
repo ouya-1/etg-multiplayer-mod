@@ -1028,7 +1028,7 @@ namespace EtgMultiplayer
                         return;
                     }
                 }
-                else if (crushDoor != null && TryStartCrushDoor(crushDoor)) PublishTrapTriggered(crushDoor);
+                else if (crushDoor != null) TryStartCrushDoor(crushDoor);
                 else if (mineSwitch != null)
                 {
                     RoomHandler room = mineSwitch.GetAbsoluteParentRoom();
