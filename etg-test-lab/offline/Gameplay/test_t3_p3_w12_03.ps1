@@ -62,6 +62,8 @@ public sealed class HealthHaver {
 $driver = @'
     sealed class EnemyState { public AIActor actor; public int floor; }
     readonly Dictionary<int, EnemyState> enemyStates = new Dictionary<int, EnemyState>();
+    readonly HashSet<int> tombstones = new HashSet<int>();
+    bool IsEnemyTombstoned(int id) { return tombstones.Contains(id); }
     bool IsClient, verboseLogs, sessionStarted = true;
     int hostFloorCounter = 7, budget = int.MaxValue, attempts;
     readonly List<byte[]> sent = new List<byte[]>();
@@ -144,6 +146,29 @@ $driver = @'
         p.enemyStates.Remove(17); p.TickEnemyHealth(.125f);
         Check(p.enemyHealthState.enemyHealthSent.Count == 1 && p.enemyHealthState.enemyHealthSent.ContainsKey(18), "host retirement over threshold");
         p.enemyStates.Clear(); p.TickEnemyHealth(.125f); Check(p.enemyHealthState.enemyHealthSent.Count == 0, "empty host retirement");
+    }
+    static void LateHealthAfterRemoval() {
+        var client = new EtgMultiplayerPlugin { IsClient = true };
+        var state = client.enemyHealthState;
+        client.tombstones.Add(7);
+        client.tombstones.Add(8);
+        var retiring = client.Put(8, 1, 10);
+        var live = client.Put(10, 2, 10);
+        client.HandleEnemyHealth(EnemyHealthWire.Build(EnemyHealthWire.ModeSnapshot, ProtocolRevision,
+            new ushort[] { 7, 8, 9, 10 }, new float[] { 3, 4, 5, 6 }, new float[] { 20, 20, 20, 20 },
+            new uint[] { 11, 12, 13, 14 }, 0, 4));
+
+        Check(state.enemyHealthReceived == 4 && state.enemyHealthMissing == 0, "mixed snapshot accounting");
+        Check(state.enemyHealthPending.Count == 1 && state.enemyHealthPending.ContainsKey(9) &&
+            state.enemyHealthDeferred == 1, "only the unbound live enemy should defer");
+        Check(retiring.writes == "" && !state.enemyHealthSeqSeen.ContainsKey(8) &&
+            !state.enemyHealthMirrored.ContainsKey(8), "late health reached a retiring actor");
+        Check(live.writes == "MC" && live.maximum == 20 && live.current == 6 &&
+            state.enemyHealthApplied == 1 && state.enemyHealthSeqSeen[10] == 14, "live row after tombstones");
+        var spawned = client.Put(9, 1, 10);
+        client.ApplyPendingEnemyHealth(9, client.enemyStates[9].actor);
+        Check(spawned.current == 5 && spawned.maximum == 20 && state.enemyHealthPending.Count == 0 &&
+            state.enemyHealthDeferredApplied == 1, "live deferred row after spawn");
     }
     static void DeferredAndNativeWrites() {
         const int id = 51; Time.unscaledTime = 100;
@@ -243,8 +268,8 @@ $driver = @'
     }
     public static string RunHealthChecks() {
         checks = 0; SendCadence(); BatchAndRetire(); DeferredAndNativeWrites(); ExpiryAndCapacity();
-        ClientRetirementAndIsolation(); AdmissionAndIdle();
-        return "W12-03 PASS: 6 groups, " + checks + " checks; packet 0xC2/8+14n, max 82; idle 65536 x 2 calls 0 B (offline C# 5)";
+        ClientRetirementAndIsolation(); AdmissionAndIdle(); LateHealthAfterRemoval();
+        return "W12-03 PASS: 7 groups, " + checks + " checks; packet 0xC2/8+14n, max 82; idle 65536 x 2 calls 0 B (offline C# 5)";
     }
 '@
 $source = (@($unit.Usings.ToString(), 'using System.Runtime.InteropServices;', $stubs, 'namespace EtgMultiplayer {',
