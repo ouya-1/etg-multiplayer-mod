@@ -359,6 +359,14 @@ public sealed class Probe {
     void DropEnemyFlash(int id, AIActor actor) {}
     void DropEnemyStatusVfx(int id) {}
     void DropEnemyLaser(int id) {}
+    void DropMeduziRoot(int id) {}
+    void DropBossActorVisual(int id) {}
+    void RestoreLichCosmic(int id) {}
+    void DropDaggerReticles(int id) {}
+    void DropTreadnaughtPresentation(int id) {}
+    void DropBeholsterCharge(int id) {}
+    void DropBossChildren(int id, bool dropFrame) {}
+    void RemoveSpectreView(int id) {}
     void DropReplicaBodyParts(int id) {}
     void DropClientSpecialEnemyReplica(int id) {}
     void RemoveEnemyState(int id) { enemyStates.Remove(id); }
