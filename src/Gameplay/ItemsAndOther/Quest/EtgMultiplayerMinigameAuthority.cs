@@ -1924,19 +1924,21 @@ namespace EtgMultiplayer
         private static void SpawnParallelPunchoutPostFightActor(GameObject prefab)
         {
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
-            PlayerController player = gm == null ? null : (gm.BestActivePlayer ?? gm.PrimaryPlayer);
-            RoomHandler currentRoom = player == null ? null : player.CurrentRoom;
-            if (currentRoom == null || prefab == null) return;
+            if (gm == null || gm.Dungeon == null || gm.Dungeon.data == null) return;
+            // A same-floor replay can reach a player who has already left the arena.
+            RoomHandler mechRoom = gm.Dungeon.data.rooms.Find(room => room != null && room.hierarchyParent != null
+                && room.hierarchyParent.GetComponentInChildren<MetalGearRatRoomController>(true) != null);
+            if (mechRoom == null || prefab == null) return;
             bool success = false;
-            IntVector2 spot = currentRoom.GetCenteredVisibleClearSpot(3, 3, out success, true);
-            spot = spot - currentRoom.area.basePosition + IntVector2.One;
+            IntVector2 spot = mechRoom.GetCenteredVisibleClearSpot(3, 3, out success, true);
             if (!success) return;
+            spot = spot - mechRoom.area.basePosition + IntVector2.One;
             GameObject spawned = DungeonPlaceableUtility.InstantiateDungeonPlaceable(
-                prefab, currentRoom, spot, false);
+                prefab, mechRoom, spot, false);
             if (spawned == null) return;
             IPlayerInteractable[] interfaces = spawned.GetInterfacesInChildren<IPlayerInteractable>();
             for (int index = 0; interfaces != null && index < interfaces.Length; index++)
-                currentRoom.RegisterInteractable(interfaces[index]);
+                mechRoom.RegisterInteractable(interfaces[index]);
         }
 
         private void SetParallelPunchoutPitfallHeld(bool held)

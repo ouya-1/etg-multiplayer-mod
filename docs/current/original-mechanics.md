@@ -41,3 +41,7 @@ support/native-reference/Session/test_recovery_native_equipment.ps1 -DecompiledR
 ```
 
 仅离线 E4，实机未验，未部署、未用 WINDOW，N/T 不适用。D4（#2359）未改：超时弃权席是否保留过程钥匙、是否有资格挤掉完赛席物品，分别待定。
+
+## #3527 老鼠拳赛同层回放
+
+在 `ff79cc82a` 上，客机在奖励房首次收到终态时，胜利 NPC 和失败便条都在奖励房选点、生成并注册。回放现按本层机甲鼠控制器所属房间放置。离线 `test_punchout_replay_room.ps1` 用生产结算、回放和收包逻辑配房间替身，同房与异房的胜、负、逃跑共 6 例通过，每例重复投递。实机重连与实际交互未验，未用 WINDOW。
