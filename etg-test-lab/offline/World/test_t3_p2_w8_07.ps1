@@ -46,6 +46,20 @@ public static class W807Audit
             at += needle.Length;
         }
     }
+    // Run the Ark statements in production order, with the fixture supplying scene cleanup.
+    public static string ClientArk(string source) {
+        var floors = CSharpSyntaxTree.ParseText(source, C5).GetRoot();
+        var accept = M(floors,"ApplyRecoveryFloor").Body.Statements.Where(s => {
+            var text = Tokens(s);
+            return text.StartsWith("boolnewSession=") || text.Contains("arkReset") ||
+                text.Contains("CapturePreArkLoadoutSnapshot(") || text.Contains("domainRoutes.Cleanup(");
+        });
+        var load = M(floors,"TickExplicitFloor").DescendantNodes().OfType<TryStatementSyntax>()
+            .Single(t => Tokens(t.Block).Contains("ResetArkPlayer(")).Block.Statements
+            .Where(s => Tokens(s).Contains("arkReset") || Tokens(s).Contains("arkPlayer") || Tokens(s).Contains("clientArkReset"));
+        return "void AcceptFloor(FloorDescriptor floor) { var gm = GameManager.Instance;\n" +
+            String.Join("\n", accept) + "\n}\nvoid FollowFloor() { var gm = GameManager.Instance;\n" + String.Join("\n", load) + "\n}";
+    }
     public static string Project(string src, string harness) {
         string seq = Path.GetFullPath(Path.Combine(src,"Gameplay/ItemsAndOther/Coop/EtgMultiplayerSequentialPasts.cs"));
         string floor = Path.GetFullPath(Path.Combine(src,"World/EtgMultiplayerFloors.cs"));
@@ -239,6 +253,7 @@ $production = foreach ($path in $members.Keys) {
         $_.Identifier.ValueText -in $names -or ($_.Declaration.Variables.Identifier.ValueText | Where-Object { $_ -in $names })
     } | ForEach-Object ToString
 }
+$production += [W807Audit]::ClientArk([IO.File]::ReadAllText((Join-Path $src 'World/EtgMultiplayerFloors.cs')))
 $loadout = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'SequentialPastLoadoutTests.cs')
 if ($DecompiledRoot) {
     $bottle = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText((Join-Path $DecompiledRoot 'EmptyBottleItem.cs'))).GetRoot().Members[0]
