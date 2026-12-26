@@ -1170,6 +1170,11 @@ namespace EtgMultiplayer
                 return TryReplayPedestalMimicTransformed(id, position);
             if (kind == EnvironmentTrap)
             {
+                if (packet[EnvironmentFlipDirectionOffset] == GungeonEggActionHatch)
+                {
+                    GungeonEggItem egg = FindGungeonEgg(id, position);
+                    return egg != null && TryReplayGungeonEggHatch(egg);
+                }
                 float lookupRefreshAt = trapIndexRefreshAt;
                 BasicTrapController trap = FindTrap(id, position);
                 if (trap != null)
@@ -1255,11 +1260,6 @@ namespace EtgMultiplayer
                 {
                     InvisibleBridgeMaker bridge = FindInvisibleBridge(id, position);
                     if (bridge != null) return ApplyClientInvisibleBridge(bridge, id, bridgeGen);
-                }
-                if (packet[EnvironmentFlipDirectionOffset] == GungeonEggActionHatch)
-                {
-                    GungeonEggItem egg = FindGungeonEgg(id, position);
-                    if (egg != null) return TryReplayGungeonEggHatch(egg);
                 }
                 return false;
             }
