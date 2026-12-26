@@ -1,11 +1,13 @@
 #requires -Version 7.0
-# Use the 0xD3 codec and client queue, recording calls at the native replay boundary.
+# Exercise the 0xD3 and 0x1B client queues and their shared diagnostic line.
 $ErrorActionPreference = 'Stop'
 $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
 . "$root/tools/test_input_index.ps1"
 $index = New-TestInputIndex -SourceFiles @(
     "$root/src/Gameplay/Combat/EtgMultiplayerEnemyDeathDrop.cs",
+    "$root/src/Gameplay/Combat/EtgMultiplayerEnemyShardFx.cs",
     "$root/src/Networking/EtgMultiplayerEnemyDeathDropWire.cs",
+    "$root/src/Networking/EtgMultiplayerEnemyShardFxWire.cs",
     "$root/src/Networking/EtgMultiplayerProjectileWire.cs",
     "$root/src/Networking/EtgMultiplayerProtocol.cs")
 function Source([string]$id) { (Get-TestMember -Index $index -Id $id).Source }
@@ -13,6 +15,15 @@ $owner = 'EtgMultiplayer.EtgMultiplayerPlugin'
 $protocol = foreach ($field in 'Magic','Revision','DatagramBudget','EnvelopeSize','MaxInnerPayload') {
     Source "F:EtgMultiplayer.WireProtocol.$field"
 }
+$shards = @(
+    foreach ($field in 'MsgEnemyShardBurst','EnemyShardBurstHeaderSize','EnemyShardBurstRecordSize',
+            'EnemyShardBurstMaxRecords','EnemyShardBurstPendingMax','enemyShardFxState') {
+        Source "F:$owner.$field"
+    }
+    foreach ($method in 'BuildEnemyShardBurstPacket','ReadEnemyShardBurstRecord','HandleEnemyShardBurst','TickEnemyShardFx') {
+        (Get-TestMember -Index $index -TypeName $owner -Kind Method -Name $method).Source
+    }
+)
 Add-Type -CompilerOptions '/langversion:5','/nowarn:0649' -TypeDefinition @"
 using System;
 using System.Collections.Generic;
@@ -23,14 +34,21 @@ static class ProjectileWire {
     $(Source 'M:EtgMultiplayer.ProjectileWire.WriteUInt32(System.Byte[],System.Int32,System.UInt32)')
 }
 $(Source 'T:EtgMultiplayer.EnemyDeathDropWire')
+$(Source 'T:EtgMultiplayer.EnemyShardFxWire')
 public class DeathDropProbe {
+    $(Source "T:$owner.EnemyShardBurstRecord")
+    $(Source "T:$owner.EnemyShardFxState")
+    $shards
     $(Source "F:$owner.DeathDropPendingTtl")
     $(Source "T:$owner.EnemyDeathDropState")
     $(Source "F:$owner.enemyDeathDropState")
     const byte ProtocolRevision = WireProtocol.Revision;
     bool IsClient = true;
-    long deathDropDropped, deathDropInvalid;
-    static class Time { public static float unscaledTime; }
+    long deathDropMissing, deathDropDropped, deathDropInvalid;
+    long shardRecordsReceived, shardReplays, shardReplayMissing, shardDropped, shardInvalid;
+    static class Time { public static float unscaledTime; public static int frameCount; }
+    readonly List<string> lines = new List<string>();
+    void LogBoth(string line) { lines.Add(line); }
     readonly HashSet<ushort> ready = new HashSet<ushort>();
     int missingIndex = -1;
     readonly List<byte> replayed = new List<byte>();
@@ -40,7 +58,14 @@ public class DeathDropProbe {
     string DeathDropGuidFor(ushort id) { return ""; }
     string DeathDropKindName(byte kind) { return ""; }
     int DeathDropClock() { return 0; }
-    void LogEnemyDeathDropClient() {}
+    bool CanTraceShard() { return false; }
+    void ShardTrace(string line) {}
+    string ShardGuidFor(ushort id) { return ""; }
+    int ShardClock() { return 0; }
+    bool ReplayShardRecord(EnemyShardBurstRecord record, bool countMissing = true) {
+        if (countMissing) shardReplayMissing++;
+        return false;
+    }
     bool ReplayDeathDrop(EnemyDeathDropWire.Record record, bool countMissing) {
         if (countMissing) firstAttempts++;
         if (!ready.Contains(record.id) || record.index == missingIndex) return false;
@@ -48,6 +73,7 @@ public class DeathDropProbe {
         return true;
     }
     $(Source "M:$owner.HandleEnemyDeathDrop(System.Byte[])")
+    $(Source "M:$owner.LogEnemyDeathDropClient")
     $(Source "M:$owner.TickEnemyDeathDrop")
     $(Source "M:$owner.RetryPendingDeathDrops(System.Int32)")
 
@@ -63,6 +89,46 @@ public class DeathDropProbe {
     void Expect(string expected) {
         string actual = String.Join(",", replayed);
         if (actual != expected) throw new Exception("expected " + expected + ", got " + actual);
+    }
+    void Tick(int frame, float seconds) {
+        Time.frameCount = frame;
+        Time.unscaledTime = seconds;
+        TickEnemyShardFx();
+        TickEnemyDeathDrop();
+    }
+    public void LogExpiry(bool shard) {
+        Time.unscaledTime = 0;
+        if (shard) {
+            var records = new List<EnemyShardBurstRecord> { new EnemyShardBurstRecord { id = 1 } };
+            HandleEnemyShardBurst(BuildEnemyShardBurstPacket(ProtocolRevision, records, 0, 1));
+        } else {
+            Receive(Drop(1, 0));
+        }
+        Tick(0, 0);
+        Tick(360, 6);
+        if (lines.Count != 1) throw new Exception("Expected just the initial line at the six-second deadline");
+        Tick(375, 6.25f);
+        Tick(376, 6.27f);
+        if (shard) ExpectUpdate("shardDropped", shardDropped);
+        else ExpectUpdate("dropped", deathDropDropped);
+    }
+    public void LogInvalid(bool shard) {
+        Tick(0, 0);
+        if (lines.Count != 1 || !lines[0].StartsWith("DEATH-DROP-CLIENT tc="))
+            throw new Exception("Missing initial death-drop line");
+        if (shard) HandleEnemyShardBurst(new byte[0]);
+        else HandleEnemyDeathDrop(new byte[0]);
+        Tick(14, 0.2f);
+        if (lines.Count != 1) throw new Exception("Logged before the 15-frame throttle elapsed");
+        Tick(15, 0.25f);
+        if (shard) ExpectUpdate("shardInvalid", shardInvalid);
+        else ExpectUpdate("invalid", deathDropInvalid);
+    }
+    void ExpectUpdate(string field, long count) {
+        if (count != 1 || lines.Count != 2 || !lines[1].Contains(" " + field + "=1 "))
+            throw new Exception(field + "=" + count + ", expected one update after initial line, got " + (lines.Count - 1));
+        Tick(Time.frameCount + 15, Time.unscaledTime + 0.25f);
+        if (lines.Count != 2) throw new Exception("Repeated unchanged " + field);
     }
     public void ReceiveAfterBinding() {
         Time.unscaledTime = 0;
@@ -127,3 +193,11 @@ public class DeathDropProbe {
 [EtgMultiplayer.DeathDropProbe]::new().ReceiveAfterBinding()
 [EtgMultiplayer.DeathDropProbe]::new().MissingPrefab()
 'PASS 0xD3 immediate replay, binding and pending order across batches, independent bodies, missing prefab and six-second expiry'
+$failures = foreach ($shard in $false,$true) {
+    foreach ($scenario in 'LogExpiry','LogInvalid') {
+        try { [EtgMultiplayer.DeathDropProbe]::new().$scenario($shard) }
+        catch { $_.Exception.GetBaseException().Message }
+    }
+}
+if ($failures) { throw ($failures -join [Environment]::NewLine) }
+'PASS 0xD3 and 0x1B isolated expiry and invalid diagnostics, 15-frame throttle and unchanged silence'
