@@ -44,7 +44,12 @@ namespace EtgMultiplayer
         public int opens;
         public void OpenDoor() { IsOpen = true; opens++; }
     }
-    public class InteractableDoorController : BraveBehaviour { }
+    public class InteractableDoorController : BraveBehaviour
+    {
+        public bool m_hasOpened;
+        public bool usable = true;
+        public bool IsValidForUse() { return usable; }
+    }
     public class ComplexSecretRoomTrigger : BraveBehaviour { }
     public class InvisibleBridgeMaker : BraveBehaviour { }
 
@@ -195,11 +200,15 @@ namespace EtgMultiplayer
         }
         private static void TryStartHostAlarmMushroom(AlarmMushroom target) { throw new NotSupportedException(); }
         private void PublishSimpleSecretSwitch(SimpleSecretRoomTrigger target) { secretPublications++; }
-        private static bool InteractableDoorIsOpen(InteractableDoorController target) { return false; }
-        private static bool InteractableDoorCanOpen(InteractableDoorController target) { return true; }
+        private bool replayingTrap = false;
+        private int doorPublications;
         private static bool ApplyInteractableDoor(InteractableDoorController target)
-        { routedDoorApplications++; return true; }
-        private void PublishInteractableDoor(InteractableDoorController target) { }
+        {
+            routedDoorApplications++;
+            target.m_hasOpened = true;
+            return true;
+        }
+        private void PublishInteractableDoor(InteractableDoorController target) { doorPublications++; }
         private void AdvanceHostInvisibleBridge(InvisibleBridgeMaker target) { routedBridgeApplications++; }
 
         private static PendingEnvironmentRequest TrapRequest(int id, float x)
@@ -385,6 +394,39 @@ namespace EtgMultiplayer
             Instance = saved;
         }
 
+        private static void TestDoorRejection()
+        {
+            NewTrapFloor();
+            var position = new Vector3(40f, 0f, 0f);
+            var door = new InteractableDoorController { EnvId = 501, transform = new Transform { position = position } };
+            routedDoor = new InteractableDoorController { EnvId = 501, transform = door.transform, usable = false };
+            routedDoorApplications = 0;
+            var saved = Instance;
+            var client = Instance = new EtgMultiplayerPlugin { IsClient = true, hosting = false };
+            bool wasOpen;
+            Check(!InteractableDoorInteractPrefix(door, new PlayerController(), out wasOpen) && !wasOpen
+                && client.dispatched.Count == 1, "client requests a locally usable door without opening it");
+            var host = Instance = new EtgMultiplayerPlugin();
+            host.remotePlayers[2] = new Peer { hasPos = true, netPos = position };
+            var request = client.dispatched[0];
+            bool done = host.ApplyAdmittedTrapRequest(request);
+            Check(done && host.lastAck == EnvironmentAckUnknown && host.testLedger.StatusOf(request.txn) == EnvironmentAckUnknown
+                && host.replies == 1 && !routedDoor.m_hasOpened && routedDoorApplications == 0 && host.doorPublications == 0,
+                String.Format("unusable door: ack={0} opens={1} publications={2}", host.lastAck, routedDoorApplications, host.doorPublications));
+
+            routedDoor.usable = true;
+            client.SendEnvironmentTrapRequest(door);
+            Check(host.ApplyAdmittedTrapRequest(client.dispatched[1]) && host.lastAck == EnvironmentAckApplied
+                && routedDoor.m_hasOpened && routedDoorApplications == 1 && host.doorPublications == 1,
+                "a new request for a usable door opens and publishes it");
+            client.SendEnvironmentTrapRequest(door);
+            Check(host.ApplyAdmittedTrapRequest(client.dispatched[2]) && host.lastAck == EnvironmentAckApplied
+                && host.replies == 3 && routedDoorApplications == 1 && host.doorPublications == 1,
+                "an already open door acknowledges without applying twice");
+            routedDoor = null;
+            Instance = saved;
+        }
+
         private static void TestSecretSwitchRequest()
         {
             NewTrapFloor();
@@ -444,6 +486,7 @@ namespace EtgMultiplayer
                 mover.IsUsingAlternateTargets = false;
                 host.publishedMineSwitch = null;
                 routedSimple.referencedSecretRoom = new SecretRoom();
+                routedDoor.m_hasOpened = false;
                 routedDoorApplications = routedBridgeApplications = 0;
                 bool applied = host.ApplyAdmittedTrapRequest(TrapRequest(id, 40f));
                 int routedSimpleApplications = routedSimple.referencedSecretRoom.opens;
@@ -847,6 +890,7 @@ namespace EtgMultiplayer
             TestMineCartVolley();
             TestBrazierBreakRetry();
             TestInvisibleBridgeRetry();
+            TestDoorRejection();
             TestSecretSwitchRequest();
             TestHostCrossTypeRouting();
             TestHostBrazierRouting();
