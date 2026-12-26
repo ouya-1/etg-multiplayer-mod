@@ -148,8 +148,11 @@ public static class SteamBoardAudit2667
         var boardFields=panel.Members.OfType<FieldDeclarationSyntax>().Where(f=>f.Declaration.Type is PredefinedTypeSyntax);
         var entry=panel.SyntaxTree.GetRoot().DescendantNodes().OfType<StructDeclarationSyntax>().Single(node=>node.Identifier.ValueText=="LobbyBoardEntry");
         var member=session.SyntaxTree.GetRoot().DescendantNodes().OfType<StructDeclarationSyntax>().Single(node=>node.Identifier.ValueText=="SteamRosterMember");
-        return metrics+"\nnamespace EtgMultiplayer {\nclass SteamLobbySession {"+cap+"}\n"+origin+"\n"+entry+"\n"+member+"\n"+core+"\n"+navigation+"\n"+(peerJoin?join.ToString():"")+
-            "\nstatic class SteamRoster { public static string CleanName(string text){return text;}\n"+Methods(roster,"FitDisplayWidth","DisplayWidth")+"}\n"+
+        return metrics+"\nnamespace EtgMultiplayer {\nclass SteamLobbySession {"+cap+"\n"+M(session,"SanitizeDisplayName")+"}\n"+
+            origin+"\n"+entry+"\n"+member+"\n"+core+"\n"+navigation+"\n"+(peerJoin?join.ToString():"")+
+            "\nstatic class SteamRoster {\n"+string.Join("\n",roster.Members.OfType<FieldDeclarationSyntax>()
+                .Where(f=>f.Declaration.Variables.Any(v=>v.Identifier.ValueText=="UnknownName" || v.Identifier.ValueText=="MaxNameLength")))+"\n"+
+            Methods(roster,"CleanName","FitDisplayWidth","DisplayWidth")+"}\n"+
             "static class SteamRoomText {"+Methods(roomText,"Clean")+"}\n"+
             "\npublic class SteamBoardProjection2667 {\n"+string.Join("\n",boardFields)+"\n"+
             M(chrome,"FitLobbyLabel")+"\n"+holder+"\n"+(peerJoin?"":join.ToString())+"\n"+BoardFixture(build.ToString().Replace("internal void EnsureSteamBoardControls(LobbyBoardPort boardPort)","private void EnsureSteamBoardControls()"))+"\n"+clear+
@@ -367,6 +370,18 @@ $fixture = @'
         Refresh(KeyCode.F7,"ROOM 42  2/4 · Mid-Run:ON","PLAYER",true);
         cfgDebugFakeJoin.Value=false;
         Refresh(KeyCode.None,"ROOM 42  1/4 · Mid-Run:ON","OPEN SEAT",true);
+        var members=steamBridgeState.steamRosterMembers;
+        members.Add(new SteamRosterMember{Name="\U0001F600"});
+        members.Add(new SteamRosterMember{Name="\U0001F601"});
+        Refresh(KeyCode.None,"ROOM 42  3/4 · Mid-Run:ON","PLAYER · Steam",true);
+        dfLabel guest=steamBoardCache.NameAt(1), other=steamBoardCache.NameAt(2);
+        Check(guest.Text=="SLOT 2" && guest.Tooltip==guest.Text && other.Text=="SLOT 3" && other.Tooltip==other.Text,
+            "emoji-only occupants lost seat names: ["+guest.Text+"] / ["+other.Text+"]");
+        members[1]=new SteamRosterMember{Name="Alice\U0001F600"};
+        members.RemoveAt(2);
+        Refresh(KeyCode.None,"ROOM 42  2/4 · Mid-Run:ON","PLAYER · Steam",true);
+        Check(guest.Text=="Alice" && guest.Tooltip=="Alice" && other.Text=="WAITING FOR PLAYER" && other.Tooltip==other.Text,
+            "rename and departure replace seat placeholders");
         SteamHasLobby=false;foyerLanAddresses.Clear();foyerLanScanned=false;
         Refresh(KeyCode.None,"LAN lan-a:1234  0/4 · Mid-Run:ON","OPEN SEAT",true);
         Check(networkSteamHostButton.IsEnabled && !networkLanSwitchButton.IsVisible,"LAN switch availability on first refresh");
