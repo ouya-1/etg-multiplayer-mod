@@ -1194,6 +1194,11 @@ namespace EtgMultiplayer
                     return TryBurstFlamePipe(FindFlamePipe(id, position, lookupRefreshAt),
                         flamePipeEndsAt.Value - BraveTime.ScaledTimeSinceStartup);
                 BasicTrapController trap = FindTrap(id, position);
+                uint moduleShotHash = BitConverter.ToUInt32(packet, 36);
+                // Only non-timer projectile traps publish a shot fingerprint on an ordinary trigger.
+                if (packet[EnvironmentFlipDirectionOffset] == 0 && moduleShotHash != 0
+                    && (!(trap is ProjectileTrapController) || trap.triggerMethod == BasicTrapController.TriggerMethod.Timer))
+                    return false;
                 if (trap != null)
                 {
                     if (DiscardExpiredTrapReplay(id)) return false;
@@ -1205,7 +1210,7 @@ namespace EtgMultiplayer
                     {
                         environmentState.replayQueue.BeginTrapReplay();
                         replayingModuleTrap = trap as ProjectileTrapController;
-                        replayingModuleHash = BitConverter.ToUInt32(packet, 36);
+                        replayingModuleHash = moduleShotHash;
                         if (action == 2 && ChallengeTrapSetState != null && ChallengeTrapPhase != null)
                             ChallengeTrapSetState.Invoke(trap, new object[] { Enum.ToObject(ChallengeTrapPhase.FieldType, 0) });
                         trap.Trigger();

@@ -68,7 +68,8 @@ public class TrapReplay {
         public enum TriggerMethod { Timer, Other }
         public TriggerMethod triggerMethod=TriggerMethod.Timer;
         public int triggers;
-        public void Trigger(){triggers++;}
+        public Action onTrigger;
+        public void Trigger(){triggers++;if(onTrigger!=null)onTrigger();}
     }
     class ProjectileTrapController : BasicTrapController {}
     class HangingObjectController {}
@@ -205,8 +206,8 @@ public class TrapReplay {
     }
     static void CheckPipeRouting(){
         var marked=new TrapReplay { door=true };
-        marked.Revision();
         marked.packet[27]=1;
+        marked.Revision();
         marked.environmentState.environmentStates[7].flamePipeEndsAt=Time.unscaledTime+2f;
         marked.Drain(.25f);
 
@@ -239,8 +240,38 @@ public class TrapReplay {
         legacy.Drain(.25f);
         legacy.Check(exact.bursts==1 && !exact.remaining.HasValue && legacy.receipts==1,"legacy exact pipe keeps native duration");
     }
+    void CheckModuleRouting(){
+        const uint shot=0x01234567u;
+        door=true;
+        BitConverter.GetBytes(shot).CopyTo(packet,36);
+        Revision();
+        Drain(.25f);
+        Console.WriteLine("module missing: crush={0} ACK={1} pending={2}",
+            crushes,receipts,environmentState.pendingEnvironmentReplays.Count);
+        Check(crushes==0 && receipts==0 && environmentState.pendingEnvironmentReplays.ContainsKey(7),
+            "missing module must not trigger a nearby door or acknowledge");
+        door=false;
+        awake=true;
+        Drain(.25f);
+        Check(target.triggers==0 && receipts==0 && environmentState.pendingEnvironmentReplays.ContainsKey(7),
+            "timer trap cannot consume a non-timer module shot");
+        target.triggerMethod=BasicTrapController.TriggerMethod.Other;
+        target.onTrigger=delegate {
+            Check(replayingModuleTrap==target && replayingModuleHash==shot,"replay carries the original module shot");
+        };
+        Drain(.25f);
+        Drain(.25f);
+        Check(target.triggers==1 && receipts==1 && environmentState.pendingEnvironmentReplays.Count==0,
+            "resolved module triggers and acknowledges once");
+        Check(environmentState.depth==0 && replayingModuleTrap==null && replayingModuleHash==0,"module replay scope restored");
+        Revision();
+        Drain(2f);
+        Check(target.triggers==1 && receipts==1 && environmentState.pendingEnvironmentReplays.Count==0,
+            "expired module replay retires without firing or acknowledging");
+    }
     public static void Run(){
         new TrapReplay().Cases();
+        new TrapReplay().CheckModuleRouting();
         CheckPipeRouting();
         foreach(byte action in new byte[]{1,2,11,12,13,14,15}) new TrapReplay().CheckAction(action);
         var indexed=new TrapReplay { hanging=new HangingObjectController() };
