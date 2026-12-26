@@ -98,6 +98,13 @@ public static class RatTheftWireSelfTest
             "Truncated packet within max size");
         Require(RatTheftVisualWire.TryRead(truncPkt, rev, out frame) && frame.TargetItemName.Length == 42,
             "Truncated UTF-8 preserves valid Chinese characters (42*3=126 <= 128)");
+        Require(!frame.TargetItemName.Contains("�"), "Truncated UTF-8 contains no replacement character");
+
+        string boundaryName = new string('A', 127) + "鼠";
+        byte[] boundaryPkt = RatTheftVisualWire.Write(rev, RatTheftVisualWire.KindComplete, 0, 8, 1f, 2f, boundaryName);
+        Require(boundaryPkt != null && RatTheftVisualWire.TryRead(boundaryPkt, rev, out frame)
+            && frame.TargetItemName == new string('A', 127),
+            "Truncation drops the incomplete multibyte character at the 128-byte boundary");
 
         // Malformed packets rejected
         Require(RatTheftVisualWire.Write(rev, 0, 0, 1, 0f, 0f, "") == null, "Kind 0 rejected");
@@ -111,6 +118,11 @@ public static class RatTheftWireSelfTest
         byte[] badLen = new byte[startPkt.Length - 1];
         Array.Copy(startPkt, badLen, badLen.Length);
         Require(!RatTheftVisualWire.IsCompletePacket(badLen, rev), "Truncated wire packet rejected");
+        byte[] badUtf8 = (byte[])startPkt.Clone();
+        badUtf8[20] = 1;
+        badUtf8[21] = 0;
+        badUtf8[22] = 0x80;
+        Require(!RatTheftVisualWire.IsCompletePacket(badUtf8, rev), "Invalid UTF-8 payload rejected");
 
         // 4. Remote peer rat-block rule
         Require(MasteryHiddenFloorRules.ShouldBlockRatTheftForRemotePeer(true, true, true, 50f, false, false, 0, false),
