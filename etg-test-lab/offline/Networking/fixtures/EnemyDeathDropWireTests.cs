@@ -208,18 +208,30 @@ public static class EnemyDeathDropWireTests
         Check(EnemyDeathDropWire.QuantizeSpin(1f) == 100, "spin unit scale");
         Check(EnemyDeathDropWire.QuantizeSpin(-1e9f) == -32000, "spin clamp");
 
-        // 三种 kind 的语义常量稳定（0=头盔、1=通用 debris、2=Dragun 骨屑），掩码覆盖三者且不接收其它值。
+        // kind 是互斥编号。独立改变第二条记录的构造输入和线上字节，避免两端同时放行未知值。
         Check(EnemyDeathDropWire.KindHelmet == 0, "helmet kind value");
         Check(EnemyDeathDropWire.KindDebris == 1, "debris kind value");
         Check(EnemyDeathDropWire.KindSpawnBones == 2, "dragun spawnbones kind value");
-        // kind 0（头盔）没有置位，任何掩码都放行它——所以「掩码覆盖」只能按
-        // 「该 kind 的字节位是否都被允许」判，而不是「掩码与它相交」。
-        Check((EnemyDeathDropWire.KindHelmet & ~EnemyDeathDropWire.KindMask) == 0, "mask allows helmet kind");
-        Check((EnemyDeathDropWire.KindDebris & ~EnemyDeathDropWire.KindMask) == 0, "mask allows debris kind");
-        Check((EnemyDeathDropWire.KindSpawnBones & ~EnemyDeathDropWire.KindMask) == 0,
-            "mask allows the dragun spawnbones kind");
-        Check((7 & ~EnemyDeathDropWire.KindMask) != 0, "mask excludes unknown kind");
-        Check((255 & ~EnemyDeathDropWire.KindMask) != 0, "mask excludes all-ones kind");
+        const int offset = 5;
+        int secondKind = EnemyDeathDropWire.HeaderSize + EnemyDeathDropWire.RecordSize + 2;
+        byte[] framed = new byte[offset + three.Length];
+        Array.Copy(three, 0, framed, offset, three.Length);
+        for (int kind = 0; kind <= byte.MaxValue; kind++)
+        {
+            bool defined = kind <= 2;
+            many[2].kind = (byte)kind;
+            byte[] built = EnemyDeathDropWire.Build(Revision, many, 1, 2);
+            Check((built != null) == defined, "build second kind " + kind);
+            if (defined)
+                Check(EnemyDeathDropWire.TryRead(built, 1, out third) && third.kind == kind,
+                    "round trip second kind " + kind);
+
+            three[secondKind] = (byte)kind;
+            framed[offset + secondKind] = (byte)kind;
+            Check(EnemyDeathDropWire.Valid(three, Revision) == defined, "validate second kind " + kind);
+            Check(EnemyDeathDropWire.ValidRange(framed, offset, three.Length, Revision) == defined,
+                "validate framed second kind " + kind);
+        }
 
         // 有界常量与逐死亡上限一致。
         Check(EnemyDeathDropWire.PerDeathMax <= EnemyDeathDropWire.ChunkMax * 4, "per-death bound is small");
