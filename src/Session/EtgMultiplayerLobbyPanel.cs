@@ -586,6 +586,8 @@ namespace EtgMultiplayer
 
         internal void HideSteamBoardControls(LobbyBoardPort boardPort)
         {
+            boardPort.steamBoardCopyFeedbackUntil = 0f;
+            boardPort.lobbyPanelState.lanCopyFeedbackUntil = 0f;
             if (boardPort.lobbyPanelState.ruleDialog != null)
             {
                 CloseRuleDialog(boardPort, false);

@@ -163,7 +163,7 @@ public static class SteamBoardAudit2667
             "\npublic class SteamBoardProjection2667 {\n"+string.Join("\n",boardFields)+"\n"+
             layoutBoard.ToString().Replace("UnityEngine.Vector2","Vector2").Replace("internal void LayoutBoard","private void LayoutBoard")+"\n"+
             M(chrome,"FitLobbyLabel")+"\n"+holder+"\n"+(peerJoin?"":join.ToString())+"\n"+BoardFixture(build.ToString().Replace("internal void EnsureSteamBoardControls(LobbyBoardPort boardPort)","private void EnsureSteamBoardControls()"))+"\n"+clear+
-            "\n"+preview+"\n"+M(panel,"TickSteamBoardPage")+"\n"+M(panel,"LayoutSteamBoard")+"\n"+M(panel,"BoardSubtitle")+"\n"+M(panel,"UpdateSteamBoardSlots");
+            "\n"+preview+"\n"+M(panel,"HideSteamBoardControls")+"\n"+M(panel,"TickSteamBoardPage")+"\n"+M(panel,"LayoutSteamBoard")+"\n"+M(panel,"BoardSubtitle")+"\n"+M(panel,"UpdateSteamBoardSlots");
     }
 }
 '@
@@ -260,7 +260,7 @@ class Time { public static float unscaledTime=1; }
 namespace UnityEngine { class Object { public static void Destroy(object o){} } }
 '@
 $fixture = @'
-    class State { public SteamBoardProjection2667 Presentation; public LobbyFrame[] steamBoardCards; public dfTextureSprite[] steamBoardSlotStrip,steamBoardChipBg; public dfLabel[] steamBoardChipText; public float lanCopyFeedbackUntil; public bool steamBoardUsingFallback; }
+    class State { public SteamBoardProjection2667 Presentation; public LobbyFrame[] steamBoardCards; public dfTextureSprite[] steamBoardSlotStrip,steamBoardChipBg; public dfLabel[] steamBoardChipText; public float lanCopyFeedbackUntil; public bool steamBoardUsingFallback; public dfPanel ruleDialog; }
     class Peer { public IPEndPoint endpoint; }
     readonly Peer manualPeer=new Peer();
     SteamBoardProjection2667 owner { get { return this; } }
@@ -269,7 +269,7 @@ $fixture = @'
     class Chrome { public void ClearForRebuild(){} }
     class Tail {public object networkInputMaterial;}
     class Steam {public string CurrentLobbyId="0";}
-    enum NetworkMenuView {Steam}
+    enum NetworkMenuView {Steam,Choose,SteamCreate}
     State lobbyPanelState=new State();
     Tail menuTailState=new Tail(); Chrome browserControls=new Chrome(),lobbyChrome=new Chrome(); Steam steamLobby=new Steam();
     readonly NetworkMenuJoinViewCore networkMenuJoinView=new NetworkMenuJoinViewCore();
@@ -306,6 +306,7 @@ $fixture = @'
     void ScanFoyerLanAddresses(){if(foyerLanScanned)return; foyerLanScanned=true;foyerLanAddresses.AddRange(new[]{"lan-a","lan-b"});}
     void EnsureSteamBoardControls(LobbyBoardPort port){port.EnsureSteamBoardControls();}
     void TickRuleCard(LobbyBoardPort port){} void LayoutRuleCard(LobbyBoardPort port,float width,float height,float scale){}
+    void CloseRuleDialog(LobbyBoardPort port,bool apply){} void ShowRuleCard(LobbyBoardPort port,bool visible){}
     string TeamRoomNoticeText(){return "";} bool LobbyAdmissionsClear(){return true;}
     bool SteamIsHostSide(){return hosting;} bool SteamVisibilityChangeAvailable(){return true;}
     void SetVisibilitySegments(bool enabled){} void SetLobbyCheck(dfButton button,LobbyCheckState state,string text,bool enabled){}
@@ -364,6 +365,17 @@ $fixture = @'
     void TickAndLayout(){
         TickSteamBoardPage(this);
         LayoutBoard(new LobbyLayout(1280,720),1280,new Vector2(1280,720),1);
+    }
+    void ReopenHostBoard(string roomId){
+        foyerLanScanned=false;
+        foyerLanAddresses.Clear();
+        foyerLobbySelection.ResetLanSelection();
+        networkMenuView=NetworkMenuView.Choose;
+        HideSteamBoardControls(this);
+        Time.unscaledTime+=1f;
+        steamLobby.CurrentLobbyId=roomId;
+        SteamHasLobby=roomId.Length>0;
+        networkMenuView=NetworkMenuView.Steam;
     }
     UdpConnectTarget JoinLan(string text, int port){
         var joined=UdpConnectTarget.Parse(text,port);
@@ -499,6 +511,30 @@ $fixture = @'
         steamLobby.CurrentLobbyId="42";
         TickAndLayout();
         Check(networkSteamCopyButton.Text=="COPY ROOM ID", "old feedback does not return when rejoining");
+        networkLanSwitchButton.Click();
+        TickAndLayout();
+        networkLanCopyButton.Click();
+        TickAndLayout();
+        Check(ClipboardBridge.Text=="lan-b:1234" && networkLanCopyButton.Text=="LAN COPIED", "second NIC copied before disband");
+        ReopenHostBoard("44");
+        Refresh(KeyCode.None,"Steam+LAN · Room 44 · lan-a:1234  1/4 · Mid-Run:OFF","OPEN SEAT",true);
+        Check(ClipboardBridge.Text=="lan-b:1234" && networkLanCopyButton.Text=="COPY LAN IP",
+            "reopened hybrid: "+networkSteamStatus.Text+" / "+ClipboardBridge.Text+" / "+networkLanCopyButton.Text);
+        networkLanCopyButton.Click();
+        TickAndLayout();
+        Check(ClipboardBridge.Text=="lan-a:1234" && networkLanCopyButton.Text=="LAN COPIED", "new room copies its own NIC");
+        ReopenHostBoard("");
+        TickAndLayout();
+        networkSteamCopyButton.Click();
+        TickAndLayout();
+        Check(networkSteamCopyButton.Text=="COPIED", "LAN host copied before disband");
+        ReopenHostBoard("");
+        foyerLanScanned=true;
+        foyerLanAddresses.Add("lan-b");
+        Refresh(KeyCode.None,"LAN lan-b:1234  0/4 · Mid-Run:OFF","OPEN SEAT",true);
+        Check(ClipboardBridge.Text=="lan-a:1234" && networkSteamCopyButton.Text=="COPY ADDRESS",
+            "reopened LAN: "+networkSteamStatus.Text+" / "+ClipboardBridge.Text+" / "+networkSteamCopyButton.Text);
+        ReopenHostBoard("42");
         UsesUdpTransport=false;allowMidRunJoin=true;
         Refresh(KeyCode.F7,"ROOM 42  2/4 · Mid-Run:ON","PLAYER",true);
         cfgDebugFakeJoin.Value=false;
