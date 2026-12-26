@@ -280,7 +280,9 @@ namespace EtgMultiplayer
         private static BabyDragunJailController FindBabyDragunJail(int id, Vector2 position)
         {
             if (!EnsureExtraTrapLookupCache()) return null;
-            return ExtraTrapLookupCache.Find(ExtraTrapLookupCache.BabyDragunJails, id, position, 4f, false, extraTrapNetworkId);
+            BabyDragunJailController jail = ExtraTrapLookupCache.Find(
+                ExtraTrapLookupCache.BabyDragunJails, id, position, 4f, false, extraTrapNetworkId);
+            return jail != null && extraTrapNetworkId(jail) == id ? jail : null;
         }
 
         private static bool ApplyBabyDragunJailState(BabyDragunJailController jail, int itemsEaten, bool released)
