@@ -41,6 +41,7 @@ namespace EtgMultiplayer
         public const byte FlagUsedRing = 0x01;
         public const int HeaderSize = 22;
         public const int MaxNameBytes = 128;
+        private static readonly Encoding StrictUtf8 = new UTF8Encoding(false, true);
 
         public struct Frame
         {
@@ -153,7 +154,15 @@ namespace EtgMultiplayer
             int nameLen = BitConverter.ToUInt16(data, offset + 20);
             if (netId <= 0 || !IsFinite(x) || !IsFinite(y)) return false;
             if (nameLen > MaxNameBytes || length != HeaderSize + nameLen) return false;
-            string name = nameLen > 0 ? Encoding.UTF8.GetString(data, offset + HeaderSize, nameLen) : string.Empty;
+            string name;
+            try
+            {
+                name = nameLen > 0 ? StrictUtf8.GetString(data, offset + HeaderSize, nameLen) : string.Empty;
+            }
+            catch (DecoderFallbackException)
+            {
+                return false;
+            }
             frame.Kind = kind;
             frame.Flags = flags;
             frame.NetId = netId;
