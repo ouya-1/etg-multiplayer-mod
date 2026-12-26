@@ -193,6 +193,17 @@ namespace EtgMultiplayer {
             Check(first.IsGone && second.IsGone && enemyFormState.Received == 515 && enemyFormState.Unknown == 0,
                 "retired forms displaced live births: hidden=" + first.IsGone + "/" + second.IsGone +
                 " unknown=" + enemyFormState.Unknown);
+            DiscardPendingEnemyUpdates(513);
+            exactDeadEnemyIds.Add(513);
+            enemyStates.Remove(513);
+            Check(!enemyFormState.SeqSeen.ContainsKey(513), "retired replica kept its form sequence");
+            DiscardPendingEnemyUpdates(513);
+            Send(513, 2, false);
+            Check(!enemyFormState.SeqSeen.ContainsKey(513), "late form restored a retired sequence");
+            Send(514, 255, false);
+            Check(second.IsGone, "retirement lost another replica's sequence");
+            Send(514, 2, false);
+            Check(!second.IsGone, "retirement blocked a live form update");
             var live = Spawn(510);
             Check(Spawn(1).IsGone && live.IsGone, "retirement discarded another pending form");
             Check(live.IsTransmogrified && !pendingTransmogrifiedIds.Contains(510),
