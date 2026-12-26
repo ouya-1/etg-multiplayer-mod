@@ -254,6 +254,16 @@ class EtgMultiplayerPlugin
         var killed=(byte[])late.Clone(); killed[24]=EnvironmentChestFuseKilled; ProjectileWire.WriteUInt32(killed,12,2);
         c.HandleEnvironmentState(killed); c.HandleEnvironmentState(late);
         Check(!c.target.timer.MoveNext() && c.target.extantFuse==null && c.target.explosions==0,"killed stays off");
+        c=Client(Sample(late,1.5625f));
+        var segments=c.target.extantFuse.fuseSegmentsInOrderOfAppearance;
+        Near(segments[1].dimensions.x,0.625f,"second segment before crossing");
+        BraveTime.ScaledTimeSinceStartup+=0.125f;
+        Check(c.target.timer.MoveNext(),"countdown continues across segments");
+        Console.WriteLine("Fuse widths after crossing: {0}, {1}, {2}",
+            segments[0].dimensions.x,segments[1].dimensions.x,segments[2].dimensions.x);
+        Near(segments[0].dimensions.x,14.375f,"first segment after crossing");
+        Near(segments[1].dimensions.x,0f,"spent segment after crossing without a new snapshot");
+        Near(segments[2].dimensions.x,0f,"previously spent segment stays hidden");
         Console.WriteLine("PASS #2403: 40/50-byte wire, late 4.2s, pause, legacy, bounds, repeat, deferred, host-only terminal.");
     }
 }
