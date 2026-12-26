@@ -492,6 +492,7 @@ namespace EtgMultiplayer
             internal bool ContainsEnemy(int id) { return owner.enemyStates.ContainsKey(id); }
             internal bool Broadcast(byte[] packet) { return owner.BroadcastWorldPacket(packet); }
             internal void Log(string line) { owner.LogBoth(line); }
+            internal bool IsTombstoned(int id) { return owner.IsEnemyTombstoned(id); }
             internal static bool IsNewer(uint seq, uint previous) { return IsEnemySampleNewer(seq, previous); }
 
             internal AIActor FindActor(int id)

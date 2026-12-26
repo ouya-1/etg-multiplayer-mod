@@ -266,6 +266,7 @@ namespace EtgMultiplayer
                 if (!EnemyHealthWire.ReadRecord(data, i, out rawId, out current, out max, out seq)) continue;
                 int id = rawId;
                 enemyHealthState.enemyHealthReceived++;
+                if (port.IsTombstoned(id)) continue;
                 AIActor actor = port.FindActor(id);
                 if (actor == null)
                 {
