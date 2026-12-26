@@ -4770,6 +4770,15 @@
       "review": "Verified offline pass during #3158 Batch 6 closeout."
     },
     {
+      "path": "offline/Presentation/test_death_summary_money.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Exercises final-ready money reports and the frozen resource text codec using managed fixtures."
+    },
+    {
       "path": "offline/Presentation/test_death_page_ownership.ps1",
       "capabilities": [
         "offline",
