@@ -186,7 +186,15 @@ namespace EtgMultiplayer
         {
             RatMazeFrame frame;
             if (!RatMazeFloor || !IsClient || !RatMazeWire.TryRead(packet, Magic, ProtocolRevision, out frame)) return;
-            if (ratMazeBaseline.StoredFrame.HasValue && unchecked((int)(frame.Sequence - ratMazeBaseline.StoredFrame.Value.Sequence)) < 0) return;
+            if (ratMazeBaseline.StoredFrame.HasValue)
+            {
+                RatMazeFrame previous = ratMazeBaseline.StoredFrame.Value;
+                int order = unchecked((int)(frame.Sequence - previous.Sequence));
+                if (order < 0) return;
+                // 原生按落点找最近出口。待执行的传送不能被同房位置心跳移到另一个出口。
+                if (order == 0 && previous.Occlusion && ratMazeBaseline.AppliedSequence != frame.Sequence
+                    && frame.Move && frame.Room == previous.Room) return;
+            }
             ratMazeBaseline.StoreFrame(frame);
         }
 

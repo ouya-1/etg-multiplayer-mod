@@ -267,9 +267,11 @@ namespace EtgMultiplayer {
             publishedWithDecision = ratMazeInputCore.HasDecision;
             publishedDriver = ratMazeInputCore.Driver;
         }
+        RatMazeFrame lastMove;
         void MoveRatMazePlayer(RatMazeFrame f,RoomHandler room) {
             if (IsClient) Check(ratMazeBaseline.AppliedSequence != f.Sequence, "marked before move");
             if (fail) throw new InvalidOperationException();
+            lastMove = f;
             ++moves;
         }
         static void Check(bool ok,string why) { if (!ok) throw new Exception(why); ++checks; }
@@ -422,6 +424,48 @@ namespace EtgMultiplayer {
                 localB.Value.Room==roomB,"B did not retain its own local slot-0 decision");
             return checks-before;
         }
+        static void CheckPendingExit() {
+            var host = Instance = new EtgMultiplayerPlugin { IsClient = false };
+            var client = new EtgMultiplayerPlugin { clientRecoveryRequired = true };
+            var ctrl = new ResourcefulRatMazeSystemController();
+            client.ratMazeTailState.ratMazeController = ctrl;
+            var player = GameManager.Instance.PrimaryPlayer;
+            player.position = player.UnitBottomLeft = new Vector2(2, 3);
+            host.ratMazeInputCore.SelectDriver(0);
+            RatMazeOcclusionPostfix();
+            RatMazeUpdatePostfix(ctrl, true, 1, 1, 0, true, true);
+            byte[] transition = host.sent;
+            client.HandleRatMazeState(transition);
+            Check(client.ratMazeBaseline.StoredFrame.Value.Occlusion && !client.ApplyRatMazeBaseline(),
+                "exit waits for recovery");
+            player.position = player.UnitBottomLeft = new Vector2(9, 3);
+            host.TickRatMaze(0.75f);
+            client.HandleRatMazeState(host.sent);
+            client.clientRecoveryApplied = true;
+            Check(client.ApplyRatMazeBaseline() && client.moves == 1 && client.lastMove.Occlusion && client.lastMove.X == 2,
+                "heartbeat lost the pending exit or changed its landing");
+            client.HandleRatMazeState(host.sent);
+            Check(client.ApplyRatMazeBaseline() && client.moves == 1 && client.ratMazeBaseline.StoredFrame.Value.X == 9,
+                "applied exit must allow position refresh without replay");
+
+            client.ResetRatMazeRecoveryBaseline();
+            client.HandleRatMazeState(transition);
+            var refresh = host.ratMazeBaseline.StoredFrame.Value;
+            refresh.Room = 8;
+            client.HandleRatMazeState(RatMazeWire.Write(refresh, Magic, ProtocolRevision));
+            Check(client.ratMazeBaseline.StoredFrame.Value.Room == 8 && !client.ratMazeBaseline.StoredFrame.Value.Occlusion,
+                "exit leaked into a different room");
+            client.HandleRatMazeState(transition);
+            refresh.Room = 7;
+            refresh.Move = false;
+            client.HandleRatMazeState(RatMazeWire.Write(refresh, Magic, ProtocolRevision));
+            Check(client.ApplyRatMazeBaseline() && client.moves == 1, "withdrawn move replayed");
+            client.ResetRatMazeRecoveryBaseline();
+            client.HandleRatMazeState(transition);
+            client.Receive(2, 12, true);
+            Check(client.ApplyRatMazeBaseline() && client.lastMove.X == 12 && !client.lastMove.Occlusion,
+                "previous exit leaked into new progress");
+        }
         public static int Run() {
             var host = Instance = new EtgMultiplayerPlugin();
             host.IsClient = false;
@@ -488,6 +532,7 @@ namespace EtgMultiplayer {
             p.ClearRatMaze();
             Check(!b.StoredFrame.HasValue && b.AppliedSequence == 0 && b.TickInput(0f),"full clear resets timer");
             Check(host.ratMazeBaseline.StoredFrame.Value.Sequence == 2 && host.ratMazeBaseline.TickInput(0f),"other owner unchanged");
+            CheckPendingExit();
             return checks;
         }
     }
