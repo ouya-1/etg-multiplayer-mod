@@ -386,11 +386,8 @@ namespace EtgMultiplayer
             {
                 Vector2 actorCenter = actor.specRigidbody.UnitCenter;
                 IntVector2 actorCell = (actorCenter / DeadlyDeadlyGoopManager.GOOP_GRID_SIZE).ToIntVector2(VectorConversions.Floor);
-                if (EnforceFiniteGoopDecayAtCell(__instance, actorCell))
-                {
-                    __result = false;
-                    return false;
-                }
+                // Native IsPositionInGoop rejects expired cells and runs EndGoopEffect on exit.
+                if (EnforceFiniteGoopDecayAtCell(__instance, actorCell)) return true;
             }
             if (plugin == null || !plugin.ShouldSuppressFriendlyGoopDamage(__instance, actor))
                 return true;

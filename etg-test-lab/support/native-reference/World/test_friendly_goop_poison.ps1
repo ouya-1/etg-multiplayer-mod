@@ -21,6 +21,11 @@ $source = @(
     (Get-T3Node $native.GameActor HandleGoopChecks GameActor).ToString()
     '} partial class DeadlyDeadlyGoopManager {'
     (Get-T3Node $native.DeadlyDeadlyGoopManager ProcessGameActor DeadlyDeadlyGoopManager).ToString()
+    # Declare the decompiler's inline out variable before the lookup for C# 5.
+    (Get-T3Node $native.DeadlyDeadlyGoopManager IsPositionInGoop DeadlyDeadlyGoopManager).ToString().Replace(
+        'IntVector2 key =', 'GoopPositionData value; IntVector2 key =').Replace('out var value', 'out value')
+    (Get-T3Node $native.DeadlyDeadlyGoopManager InitialGoopEffect DeadlyDeadlyGoopManager).ToString()
+    (Get-T3Node $native.DeadlyDeadlyGoopManager EndGoopEffect DeadlyDeadlyGoopManager).ToString()
     '} partial class PlayerController {'
     '[MethodImpl(MethodImplOptions.NoInlining)] void LateUpdate() {'
     $poison.ToString()

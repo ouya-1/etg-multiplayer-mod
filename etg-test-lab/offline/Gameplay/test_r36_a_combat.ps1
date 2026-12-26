@@ -330,6 +330,7 @@ public sealed class EtgMultiplayerPlugin {
     void LogBoth(string message){}
 
     // Real ReleaseDepartedSeat and ParticipantForSlot; unrelated seat subsystems are empty.
+    long curseRevision;
     class CoopLife {public uint lifeRevision;}
     class PickupOutcome {public HashSet<Guid> beneficiaries=new HashSet<Guid>(), acknowledged=new HashSet<Guid>();}
     readonly Dictionary<Guid,Peer> participants=new Dictionary<Guid,Peer>();

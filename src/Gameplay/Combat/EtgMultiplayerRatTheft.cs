@@ -282,7 +282,10 @@ namespace EtgMultiplayer
                         activeHostRatThefts.Remove(netId);
                         CommitHostPickup(theft.entry, 255);
                         byte flags = theft.usedRing ? RatTheftVisualWire.FlagUsedRing : (byte)0;
-                        BroadcastRatTheftVisual(RatTheftVisualWire.KindComplete, flags, netId, theft.position, theft.targetName);
+                        // ThievingRatGrabby places the note at the rat's feet, which can be in the next cell.
+                        Vector2 notePosition = theft.ratInstance != null
+                            ? (Vector2)theft.ratInstance.transform.position : theft.position;
+                        BroadcastRatTheftVisual(RatTheftVisualWire.KindComplete, flags, netId, notePosition, theft.targetName);
                         LogBoth("RAT-THEFT completed net=" + netId + " ring=" + theft.usedRing);
                         continue;
                     }

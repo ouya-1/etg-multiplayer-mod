@@ -164,7 +164,12 @@ namespace UnityEngine
         public Vector2(float px, float py) { x = px; y = py; }
         public static Vector2 zero { get { return new Vector2(); } }
         public Vector2 ToIntVector2() { return this; }
+        public static float Distance(Vector2 a, Vector2 b) {
+            float dx = a.x - b.x, dy = a.y - b.y;
+            return (float)Math.Sqrt(dx * dx + dy * dy);
+        }
     }
+    public static class Random { public static float value = 0.5f; }
     public struct Vector3 {}
     public static class Time { public static float unscaledTime; }
     public static class Mathf {
@@ -183,7 +188,23 @@ namespace UnityEngine
         }
     }
 }
-namespace Dungeonator { public class RoomHandler {} }
+namespace Dungeonator {
+    public class RoomHandler {
+        public enum ActiveEnemyType { All }
+        public List<AIActor> enemies = new List<AIActor>();
+        public List<AIActor> GetActiveEnemies(ActiveEnemyType type) { return enemies; }
+    }
+}
+public class BehaviorSpeculator {
+    public readonly List<float> stuns = new List<float>();
+    public void Stun(float time) { stuns.Add(time); }
+}
+public class AIActor {
+    public Vector2 CenterPosition;
+    public BehaviorSpeculator behaviorSpeculator = new BehaviorSpeculator();
+    public readonly List<string> effects = new List<string>();
+    public void ApplyEffect(string effect) { effects.Add(effect); }
+}
 namespace Brave.BulletScript { public class Bullet { public bool EndOnBlank { get; set; } } }
 public class BulletScriptSource : UnityEngine.Component {}
 public static class BlankRoomFixture {
@@ -213,7 +234,8 @@ public class GameManager {
 public class DungeonData {
     public enum Direction { NORTH, EAST }
     public DungeonData data { get { return this; } }
-    public object GetAbsoluteRoomFromPosition(Vector2 p) { return this; }
+    public Dungeonator.RoomHandler room = new Dungeonator.RoomHandler();
+    public Dungeonator.RoomHandler GetAbsoluteRoomFromPosition(Vector2 p) { return room; }
 }
 public class TableFlipItem { public PlayerController Owner = GameManager.Instance.PrimaryPlayer; }
 public class FlippableCover : BraveBehaviour {
@@ -227,10 +249,20 @@ public class FlippableCover : BraveBehaviour {
 public class PassiveItem { public int PickupObjectId; public string name; }
 public class BlankModificationItem : PassiveItem {
     public float RegainAmmoFraction, BlankDamage, BlankDamageRadius, BlankForceMultiplier = 1f, BlankStunTime;
+    public float BlankFireChance, BlankPoisonChance, BlankFreezeChance;
+    public string BlankFireEffect, BlankPoisonEffect, BlankFreezeEffect;
     public bool BlankReflectsEnemyBullets, MakeBlankDealDamage;
 }
 public static class PickupObjectDatabase {
-    public static object GetById(int id) { return new BlankModificationItem { PickupObjectId = id, BlankReflectsEnemyBullets = id == 5 }; }
+    public static object GetById(int id) {
+        if (id == 322) return new BlankModificationItem { PickupObjectId = id,
+            BlankDamageRadius = 2, BlankStunTime = 1.5f, BlankFireChance = 1, BlankFireEffect = "fire",
+            BlankPoisonChance = 0.5f, BlankPoisonEffect = "miss" };
+        if (id == 344) return new BlankModificationItem { PickupObjectId = id,
+            BlankDamageRadius = 4, BlankPoisonChance = 1, BlankPoisonEffect = "poison",
+            BlankFreezeChance = 1, BlankFreezeEffect = "freeze" };
+        return new BlankModificationItem { PickupObjectId = id, BlankReflectsEnemyBullets = id == 5 };
+    }
 }
 public class Projectile : UnityEngine.Component { public GameActor Owner; public bool ImmuneToBlanks, collidesWithPlayer = true, collidesWithEnemies; }
 public class StaticReferenceManager {}
@@ -252,6 +284,7 @@ public class SilencerInstance {
     public static Action during;
     public void TriggerSilencer(Vector2 center, float speed, float radius, GameObject vfx, float a, float b, float c,
         float d, float e, float f, float duration, PlayerController player, bool walls, bool client) {
+        if (player != null) throw new InvalidOperationException("remote blank borrowed a local player");
         last = this;
         centers.Add((int)center.x);
         if (during != null) during();
@@ -599,6 +632,39 @@ namespace EtgMultiplayer
             Console.WriteLine("PASS 6 reflection flag and replica lifetime across native steps");
         }
 
+        private static void RemoteAmmolets() {
+            EtgMultiplayerPlugin host = Scene(0);
+            Peer sender = host.Join(1);
+            host.Join(2);
+            AIActor near = new AIActor { CenterPosition = new Vector2(3, 1) };
+            AIActor far = new AIActor { CenterPosition = new Vector2(1, 5), behaviorSpeculator = null };
+            AIActor outside = new AIActor { CenterPosition = new Vector2(1, 6) };
+            GameManager.Instance.Dungeon.room.enemies.AddRange(new[] { near, far, outside });
+            byte[] request = host.Packet(1, 1, false);
+            host.WriteBlankCapability(request, 1, new[] { 322, 344, 322 });
+            host.worldReplayOrigin.AdmitWorldEnvelope(sender.originBinding);
+            bool beforeDamage = false;
+            SilencerInstance.during = delegate { beforeDamage = near.effects.Count == 4; };
+            host.HandleBlankUsed(request, sender.handle);
+            host.TickDeferredBlanks();
+            Check(host.LastStatus() == BlankAckExecuted, "ammolet request not executed");
+            Check(beforeDamage && string.Join(",", near.effects.ToArray()) == "fire,poison,freeze,fire",
+                "remote ammolet effects missing or out of order before radial damage");
+            Check(near.behaviorSpeculator.stuns.Count == 2 && near.behaviorSpeculator.stuns[0] == 1.5f,
+                "per-item stun at radius boundary");
+            Check(string.Join(",", far.effects.ToArray()) == "poison,freeze" && outside.effects.Count == 0
+                && outside.behaviorSpeculator.stuns.Count == 0, "ammolet range or chance boundary");
+            byte[] relay = host.sent[host.sent.Count - 1];
+            host.HandleBlankUsed(request, sender.handle);
+            host.TickDeferredBlanks();
+            Check(near.effects.Count == 4 && near.behaviorSpeculator.stuns.Count == 2, "retry reapplied ammolets");
+            EtgMultiplayerPlugin observer = Scene(2);
+            GameManager.Instance.Dungeon.room.enemies.Add(near);
+            observer.HandleBlankRelay(relay);
+            observer.TickDeferredBlanks();
+            Check(observer.blankReplays == 1 && near.effects.Count == 4 && near.behaviorSpeculator.stuns.Count == 2,
+                "observer replay applied authoritative ammolets");
+        }
         private static void NativeFailures() {
             EtgMultiplayerPlugin h = Scene(0);
             Peer a = h.Join(1);
@@ -707,7 +773,7 @@ namespace EtgMultiplayer
         public static int Main() {
             try {
                 HostLoss(); Scheduling(); Baselines(); Rearm(); Rebind(); Reflections();
-                NativeFailures(); TableTech(); WarmStress();
+                RemoteAmmolets(); NativeFailures(); TableTech(); WarmStress();
                 Console.WriteLine("R7_BLANKS_SYNC checks={0} failures=0 native=false network=false",checks);
                 return 0;
             } catch (Exception error) {
