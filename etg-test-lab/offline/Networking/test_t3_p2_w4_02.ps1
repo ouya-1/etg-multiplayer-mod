@@ -325,6 +325,11 @@ $fixture = @'
         networkSteamCopyButton.Click();
         TickSteamBoardPage(this);
         Check(ClipboardBridge.Text=="42" && networkSteamCopyButton.Text=="COPIED", "room id copied");
+        networkLanSwitchButton.Click();
+        TickSteamBoardPage(this);
+        Check(foyerLanIndex==1 && ClipboardBridge.Text=="42" && networkSteamCopyButton.Text=="COPIED",
+            "changing NIC must keep the room ID confirmation");
+        networkLanSwitchButton.Click();
         networkLanCopyButton.Click();
         TickSteamBoardPage(this);
         Check(ClipboardBridge.Text=="lan-a:1234" && networkLanCopyButton.Text=="LAN COPIED" && networkSteamCopyButton.Text=="COPY ROOM ID",
@@ -385,6 +390,20 @@ $fixture = @'
         SteamHasLobby=false;foyerLanAddresses.Clear();foyerLanScanned=false;
         Refresh(KeyCode.None,"LAN lan-a:1234  0/4 · Mid-Run:ON","OPEN SEAT",true);
         Check(networkSteamHostButton.IsEnabled && !networkLanSwitchButton.IsVisible,"LAN switch availability on first refresh");
+        networkSteamCopyButton.Click();
+        TickSteamBoardPage(this);
+        Check(ClipboardBridge.Text=="lan-a:1234" && networkSteamCopyButton.Text=="COPIED", "LAN copy on first NIC");
+        foyerLobbySelection.TryCycleLanAddress(foyerLanAddresses.Count);
+        Refresh(KeyCode.None,"LAN lan-b:1234  0/4 · Mid-Run:ON","OPEN SEAT",true);
+        Check(ClipboardBridge.Text=="lan-a:1234" && networkSteamCopyButton.Text=="COPY ADDRESS",
+            "LAN switch kept old copy feedback: "+networkSteamStatus.Text+" / "+ClipboardBridge.Text+" / "+networkSteamCopyButton.Text);
+        foyerLobbySelection.TryCycleLanAddress(foyerLanAddresses.Count);
+        TickSteamBoardPage(this);
+        Check(networkSteamCopyButton.Text=="COPY ADDRESS", "switching back must not revive an old confirmation");
+        foyerLobbySelection.TryCycleLanAddress(foyerLanAddresses.Count);
+        networkSteamCopyButton.Click();
+        Refresh(KeyCode.None,"LAN lan-b:1234  0/4 · Mid-Run:ON","OPEN SEAT",true);
+        Check(ClipboardBridge.Text=="lan-b:1234" && networkSteamCopyButton.Text=="COPIED", "copy on newly selected NIC");
         hosting=false;IsClient=true;ipField="server";
         rows=new[]{new LobbyBoardEntry{Present=true,Host=true,Origin=PeerTransportOrigin.Steam},
             new LobbyBoardEntry{Present=true,Name="Guest",Reconnecting=true,Origin=PeerTransportOrigin.Lan}};
