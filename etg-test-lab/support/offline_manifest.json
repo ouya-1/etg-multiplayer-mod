@@ -4832,6 +4832,11 @@
       "review": "Inspected declared csc source slices and local fixture, parser-only validation of native wrapper, stdlib-only Python analyzer on synthetic local receipts; private scratch, no native launch."
     },
     {
+      "path": "offline/Session/test_lobby_hotkeys.ps1",
+      "capabilities": ["offline", "source", "compiler"],
+      "review": "Runs the production input tick in memory with simulated keys, text focus and recorded UI actions."
+    },
+    {
       "path": "offline/Session/test_lobby_metrics.ps1",
       "capabilities": [
         "offline",
