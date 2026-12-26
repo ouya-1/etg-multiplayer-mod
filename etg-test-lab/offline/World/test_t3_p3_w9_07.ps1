@@ -36,7 +36,7 @@ $sceneObjects = Classes (Join-Path $world 'EtgMultiplayerEnvironmentSceneObjects
 $bridges += $sceneObjects.Members | Where-Object {
     $_.Identifier.ValueText -cin 'EnsureExtraTrapLookupCache','FindInteractableDoor','FindComplexSecretTrigger',
         'FindSimpleSecretSwitch','ApplySimpleSecretSwitch','HasExactReplayTrigger',
-        'FindInvisibleBridge','ApplyClientInvisibleBridge'
+        'FindInvisibleBridge','ApplyClientInvisibleBridge','FindBabyDragunJail','ApplyBabyDragunJailState'
 } | ForEach-Object { $_.ToString() }
 $sleeping = Classes (Join-Path $world 'EtgMultiplayerSleepingEnvFinders.cs')
 $bridges += $sleeping.Members | Where-Object {
@@ -70,7 +70,11 @@ namespace UnityEngine {
         public Transform transform = new Transform();
     }
     public class MonoBehaviour : Component {}
+    public static class Object {
+        public static void Destroy(GameObject target) { target.Destroyed = true; }
+    }
     public class GameObject {
+        public bool Destroyed;
         public bool activeInHierarchy = true;
         public Scene scene;
         public MonoBehaviour[] Children;
@@ -120,7 +124,26 @@ class InvisibleBridgeMaker : MonoBehaviour {
     public void RegenerateBridge() { Regenerations++; }
 }
 class GungeonEggItem : MonoBehaviour {}
-class BabyDragunJailController : MonoBehaviour {}
+class BabyDragunJailController : MonoBehaviour {
+    public int m_itemsEaten;
+    public BabyDragun CagedBabyDragun = new BabyDragun();
+}
+class BabyDragun {
+    public Vector2 WorldCenter;
+    public FeedAnimator spriteAnimator = new FeedAnimator();
+}
+class FeedAnimator {
+    public int Plays;
+    public void PlayForDuration(string clip, float duration, string idle) { Plays++; }
+}
+static class AkSoundEngine {
+    public static int Munches;
+    public static void PostEvent(string name, GameObject target) { Munches++; }
+}
+static class LootEngine {
+    public static int Poofs;
+    public static void DoDefaultPurplePoof(Vector2 center) { Poofs++; }
+}
 class DemonFaceController : MonoBehaviour {}
 class AppliesGoopDoerModifier : MonoBehaviour {}
 
@@ -213,6 +236,36 @@ namespace EtgMultiplayer {
                 && generations[target.Id] == 0 && target.Regenerations == 3 && neighbor.Regenerations == 0,
                 "generation wraps from 29 to zero on the target alone");
         }
+        static bool ReplayJail(int id, Vector2 at, int eaten, bool released) {
+            var jail = FindBabyDragunJail(id, at);
+            return jail != null && ApplyBabyDragunJailState(jail, eaten, released);
+        }
+        static void CheckJailReplay() {
+            Instance = new EtgMultiplayerPlugin { sessionStarted = true, IsClient = true };
+            var root = Root();
+            var sleeping = new GameObject { scene = root.scene, activeInHierarchy = false };
+            var target = new BabyDragunJailController { Id = 91, gameObject = sleeping };
+            var neighbor = new BabyDragunJailController { Id = 92, gameObject = new GameObject { scene = root.scene } };
+            neighbor.transform.position.x = 1;
+            root.Children = new MonoBehaviour[] { neighbor, target };
+            GameManager.Instance.Dungeon = new Dungeon { gameObject = root };
+            var at = target.transform.position;
+            bool fed = ReplayJail(target.Id, at, 3, false);
+            bool released = ReplayJail(target.Id, at, 4, true);
+            Check(!fed && !released && neighbor.m_itemsEaten == 0 && !neighbor.gameObject.Destroyed
+                && neighbor.CagedBabyDragun.spriteAnimator.Plays == 0 && AkSoundEngine.Munches == 0 && LootEngine.Poofs == 0,
+                String.Format("sleeping jail: fed={0}, released={1}, neighbor eaten={2}, destroyed={3}",
+                    fed, released, neighbor.m_itemsEaten, neighbor.gameObject.Destroyed));
+            Check(!ReplayJail(99, at, 3, false) && !ReplayJail(99, at, 4, true), "missing jail must retry");
+
+            sleeping.activeInHierarchy = true;
+            Check(ReplayJail(target.Id, at, 3, false) && target.m_itemsEaten == 3 && !sleeping.Destroyed,
+                "retry feeds the exact jail");
+            Check(ReplayJail(target.Id, at, 3, false) && target.CagedBabyDragun.spriteAnimator.Plays == 1
+                && AkSoundEngine.Munches == 1 && LootEngine.Poofs == 0, "duplicate feed has no extra effects");
+            Check(ReplayJail(target.Id, at, 4, true) && sleeping.Destroyed && LootEngine.Poofs == 1
+                && !neighbor.gameObject.Destroyed && neighbor.m_itemsEaten == 0, "release only the target jail");
+        }
         static void CheckTrapLookup() {
             var root = Root();
             var sleeping = new GameObject { scene = root.scene, activeInHierarchy = false };
@@ -297,6 +350,7 @@ namespace EtgMultiplayer {
             CheckSimpleSwitch(true);
             CheckSimpleSwitch(false);
             CheckBridgeReplay();
+            CheckJailReplay();
             Console.WriteLine("PASS T3-P3-W9-07: {0} C#5 cache/entry checks; offline", checks);
         }
     }
