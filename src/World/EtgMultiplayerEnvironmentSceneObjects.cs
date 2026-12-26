@@ -496,7 +496,7 @@ namespace EtgMultiplayer
 
         private bool ApplyClientInvisibleBridge(InvisibleBridgeMaker bridge, int id, int gen)
         {
-            if (bridge == null) return false;
+            if (bridge == null || extraTrapNetworkId(bridge) != id) return false;
             int curGen = 0;
             if (environmentState.invisibleBridgeGeneration.TryGetValue(id, out curGen) && curGen == gen) return true;
             environmentState.invisibleBridgeGeneration[id] = gen;
