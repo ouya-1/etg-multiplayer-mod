@@ -1,11 +1,13 @@
 #requires -Version 7
-# Execute the host removal loop with the production sample table and boss retirement.
+# Execute the host removal loop with the production form and cosmic sample tables.
 $ErrorActionPreference = 'Stop'
 $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
 . "$root/tools/test_input_index.ps1"
 $combat = "$root/src/Gameplay/Combat"
 $index = New-TestInputIndex -SourceFiles @(
     "$combat/EtgMultiplayerModEnemyLifecycle.cs",
+    "$combat/EtgMultiplayerEnemyReplicaLifecycle.cs",
+    "$root/src/Networking/EtgMultiplayerEnemyFormWire.cs",
     "$combat/EtgMultiplayerBosses.cs",
     "$combat/EtgMultiplayerLichCosmic.cs"
 )
@@ -17,7 +19,9 @@ $loops = @($snap.Node.Body.Statements | Where-Object {
 })
 if ($loops.Count -ne 1) { throw 'Cannot isolate host enemy retirement' }
 $entry = Get-TestMember -Index $index -Id 'T:EtgMultiplayer.LichCosmicMaterialReplay.Entry'
+$record = Get-TestMember -Index $index -Id 'T:EtgMultiplayer.EnemyFormWire.Record'
 $members = foreach ($id in "T:$plugin.LichCosmicsState", "F:$plugin.lichCosmicsState",
+                         "T:$plugin.EnemyFormState", "F:$plugin.enemyFormState",
                          "P:$plugin.HasLiveBosses", "M:$plugin.RemoveHostBossCandidate(System.Int32)") {
     (Get-TestMember -Index $index -Id $id).Source
 }
@@ -28,6 +32,8 @@ class Material {}
 class Shader {}
 class tk2dBaseSprite {}
 class AIActor {}
+class EnemyFormWire { $($record.Source) }
+class EnemyFormPendingCore {}
 class LichCosmicMaterialReplay { $($entry.Source) }
 public class HostRetirement
 {
@@ -56,18 +62,32 @@ public class HostRetirement
             hostBossCandidates[id] = enemyStates[id] = new EnemyState();
             samples[id] = new LichCosmicMaterialReplay.Entry { active = true, sequence = 7, nextSendAt = 1.5f };
         }
-        enemyStates[9] = new EnemyState();
-        Retire(new List<int> { 9, 5 });
+        // ID 0 was pruned from enemyStates before the common removal loop.
+        var forms = enemyFormState.LastSent;
+        var skipped = enemyFormState.Skipped;
+        forms[0] = new EnemyFormWire.Record { id = 0, seq = 1 };
+        foreach (int id in new[] { 7, 8, 9, 10 }) enemyStates[id] = new EnemyState();
+        forms[7] = new EnemyFormWire.Record { id = 7, seq = 2 };
+        forms[8] = new EnemyFormWire.Record { id = 8, seq = 3 };
+        skipped.Add(9);
+        skipped.Add(10);
+        Retire(new List<int> { 0, 7, 9, 5 });
+        if (forms.ContainsKey(0) || forms.ContainsKey(7) || skipped.Contains(9))
+            throw new Exception("Retired enemy kept its form sample or skip marker");
+        if (forms[8].seq != 3 || !skipped.Contains(10))
+            throw new Exception("Live enemy lost its form sequence or skip marker");
         if (enemyStates.ContainsKey(9) || enemyStates.ContainsKey(5) || hostBossCandidates.ContainsKey(5))
             throw new Exception("Retired enemy survived the host sweep");
         if (samples.ContainsKey(5)) throw new Exception("Boss 5 retired but its cosmic sample survived");
         if (!hostBossCandidates.ContainsKey(6) || samples[6].sequence != 7 || samples[6].nextSendAt != 1.5f)
             throw new Exception("Live boss lost its sequence or resend deadline");
-        Retire(new List<int> { 6 });
+        Retire(new List<int> { 6, 8, 10 });
+        if (forms.Count != 0 || skipped.Count != 0)
+            throw new Exception("Last host retirement left form records");
         if (samples.Count != 0 || HasLiveBosses || enemyStates.Count != 0)
             throw new Exception("Last host retirement left stale state");
     }
 }
 "@
 [HostRetirement]::new().Run()
-'LICH-COSMIC-HOST PASS: per-ID cleanup, survivor cadence, ordinary enemy and final retirement'
+'LICH-COSMIC-HOST PASS: cosmic and form cleanup, survivor cadence, pruned ID and final retirement'
