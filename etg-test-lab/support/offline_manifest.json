@@ -7,6 +7,11 @@
       "review": "Exercises pressure contact scope restoration, collision attribution and binding lifetime with simulated contacts."
     },
     {
+      "path": "offline/Gameplay/test_enemy_timeout_status_vfx.ps1",
+      "capabilities": ["offline", "source", "compiler"],
+      "review": "Checks stale enemy timeout retirement clears status VFX before removing the replica state, while explicit removal keeps the same cleanup."
+    },
+    {
       "path": "offline/Gameplay/test_track_p1_state.ps1",
       "capabilities": ["offline", "source", "compiler", "scratch"],
       "review": "Checks stats reset, magnificence rollover and heart counter isolation independently of the wire suites."
