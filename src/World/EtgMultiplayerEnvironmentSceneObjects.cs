@@ -304,7 +304,7 @@ namespace EtgMultiplayer
             return true;
         }
 
-        private static bool HasExactHostSceneTrap(int id, Vector2 position)
+        private static bool HasExactSceneTrap(int id, Vector2 position)
         {
             if (!EnsureExtraTrapLookupCache()) return false;
             // Probe the cache directly: the host finders can wake a nearby object's room.
@@ -586,7 +586,7 @@ namespace EtgMultiplayer
 
         private static BrazierController FindBrazier(int id, Vector2 position, float lookupRefreshAt = float.NaN)
         {
-            return FindFloorTrap(cachedBraziers, id, position, false, lookupRefreshAt);
+            return FindFloorTrap(cachedBraziers, id, position, false, lookupRefreshAt, dedicatedAction: true);
         }
 
         private static bool ApplyBrazierFlip(BrazierController brazier, Vector2 dir, bool spawnGoop)
@@ -652,7 +652,7 @@ namespace EtgMultiplayer
 
         private static MineCartSwitch FindMineCartSwitch(int id, Vector2 position, float lookupRefreshAt = float.NaN)
         {
-            return FindFloorTrap(cachedMineCartSwitches, id, position, false, lookupRefreshAt);
+            return FindFloorTrap(cachedMineCartSwitches, id, position, false, lookupRefreshAt, dedicatedAction: true);
         }
 
         private static bool ApplyMineCartSwitchRoomState(MineCartSwitch sw, bool useAlternate)

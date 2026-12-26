@@ -367,11 +367,15 @@ namespace EtgMultiplayer
             var root = new GameObject { scene = scene };
             scene.Roots.Add(root);
             var crush = SpawnTrap<ForgeCrushDoorController>(root, 42, 39f);
+            SpawnTrap<ForgeFlamePipeController>(root, 43, 39f);
+            SpawnTrap<AlarmMushroom>(root, 44, 39f);
+            var mine = SpawnTrap<MineCartSwitch>(root, 45, 39f);
+            var brazier = SpawnTrap<BrazierController>(root, 46, 39f);
             var point = new Vector2(40f, 0f);
             routedDoor = new InteractableDoorController { EnvId = 40 };
             routedSimple = new SimpleSecretRoomTrigger { EnvId = 31 };
             routedComplex = new ComplexSecretRoomTrigger { EnvId = 65 };
-            foreach (int id in new[] { 40, 31, 65, 42, 99 })
+            foreach (int id in new[] { 40, 31, 65, 42, 43, 44, 99 })
             {
                 // Ordinary client actions share the refresh stamp captured before the first lookup.
                 Time.unscaledTime = trapIndexRefreshAt;
@@ -383,6 +387,11 @@ namespace EtgMultiplayer
                 int actual = target == null ? 0 : extraTrapNetworkId(target);
                 Check(id == 99 ? target == crush : actual == id,
                     String.Format("client ordinary trap {0} selected {1} after index refresh", id, actual));
+                if (id == 40)
+                {
+                    Check(FindMineCartSwitch(id, point, refresh) == mine, "dedicated mine switch keeps proximity fallback");
+                    Check(FindBrazier(id, point, refresh) == brazier, "dedicated brazier keeps proximity fallback");
+                }
             }
             routedSimple = null;
             routedDoor = null;
