@@ -1257,7 +1257,8 @@ namespace EtgMultiplayer
             workGovernor.Exit((System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
             ProfileMark("window");
             tickMark = tickSectionAllocEnabled ? TickSectionBegin() : 0L; TickKeyConflictNotice(); TickSectionEnd(TickAllocSlotKeyConflictNotice, tickMark);
-            if (nativeRebindTarget < 0 && Input.GetKeyDown(cfgToggleKey.Value))
+            bool allowHotkeys = nativeRebindTarget < 0 && !(dfGUIManager.ActiveControl is dfTextbox);
+            if (allowHotkeys && Input.GetKeyDown(cfgToggleKey.Value))
             {
                 ToggleNetworkUi();
             }
@@ -1265,12 +1266,11 @@ namespace EtgMultiplayer
             SyncNetworkPanelInputLock();
             // R13.2：开局后的 Steam 邀请入口。只在真的有一个 Steam 房间时才有意义；
             // `SteamInviteFromGame` 在没有房间时会给出明确提示（不静默吞掉按键）。
-            if (nativeRebindTarget < 0 && cfgInviteKey != null && Input.GetKeyDown(cfgInviteKey.Value))
+            if (allowHotkeys && cfgInviteKey != null && Input.GetKeyDown(cfgInviteKey.Value))
             {
                 SteamInviteFromGame();
             }
-            if (nativeRebindTarget < 0 && !(dfGUIManager.ActiveControl is dfTextbox)
-                && cfgDropInfoToggleKey != null && Input.GetKeyDown(cfgDropInfoToggleKey.Value))
+            if (allowHotkeys && cfgDropInfoToggleKey != null && Input.GetKeyDown(cfgDropInfoToggleKey.Value))
             {
                 ToggleDropInfoPanelEnabled();
             }
