@@ -666,6 +666,14 @@ namespace EtgMultiplayer
         private void TickRatBossRooms(float dt)
         {
             if (!sessionStarted || !EnvironmentSceneReady()) return;
+            int flags = IsClient ? ratRoomCacheState.clientRatBossRoomFlags : ratBossRoomsState.ratBossRoomFlags;
+            if ((flags & RatBossRoomWire.FlagMechDestroyed) != 0 && ratRewardPedestals == null && SharedKeysActive)
+            {
+                ResolveClientRatBossRooms();
+                var controller = ratRoomCacheState.clientRewardRoomController;
+                if (controller != null && controller.m_pedestals != null)
+                    RegisterRatKeyPedestals(controller.m_pedestals);
+            }
             if (IsClient)
             {
                 ApplyClientRatBossRoomState();
