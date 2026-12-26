@@ -17,7 +17,7 @@ namespace EtgMultiplayer
     //   * 客机换 clip、播放代次改变或本地已播完但主机仍在播时 Play（跳到主机帧），其余让副本自己的
     //     动画器按本帧率走，相位差到 2 帧才 SetFrame 纠偏（限流）；播放位为 0 时停在主机帧上；
     //     可见、FlipX、局部变换照抄。seq 是主机全局单调计数，客机逐槽位只收更新的一条。
-    // 记录比副本先到时排队 1.5 秒（按 id+槽位只留最新一条），实体到了再落。
+    // 记录比副本先到时排队 4 秒（按 id+槽位只留最新一条），实体到了再落。
     public partial class EtgMultiplayerPlugin
     {
         private const int EnemyChildHeartbeatFrames = 15;
@@ -614,7 +614,19 @@ namespace EtgMultiplayer
                     EnemyChildTrace("receive id=" + record.id + " slot=" + record.slot + " seq=" + record.seq
                         + " frame=" + record.frame + " flags=" + record.flags + " gen=" + record.generation
                         + " ms=" + Environment.TickCount);
+                // 收包期间副本可能刚绑定，槽位还没有应用过待定序号。
+                int key = (record.id << 4) | record.slot;
+                EnemyChildPending pending = null;
+                bool hasPending = childAnimState.enemyChildPending.Count != 0
+                    && childAnimState.enemyChildPending.TryGetValue(key, out pending)
+                    && pending.record.pathHash == record.pathHash && Time.unscaledTime <= pending.expiresAt;
+                if (hasPending && !EnemyChildAnimatorWire.IsNewer(record.seq, pending.record.seq))
+                {
+                    childAnimState.enemyChildStaleSeq++;
+                    continue;
+                }
                 if (!ApplyEnemyChildRecord(record)) QueueEnemyChildRecord(record);
+                else if (hasPending) childAnimState.enemyChildPending.Remove(key);
             }
         }
 
