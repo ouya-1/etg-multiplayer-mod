@@ -337,6 +337,7 @@ namespace EtgMultiplayer
                 EnemyState state;
                 if (!enemyStates.TryGetValue(record.id, out state) || state == null || state.actor == null)
                 {
+                    if (IsEnemyTombstoned(record.id)) continue;
                     if (!enemyFormState.Pending.Put(record, Time.unscaledTime)) enemyFormState.Unknown++;
                     continue;
                 }

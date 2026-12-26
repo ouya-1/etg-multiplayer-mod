@@ -48,6 +48,11 @@ namespace EtgMultiplayer
             return true;
         }
 
+        internal void Remove(int id)
+        {
+            pending.Remove(id);
+        }
+
         internal void Expire(float now)
         {
             expired.Clear();
