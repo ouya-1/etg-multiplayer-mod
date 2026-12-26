@@ -135,6 +135,8 @@ public static class BelloAllocationTest
 }
 '@
 $reactions = [IO.File]::ReadAllText((Resolve-EtgmSrc $root 'EtgMultiplayerBelloReaction.cs'))
+$prefix = [regex]::Match($reactions, '(?ms)^        private static bool BelloShopUpdatePrefix\(.*?^        \}').Value
+$publish = [regex]::Match($reactions, '(?ms)^        private void PublishBelloReaction\(.*?^        \}').Value
 $apply = [regex]::Match($reactions, '(?ms)^        private void ApplyBelloReaction\(.*?^        \}').Value
 if (!$apply) { throw 'Missing ApplyBelloReaction' }
 Add-Type -CompilerOptions '/langversion:5' -TypeDefinition @"
@@ -147,12 +149,13 @@ namespace Working {
 $after
 $fixture
 namespace EtgMultiplayer {
-    public class BelloReplay {
+    public class EtgMultiplayerPlugin {
         class PlayerController {
             public object CurrentRoom=new object(),gameObject=new object();
             public bool ForceRefreshInteractable;
+            public int Escapes;
             public enum EscapeSealedRoomStyle { TELEPORTER }
-            public void EscapeRoom(EscapeSealedRoomStyle style,bool force) {}
+            public void EscapeRoom(EscapeSealedRoomStyle style,bool force) { Escapes++; }
         }
         class GameManager {
             public static GameManager Instance=new GameManager();
@@ -162,6 +165,8 @@ namespace EtgMultiplayer {
         static class AkSoundEngine { public static void PostEvent(string name,object target) {} }
         class Component {
             public bool enabled;
+            public bool activeSelf=true, ButtonPlaying;
+            public bool IsPlaying(string clip) { return clip == "button" && ButtonPlaying; }
             public float FacingDirection;
             public void SendEvent(string name) {}
             public void SetActive(bool active) {}
@@ -169,14 +174,16 @@ namespace EtgMultiplayer {
         }
         class BaseShopController {
             public BelloShopState State;
+            public bool PreventTeleportingPlayerAway;
             public int Hits=0;
             public static bool Empty=false;
             public Component shopkeepFSM=new Component(),cat=new Component();
             public void SetState(BelloShopState state) { State=state; }
             public void LockItems() {}
         }
-        class tk2dSpriteAnimationClip { public int[] frames=new int[8]; }
+        class tk2dSpriteAnimationClip { public string name="idle"; public int[] frames=new int[8]; }
         class tk2dSpriteAnimator : Component {
+            public int CurrentFrame { get { return frame; } }
             public tk2dSpriteAnimationClip CurrentClip=new tk2dSpriteAnimationClip();
             public tk2dSpriteAnimationClip GetClipByName(string name) { return CurrentClip; }
             public void Play(tk2dSpriteAnimationClip clip,float start,float end,bool loop) {}
@@ -189,8 +196,14 @@ namespace EtgMultiplayer {
             public Component aiAnimator=new Component(),behaviorSpeculator=new Component();
             public tk2dSpriteAnimator spriteAnimator=new tk2dSpriteAnimator();
         }
+        class RoomHandler { public bool IsSealed; }
+        class Peer { public RoomHandler Room; }
         class BelloBinding {
-            public object Room=new object();
+            public RoomHandler Room=new RoomHandler();
+            public int Id=1, PublishedHitCount=-1;
+            public BelloShopState PublishedState;
+            public bool TeleportCompleted;
+            public float PublishAt;
             public Keeper Keeper=new Keeper();
             public bool PresentationOwned,TeleportApplied;
             public uint AppliedSequence;
@@ -201,7 +214,60 @@ namespace EtgMultiplayer {
             belloHitCountField=typeof(BaseShopController).GetField("Hits"),belloEmptyField=typeof(BaseShopController).GetField("Empty");
         static readonly System.Reflection.MethodInfo belloStateSetter=typeof(BaseShopController).GetMethod("SetState"),
             belloLockItemsMethod=typeof(BaseShopController).GetMethod("LockItems");
+        static readonly System.Reflection.FieldInfo belloPreventTeleportField =
+            typeof(BaseShopController).GetField("PreventTeleportingPlayerAway");
+        static class Time { public const float unscaledTime=1f; }
+        const byte ProtocolRevision=255;
+        static EtgMultiplayerPlugin Instance;
+        bool sessionStarted=true, IsClient=false;
+        readonly System.Collections.Generic.Dictionary<int, Peer> remotePlayers =
+            new System.Collections.Generic.Dictionary<int, Peer>();
+        RoomHandler ResolveRemoteRoom(Peer peer) { return peer.Room; }
+        BelloBinding host;
+        BelloBinding BindBello(BaseShopController shop) { return shop == host.Shop ? host : null; }
+        class ReactionState { public uint belloReactionSequence; }
+        readonly ReactionState belloReactionTailState = new ReactionState();
+        BelloReactionFrame received;
+        bool BroadcastWorldPacket(byte[] packet) {
+            return BelloReactionWire.TryReadReaction(packet, ProtocolRevision, out received);
+        }
+$prefix
+$publish
 $apply
+        void CheckTeleport(string scenario, bool sealedDuringButton, bool sealedAtDeparture, bool expectEscape,
+                           bool sameShop = false, bool nativePrevention = false) {
+            Instance = this;
+            host = new BelloBinding();
+            var remoteRoom = sameShop ? host.Room : new RoomHandler();
+            remotePlayers[2] = new Peer { Room = remoteRoom };
+            host.Shop.State = BelloShopState.TeleportAway;
+            host.Shop.PreventTeleportingPlayerAway = nativePrevention;
+            host.Keeper.aiAnimator.ButtonPlaying = true;
+            remoteRoom.IsSealed = sealedDuringButton;
+            if (!BelloShopUpdatePrefix(host.Shop)) throw new Exception(scenario + ": host update blocked");
+            PublishBelloReaction(host);
+
+            // The native shop checks the flag when the button stops, then enters Gone.
+            host.Keeper.aiAnimator.ButtonPlaying = false;
+            remoteRoom.IsSealed = sealedAtDeparture;
+            if (!BelloShopUpdatePrefix(host.Shop)) throw new Exception(scenario + ": departure blocked");
+            host.Shop.State = BelloShopState.Gone;
+            PublishBelloReaction(host);
+            if (received == null || received.State != BelloShopState.Gone || !received.TeleportCompleted)
+                throw new Exception(scenario + ": missing departure frame");
+
+            var client = new BelloBinding();
+            var player = GameManager.Instance.BestActivePlayer;
+            player.CurrentRoom = client.Room;
+            player.Escapes = 0;
+            ApplyBelloReaction(client, received);
+            bool expectPrevention = !expectEscape;
+            if (host.Shop.PreventTeleportingPlayerAway != expectPrevention || received.PreventTeleport != expectPrevention
+                || player.Escapes != (expectEscape ? 1 : 0))
+                throw new Exception(scenario + ": hostPrevent=" + host.Shop.PreventTeleportingPlayerAway
+                    + ", wirePrevent=" + received.PreventTeleport + ", clientEscapes=" + player.Escapes);
+        }
+
         public void Run() {
             var binding=new BelloBinding();var players=GameManager.Instance.AllPlayers;
             var frame=new BelloReactionFrame { Shop=1, Clip="idle", HitCount=1, Interactable=true };
@@ -218,6 +284,12 @@ $apply
                     || binding.Keeper.spriteAnimator.frame!=frame.AnimationFrame || binding.Keeper.aiAnimator.FacingDirection!=seq
                     || binding.Keeper.IsInteractable!=frame.Interactable) throw new Exception("reaction lost at "+seq);
             }
+            CheckTeleport("still sealed", sealedDuringButton: true, sealedAtDeparture: true, expectEscape: false);
+            CheckTeleport("newly sealed", sealedDuringButton: false, sealedAtDeparture: true, expectEscape: false);
+            CheckTeleport("same shop", sealedDuringButton: true, sealedAtDeparture: true, expectEscape: true, sameShop: true);
+            CheckTeleport("native prevention", sealedDuringButton: false, sealedAtDeparture: false,
+                          expectEscape: false, nativePrevention: true);
+            CheckTeleport("cleared before departure", sealedDuringButton: true, sealedAtDeparture: false, expectEscape: true);
         }
     }
 }
@@ -227,5 +299,5 @@ namespace HutongGames.PlayMaker.Actions {
 }
 "@
 [BelloAllocationTest]::Run()
-[Working.EtgMultiplayer.BelloReplay]::new().Run()
+[Working.EtgMultiplayer.EtgMultiplayerPlugin]::new().Run()
 'PASS'
