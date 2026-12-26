@@ -94,7 +94,7 @@
     {
       "path": "offline/World/test_egg_hatch_replay_routing.ps1",
       "capabilities": ["offline", "source", "compiler"],
-      "review": "Exercises egg, jail and invisible bridge actions against neighboring doors and secret triggers, including missing targets."
+      "review": "Exercises exact-ID egg, jail and invisible bridge actions against neighboring doors, eggs and secret triggers, including missing targets."
     },
     {
       "path": "offline/World/test_brazier_flip_commit.ps1",

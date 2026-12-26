@@ -4,11 +4,15 @@ using namespace Microsoft.CodeAnalysis.CSharp.Syntax
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path "$PSScriptRoot/../../..").Path
 $source = [IO.File]::ReadAllText((Join-Path $root 'src/World/EtgMultiplayerEnvironmentReplayViews.cs'))
+$sceneSource = [IO.File]::ReadAllText((Join-Path $root 'src/World/EtgMultiplayerEnvironmentSceneObjects.cs'))
 Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.dll')
 Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.CSharp.dll')
 $tree = [CSharpSyntaxTree]::ParseText($source).GetRoot()
 $type = $tree.DescendantNodes() | Where-Object { $_ -is [ClassDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' }
+$sceneTree = [CSharpSyntaxTree]::ParseText($sceneSource).GetRoot()
+$sceneType = $sceneTree.DescendantNodes() | Where-Object { $_ -is [ClassDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' }
 $method = $type.Members | Where-Object { $_ -is [MethodDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'TryReplayEnvironmentState' }
+$eggFinder = $sceneType.Members | Where-Object { $_ -is [MethodDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'FindGungeonEgg' }
 $trap = $method.Body.Statements | Where-Object { [string]$_.Condition -eq 'kind == EnvironmentTrap' }
 $routes = $trap.Statement.Statements | Where-Object {
     $_.ToString() -cmatch '\b(?:Find|Apply|TryDecode)(?:GungeonEgg|InteractableDoor|SimpleSecretSwitch|ComplexSecretTrigger|BabyDragunJail|BabyDragunJailAction|InvisibleBridgeGeneration)\s*\('
@@ -21,8 +25,10 @@ $rules = [IO.File]::ReadAllText((Join-Path $root 'src/World/EtgMultiplayerTrapAn
 $rulesType = [CSharpSyntaxTree]::ParseText($rules).GetRoot().DescendantNodes() | Where-Object { $_ -is [ClassDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'TrapAndFuseRules' }
 $code = @"
 using System;
-class Vector2 { public float x,y; public Vector2(float left,float top) { x=left; y=top; } }
-class GungeonEggItem { public int hatches; }
+class Vector2 { public float x,y; public Vector2(float left,float top) { x=left; y=top; } public float sqrMagnitude { get { return x*x+y*y; } } public static Vector2 operator -(Vector2 left,Vector2 right) { return new Vector2(left.x-right.x,left.y-right.y); } }
+class Transform { public Vector2 position; }
+class GameObject { public bool activeInHierarchy = true; }
+class GungeonEggItem { public int id; public int hatches; public bool m_isBroken = false; public Transform transform = new Transform(); public GameObject gameObject = new GameObject(); }
 class InteractableDoorController { public int opens; }
 class SimpleSecretRoomTrigger { public int triggers; }
 class ComplexSecretRoomTrigger { public int triggers; }
@@ -31,7 +37,12 @@ class InvisibleBridgeMaker { public int generation = -1; }
 public class Replay {
     $($rulesType.Members -join "`n")
     const int EnvironmentFlipDirectionOffset = 26;
-    GungeonEggItem egg = new GungeonEggItem();
+    const byte EnvironmentTrap = 6;
+    static class ExtraTrapLookupCache { public static readonly System.Collections.Generic.List<GungeonEggItem> GungeonEggs = new System.Collections.Generic.List<GungeonEggItem>(); }
+    static bool EnsureExtraTrapLookupCache() { return true; }
+    static int EnvironmentId(byte kind, GungeonEggItem value) { return value.id; }
+    $eggFinder
+    GungeonEggItem egg = new GungeonEggItem { id = 17, transform = new Transform { position = new Vector2(4, 9) } };
     InteractableDoorController door = new InteractableDoorController();
     SimpleSecretRoomTrigger simple;
     ComplexSecretRoomTrigger complex;
@@ -45,7 +56,6 @@ public class Replay {
     bool ApplyClientInvisibleBridge(InvisibleBridgeMaker target, int id, int generation) {
         target.generation = generation; return true;
     }
-    GungeonEggItem FindGungeonEgg(int id, Vector2 position) { return egg; }
     InteractableDoorController FindInteractableDoor(int id, Vector2 position) { return door; }
     SimpleSecretRoomTrigger FindSimpleSecretSwitch(int id, Vector2 position) { return simple; }
     ComplexSecretRoomTrigger FindComplexSecretTrigger(int id, Vector2 position) { return complex; }
@@ -61,9 +71,24 @@ public class Replay {
         $route
         return false;
     }
+    void SetEgg(GungeonEggItem value) {
+        egg = value;
+        ExtraTrapLookupCache.GungeonEggs.Clear();
+        if (value != null) ExtraTrapLookupCache.GungeonEggs.Add(value);
+    }
+    static void CheckEggFinderDoesNotUseNeighbor() {
+        ExtraTrapLookupCache.GungeonEggs.Clear();
+        var neighbor = new GungeonEggItem { id = 99, transform = new Transform { position = new Vector2(4.5f, 9) } };
+        ExtraTrapLookupCache.GungeonEggs.Add(neighbor);
+        Check(FindGungeonEgg(17, new Vector2(4, 9)) == null,
+            "different-ID nearby egg must await the matching replay target");
+    }
     static void Check(bool ok, string message) { if (!ok) throw new Exception(message); }
     public static void Run() {
         var replay = new Replay();
+        replay.SetEgg(replay.egg);
+        CheckEggFinderDoesNotUseNeighbor();
+        replay.SetEgg(replay.egg);
         Check(replay.Dispatch(EncodeBabyDragunJailAction(3, false)), "jail feed must replay");
         Check(replay.Dispatch(EncodeInvisibleBridgeGeneration(29)), "bridge must replay");
         Console.WriteLine("eaten={0} generation={1} opens={2}", replay.cage.eaten, replay.crossing.generation, replay.door.opens);
@@ -80,7 +105,7 @@ public class Replay {
         replay.simple = null;
         Check(replay.Dispatch(GungeonEggActionHatch), "egg action must replay");
         Check(replay.egg.hatches == 1 && replay.door.opens == 0, "egg replay must not open a nearby door");
-        replay.egg = null;
+        replay.SetEgg(null);
         Check(!replay.Dispatch(GungeonEggActionHatch) && replay.door.opens == 0, "missing egg must await retry");
         Check(replay.Dispatch(0), "ordinary door action must replay");
         Check(replay.door.opens == 1, "ordinary door route must remain available");
