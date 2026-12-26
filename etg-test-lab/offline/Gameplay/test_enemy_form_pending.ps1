@@ -30,6 +30,12 @@ $lookup = [Microsoft.CodeAnalysis.INamespaceOrTypeSymbol].GetMethod('GetMembers'
 $method = $lookup.Invoke($owner, [object[]]@('MaterializeEnemySpawn'))[0]
 $spawn = $method.DeclaringSyntaxReferences[0].GetSyntax([Threading.CancellationToken]::None)
 $binding = $spawn.Body.Statements | Where-Object { $_.ToString() -cmatch 'BindEnemyState|ApplyEnemyTerminal|EnemyForm|enemyFormState' }
+$method = $lookup.Invoke($owner, [object[]]@('SwapOrMaterializeTransmogrifiedReplica'))[0]
+$transmogrify = $method.DeclaringSyntaxReferences[0].GetSyntax([Threading.CancellationToken]::None)
+# Only the direct creation path binds a new state. The existing-actor path configures its own collider.
+$directBinding = $transmogrify.Body.Statements | Where-Object {
+    $_.ToString() -cmatch 'BindEnemyState|ApplyEnemyTerminal|EnemyForm|enemyFormState|^ConfigureEnemyHitCollider'
+}
 $pending = if ($index.Compilation.GetTypeByMetadataName('EtgMultiplayer.EnemyFormPendingCore')) {
     Source 'T:EtgMultiplayer.EnemyFormPendingCore'
 }
@@ -112,6 +118,22 @@ namespace EtgMultiplayer {
         }
         static bool TerminalIntact(AIActor actor) {
             return actor.IsGone && !actor.specRigidbody.CollideWithOthers && !actor.specRigidbody.enabled;
+        }
+        void ExerciseTransmogrifiedBirth() {
+            Send(25, 5, false);
+            Send(26, 7, true);
+            Send(25, 7, true);
+            int newEntityId = 25;
+            EnemyState st = new EnemyState { wireId = (ushort)newEntityId };
+            $($directBinding -join "`n")
+            Check(st.actor.IsGone && !st.actor.specRigidbody.CollideWithOthers && enemyFormState.Applied == 1,
+                "transmogrified replica missed its latest pending form");
+            Check(Spawn(26).IsGone && enemyFormState.Applied == 2, "direct creation consumed another form");
+            Send(25, 6, false);
+            Check(st.actor.IsGone && enemyFormState.Applied == 2, "old form overrode transmogrified replica");
+            Send(25, 8, false);
+            Check(!st.actor.IsGone && enemyFormState.Applied == 3, "new form lost after direct creation");
+            Check(!Spawn(25).IsGone && enemyFormState.Applied == 3, "direct creation left a form for replay");
         }
         void ExerciseCollisionBeforeSnapshot() {
             var actor = Spawn(24);
@@ -207,6 +229,7 @@ namespace EtgMultiplayer {
         }
         public static void Run() {
             new FormReceiver().Exercise();
+            new FormReceiver().ExerciseTransmogrifiedBirth();
             new FormReceiver().ExerciseRetirement();
         }
     }
@@ -214,4 +237,4 @@ namespace EtgMultiplayer {
 "@
 Add-Type -TypeDefinition $fixture -CompilerOptions '/langversion:5','/nowarn:0649'
 [EtgMultiplayer.FormReceiver]::Run()
-'PASS enemy form receive, bind, sequence wrap, refresh, expiry, reset, terminal, pre-snapshot collision and retirement capacity'
+'PASS enemy form receive, spawn and transmogrify bind, sequence wrap, refresh, expiry, reset, terminal, pre-snapshot collision and retirement capacity'
