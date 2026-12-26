@@ -1141,6 +1141,11 @@
       "review": "Checks Rat Punchout pit-sweep decisions."
     },
     {
+      "path": "offline/Gameplay/test_punchout_replay_room.ps1",
+      "capabilities": ["offline", "source", "compiler"],
+      "review": "Replays settled Punchout packets against room and interaction doubles in memory."
+    },
+    {
       "path": "offline/Gameplay/test_personal_equipment_state.ps1",
       "capabilities": ["offline", "source", "compiler"],
       "review": "In-memory production drop, equipment codec and pedestal decisions with native object doubles."
