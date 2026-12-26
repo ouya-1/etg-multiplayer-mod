@@ -26,7 +26,6 @@ namespace EtgMultiplayer
             public Material originalSharedMaterial;
             public Shader originalOverrideShader;
             public bool brightnessClampOff;
-            public bool ownedActive;
         }
 
         private const int PendingCapacity = 32, PendingPerTick = 4;
@@ -157,7 +156,7 @@ namespace EtgMultiplayer
             if (sprite == null || sprite.renderer == null) return false;
             if (!state.active)
             {
-                if (state.ownedActive) Restore(state, ref restored);
+                Restore(state, ref restored);
                 return true;
             }
             Shader shader = ShaderCache.Acquire(state.shader);
@@ -165,7 +164,8 @@ namespace EtgMultiplayer
             Texture texture = doer != null && doer.CosmicTex != null
                 && doer.CosmicTex.name == state.texture ? doer.CosmicTex : null;
             if (shader == null || texture == null) return false;
-            if (state.originalMaterial == null)
+            // The game can replace the material between cosmic effects.
+            if (!state.ownsMaterial)
             {
                 state.originalMaterial = sprite.renderer.sharedMaterial;
                 if (state.originalMaterial == null) return false;
@@ -176,9 +176,6 @@ namespace EtgMultiplayer
                 state.originalUsesOverrideMaterial = sprite.usesOverrideMaterial;
                 state.originalSharedMaterial = sprite.renderer.sharedMaterial;
                 state.originalOverrideShader = actor.OverrideBlackPhantomShader;
-            }
-            if (!state.ownsMaterial)
-            {
                 state.cosmicMaterial = new Material(state.originalSharedMaterial);
                 state.ownsMaterial = true;
             }
@@ -199,14 +196,13 @@ namespace EtgMultiplayer
                 material.EnableKeyword("BRIGHTNESS_CLAMP_ON");
             }
             actor.OverrideBlackPhantomShader = shader;
-            state.ownedActive = true;
             applied++;
             return true;
         }
 
         internal static void Restore(Entry state, ref long restored)
         {
-            if (state == null) return;
+            if (state == null || !state.ownsMaterial) return;
             if (state.sprite != null && state.sprite.renderer != null)
             {
                 tk2dBaseSprite sprite = state.sprite;
@@ -239,7 +235,6 @@ namespace EtgMultiplayer
             if (state.cosmicMaterial != null) UnityEngine.Object.Destroy(state.cosmicMaterial);
             state.cosmicMaterial = null;
             state.ownsMaterial = false;
-            state.ownedActive = false;
             restored++;
         }
     }
