@@ -37,6 +37,10 @@ PR #3436 集成复验（`c6f223254`）：机关索引 139 项、终态 ACK 162 �
 
 [定向回归](support/native-reference/World/test_friendly_goop_poison.ps1) 传 `-GameRoot` 和 `-NativeRoot`（反编译目录）。HarmonyX 离线执行原版接触循环和 `LateUpdate` 的毒槽分支，记录 `DoGoopEffect` 调用。主机与客机本地玩家分别模拟，每步 0.25 秒。关闭友伤后，从敌方毒液走到同种友方毒液上两步，基线 `ff79cc82a` 毒槽停在 0.25，重入敌方毒液第 4 步就触发毒伤。修后降至 0.125、0，第 5 步才触发。保留积液接触与离滩清理，离地、开启友伤和单机对照通过。未实机，未用 WINDOW。
 
+## 矿车换乘乱序（#3577）
+
+[矿车回归](offline/Session/test_minecart_session_prefix.ps1) 用联机主机生成两辆车的状态，客机按新车上座、旧车迟到心跳、旧车交接顺序接收。基线 89617c7633c 共 3 败。修后新车先到即可驾驶，旧车只保留接任者，回换可坐副座。传输、车体和设备为离线替身，未实机、未用 WINDOW。
+
 ## 既有无头记录
 
 > 基准目录：`etg-test-lab/catalog/catalog.json`（SHA-256 `0e28c35beeb1fc3f9494f2635b35424e5d50a039b8bbb529013c39411ae1f52e`）
