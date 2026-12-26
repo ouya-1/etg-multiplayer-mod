@@ -771,8 +771,7 @@ namespace EtgMultiplayer
                     "an item-owned variant on a non PlayerOrbitalItem is refused, never rerouted to a processor");
                 PickupObjectDatabase.byId.Clear();
             });
-            // 错实例：槽位不存在 / 那个槽位自己没有 `OrbitalPrefab`（原生会走 `OrbitalFollowerPrefab`，
-            // 产出的不是 `PlayerOrbital`，压根不在持有端的 `orbitals` 里）⇒ 一律不还原。
+            // 不存在或两种预制体均为空的槽位无法重建。
             // **绝不能**回落到"挑一个非空的"：那正是静默换成另一具可见对象。
             Case("exact slot without a prefab stays unresolved",delegate {
                 var p=Client();GameObject prefab;
@@ -782,7 +781,7 @@ namespace EtgMultiplayer
                 host.components.Add(followerOnly);host.components.Add(real);
                 PickupObjectDatabase.byId[64]=host;
                 Check(!p.TryResolveCompanionPrefab(2,"",64,"p0",out prefab),
-                    "a slot without OrbitalPrefab is refused instead of borrowing the next slot");
+                    "an empty slot is refused instead of borrowing the next slot");
                 Check(!p.TryResolveCompanionPrefab(2,"",64,"p9",out prefab),
                     "an out-of-range slot is refused instead of falling back");
                 Check(p.TryResolveCompanionPrefab(2,"",64,"p1",out prefab)
