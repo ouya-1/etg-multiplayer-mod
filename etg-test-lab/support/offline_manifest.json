@@ -4344,6 +4344,15 @@
       "review": "Exercises Steam membership recovery rejection, ordering and retry exhaustion."
     },
     {
+      "path": "offline/Networking/test_udp_receive_alloc.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "生产 UDP 适配器与收包池，内存套接字交替来源，检查延期包与暖态分配。"
+    },
+    {
       "path": "offline/Networking/test_v05_contracts.ps1",
       "capabilities": [
         "offline",
