@@ -17,6 +17,8 @@ namespace UnityEngine
     {
         public static GameObject Instantiate(GameObject source, Vector2 position, Quaternion rotation)
         {
+            KeyBulletPickup key = source.pickup as KeyBulletPickup;
+            if (key != null) return new KeyBulletPickup { IsRatKey = key.IsRatKey }.gameObject;
             HealthPickup original = (HealthPickup)source.pickup;
             return new HealthPickup { healAmount = original.healAmount, armorAmount = original.armorAmount }.gameObject;
         }
@@ -60,8 +62,10 @@ public class SpeculativeRigidbody
 }
 public enum CustomSynergyType { COIN_KING_OF_HEARTS }
 public class Gun { public bool CanGainAmmo, InfiniteAmmo; public int ammo, AdjustedMaxAmmo; }
+public class PlayerConsumables { public int ResourcefulRatKeys, KeyBullets; }
 public class PlayerController
 {
+    public readonly PlayerConsumables carriedConsumables = new PlayerConsumables();
     public readonly System.Collections.Generic.List<PickupObject> additionalItems = new System.Collections.Generic.List<PickupObject>();
     public bool IsGhost, HealthAndArmorSwapped, synergy;
     public HealthHaver healthHaver;
@@ -93,6 +97,17 @@ public partial class HealthPickup : PickupObject
     private void GetRidOfMinimapIcon() { }
     private void ToggleLabel(bool enabledValue) { }
 }
+public class KeyBulletPickup : PickupObject
+{
+    public bool IsRatKey, suppressed;
+    public override void Pickup(PlayerController player)
+    {
+        if (suppressed) return;
+        if (IsRatKey) player.carriedConsumables.ResourcefulRatKeys++;
+        else player.carriedConsumables.KeyBullets++;
+        base.Pickup(player);
+    }
+}
 public class AmmoPickup : PickupObject { public bool pickedUp; }
 public class SilencerItem : PickupObject { public bool ForceAsExtant; }
 public class NPCCellKeyItem : PickupObject
@@ -111,7 +126,11 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
-        private bool applyingPickupGrant;
+        private readonly PickupGrantAndIdentityCore pickupGrantAndIdentity = new PickupGrantAndIdentityCore();
+        private bool applyingPickupGrant { get { return pickupGrantAndIdentity.IsApplyingGrant; } }
+        private string notice;
+        private string MenuText(string english, string chinese) { return chinese; }
+        private void ShowLayoutNotice(string message, float duration) { notice = message; }
         private sealed class PickupState { public int pickupId; }
         private static byte EquipmentKind(PickupObject pickup) { return 4; }
         private void ApplyPickupState(PickupObject pickup, PickupState state, bool inventory) { }
@@ -126,6 +145,26 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = new EtgMultiplayerPlugin();
             PlayerController player = new PlayerController { synergy = true };
+            PlayerController guest = new PlayerController();
+            PickupObjectDatabase.source = new KeyBulletPickup { IsRatKey = true };
+            PickupState rat = new PickupState { pickupId = 727 };
+            player.carriedConsumables.KeyBullets = 3;
+            for (int n = 1; n <= 6; n++)
+            {
+                KeyBulletPickup key = new KeyBulletPickup { IsRatKey = true };
+                Check(plugin.TryAcquireWorldConsumable(rat, key, player) && key.nativePickups == 1
+                    && player.carriedConsumables.ResourcefulRatKeys == n && player.carriedConsumables.KeyBullets == 3
+                    && plugin.notice.EndsWith(n.ToString()), "ground rat key " + n);
+            }
+            Check(plugin.TryAcquireWorldConsumable(rat, null, guest) && guest.carriedConsumables.ResourcefulRatKeys == 1
+                && player.carriedConsumables.ResourcefulRatKeys == 6 && plugin.notice.EndsWith("1"), "personal reconstructed key");
+            plugin.notice = null;
+            KeyBulletPickup blocked = new KeyBulletPickup { IsRatKey = true, suppressed = true };
+            Check(!plugin.TryAcquireWorldConsumable(rat, blocked, guest) && !blocked.gameObject.destroyed
+                && plugin.notice == null && !plugin.applyingPickupGrant, "suppressed grant stays retryable");
+            blocked.suppressed = false;
+            Check(plugin.TryAcquireWorldConsumable(rat, blocked, guest) && guest.carriedConsumables.ResourcefulRatKeys == 2
+                && plugin.notice.EndsWith("2"), "retry shows actual balance");
             foreach (float heal in new[] { 0.5f, 1f })
             {
                 LootEngine.calls = 0;

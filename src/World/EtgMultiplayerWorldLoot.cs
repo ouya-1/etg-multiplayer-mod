@@ -2400,6 +2400,21 @@ namespace EtgMultiplayer
                 NPCCellKeyItem jailKey = pickup as NPCCellKeyItem;
                 if (jailKey != null && !player.additionalItems.Contains(jailKey)) jailKey.DropLogic();
                 if (jailKey != null) jailKey.enabled = false;
+                KeyBulletPickup key = pickup as KeyBulletPickup;
+                if (key != null && key.IsRatKey)
+                {
+                    // 727 grants a personal rat key. The numeric key HUD tracks the shared wallet.
+                    int before = player.carriedConsumables.ResourcefulRatKeys;
+                    key.Pickup(player);
+                    int after = player.carriedConsumables.ResourcefulRatKeys;
+                    if (after <= before)
+                    {
+                        if (created) DestroyGroundPickup(key);
+                        return false;
+                    }
+                    ShowLayoutNotice(MenuText("Your rat keys: ", "个人鼠钥匙数量：") + after, 2f);
+                    return true;
+                }
                 pickup.Pickup(player);
                 if (jailKey != null) return player.additionalItems.Contains(jailKey);
                 AmmoPickup ammo = pickup as AmmoPickup;

@@ -2796,6 +2796,14 @@ namespace EtgMultiplayer
         IncludeReviewedMechanismHooks(referenceRoots);
         IncludeReviewedPickupAndScopeHooks(referenceRoots);
         IncludeReviewed20261225Hooks(referenceRoots);
+        const string generation="Gameplay/ItemsAndOther/Traversal/EtgMultiplayerGenerationAuthority.cs";
+        const string lastRoomHook=@"PatchGenAuth(harmony, AccessTools.Method(stats, ""QueryRoomEncountered"", new Type[] { typeof(PrototypeDungeonRoom) }), self, ""GenAuthOverrideRoomProto"");";
+        string chestHooks=ReplaceOnce("using System.Reflection.Emit;"+referenceRoots[generation].ToFullString(), lastRoomHook, lastRoomHook+@"
+            harmony.Patch(AccessTools.Method(typeof(RewardManager), ""GenerationSpawnRewardChestAt""),
+                transpiler: new HarmonyMethod(self, ""GenerationChestTranspiler""));", generation+".chest");
+        referenceRoots[generation]=Parse(generation,ReplaceOnce(chestHooks,"private void InstallGenerationAuthorityHooks(Harmony harmony)",
+            @"private static IEnumerable<CodeInstruction> GenerationChestTranspiler(IEnumerable<CodeInstruction> instructions) { return instructions; }
+        private void InstallGenerationAuthorityHooks(Harmony harmony)", generation+".chest-signature"));
         ReviewedRoleFiveControls();
         var expected=new Wiring(referenceRoots,Gates);
         SwapProductionFinders(referenceRoots,expected);

@@ -5756,6 +5756,15 @@
       "review": "The default executes a source-backed fixture or contract with no detected game-launch or live-network dependency."
     },
     {
+      "path": "offline/World/test_generation_chest.ps1",
+      "capabilities": [
+        "offline",
+        "source",
+        "compiler"
+      ],
+      "review": "Runs generation snapshot choices against in-memory room and quality stubs."
+    },
+    {
       "path": "offline/World/test_goop_cell_capture.ps1",
       "capabilities": [
         "offline",
