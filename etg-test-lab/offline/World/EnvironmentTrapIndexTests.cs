@@ -75,7 +75,8 @@ namespace EtgMultiplayer
         private static class ExtraTrapLookupCache
         {
             internal static SimpleSecretRoomTrigger SimpleSecretSwitches { get { return routedSimple; } }
-            internal static SimpleSecretRoomTrigger Find(SimpleSecretRoomTrigger candidate, int id, Vector2 position,
+            internal static InvisibleBridgeMaker InvisibleBridges { get { return null; } }
+            internal static T Find<T>(T candidate, int id, Vector2 position,
                 float maxSq, bool includeSleeping, Func<Component, int> networkId) { return candidate; }
         }
         private static InteractableDoorController FindInteractableDoor(int id, Vector2 position) { return routedDoor; }

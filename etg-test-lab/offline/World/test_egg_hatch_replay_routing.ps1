@@ -14,7 +14,7 @@ $sceneType = $sceneTree.DescendantNodes() | Where-Object { $_ -is [ClassDeclarat
 $method = $type.Members | Where-Object { $_ -is [MethodDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'TryReplayEnvironmentState' }
 $eggFinder = $sceneType.Members | Where-Object { $_ -is [MethodDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'FindGungeonEgg' }
 $mechanisms = ($sceneType.Members | Where-Object {
-    $_.Identifier.ValueText -cin 'FindSimpleSecretSwitch','FindInteractableDoor','FindComplexSecretTrigger','HasExactReplayTrigger'
+    $_.Identifier.ValueText -cin 'FindSimpleSecretSwitch','FindInteractableDoor','FindComplexSecretTrigger','HasExactComplexTriggerOrBridge'
 }) -join [Environment]::NewLine
 $trap = $method.Body.Statements | Where-Object { [string]$_.Condition -eq 'kind == EnvironmentTrap' }
 $routes = $trap.Statement.Statements | Where-Object {
@@ -37,7 +37,7 @@ class InteractableDoorController : Mechanism { public int opens; }
 class SimpleSecretRoomTrigger : Mechanism { public int triggers; }
 class ComplexSecretRoomTrigger : Mechanism { public int triggers; }
 class BabyDragunJailController { public int eaten = -1; public bool released; }
-class InvisibleBridgeMaker { public int generation = -1; }
+class InvisibleBridgeMaker : Mechanism { public int generation = -1; }
 public class EtgMultiplayerPlugin {
     $($rulesType.Members -join "`n")
     const int EnvironmentFlipDirectionOffset = 26;
@@ -49,6 +49,7 @@ public class EtgMultiplayerPlugin {
         public static readonly System.Collections.Generic.List<GungeonEggItem> GungeonEggs = new System.Collections.Generic.List<GungeonEggItem>();
         public static SimpleSecretRoomTrigger SimpleSecretSwitches { get { return Instance.simple; } }
         public static InteractableDoorController InteractableDoors { get { return Instance.door; } }
+        public static InvisibleBridgeMaker InvisibleBridges { get { return Instance.crossing; } }
         public static ComplexSecretRoomTrigger ComplexSecretTriggers { get { return Instance.complex; } }
         public static T Find<T>(T candidate, int id, Vector2 at, float maxSq, bool sleep, Func<Mechanism, int> networkId) {
             return candidate;
