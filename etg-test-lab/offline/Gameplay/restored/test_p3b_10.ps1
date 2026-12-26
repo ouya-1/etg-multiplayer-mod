@@ -35,7 +35,10 @@ $stmts=@($reg.Body.Statements); $baseStmts=@($ref.Body.Statements | ForEach-Obje
 Same ($reg.ParameterList.ToString()) ($ref.ParameterList.ToString())
 Same (Tok $stmts[0]) 'if ( difficultyModeRole == null ) difficultyModeRole = CreateSessionRoleView ( ) ;'
 $actions=@($stmts | Select-Object -Skip 1 | ForEach-Object { Tok $_ })
-function VerifyHooks($candidate) { Same ($baseStmts -join '|') ($candidate -join '|') }
+# The plugin's rule-card wrapper is bypassed by normal board layout.
+$expected = $baseStmts.Clone()
+$expected[5] = $baseStmts[5].Replace('"LayoutRuleCard"', '"LayoutSteamBoard"')
+function VerifyHooks($candidate) { Same ($expected -join '|') ($candidate -join '|') }
 VerifyHooks $actions
 if ($baseStmts.Count -ne 6) { throw 'Expected selector, iterator guard and four ordered patches' }
 function MustReject($candidate) {
@@ -45,6 +48,7 @@ function MustReject($candidate) {
 $swapped=$actions.Clone(); $swapped[2],$swapped[3]=$swapped[3],$swapped[2]; MustReject $swapped
 MustReject ($actions[0..4]); MustReject ($actions + $actions[5])
 $guard=$actions.Clone(); $guard[1]=$guard[1].Replace('c__Iterator0','c__Iterator1'); MustReject $guard
+MustReject $baseStmts
 $kinds=($helper.Modifiers | ForEach-Object Text) -join ' '
 Same $kinds 'internal static'
 $roleField=@($plugin.Members | Where-Object { $_.Declaration.Variables.Identifier.ValueText -ccontains 'difficultyModeRole' })
@@ -137,7 +141,7 @@ try {
     if ($LASTEXITCODE) { throw "Fixture exit $LASTEXITCODE" }
     & $csc /noconfig /nologo /langversion:5 /warnaserror+ /target:library /define:ETGM_DIFFICULTY_OFFLINE_TEST "/out:$dll" $policyPath
     if ($LASTEXITCODE) { throw "Offline-only compiler exit $LASTEXITCODE" }
-    'D10 source/ABI shells: four hooks frozen, four hook mutation negatives rejected, C#5 /offline compiled; wire 255; native=false'
+    'D10 source/ABI shells: four hooks verified, five hook mutation negatives rejected, C#5 /offline compiled; wire 255; native=false'
 } finally {
     foreach ($owned in $cs,$exe,$dll) { [IO.File]::Delete($owned) }
     [IO.Directory]::Delete($scratch,$false)
