@@ -18,7 +18,7 @@ $members = @(
     Source "F:$plugin.enemyFormState"
     Source "T:$plugin.EnemyFormDiagnosticBudgetCore"
     Source "F:$plugin.enemyFormDiagnosticBudget"
-    foreach ($name in 'HandleEnemyForm','ApplyEnemyForm','TickEnemyFormClient','ClearEnemyForm','ApplyEnemyTerminal') {
+    foreach ($name in 'HandleEnemyForm','ApplyEnemyForm','TickEnemyFormClient','ClearEnemyForm','ApplyEnemyTerminal','ConfigureEnemyHitCollider') {
         (Get-TestMember -Index $index -TypeName $plugin -Kind Method -Name $name).Source
     }
 )
@@ -54,6 +54,7 @@ namespace EtgMultiplayer {
             public bool enabled = true, CollideWithOthers = true, CollideWithTileMap;
             public Vector2 Velocity;
             public Collider[] PixelColliders = new Collider[3];
+            public void Reinitialize() {}
         }
         class AIActor {
             public object gameObject = new object();
@@ -72,6 +73,7 @@ namespace EtgMultiplayer {
         float terminalToCollisionOffMs, terminalToCollisionOffMaxMs;
         readonly Dictionary<int, object> pendingDeathDescriptors = new Dictionary<int, object>();
         void HideTerminalMuleShadow(EnemyState state) {}
+        void NeutralizeReplicaTouchDamage(EnemyState state) {}
         void LogEnemyFormClient() {}
         void LogBoth(string message) { throw new Exception(message); }
         bool EnemyFormTraceAll() { return false; }
@@ -102,6 +104,26 @@ namespace EtgMultiplayer {
         static bool TerminalIntact(AIActor actor) {
             return actor.IsGone && !actor.specRigidbody.CollideWithOthers && !actor.specRigidbody.enabled;
         }
+        void ExerciseCollisionBeforeSnapshot() {
+            var actor = Spawn(24);
+            var enemy = enemyStates[24];
+            enemy.hittable = false;
+            ConfigureEnemyHitCollider(enemy);
+            var body = actor.specRigidbody;
+            Check(body.enabled && !body.CollideWithOthers, "initial collision setup");
+
+            Send(24, 1, false, 1, EnemyFormWire.AdapterWizardSpin);
+            Check(enemy.wizardSpinPhase == 1, "wizard phase lost before first snapshot");
+            Check(!body.CollideWithOthers, "form enabled collision before first snapshot");
+            Send(24, 1, false, 1, EnemyFormWire.AdapterWizardSpin);
+            Check(!body.CollideWithOthers, "same-sequence refresh enabled collision");
+
+            enemy.hittable = true;
+            Send(24, 1, false, 1, EnemyFormWire.AdapterWizardSpin);
+            Check(body.CollideWithOthers, "hittable replica did not recover on refresh");
+            Send(24, 2, true, 1, EnemyFormWire.AdapterWizardSpin);
+            Check(!body.CollideWithOthers, "form could not disable collision");
+        }
         void ExerciseTerminal() {
             var bound = Spawn(22);
             Send(22, 1, false);
@@ -128,6 +150,7 @@ namespace EtgMultiplayer {
             Send(17, 2, false, 99);
             Check(enemyFormState.Received == 5 && enemyFormState.Applied == 0, "receive before binding");
             var actor = Spawn(17);
+            enemyStates[17].hittable = true;
             Check(actor.IsGone && !actor.specRigidbody.CollideWithOthers && enemyFormState.Applied == 1,
                 "latest valid 0xD4 form lost at replica bind");
             Send(17, 255, false);
@@ -152,6 +175,7 @@ namespace EtgMultiplayer {
             ClearEnemyForm();
             Check(!Spawn(21).IsGone, "pending record crossed floor boundary");
             ExerciseTerminal();
+            ExerciseCollisionBeforeSnapshot();
         }
         public static void Run() { new FormReceiver().Exercise(); }
     }
@@ -159,4 +183,4 @@ namespace EtgMultiplayer {
 "@
 Add-Type -TypeDefinition $fixture -CompilerOptions '/langversion:5','/nowarn:0649'
 [EtgMultiplayer.FormReceiver]::Run()
-'PASS enemy form receive, bind, sequence wrap, refresh, expiry, reset and terminal ordering'
+'PASS enemy form receive, bind, sequence wrap, refresh, expiry, reset, terminal and pre-snapshot collision'
