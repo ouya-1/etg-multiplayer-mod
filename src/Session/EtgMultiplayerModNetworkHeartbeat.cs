@@ -467,24 +467,19 @@ namespace EtgMultiplayer
         private int connectionRetryCount;
         private float sendAccumulator;
         private const float EnemyOutageMinimumGap = 1f;
-        private float linkSilenceLastFrame = 999f;
         private float lastDownlinkGap;
         private float lastDownlinkGapEndedAt = -100f;
 
-        // Called once per frame from TickSend. A reset of sinceLastRx since the previous frame ended a
-        // downlink gap; only a real gap (>= EnemyOutageMinimumGap) is remembered, so the steady stream of
-        // packets right after an outage does not overwrite it. A silence of PeerTimeout or more is not an
-        // outage the link rode out: the connect and reconnect paths park sinceLastRx at 999 or PeerTimeout.
+        // Keep the recovery grace through steady traffic. Connect and reconnect
+        // park the clock at 999 or PeerTimeout, outside the recoverable range.
         private void AdvanceDownlinkSilence(float dt)
         {
-            if (sinceLastRx < linkSilenceLastFrame && linkSilenceLastFrame >= EnemyOutageMinimumGap
-                && linkSilenceLastFrame < PeerTimeout)
+            float gap = connectionState.AdvanceSinceLastRx(dt);
+            if (gap >= EnemyOutageMinimumGap && gap < PeerTimeout)
             {
-                lastDownlinkGap = linkSilenceLastFrame;
+                lastDownlinkGap = gap;
                 lastDownlinkGapEndedAt = Time.unscaledTime;
             }
-            connectionState.AdvanceSinceLastRx(dt);
-            linkSilenceLastFrame = sinceLastRx;
         }
 
         private void StartListen()
