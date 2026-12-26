@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Net;
 using System.Reflection;
@@ -1258,16 +1258,10 @@ namespace EtgMultiplayer
                 AlarmMushroom alarm = FindAlarmMushroom(id, position, lookupRefreshAt);
                 if (alarm != null) return TryReplayAlarmMushroomVisuals(alarm);
                 SimpleSecretRoomTrigger secretSwitch = FindSimpleSecretSwitch(id, position);
-                if (secretSwitch != null && EnvironmentId(EnvironmentTrap, secretSwitch) == id)
-                    return ApplySimpleSecretSwitch(secretSwitch);
-                InteractableDoorController interactableDoor = FindInteractableDoor(id, position);
-                if (interactableDoor != null && EnvironmentId(EnvironmentTrap, interactableDoor) == id)
-                    return ApplyInteractableDoor(interactableDoor);
-                ComplexSecretRoomTrigger complexSecret = FindComplexSecretTrigger(id, position);
-                if (complexSecret != null && EnvironmentId(EnvironmentTrap, complexSecret) == id)
-                    return ApplyComplexSecretTrigger(complexSecret);
                 if (secretSwitch != null) return ApplySimpleSecretSwitch(secretSwitch);
+                InteractableDoorController interactableDoor = FindInteractableDoor(id, position);
                 if (interactableDoor != null) return ApplyInteractableDoor(interactableDoor);
+                ComplexSecretRoomTrigger complexSecret = FindComplexSecretTrigger(id, position);
                 if (complexSecret != null) return ApplyComplexSecretTrigger(complexSecret);
                 return false;
             }

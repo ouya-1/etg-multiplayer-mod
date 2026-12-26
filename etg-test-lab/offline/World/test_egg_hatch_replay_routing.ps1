@@ -13,6 +13,9 @@ $sceneTree = [CSharpSyntaxTree]::ParseText($sceneSource).GetRoot()
 $sceneType = $sceneTree.DescendantNodes() | Where-Object { $_ -is [ClassDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' }
 $method = $type.Members | Where-Object { $_ -is [MethodDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'TryReplayEnvironmentState' }
 $eggFinder = $sceneType.Members | Where-Object { $_ -is [MethodDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'FindGungeonEgg' }
+$mechanisms = ($sceneType.Members | Where-Object {
+    $_.Identifier.ValueText -cin 'FindSimpleSecretSwitch','FindInteractableDoor','FindComplexSecretTrigger','HasExactReplayTrigger'
+}) -join [Environment]::NewLine
 $trap = $method.Body.Statements | Where-Object { [string]$_.Condition -eq 'kind == EnvironmentTrap' }
 $routes = $trap.Statement.Statements | Where-Object {
     $_.ToString() -cmatch '\b(?:Find|Apply|TryDecode)(?:GungeonEgg|InteractableDoor|SimpleSecretSwitch|ComplexSecretTrigger|BabyDragunJail|BabyDragunJailAction|InvisibleBridgeGeneration)\s*\('
@@ -35,14 +38,25 @@ class SimpleSecretRoomTrigger : Mechanism { public int triggers; }
 class ComplexSecretRoomTrigger : Mechanism { public int triggers; }
 class BabyDragunJailController { public int eaten = -1; public bool released; }
 class InvisibleBridgeMaker { public int generation = -1; }
-public class Replay {
+public class EtgMultiplayerPlugin {
     $($rulesType.Members -join "`n")
     const int EnvironmentFlipDirectionOffset = 26;
     const byte EnvironmentTrap = 6;
-    static class ExtraTrapLookupCache { public static readonly System.Collections.Generic.List<GungeonEggItem> GungeonEggs = new System.Collections.Generic.List<GungeonEggItem>(); }
+    static EtgMultiplayerPlugin Instance;
+    bool IsClient = true, sessionStarted = true, hosting = false;
+    static readonly Func<Mechanism, int> extraTrapNetworkId = item => item.id;
+    static class ExtraTrapLookupCache {
+        public static readonly System.Collections.Generic.List<GungeonEggItem> GungeonEggs = new System.Collections.Generic.List<GungeonEggItem>();
+        public static SimpleSecretRoomTrigger SimpleSecretSwitches { get { return Instance.simple; } }
+        public static InteractableDoorController InteractableDoors { get { return Instance.door; } }
+        public static ComplexSecretRoomTrigger ComplexSecretTriggers { get { return Instance.complex; } }
+        public static T Find<T>(T candidate, int id, Vector2 at, float maxSq, bool sleep, Func<Mechanism, int> networkId) {
+            return candidate;
+        }
+    }
     static bool EnsureExtraTrapLookupCache() { return true; }
     static int EnvironmentId(byte kind, GungeonEggItem value) { return value.id; }
-    static int EnvironmentId(byte kind, Mechanism value) { return value.id; }
+    $mechanisms
     $eggFinder
     GungeonEggItem egg = new GungeonEggItem { id = 17, transform = new Transform { position = new Vector2(4, 9) } };
     InteractableDoorController door = new InteractableDoorController();
@@ -58,9 +72,6 @@ public class Replay {
     bool ApplyClientInvisibleBridge(InvisibleBridgeMaker target, int id, int generation) {
         target.generation = generation; return true;
     }
-    InteractableDoorController FindInteractableDoor(int id, Vector2 position) { return door; }
-    SimpleSecretRoomTrigger FindSimpleSecretSwitch(int id, Vector2 position) { return simple; }
-    ComplexSecretRoomTrigger FindComplexSecretTrigger(int id, Vector2 position) { return complex; }
     bool TryReplayGungeonEggHatch(GungeonEggItem target) { target.hatches++; return true; }
     bool ApplyInteractableDoor(InteractableDoorController target) { target.opens++; return true; }
     bool ApplySimpleSecretSwitch(SimpleSecretRoomTrigger target) { target.triggers++; return true; }
@@ -86,7 +97,7 @@ public class Replay {
     }
     static void Check(bool ok, string message) { if (!ok) throw new Exception(message); }
     public static void Run() {
-        var replay = new Replay();
+        var replay = Instance = new EtgMultiplayerPlugin();
         replay.SetEgg(replay.egg);
         CheckEggFinderDoesNotUseNeighbor();
         replay.SetEgg(replay.egg);
@@ -129,4 +140,4 @@ public class Replay {
 }
 "@
 Add-Type -TypeDefinition $code -CompilerOptions '/langversion:5' -ErrorAction Stop
-[Replay]::Run()
+[EtgMultiplayerPlugin]::Run()

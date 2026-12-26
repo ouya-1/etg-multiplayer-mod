@@ -35,7 +35,7 @@ $bridges = foreach ($name in 'EnsureHiddenFloorSceneCache','HiddenFloorCandidate
 $sceneObjects = Classes (Join-Path $world 'EtgMultiplayerEnvironmentSceneObjects.cs')
 $bridges += $sceneObjects.Members | Where-Object {
     $_.Identifier.ValueText -cin 'EnsureExtraTrapLookupCache','FindInteractableDoor','FindComplexSecretTrigger',
-        'FindSimpleSecretSwitch','ApplySimpleSecretSwitch'
+        'FindSimpleSecretSwitch','ApplySimpleSecretSwitch','HasExactReplayTrigger'
 } | ForEach-Object { $_.ToString() }
 $sleeping = Classes (Join-Path $world 'EtgMultiplayerSleepingEnvFinders.cs')
 $bridges += $sleeping.Members | Where-Object {

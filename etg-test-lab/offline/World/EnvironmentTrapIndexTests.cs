@@ -33,6 +33,7 @@ namespace EtgMultiplayer
     public class SimpleSecretRoomTrigger : BraveBehaviour { public SecretRoom referencedSecretRoom; }
     public class SecretRoom { public bool IsOpen; }
     public class InteractableDoorController : BraveBehaviour { }
+    public class ComplexSecretRoomTrigger : BraveBehaviour { }
     public class InvisibleBridgeMaker : Component { }
 
 #endif
@@ -78,6 +79,8 @@ namespace EtgMultiplayer
                 float maxSq, bool includeSleeping, Func<Component, int> networkId) { return candidate; }
         }
         private static InteractableDoorController FindInteractableDoor(int id, Vector2 position) { return routedDoor; }
+        private static ComplexSecretRoomTrigger FindComplexSecretTrigger(int id, Vector2 position)
+        { throw new Exception("Host requests must not look up a complex trigger"); }
         private static InvisibleBridgeMaker FindInvisibleBridge(int id, Vector2 position) { return null; }
         private byte ReplyEnvironmentTerminalState(int id, uint txn, PeerHandle source)
         {
