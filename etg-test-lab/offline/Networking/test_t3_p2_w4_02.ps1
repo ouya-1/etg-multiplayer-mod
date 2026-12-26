@@ -184,6 +184,9 @@ class dfLabel : Widget {
     public TextAlignment TextAlignment; public dfVerticalAlignment VerticalAlignment;
     public string Tooltip; public float TextScale=1f; public float Width { get { return Size.x; } }
     public FontStub Font=new FontStub();
+    public Rect ScreenBounds;
+    public Rect GetScreenRect(){return ScreenBounds;}
+    public float GetAutosizeWidth(){return Text.Length*10f*TextScale;}
 }
 class FontStub {
     public bool IsValid=true;
@@ -203,12 +206,27 @@ class dfButton : Widget { public Action Click; }
 class MainMenuFoyerController {}
 class dfPanel { public object gameObject {get {return this;}} public T AddControl<T>() where T:new(){return new T();} }
 struct Vector2 { public float x,y; public Vector2(float width,float height){x=width;y=height;} }
-struct Vector3 { public Vector3(float left,float top,float depth){} }
-struct Rect { public Rect(float left,float top,float width,float height){} }
+struct Vector3 {
+    public float x,y;
+    public Vector3(float left,float top,float depth){x=left;y=top;}
+}
+struct Rect {
+    readonly float x,y,w,h;
+    public Rect(float left,float top,float width,float height){x=left;y=top;w=width;h=height;}
+    public bool Contains(Vector2 point){return point.x>=x && point.x<x+w && point.y>=y && point.y<y+h;}
+}
+static class dfGUIManager {
+    public static dfPanel Modal;
+    public static dfPanel GetModalControl(){return Modal;}
+}
 enum TextAlignment {Center,Left} enum dfVerticalAlignment {Middle}
 enum LobbyButtonKind {Danger,Secondary} enum LobbyCheckState {Pending,Checked,Unchecked}
 enum KeyCode {None,F7,F8}
-static class Input { public static KeyCode pressed; public static bool GetKeyDown(KeyCode key){return key==pressed;} }
+static class Input {
+    public static Vector3 mousePosition;
+    public static KeyCode pressed;
+    public static bool GetKeyDown(KeyCode key){return key==pressed;}
+}
 static class Screen { public const int height=720; }
 static class Mathf {
     public static int Max(int left,int right){return Math.Max(left,right);}
@@ -292,10 +310,13 @@ $fixture = @'
     bool SteamIsHostSide(){return hosting;} bool SteamVisibilityChangeAvailable(){return true;}
     void SetVisibilitySegments(bool enabled){} void SetLobbyCheck(dfButton button,LobbyCheckState state,string text,bool enabled){}
     void LobbyActionStyle(dfButton button,LobbyButtonKind kind,string icon){} Texture2D LobbySprite(string icon,bool browser){return null;}
-    static void LobbyPlace(Widget widget,float left,float top,float width,float height,float scale){}
+    static void LobbyPlace(Widget widget,float left,float top,float width,float height,float scale){
+        widget.Size=new Vector2(width*scale,height*scale);
+    }
     static void LobbyPlaceRaw(Widget widget,float left,float top,float width,float height){}
     static void LobbyPlaceFrame(LobbyFrame frame,float left,float top,float width,float height,float scale){}
-    static void LobbyHeading(dfLabel label,int pixels){} static void LobbyLabelStyle(dfLabel label,int pixels){}
+    static void LobbyHeading(dfLabel label,int pixels){label.TextScale=pixels/16f;}
+    static void LobbyLabelStyle(dfLabel label,int pixels){}
     static int SlotColor(int slot){return slot;} static float LobbyLine(float scale){return scale;}
     static void LobbyFrameColors(LobbyFrame frame,int edge,int fill){}
     static string MenuText(string english,string chinese){return english;}
@@ -538,8 +559,36 @@ $fixture = @'
         Refresh(KeyCode.None,"HOST server:7777  2/4","PLAYER · LAN · RECONNECTING",true);
         Check(second.Text.EndsWith("...") && second.Text.Length*10<=second.Width && second.Tooltip==rows[1].Name,
             "rejoin chip reduces available width but keeps full nickname in tooltip");
+        dfGUIManager.Modal=networkMenu;
+        second.ScreenBounds=new Rect(930,270,242,32);
+        Input.mousePosition=new Vector3(950,Screen.height-280,0);
+        TickAndLayout();
+        Check(menuGateCaption.Text==rows[1].Name,"hovered clipped name missing from squad heading: "+menuGateCaption.Text);
+        Check(!second.IsInteractive && !second.CanFocus && lobbyPanelState.steamBoardChipText[1].IsVisible,
+            "hover must preserve focus and the rejoin chip");
+        rows[1].Name=prefix+"AAAAAA";
+        TickAndLayout();
+        Check(menuGateCaption.Text==rows[1].Name && menuGateCaption.GetAutosizeWidth()<=menuGateCaption.Width,
+            "renamed occupant must fit the heading under a stationary pointer");
+        dfGUIManager.Modal=new dfPanel();
+        TickAndLayout();
+        Check(menuGateCaption.Text=="SQUAD","modal must suppress hover behind it");
+        dfGUIManager.Modal=networkMenu;
+        Input.mousePosition=new Vector3(1180,Screen.height-280,0);
+        TickAndLayout();
+        Check(menuGateCaption.Text=="SQUAD","pointer left the name");
+        Input.mousePosition=new Vector3(950,Screen.height-280,0);
+        rows[1].Name="Guest";
+        TickAndLayout();
+        Check(menuGateCaption.Text=="SQUAD","fully visible name must leave the heading alone");
+        rows[1].Name=prefix+"B";
+        TickAndLayout();
+        Check(menuGateCaption.Text==rows[1].Name,"pointer reentered the clipped name");
         rows=new[]{rows[0],default(LobbyBoardEntry),new LobbyBoardEntry{Present=true,Self=true,Name="Local",Origin=PeerTransportOrigin.Steam}};
         Refresh(KeyCode.None,"HOST server:7777  2/4","OPEN SEAT",false);
+        Check(menuGateCaption.Text=="SQUAD","departure must clear the hovered nickname");
+        dfGUIManager.Modal=null;
+        Input.mousePosition=new Vector3();
         Check(!lobbyPanelState.steamBoardChipText[1].IsVisible && steamBoardCache.RoleAt(2).Text=="PLAYER · YOU · Steam","standalone layout replaces held card");
         rows=null;
         Refresh(KeyCode.None,"HOST server:7777  0/4","OPEN SEAT",false);
