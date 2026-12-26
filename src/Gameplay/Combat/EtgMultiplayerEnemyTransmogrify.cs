@@ -350,9 +350,7 @@ namespace EtgMultiplayer
             RememberDeadEnemyGuid(oldId, spawnGuid);
             pendingEnemySpawns.Remove(oldId);
             NoteClientRoomClearTerminal(oldId, true);
-            pendingToadieEvents.Remove(oldId);
-            pendingEnemySpawnAt.Remove(oldId);
-            pendingEnemyPoses.Remove(oldId);
+            DiscardPendingEnemyUpdates(oldId);
             missingEnemyIds.Remove(oldId);
             BuryEnemyId(oldId);
             DropEnemyFlash(oldId, hadState && st != null ? st.actor : null);
