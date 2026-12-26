@@ -12,12 +12,30 @@ namespace EtgMultiplayer
         private readonly int port;
         internal IPEndPoint Endpoint { get; private set; }
 
+        // HandleFor 保留传入的端点。分享用提交时的原文，传输和恢复仍按 IPv4 与端口识别对端。
+        private sealed class DirectEndpoint : IPEndPoint
+        {
+            internal readonly string ShareText;
+
+            internal DirectEndpoint(IPAddress address, int port, string text) : base(address, port)
+            {
+                ShareText = text.IndexOf(':') >= 0 ? text : text + ":" + port;
+            }
+        }
+
+        internal static string ShareAddress(IPEndPoint endpoint)
+        {
+            if (endpoint == null) return "";
+            var direct = endpoint as DirectEndpoint;
+            return direct == null ? endpoint.ToString() : direct.ShareText;
+        }
+
         private UdpConnectTarget(string text, string host, int port, IPAddress address)
         {
             Text = text;
             this.host = host;
             this.port = port;
-            if (address != null) Endpoint = new IPEndPoint(address, port);
+            if (address != null) Endpoint = new DirectEndpoint(address, port, Text);
         }
 
         internal static UdpConnectTarget Parse(string text, int defaultPort)
@@ -72,7 +90,7 @@ namespace EtgMultiplayer
                 foreach (IPAddress address in Dns.EndGetHostAddresses(lookup))
                     if (address.AddressFamily == AddressFamily.InterNetwork)
                     {
-                        Endpoint = new IPEndPoint(address, port);
+                        Endpoint = new DirectEndpoint(address, port, Text);
                         break;
                     }
             }
