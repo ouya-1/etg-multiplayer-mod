@@ -1072,8 +1072,11 @@ namespace EtgMultiplayer
                 else if (secretSwitch != null)
                 {
                     bool wasOpen = secretSwitch.referencedSecretRoom != null && secretSwitch.referencedSecretRoom.IsOpen;
-                    if (!wasOpen && ApplySimpleSecretSwitch(secretSwitch))
+                    if (!wasOpen)
+                    {
+                        if (!ApplySimpleSecretSwitch(secretSwitch)) return;
                         PublishSimpleSecretSwitch(secretSwitch);
+                    }
                 }
                 else if (interactableDoor != null)
                 {
