@@ -335,6 +335,7 @@ namespace EtgMultiplayer
                 }
                 return;
             }
+            List<RoomHandler> completedOrigins = null;
             if (gripMasterBanishTailState.remoteGripMasterBanishes.Count > 0)
                 foreach (RemoteGripMasterBanish pending in new List<RemoteGripMasterBanish>(gripMasterBanishTailState.remoteGripMasterBanishes.Values))
                 {
@@ -361,6 +362,8 @@ namespace EtgMultiplayer
                             gripMasterBanishTailState.closedGripMasterBanishes[closed.Slot] = closed;
                             SendWorldPacket(GripMasterBanishWire.Build(ProtocolRevision, closed), pending.Peer);
                             gripMasterBanishTailState.remoteGripMasterBanishes.Remove(closed.Attempt);
+                            if (completedOrigins == null) completedOrigins = new List<RoomHandler>();
+                            completedOrigins.Add(pending.Origin);
                             continue;
                         }
                         pending.Elapsed += GameManager.INVARIANT_DELTA_TIME;
@@ -377,6 +380,14 @@ namespace EtgMultiplayer
                     gripMasterBanishTailState.unconditionalGripMasterRoomReset = reset.Value;
                     try { reset.Key.ResetPredefinedRoomLikeDarkSouls(); }
                     finally { gripMasterBanishTailState.resettingGripMasterRoom = null; }
+                }
+            // The owner runs the native respawn, but only the host clears projectiles after the reset check.
+            if (completedOrigins != null)
+                foreach (RoomHandler origin in completedOrigins)
+                {
+                    var projectiles = EscapeWorldProjectiles(origin, PlayerController.EscapeSealedRoomStyle.GRIP_MASTER);
+                    for (int i = projectiles.Count - 1; i >= 0; i--)
+                        if (projectiles[i] != null) projectiles[i].DieInAir();
                 }
             foreach (RemoteGripMasterBanish pending in gripMasterBanishTailState.remoteGripMasterBanishes.Values)
                 if (pending.Message.Kind != GripMasterBanishKind.Applied && Time.unscaledTime - pending.SentAt >= 0.25f)
