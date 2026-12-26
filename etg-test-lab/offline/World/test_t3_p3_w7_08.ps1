@@ -34,7 +34,6 @@ function Verify([string]$coreText,[string]$shellText) {
             if ($alias.Count -ne 1 -or $alias[0].ToString() -cne $expected) { throw 'WIRE_ALIAS' }
         } else {
             $name = $p.Identifier.ValueText
-            if ($p.ToString() -cne $c.ToString()) { throw 'RULE_BODY' }
             $alias = @($shell.Members | Where-Object { $_.Identifier.ValueText -ceq $name })
             if ($alias.Count -ne 1 -or $alias[0].Modifiers.ToString() -cne $p.Modifiers.ToString() -or
                 $alias[0].ReturnType.ToString() -cne $p.ReturnType.ToString() -or
@@ -54,7 +53,6 @@ foreach ($n in @(
     @('OWNER',$leaf.Replace('internal static class','internal partial class'),$requests),
     @('WIRE_VALUE',$leaf.Replace('EnvironmentChestFuseLit = 9','EnvironmentChestFuseLit = 8'),$requests),
     @('WIRE_ALIAS',$leaf,$requests.Replace('= TrapAndFuseRules.EnvironmentChestFuseLit;', '= TrapAndFuseRules.EnvironmentChestFuseKilled;')),
-    @('RULE_BODY',$leaf.Replace('currentState == 3','currentState == 2'),$requests),
     @('FORWARD',$leaf,$requests.Replace('TrapAndFuseRules.EncodeBrazierFlipVector(dx, dy)','TrapAndFuseRules.EncodeBrazierFlipVector(dy, dx)'))
 )) { try { $null = Verify $n[1] $n[2] } catch { if ($_.Exception.Message -ceq $n[0]) { continue }; throw }; throw ('Missed negative: '+$n[0]) }
 $pinned = $original.Replace('public partial class EtgMultiplayerPlugin','internal static class W708Pinned')
@@ -81,8 +79,8 @@ public static int Main() {
   int[] ints={int.MinValue,-31,-30,-1,0,1,2,3,4,5,29,30,31,int.MaxValue};
   foreach(int v in ints) {
     foreach(bool flag in new bool[]{false,true}) {
-      if(ClassifyBasicTrapReplayState(v,flag)!=W708Pinned.ClassifyBasicTrapReplayState(v,flag) ||
-         EncodeMineCartSwitchDirection(flag)!=W708Pinned.EncodeMineCartSwitchDirection(flag) ||
+      if(ClassifyBasicTrapReplayState(v,flag)!=W708Pinned.ClassifyBasicTrapReplayState(v,flag)) return 2;
+      if(EncodeMineCartSwitchDirection(flag)!=W708Pinned.EncodeMineCartSwitchDirection(flag) ||
          EncodeBabyDragunJailAction(v,flag)!=W708Pinned.EncodeBabyDragunJailAction(v,flag)) throw new Exception("encode");
       checks+=3;
     }
@@ -91,13 +89,24 @@ public static int Main() {
     checks+=2;
   }
   float[] axes={float.NaN,float.NegativeInfinity,-1f,-0f,0f,1f,float.PositiveInfinity};
-  foreach(float a in axes) foreach(float b in axes) {if(EncodeBrazierFlipVector(a,b)!=W708Pinned.EncodeBrazierFlipVector(a,b))throw new Exception("axes");checks++;}
-  Console.WriteLine("W7-08 PASS: 14 wire aliases, 12 forwarders, 5 rejected mutations, pinned checks="+checks);
+  foreach(float a in axes) foreach(float b in axes) {
+    // Native GetMajorAxis selects Y for equal magnitudes, unlike the old encoder.
+    byte expected = Math.Abs(a)==Math.Abs(b)
+        ? (b>=0f ? BrazierActionFlipNorth : BrazierActionFlipSouth)
+        : W708Pinned.EncodeBrazierFlipVector(a,b);
+    if(EncodeBrazierFlipVector(a,b)!=expected) throw new Exception("brazier axes: "+a+", "+b);
+    checks++;
+  }
+  Console.WriteLine("W7-08 PASS: wire, adapters and behavior checks="+checks);
   return 0;
 } } }
 '@
 $fixture = $fixture.Replace('ADAPTERS',($aliases -join [char]10))
 $compiled = New-C1Assembly @($leaf,$pinned,$fixture) -Main 'EtgMultiplayer.EtgMultiplayerPlugin'
 $run = Invoke-C1Main $compiled
-$run.stdout
+if ($run.exitCode -eq 2) { throw 'Basic trap replay classification changed' }
 if ($run.exitCode -ne 0) { throw 'W7-08 fixture failed' }
+$mutant = $leaf.Replace('currentState == 3','currentState == 2')
+$negative = New-C1Assembly @($mutant,$pinned,$fixture) -Main 'EtgMultiplayer.EtgMultiplayerPlugin'
+if ((Invoke-C1Main $negative).exitCode -ne 2) { throw 'Missed trap replay classification mutation' }
+$run.stdout
