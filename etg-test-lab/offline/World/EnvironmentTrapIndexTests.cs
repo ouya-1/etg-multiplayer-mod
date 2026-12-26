@@ -293,6 +293,41 @@ namespace EtgMultiplayer
             Instance = saved;
         }
 
+        private static void TestInvisibleBridgeRetry()
+        {
+            var host = new EtgMultiplayerPlugin();
+            var client = new EtgMultiplayerPlugin { IsClient = true, hosting = false };
+            var state = new byte[EnvironmentPacketSize];
+            foreach (byte action in new byte[] { 30, 31, 59 })
+            {
+                uint txn = client.ResolveEnvironmentTransaction();
+                byte[] request = client.BuildEnvironmentTrapRequestPacket(501, new Vector2(), txn);
+                int first = client.dispatched.Count;
+                client.DispatchEnvironmentRequest(request, 501, txn);
+                if (host.ack != null) client.HandleEnvironmentAck(host.ack); // Duplicate receipt for the previous generation.
+                // Drop the first uplink. Another player's damage regenerates the same bridge.
+                state[EnvironmentFlipDirectionOffset] = action;
+                client.ReceiveState(501, EnvironmentTrap, EnvironmentTriggered, state);
+                Time.unscaledTime += EnvironmentRequestRetryInterval;
+                client.TickEnvironmentRequests();
+                Check(client.dispatched.Count == first + 2 && client.dispatched[first + 1].txn == txn,
+                    "bridge action " + action + " must allow the lost damage request to retry with its original transaction");
+
+                host.SendEnvironmentAck(client.dispatched[first].source, EnvironmentAckApplied, txn, 501, 0f);
+                client.HandleEnvironmentAck(host.ack);
+                int afterAck = client.dispatched.Count;
+                Time.unscaledTime += 1f;
+                client.TickEnvironmentRequests();
+                Check(client.pendingEnvironmentRequests.Count == 0 && client.dispatched.Count == afterAck,
+                    "bridge damage stops retrying after its receipt");
+            }
+            uint hatch = client.ResolveEnvironmentTransaction();
+            client.DispatchEnvironmentRequest(client.BuildEnvironmentTrapRequestPacket(501, new Vector2(), hatch), 501, hatch);
+            state[EnvironmentFlipDirectionOffset] = TrapAndFuseRules.GungeonEggActionHatch;
+            client.ReceiveState(501, EnvironmentTrap, EnvironmentTriggered, state);
+            Check(client.pendingEnvironmentRequests.Count == 0, "egg hatching still completes the object request");
+        }
+
         private static void TestNewMineCartSwitchNearCachedSwitch()
         {
             Scene scene = NewTrapFloor();
@@ -463,6 +498,7 @@ namespace EtgMultiplayer
             TestHostTrapRefresh();
             TestNewMineCartSwitchNearCachedSwitch();
             TestMineCartVolley();
+            TestInvisibleBridgeRetry();
 #endif
         }
 
