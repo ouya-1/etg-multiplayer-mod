@@ -433,11 +433,6 @@ namespace EtgMultiplayer
             if (GameManager.HasInstance && GameManager.Instance != null && GameManager.Instance.platformInterface != null)
                 GameManager.Instance.platformInterface.AchievementUnlock(Achievement.DIE_IN_PAST);
             EnterLocalDuelSpectator(player);
-            if (!IsClient && duelState.coopPastDuelPhase == CoopPastDuelWire.PhaseFight)
-            {
-                coopPastDuelAliveMask = CoopPastDuelRules.RemoveSlot(coopPastDuelAliveMask, 0);
-                duelState.coopPastDuelSpectatorMask = CoopPastDuelWire.ComputeSpectatorMask(coopPastDuelAliveMask, duelState.coopPastDuelConnectedMask);
-            }
             return true;
         }
 
@@ -955,7 +950,8 @@ namespace EtgMultiplayer
         {
             byte connected = duelState.coopPastDuelConnectedMask;
             byte participants = duelState.coopPastDuelParticipantMask;
-            byte beforeVitals = (byte)(coopPastDuelAliveMask & participants & connected);
+            byte previousAliveMask = coopPastDuelAliveMask;
+            byte beforeVitals = (byte)(previousAliveMask & participants & connected);
             coopPastDuelAliveMask = beforeVitals;
             RefreshHostAliveMaskFromVitals();
             byte batchStartAliveMask = coopPastDuelAliveMask;
@@ -1001,7 +997,10 @@ namespace EtgMultiplayer
                 {
                     duelState.coopPastDuelTerminalCandidateActive = true;
                     duelState.coopPastDuelTerminalDeadline = now + CoopPastDuelTerminalWindowSeconds;
-                    duelState.coopPastDuelTerminalBatchStartAliveMask = batchStartAliveMask == 0 ? beforeVitals : batchStartAliveMask;
+                    // The last two clients can report the same exchange on different ticks.
+                    // Keep both finalists if the vitals refresh itself opened the terminal window.
+                    duelState.coopPastDuelTerminalBatchStartAliveMask = CoopPastDuelRules.BitCount(batchStartAliveMask) < 2
+                        ? beforeVitals : batchStartAliveMask;
                     BroadcastHostCoopPastDuelState(true);
                 }
                 bool allRemainingDeparted = aliveCount == 0 && (duelState.coopPastDuelConnectedMask & duelState.coopPastDuelTerminalBatchStartAliveMask) == 0;
@@ -1029,10 +1028,15 @@ namespace EtgMultiplayer
                     }
                 }
             }
-            else if (duelState.coopPastDuelTerminalCandidateActive)
+            else
             {
-                duelState.coopPastDuelTerminalCandidateActive = false;
-                duelState.coopPastDuelTerminalDeadline = -1f;
+                // Hit packets carry the pre-damage roster. Publish eliminations under a newer sequence.
+                if (coopPastDuelAliveMask != previousAliveMask) BroadcastHostCoopPastDuelState(true);
+                if (duelState.coopPastDuelTerminalCandidateActive)
+                {
+                    duelState.coopPastDuelTerminalCandidateActive = false;
+                    duelState.coopPastDuelTerminalDeadline = -1f;
+                }
             }
         }
 
