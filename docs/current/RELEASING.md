@@ -41,6 +41,12 @@
   4. `POST https://thunderstore.io/api/experimental/submission/submit/`：提交 `{"author_name": "ouya_1", "communities": ["enter-the-gungeon"], "community_categories": {"enter-the-gungeon": ["mods", "misc", "ai-generated"]}, "has_nsfw_content": false, "upload_uuid": "<uuid>"}`（注意分类必须写在 `community_categories` 字典内，不要用全局旧字段 `categories`）。
 - **上传后复核**：查询 `GET https://thunderstore.io/api/experimental/package/ouya_1/EtgMultiplayerMod/<Version>/`，确认 `is_active == true` 且主页 `https://thunderstore.io/c/enter-the-gungeon/p/ouya_1/EtgMultiplayerMod/` 正常。
 
+## 2026-12-26 v0.416.0正式发行
+
+- 覆盖自 `v0.414.0` 以来合入主线的全部 **23 项核心修复与改进**：涵盖六项实机 P0/P1 返修（`#3422` 后续：电钻分房碰撞图、个人币落坑保归属寿命、环境请求风暴治理、诱饵权威实体同步、普通门与跨房水桶、续局随从楼层就绪）、八项最新实机与道具修复（`#3494`–`#3508`：下水道协同箱型、拳赛鼠钥匙余额提示、旧骑士药瓶转交与重连恢复/鼠袋/折叠桌、热加入池过滤、Steam 浏览器统一期限、切语言保自定义掉落文案、死亡附属物校验）、两波冷区盲区深度修复（`#3480`–`#3482`、`#3487`–`#3489`：恢复期结算与通关画面、神龛交易与补片、完整浮点诅咒、抓手怪与救援保护区、矿车全面修复、大地图传送与底栏拖拽、敌人快照调频与死亡前末帧提交）、第 9～10 批第三方 Mod 兼容收官（`#3475`–`#3479`，累计 374 包）以及热路径减负（`#3483`–`#3486`、`#3493`）。兼容代升级至 **416 / wire255**（**不再与 `v0.415.0`、`v0.414.0` 及更早版本互通**），tag `v0.416.0` 固定 `9cdebeffd1285b5dbf81e58978fa58f76904f3e5`。[发布说明（大白话版）](RELEASE-v0.416.0.md)。
+- 原生桥沿用 ABI 5 / `buildId=2026120301`；`EtgMultiplayerMod.dll` = `8,986,624` B，SHA256 `964A131B719D3CCBE5A59395224018A3221ADCE57E99C200F30AE58A37DFDD00`；Harmony 静态校验 1,616 补丁点 / 2,707 补丁对 / 19,380 成员引用 0 错 0 警告；Core 离线套件 11/11 全通；`Build` 470 项、本地 `Verify` 462 项、下载回读 `Verify` 462 项均通过。
+- Gitea Release `id=83`（asset `221`/`222`/`224`）、GitHub Release `id=498223310`（asset `945462062`/`945462391`/`945467816`，脱敏提交 `dff53c5a`）、Thunderstore `ouya_1-EtgMultiplayerMod-0.416.0`（`is_active=true`；Thunderstore 包内 `CHANGELOG.md` 已按版本边界裁剪至 79,575 字符以满足平台 100,000 字符上限）三平台同步完成。
+
 ## 2026-12-24 v0.414.0正式发行
 
 - 覆盖自 `v0.413.0` 以来合入主线的两波原版机制与多人结算修复（`#3470` + `#3472`，共 **18 项**：D2/D3/C3/C4/C2/L2/L1/L3/L4/C1/C5/A2/R1/R2/A1/D1/S1/S2）：涵盖四大 Boss 静默开场收尾、连续过去关按实例恢复防重复首拾、异教徒决斗同批互射、光束逐目标命中租约、变形实伤与异名二变、溢伤分账与旁观单次回调、装瓶唯一来源退休与钥匙瓶跨席/恢复重绑、随从挖掘主机核验、8 格抓钩买钥匙入共享池、客机开箱归属、清场来源房与参战席冷却锁、八类临时增伤排除及白金子弹逐实例重建与丢弃清理。兼容代升级至 **414 / wire255**（**不再与 `v0.413.0` 及更早版本互通**），tag `v0.414.0` 固定 `c6d279bd035bc1af1672abca94a6649030a45684`。[发布说明（大白话版）](RELEASE-v0.414.0.md)。
