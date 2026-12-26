@@ -766,13 +766,25 @@ namespace EtgMultiplayer
                 spawned = SpawnManager.SpawnDebris(template.gameObject, position, Quaternion.identity);
             }
             if (spawned == null) { deathDropMissing += miss; return false; }
-            DebrisObject debris = spawned.GetComponent<DebrisObject>();
-            if (debris == null)
+            DebrisObject debris;
+            if (record.kind == EnemyDeathDropWire.KindSpawnBones)
             {
-                // 计数之后立刻收掉这个对象：这一条没能重放，就不该在客机场景里留一份无主碎屑。
-                UnityEngine.Object.Destroy(spawned);
-                deathDropMissing += miss;
-                return false;
+                // 两种枪龙的 SpawnBones 都在 Trigger 前补齐组件并覆盖预制体上的物理参数。
+                debris = spawned.GetOrAddComponent<DebrisObject>();
+                debris.decayOnBounce = 0.5f;
+                debris.bounceCount = 1;
+                debris.canRotate = true;
+            }
+            else
+            {
+                debris = spawned.GetComponent<DebrisObject>();
+                if (debris == null)
+                {
+                    // 计数之后立刻收掉这个对象：这一条没能重放，就不该在客机场景里留一份无主碎屑。
+                    UnityEngine.Object.Destroy(spawned);
+                    deathDropMissing += miss;
+                    return false;
+                }
             }
             debris.Trigger(force, height, spin > 0f ? spin : 1f);
             // 仅通用无参launcher有此原生额外高度速度；头盔/骨屑不改。
