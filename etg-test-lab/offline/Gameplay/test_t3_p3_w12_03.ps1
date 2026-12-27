@@ -312,6 +312,30 @@ $driver = @'
             "existing and newly admitted live health both replay");
         FullTableAtExpiry(true);
         FullTableAtExpiry(false);
+        foreach (bool sweepFirst in new[] { true, false }) {
+            RefreshAtExpiry(5.9f, sweepFirst, 0);
+            RefreshAtExpiry(6f, sweepFirst, 1);
+            RefreshAtExpiry(6.1f, sweepFirst, 1);
+        }
+    }
+    static void RefreshAtExpiry(float now, bool sweepFirst, int expectedExpired) {
+        var client = new EtgMultiplayerPlugin { IsClient = true };
+        var state = client.enemyHealthState;
+        Time.unscaledTime = 0f;
+        client.HandleEnemyHealth(Packet(5,2,3,1,2));
+        Time.unscaledTime = now;
+        if (sweepFirst) client.TickPendingEnemyHealth(.5f);
+        client.HandleEnemyHealth(Packet(5,7,24,2,2));
+        if (!sweepFirst) client.TickPendingEnemyHealth(.5f);
+        client.HandleEnemyHealth(Packet(5,2,3,1,2));
+        var hp = client.Put(5,5,5);
+        client.ApplyPendingEnemyHealth(5,client.enemyStates[5].actor);
+        string scenario = "refresh at " + now + ", sweepFirst=" + sweepFirst;
+        Check(state.enemyHealthDeferredExpired == expectedExpired,
+            scenario + ": expected expired=" + expectedExpired + ", got " + state.enemyHealthDeferredExpired);
+        Check(state.enemyHealthDeferred == 2 && state.enemyHealthDeferredApplied == 1 && state.enemyHealthSeqSeen[5] == 2
+            && state.enemyHealthPending.Count == 0 && hp.maximum == 24 && hp.current == 7 && hp.writes == "MC",
+            scenario + ": reject older health and replay the new maximum then current exactly once");
     }
     static void FullTableAtExpiry(bool sweepFirst) {
         var client = new EtgMultiplayerPlugin { IsClient = true };
