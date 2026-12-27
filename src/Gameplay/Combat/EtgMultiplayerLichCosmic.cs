@@ -98,11 +98,13 @@ namespace EtgMultiplayer
         {
             uint sequence = LichCosmicWire.ReadSequence(data);
             Entry current;
+            // A host refresh can arrive before this frame's retry sweep.
+            if (pending.TryGetValue(id, out current) && current.sequence == sequence
+                && !Expire(entries, pending, id, current)) return null;
             if (entries.TryGetValue(id, out current) && current.sequence != 0
                 && (int)(sequence - current.sequence) <= 0)
             {
                 if (sequence != current.sequence || current.appliedSequence == sequence
-                    || pending.ContainsKey(id)
                     || pending.Count >= PendingCapacity) return null;
                 current.pendingUntil = Time.unscaledTime + PendingLifetime;
                 pending[id] = current;
