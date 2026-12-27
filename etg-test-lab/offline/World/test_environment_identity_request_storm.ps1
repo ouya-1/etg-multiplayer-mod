@@ -329,8 +329,16 @@ namespace EtgMultiplayer
         void BroadcastWorldPacket(byte[] packet) { broadcasts.Add(packet); }
         void SendSellPitSnapshot(EnvironmentState state, byte[] packet) { throw new NotSupportedException(); }
         byte ApplyEnvironmentFlipRequest(byte[] packet, int id, int slot, uint txn, PeerHandle source) { throw new NotSupportedException(); }
+        ChestRejectReason chestRejection;
         byte OpenChestForClient(int id, Vector2 pos, bool paid, int slot, uint txn, PeerHandle source, out int resolvedId,
-            out ChestRejectReason reason) { throw new NotSupportedException(); }
+            out ChestRejectReason reason)
+        {
+            resolvedId = id;
+            reason = chestRejection;
+            if (reason == ChestRejectReason.NotFound) return EnvironmentAckBusy;
+            if (reason == ChestRejectReason.Terminal) return EnvironmentAckTerminal;
+            throw new NotSupportedException();
+        }
         bool HasChestKeyEscrow(uint txn) { return false; }
         bool BossRewardChestSpawning(Chest chest) { return false; }
         ChestEnd CurrentChestEnd(Chest chest, int id) { throw new NotSupportedException(); }
@@ -735,6 +743,30 @@ namespace EtgMultiplayer
                 UnknownBreakableKey(EnvironmentObject, id)), "floor reset clears tracking and first-failure diagnostics");
         }
 
+        static void LateChestRequests()
+        {
+            var client = new EtgMultiplayerPlugin { IsClient = true };
+            var host = new EtgMultiplayerPlugin();
+            foreach (byte status in new byte[] { EnvironmentBroken, EnvironmentChestFuseExploded, EnvironmentChestMimicTransformed })
+            {
+                int id = 500 + status;
+                var state = new EnvironmentState { id = id, kind = EnvironmentChest, destroyed = true, revision = 7 };
+                host.environmentState.environmentStates[id] = state;
+                host.PublishEnvironmentState(state, status);
+                host.chestRejection = status == EnvironmentChestMimicTransformed ? ChestRejectReason.NotFound : ChestRejectReason.Terminal;
+                byte[] request = client.BuildEnvironmentRequestPacket(id, EnvironmentChest, 1f, state.position, (uint)id);
+                int before = host.broadcasts.Count;
+                host.Process(request, EnvironmentAckTerminal);
+                Check(host.broadcasts.Count == before + 1, "one reply per late chest request");
+                byte[] reply = host.broadcasts[before];
+                Console.WriteLine("Late chest request: original={0}, broadcast={1}, ledger={2}", status, reply[24], state.lastStatus);
+                Check(reply[25] == EnvironmentChest && BitConverter.ToInt32(reply, 8) == id
+                    && BitConverter.ToUInt32(reply, 12) == 7 && state.revision == 7, "preserve chest identity and revision");
+                Check(reply[24] == status && state.lastStatus == status,
+                    "preserve the original chest terminal in the reply and ledger");
+            }
+        }
+
         static void FlamePipeSnapshots(float firstFrame)
         {
             var host = new EtgMultiplayerPlugin();
@@ -784,6 +816,7 @@ namespace EtgMultiplayer
             MissingMajorUnderContinuousDamage();
             DeferredMajorHits();
             QueuedObjectAndStart();
+            LateChestRequests();
             FlamePipeSnapshots(0f);
             FlamePipeSnapshots(0.0625f);
             return "ENV_IDENTITY_STORM_PASS checks=" + checks;
