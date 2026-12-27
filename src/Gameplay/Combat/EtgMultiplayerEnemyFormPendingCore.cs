@@ -28,7 +28,8 @@ namespace EtgMultiplayer
             }
             else if (pending.Count >= Capacity)
             {
-                return false;
+                Expire(now);
+                if (pending.Count >= Capacity) return false;
             }
 
             pending[record.id] = new PendingRecord { record = record, receivedAt = now };
