@@ -1411,8 +1411,13 @@ namespace EtgMultiplayer
         private void DeferEnemyStatus(int id, byte flags, Color tint, byte flashSeq, int flashCollider, byte eliteKind)
         {
             float now = Time.unscaledTime;
-            // 收包先于定时清理，满表时先释放已到期的槽位。
-            if (enemyStatusPending.Count >= EnemyStatusPendingMax && !enemyStatusPending.ContainsKey(id))
+            // 收包可能先于定时清理，覆盖同一敌人的记录前先计入已到期的旧状态。
+            PendingEnemyStatus prior;
+            if (enemyStatusPending.TryGetValue(id, out prior))
+            {
+                if (now >= prior.until) enemyStatusState.enemyStatusDeferredExpired++;
+            }
+            else if (enemyStatusPending.Count >= EnemyStatusPendingMax)
             {
                 ExpirePendingEnemyStatus(now);
                 if (enemyStatusPending.Count >= EnemyStatusPendingMax)
