@@ -85,6 +85,8 @@ public sealed partial class EtgMultiplayerPlugin
         var neighbor = new Chest { id = 18 };
         neighbor.transform.position = new Vector2(43, 1);
         candidates = new Chest[] { neighbor };
+        Check(FindChestByTrapIdOrPosition(source.id, source.transform.position) == neighbor,
+            "lock and rainbow actions retain their position fallback");
         StaticReferenceManager.AllChests.Add(neighbor);
         Time.unscaledTime = 10f;
         uint txn = 0;
