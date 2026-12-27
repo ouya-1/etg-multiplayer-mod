@@ -820,6 +820,7 @@ namespace EtgMultiplayer
             {
                 Chest bestL1 = null;
                 float bestL1Sqr = float.MaxValue;
+                bool ambiguousL1 = false;
                 for (int i = 0; i < StaticReferenceManager.AllChests.Count; i++)
                 {
                     Chest c = StaticReferenceManager.AllChests[i];
@@ -830,7 +831,18 @@ namespace EtgMultiplayer
                     {
                         bestL1 = c;
                         bestL1Sqr = sqr;
+                        ambiguousL1 = false;
                     }
+                    else if (sqr == bestL1Sqr && !ReferenceEquals(c, bestL1))
+                    {
+                        ambiguousL1 = true;
+                    }
+                }
+                if (ambiguousL1)
+                {
+                    reason = ChestRejectReason.Busy;
+                    LogChestDiagThrottled("l1-ambig", "[chest-diag][host] L1 ambiguous nearest chests id=" + id + " pos=" + position);
+                    return null;
                 }
                 if (bestL1 != null) return bestL1;
 
