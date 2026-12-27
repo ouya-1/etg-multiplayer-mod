@@ -458,8 +458,9 @@ namespace EtgMultiplayer
                     DeadlyDeadlyGoopManager goop;
                     if (DeadlyDeadlyGoopManager.allGoopPositionMap.TryGetValue(cell, out goop) && !goop.goopDefinition.CanBeIgnited)
                     {
-                        SendEnvironmentTrapRequest(chest, ChestFuseExtinguishTrapAction);
-                        extinguishRequested = true;
+                        // A local replica can sit across a half-cell boundary from the host's ignition.
+                        int trapId = ComputeEnvironmentId(EnvironmentTrap, state.position);
+                        extinguishRequested = SendCustomEnvironmentTrapRequest(trapId, state.position, ChestFuseExtinguishTrapAction);
                     }
                 }
                 yield return null;

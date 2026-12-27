@@ -232,13 +232,18 @@ namespace EtgMultiplayer
         private static int ComputeEnvironmentId(byte kind, Component component)
         {
             if (component == null || component.transform == null) return 0;
-            RoomHandler room = component.transform.position.GetAbsoluteRoom();
+            return ComputeEnvironmentId(kind, component.transform.position);
+        }
+
+        private static int ComputeEnvironmentId(byte kind, Vector3 position)
+        {
+            RoomHandler room = position.GetAbsoluteRoom();
             IntVector2 origin = room != null ? room.area.basePosition : IntVector2.Zero;
             // Small props can share a half-cell (two tabletop candles did). Preserve
             // sprite-pixel placement for breakables; table/chest/trap IDs stay unchanged.
             float precision = kind >= EnvironmentMinor && kind <= EnvironmentObject ? 16f : 2f;
-            int x = Mathf.RoundToInt(component.transform.position.x * precision);
-            int y = Mathf.RoundToInt(component.transform.position.y * precision);
+            int x = Mathf.RoundToInt(position.x * precision);
+            int y = Mathf.RoundToInt(position.y * precision);
             unchecked
             {
                 uint hash = 2166136261u;

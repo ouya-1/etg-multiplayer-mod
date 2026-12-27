@@ -30,6 +30,7 @@ $members = @(
     Member 'public static void ChestTriggerCountdownPostfix('
     Member 'public static void ChestFuseCountdownPostfix('
     Member 'private System.Collections.IEnumerator PlayClientChestFuse('
+    Member 'private static int ComputeEnvironmentId(byte kind, Vector3 position)'
     Member 'private System.Collections.IEnumerator ObserveHostChestFuse('
     Member 'private static void FinishHostChestFuse('
     Member 'private static void ClientObserveChestFusePostfix('
@@ -77,6 +78,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using EnvironmentWire = EtgMultiplayer.EnvironmentWire;
+using Vector3 = EtgMultiplayerPlugin.Vector2;
 using EnvironmentRefactorRules = EtgMultiplayer.EnvironmentRefactorRules;
 class EtgMultiplayerPlugin
 {
@@ -118,6 +120,15 @@ class EtgMultiplayerPlugin
     readonly HashSet<int> clientChestFuseTimedOut = new HashSet<int>();
     static readonly System.Reflection.FieldInfo ChestExtantFuseField = typeof(Chest).GetField("extantFuse");
     int extinguishRequests;
+    int requestedTrap;
+    Vector2 requestedPosition;
+    bool SendCustomEnvironmentTrapRequest(int id, Vector2 position, byte action) {
+        Check(action == 0xFD, "extinguish action");
+        requestedTrap = id;
+        requestedPosition = position;
+        extinguishRequests++;
+        return true;
+    }
     void SendEnvironmentTrapRequest(Chest chest, byte action) {
         Check(chest == target && action == 0xFD, "extinguish action and target");
         extinguishRequests++;
@@ -139,6 +150,7 @@ class EtgMultiplayerPlugin
     static class Time { public static float unscaledTime; }
     static class BraveTime { public static float ScaledTimeSinceStartup, DeltaTime; }
     static class Mathf {
+        public static int RoundToInt(float v) { return (int)Math.Round(v); }
         public static float Min(float a, float b) { return Math.Min(a,b); }
         public static float Clamp(float x, float a, float b) { return Math.Max(a, Math.Min(x,b)); }
         public static float Clamp01(float x) { return Clamp(x,0,1); }
@@ -159,6 +171,7 @@ class EtgMultiplayerPlugin
     }
     public enum VectorConversions { Floor }
     public struct IntVector2 {
+        public static readonly IntVector2 Zero = new IntVector2(0,0);
         public int x,y;
         public IntVector2(int x,int y) { this.x=x; this.y=y; }
     }
@@ -240,7 +253,12 @@ class EtgMultiplayerPlugin
     }
     public class MajorBreakable { public bool IsDestroyed, usesTemporaryZeroHitPointsState; }
     public class Renderer {public bool enabled; public Renderer renderer {get{return this;}}}
-    public class RoomHandler {public bool IsRegistered(Chest c){return false;}public void DeregisterInteractable(Chest c){}}
+    public class RoomHandler {
+        public RoomHandler area { get { return this; } }
+        public IntVector2 basePosition;
+        public bool IsRegistered(Chest c){return false;}
+        public void DeregisterInteractable(Chest c){}
+    }
     public class tk2dSpriteAnimationClip {public object[] frames;public float fps;}
     public class tk2dSpriteAnimator {public Chest gameObject;public bool Playing;public void Stop(){Playing=false;}public void Play(tk2dSpriteAnimationClip c){Playing=true;}public bool IsPlaying(tk2dSpriteAnimationClip c){return Playing;}}
     static System.Reflection.FieldInfo ChestIsMimicField;
@@ -534,10 +552,16 @@ class EtgMultiplayerPlugin
         goop.goopDefinition.CanBeIgnited = true;
         c.target.timer.MoveNext();
         Check(c.extinguishRequests == 0,"flammable goop");
+        Vector2 ignition = c.environmentState.environmentStates[1].position;
+        c.target.position = new Vector2(ignition.x + 0.5f, ignition.y);
         goop.goopDefinition.CanBeIgnited = false;
         c.target.timer.MoveNext();
         Console.WriteLine("Extinguish requests: dry expiry={0}, wet spark={1}",dryRequests,c.extinguishRequests);
         Check(dryRequests == 0 && c.extinguishRequests == 1,"only nonflammable contact requests extinguish");
+        Check(c.requestedTrap == ComputeEnvironmentId(EnvironmentTrap, ignition)
+            && c.requestedTrap != ComputeEnvironmentId(EnvironmentTrap, c.target.position)
+            && c.requestedPosition.x == ignition.x && c.requestedPosition.y == ignition.y,
+            "use the host ignition cell even when the local chest is offset");
         c.HandleEnvironmentState(late);
         c.target.timer.MoveNext();
         Check(c.extinguishRequests == 1 && c.target.extantFuse != null && c.target.explosions == 0,"one request, await host");
