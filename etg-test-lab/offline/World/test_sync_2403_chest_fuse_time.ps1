@@ -3,7 +3,7 @@ $ErrorActionPreference = 'Stop'
 $src = & (Join-Path $PSScriptRoot '../../../tools/extract_product_members.ps1') -Source (Join-Path $PSScriptRoot '../../../src') -Domain Environment
 . (Join-Path $PSScriptRoot '../../../tools/test_input_index.ps1')
 foreach ($file in Get-EtgmSourceFile (Join-Path $PSScriptRoot '../../../src')) {
-    if ($file.Name -in 'EtgMultiplayerEnvMechanisms.cs','EtgMultiplayerMasteryHiddenFloorRules.cs') {
+    if ($file.Name -in 'EtgMultiplayerEnvMechanisms.cs','EtgMultiplayerMasteryHiddenFloorRules.cs','EtgMultiplayerChestCarrySource.cs') {
         $src += [Environment]::NewLine + [IO.File]::ReadAllText($file.FullName)
     }
 }
@@ -40,6 +40,7 @@ $members = @(
     '}'
     Member 'public static bool ChestExplodeInSadnessPrefix('
     Member 'private void PublishChestFuseState('
+    Member 'private Chest FindChestCarrySource('
     Member 'private bool TryReplayChestFuse('
     Member 'internal sealed class ChestTerminalView'
     Member 'private ChestEnd ChestLedgerEnd('
@@ -163,6 +164,8 @@ class EtgMultiplayerPlugin
     public struct Vector2 {
         public float x,y;
         public Vector2(float x,float y) { this.x=x; this.y=y; }
+        public static Vector2 operator -(Vector2 a,Vector2 b) { return new Vector2(a.x-b.x,a.y-b.y); }
+        public float sqrMagnitude { get { return x*x + y*y; } }
         public static Vector2 operator /(Vector2 p,float scale) { return new Vector2(p.x/scale,p.y/scale); }
         public IntVector2 ToIntVector2(VectorConversions mode) {
             return new IntVector2((int)Math.Floor(x),(int)Math.Floor(y));
@@ -266,7 +269,7 @@ class EtgMultiplayerPlugin
     static tk2dSpriteAnimationClip ChestClip(Chest c,string name){return null;}
     static class CompatChestReconnectApplier { public static bool ApplyStaticFrame(Chest c,tk2dSpriteAnimationClip clip,bool b){return false;} }
     int EnvironmentId(byte kind,MajorBreakable m){throw new Exception("No major component in fuse fixture");}
-    static class StaticReferenceManager { public static Chest[] AllChests = new Chest[0]; }
+    static class StaticReferenceManager { public static List<Chest> AllChests = new List<Chest>(); }
     static class AkSoundEngine {
         public static void PostEvent(string eventName, Chest chest) {
             if (eventName.StartsWith("Play")) chest.sounds++;
@@ -281,9 +284,8 @@ class EtgMultiplayerPlugin
     }
     static bool IsChestCarrySourceTerminal(int id) { return false; }
     int ResolveChestIdAlias(int id) { return id; }
-    int EnvironmentId(byte kind,Chest c) { return 1; }
-    Chest FindTruthChest(int id) { return target; }
-    Chest FindChestCarrySource(int id,Vector2 pos) { return null; }
+    int EnvironmentId(byte kind,Chest c) { return c == target ? 1 : ComputeEnvironmentId(kind,c.position); }
+    Chest FindTruthChest(int id) { return id == 1 ? target : null; }
     bool TryReplayChestCarrySource(int id,Vector2 pos) { return true; }
     bool ReadFoldingTableSource(EnvironmentState s,int id) { return true; }
     bool ClientRecoveryEnvironmentHeld() { return held; }
@@ -394,8 +396,69 @@ class EtgMultiplayerPlugin
         host.PollEnvironmentStates();
         Check(host.sent[24] == EnvironmentOpened, "extinguish receipt does not settle a later open");
     }
+    static void CheckFuseTargets() {
+        var host = Instance = new EtgMultiplayerPlugin();
+        var source = new Chest();
+        host.PublishChestFuseState(source, EnvironmentChestFuseLit);
+        byte[] lit = host.sent;
+        int id = BitConverter.ToInt32(lit,8);
+        var all = StaticReferenceManager.AllChests;
+        bool passed = true;
+        foreach (float offset in new float[] { 1f/64, -1f/64, 1f/8 }) {
+            var first = new Chest { position = new Vector2(offset,0) };
+            var second = new Chest { position = new Vector2(-offset,0) };
+            all.Add(first);
+            all.Add(second);
+            var client = Client(lit);
+            bool deferred = client.environmentState.pendingEnvironmentReplays.ContainsKey(id);
+            Console.WriteLine("Fuse tie: first x={0}, starts={1}/{2}, deferred={3}",
+                offset,first.starts,second.starts,deferred);
+            passed &= deferred && first.starts == 0 && second.starts == 0;
+            all.Remove(first);
+            all.Add(second);
+            passed &= client.TryReplayChestFuse(id,source.position,EnvironmentChestFuseLit)
+                && second.starts == 1 && first.starts == 0;
+            all.Clear();
+        }
+
+        foreach (byte status in new byte[] { EnvironmentChestFuseKilled, EnvironmentChestFuseExploded }) {
+            // The host position shifts within the same half-cell between ignition and the end.
+            host = Instance = new EtgMultiplayerPlugin();
+            source.position = new Vector2();
+            host.PublishChestFuseState(source,EnvironmentChestFuseLit);
+            lit = host.sent;
+            source.position = new Vector2(0.125f,0);
+            host.PublishChestFuseState(source,status);
+            byte[] end = host.sent;
+            Check(end[24] == status && BitConverter.ToInt32(end,8) == id
+                && BitConverter.ToSingle(end,16) == source.position.x,"same ID with updated host position");
+            foreach (bool hold in new bool[] { false, true }) {
+                var neighbor = new Chest { position = source.position };
+                var original = new Chest();
+                all.Add(neighbor);
+                all.Add(original);
+                var client = Client(lit);
+                Check(original.starts == 1 && neighbor.starts == 0,"ignite only the exact match");
+                client.held = hold;
+                client.HandleEnvironmentState(end);
+                if (hold) {
+                    byte[] queued = client.environmentState.pendingEnvironmentReplays[id];
+                    Check(original.fuseStops == 0 && neighbor.explosions == 0,"hold fuse end during recovery");
+                    client.held = false;
+                    client.TryReplayChestFuse(id,source.position,queued[24]);
+                }
+                Console.WriteLine("Fuse end target: status={0}, held={1}, stops={2}, explosions={3}/{4}",
+                    status,hold,original.fuseStops,original.explosions,neighbor.explosions);
+                passed &= original.fuseStops == 1 && neighbor.explosions == 0
+                    && original.explosions == (status == EnvironmentChestFuseExploded ? 1 : 0);
+                all.Clear();
+            }
+        }
+        Check(passed,"defer ambiguous ignition and finish the lit chest");
+    }
     static void Main() {
         BraveTime.ScaledTimeSinceStartup = BraveTime.DeltaTime = 0.1f;
+        CheckFuseTargets();
         bool ended = CheckFuseEnd(false, true, 1);
         ended &= CheckFuseEnd(true, true, 1);
         ended &= CheckFuseEnd(false, false, 1);
