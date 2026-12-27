@@ -298,8 +298,19 @@ namespace EtgMultiplayer
 
         private void DeferEnvironmentReplay(int id, byte[] packet, bool readyForUpdate = false)
         {
-            if (!environmentState.pendingEnvironmentReplays.ContainsKey(id) && environmentState.pendingEnvironmentReplays.Count >= EnvironmentIndexCapacity) return;
-            if (!environmentState.pendingEnvironmentReplays.ContainsKey(id)) environmentState.environmentReplaysDeferred++;
+            if (!environmentState.pendingEnvironmentReplays.ContainsKey(id))
+            {
+                if (environmentState.pendingEnvironmentReplays.Count >= EnvironmentIndexCapacity)
+                {
+                    // Keep the revision for ordering, but let its next snapshot retry admission.
+                    // A repeated trap trigger must not start a fresh replay window.
+                    EnvironmentState unresolved;
+                    if (packet[25] != EnvironmentTrap && environmentState.environmentStates.TryGetValue(id, out unresolved))
+                        unresolved.replayOnSnapshotAt = Time.unscaledTime;
+                    return;
+                }
+                environmentState.environmentReplaysDeferred++;
+            }
             environmentState.pendingEnvironmentReplays[id] = (byte[])packet.Clone();
             environmentState.pendingEnvironmentReplayDeferredAt[id] = Time.unscaledTime;
             // R3：记这一次尝试。首次排队开始一个"重放 episode"，随后的重排继续累加。

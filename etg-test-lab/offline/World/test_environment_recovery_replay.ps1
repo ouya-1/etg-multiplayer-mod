@@ -160,11 +160,16 @@ public class EtgMultiplayerPlugin {
         Check(!queue.pendingEnvironmentReplays.ContainsKey(overflow) && queue.pendingEnvironmentReplays.Count==EnvironmentIndexCapacity
             && receipts.Count==0 && finds==0,"overflow cannot evict or confirm a held break");
         clientRecoveryRequired=false;
+        Time.unscaledTime=2.75f; Receive(2,EnvironmentBroken,overflow);
+        Check(!queue.pendingEnvironmentReplays.ContainsKey(overflow) && receipts.Count==0 && finds==0,
+            "retry while still full must wait for space");
         major=new MajorBreakable();
         Time.unscaledTime=3; DrainEnvironmentReplays(EnvironmentIndexCapacity);
         Check(Empty(),"recovery drain frees capacity");
         major=new MajorBreakable();
-        Time.unscaledTime=10; Receive(2,EnvironmentBroken,overflow);
+        Time.unscaledTime=10; Receive(1,EnvironmentBroken,overflow);
+        Check(major.breaks==0 && receipts.Count==0 && Empty(),"old revision cannot consume the overflow retry");
+        Receive(2,EnvironmentBroken,overflow);
         Time.unscaledTime=11; DrainEnvironmentReplays(1);
         Console.WriteLine("Overflow retry: breaks={0}, receipts={1}, pending={2}",major.breaks,receipts.Count,queue.pendingEnvironmentReplays.Count);
         Check(major.breaks==1 && receipts.Count==1 && BitConverter.ToInt32(receipts[0],8)==overflow
