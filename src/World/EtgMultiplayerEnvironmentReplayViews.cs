@@ -960,7 +960,8 @@ namespace EtgMultiplayer
             float fuseEndsAt = 0f;
             // End the fuse on the replica that started it, even across a recovery hold.
             Chest litChest = old != null && kind == EnvironmentChest
-                && (status == EnvironmentChestFuseKilled || status == EnvironmentChestFuseExploded || status == EnvironmentBroken)
+                && (status == EnvironmentChestFuseKilled || status == EnvironmentChestFuseExploded
+                    || status == EnvironmentBroken || status == EnvironmentOpened)
                 ? old.fuseChest : null;
             if (kind == EnvironmentChest && status == EnvironmentChestFuseLit)
             {
