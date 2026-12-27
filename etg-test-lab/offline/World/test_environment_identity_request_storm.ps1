@@ -339,7 +339,8 @@ namespace EtgMultiplayer
             if (reason == ChestRejectReason.Terminal) return EnvironmentAckTerminal;
             throw new NotSupportedException();
         }
-        bool HasChestKeyEscrow(uint txn) { return false; }
+        uint? escrowedChestTxn;
+        bool HasChestKeyEscrow(uint txn) { return escrowedChestTxn == txn; }
         bool BossRewardChestSpawning(Chest chest) { return false; }
         ChestEnd CurrentChestEnd(Chest chest, int id) { throw new NotSupportedException(); }
         bool TryReplayBossRewardChestBirth(int id) { throw new NotSupportedException(); }
@@ -773,6 +774,53 @@ namespace EtgMultiplayer
             Check(correct, "fuse snapshots must not settle an unanswered chest open");
         }
 
+        static void QueuedChestOpens()
+        {
+            bool correct = true;
+            foreach (byte status in new byte[] { EnvironmentChestFuseLit, EnvironmentChestFuseKilled,
+                EnvironmentOpened, EnvironmentChestFuseExploded, EnvironmentBroken, EnvironmentChestMimicTransformed })
+            {
+                var client = new EtgMultiplayerPlugin { IsClient = true, deferNativeReplay = true };
+                var host = new EtgMultiplayerPlugin();
+                client.environmentState.environmentSendTokens = 0;
+                client.Request(Prop<Chest>(42f), EnvironmentChest, 1f);
+                var queue = client.environmentState.pendingEnvironmentSends;
+                Check(queue.Count == 1 && client.sentPackets.Count == 0, "chest open waits for a send token");
+                int id = BitConverter.ToInt32(queue[0], 8);
+                uint txn = BitConverter.ToUInt32(queue[0], 12);
+                var state = new EnvironmentState { id = id, kind = EnvironmentChest, revision = 2 };
+                client.Receive(host.BuildEnvironmentStatePacket(state, status));
+                Check(client.environmentState.pendingEnvironmentReplays[id][24] == status, "queued chest snapshot admitted");
+                Time.unscaledTime += 0.6f;
+                client.TickEnvironmentRequests();
+                int pending = client.environmentState.pendingEnvironmentRequests.Count;
+                Console.WriteLine("Queued chest open: status={0}, pending={1}, sends={2}", status, pending, client.sentPackets.Count);
+                correct &= queue.Count == 0;
+                if (status == EnvironmentChestFuseLit || status == EnvironmentChestFuseKilled)
+                    correct &= client.sentPackets.Count == 1 && BitConverter.ToUInt32(client.sentPackets[0], 12) == txn
+                        && client.environmentState.pendingEnvironmentRequests.ContainsKey(txn);
+                else
+                    correct &= client.sentPackets.Count == 0 && pending == 0;
+            }
+            Check(correct, "a terminal snapshot must cancel a queued open before its first send, a live fuse must not");
+        }
+
+        static void EscrowedChestOpen()
+        {
+            const int id = 603;
+            const uint txn = 42;
+            var client = new EtgMultiplayerPlugin { IsClient = true, deferNativeReplay = true, escrowedChestTxn = txn };
+            var host = new EtgMultiplayerPlugin();
+            byte[] request = client.BuildEnvironmentRequestPacket(id, EnvironmentChest, 1f, Vector2.zero, txn);
+            request[6] = 1;
+            client.environmentState.pendingEnvironmentSends.Add(request);
+            var state = new EnvironmentState { id = id, kind = EnvironmentChest, revision = 2 };
+            client.Receive(host.BuildEnvironmentStatePacket(state, EnvironmentOpened));
+            client.TickEnvironmentRequests();
+            Check(client.sentPackets.Count == 1 && client.environmentState.pendingEnvironmentRequests.ContainsKey(txn),
+                "a snapshot cannot replace the host's transaction ACK for an escrowed key");
+        }
+
         static void LateChestRequests()
         {
             var client = new EtgMultiplayerPlugin { IsClient = true };
@@ -848,6 +896,8 @@ namespace EtgMultiplayer
             QueuedObjectAndStart();
             LateChestRequests();
             ChestOpenRetries();
+            EscrowedChestOpen();
+            QueuedChestOpens();
             FlamePipeSnapshots(0f);
             FlamePipeSnapshots(0.0625f);
             return "ENV_IDENTITY_STORM_PASS checks=" + checks;
