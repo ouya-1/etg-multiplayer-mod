@@ -1263,7 +1263,10 @@ namespace EtgMultiplayer
             if (state != null)
             {
                 environmentState.environmentTerminalReplies++;
-                PublishEnvironmentState(state, EnvironmentBroken);
+                // A late open request must repeat the same terminal as the original chest receipt.
+                bool specialChest = state.kind == EnvironmentChest && (state.lastStatus == EnvironmentChestFuseExploded
+                    || state.lastStatus == EnvironmentChestMimicTransformed);
+                PublishEnvironmentState(state, specialChest ? state.lastStatus : EnvironmentBroken);
                 SendEnvironmentAck(source, EnvironmentAckTerminal, txn, id, 0f);
                 return EnvironmentAckTerminal;
             }
