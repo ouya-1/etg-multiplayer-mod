@@ -1279,6 +1279,7 @@ namespace EtgMultiplayer
             environmentState.chestTerminalViews.Clear();
             environmentState.chestFrozenIdByInstance.Clear();
             environmentState.chestIdAliases.Clear();
+            environmentState.confirmedChestOpenPositions.Clear();
             environmentState.pendingUnlockedChestOpens.Clear();
             environmentState.hostOpeningChestInstances.Clear();
             remoteChestAcquisitions.Clear();

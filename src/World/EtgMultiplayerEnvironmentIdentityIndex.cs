@@ -179,6 +179,7 @@ namespace EtgMultiplayer
             if (oldId > 0 && oldId != newId)
             {
                 environmentState.chestIdAliases[oldId] = newId;
+                environmentState.confirmedChestOpenPositions.Remove(oldId);
                 LogChestDiagThrottled("alias", "[chest-diag][freeze] alias " + oldId + " -> " + newId
                     + " pos=" + chest.transform.position);
             }

@@ -296,6 +296,7 @@ namespace EtgMultiplayer
             public readonly Dictionary<long, float> clientKnownUnknownBreakables = new Dictionary<long, float>();
             public readonly HashSet<int> pendingUnlockedChestOpens = new HashSet<int>();
             public readonly Dictionary<int, int> chestIdAliases = new Dictionary<int, int>();
+            public readonly Dictionary<int, Vector2> confirmedChestOpenPositions = new Dictionary<int, Vector2>();
             public readonly HashSet<int> completedMimicChestSources = new HashSet<int>();
             public readonly List<MinorBreakable> minorList = new List<MinorBreakable>();
             public readonly List<MajorBreakable> majorList = new List<MajorBreakable>();

@@ -24,7 +24,7 @@ $protocol = Project 'Networking/EtgMultiplayerProtocol' 'Magic Revision' WirePro
 $writer = Project 'Networking/EtgMultiplayerProjectileWire' 'FloatBits WriteUInt16 WriteUInt32 WriteSingle' ProjectileWire
 $queue = Project $state 'pendingHostEnvironmentCount pendingHostEnvironmentCursor PendingCount HostRequestQueued HostRequestDequeued WrapHostCursor terminalAudience TerminalAudience' EnvironmentReplayQueueCore
 $ledger = Project $state (@(
-    'environmentStates pendingEnvironmentRequests environmentRequestAcks environmentRequestUnknown chestIdAliases pendingUnlockedChestOpens replayQueue terminalAudience'
+    'environmentStates pendingEnvironmentRequests environmentRequestAcks environmentRequestUnknown chestIdAliases confirmedChestOpenPositions pendingUnlockedChestOpens replayQueue terminalAudience'
     'resolvingEnvironmentTrap pendingHostEnvironmentRequests pendingHostEnvironmentCount environmentRequestsDeferred environmentRequestDuplicates environmentAcksSent environmentQueueRejects environmentTerminalAtAdmission environmentRequestsStale'
 ) -join ' ') EtgMultiplayerEnvironmentState
 $members = @(

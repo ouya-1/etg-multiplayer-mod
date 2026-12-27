@@ -1592,6 +1592,11 @@ namespace EtgMultiplayer
         {
             if (IsChestCarrySourceTerminal(id) || environmentState.completedMimicChestSources.Contains(id)) return true;
             int resolvedId = ResolveChestIdAlias(id);
+            // The host can accept a unique neighbor. Match the original local request
+            // with the same strict position check used for unaliased chests.
+            Vector2 requestedPosition;
+            if (resolvedId != id && environmentState.confirmedChestOpenPositions.TryGetValue(id, out requestedPosition))
+                position = requestedPosition;
             // A late replay cannot adopt the next nearby unopened chest once
             // the original has been transformed or carried away.
             Chest chest = FindTruthChest(resolvedId) ?? FindChestCarrySource(resolvedId, position);
