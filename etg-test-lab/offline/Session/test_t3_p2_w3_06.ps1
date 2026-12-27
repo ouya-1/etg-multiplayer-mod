@@ -116,6 +116,14 @@ $layout = (Member $presentation 'LayoutMenuPresentation').Body
 $build = Member $core 'LayoutMenuPresentation'
 if (($layout.DescendantTokens().Text -join '') -cne '{lobbyChrome.LayoutMenuPresentation();}' -or
     @($build.Body.Statements | Where-Object { $_.ToString() -ceq 'EnsureBuilt();' }).Count -ne 1) { throw 'Build site' }
+$header = Member $core 'LayoutLobbyHeader'
+$headerText = $header.ToString()
+if (-not $headerText.Contains('bool lobbyNavigationAvailable = !host.CreatingLobby;') -or
+    -not $headerText.Contains('host.Text("PUBLIC ROOMS", "公开房间"), lobbyNavigationAvailable, true)') -or
+    -not $headerText.Contains('host.Text("FRIEND ROOMS", "好友房间"), lobbyNavigationAvailable, true)') -or
+    -not $headerText.Contains('host.Text("DIRECT / RESUME", "直连 / 续档"), lobbyNavigationAvailable, true)')) {
+    throw 'Choose navigation must follow CreatingLobby availability'
+}
 $tail = (Member $menu 'ClearNativeNetworkMenu').Body.Statements
 if (($tail[-3..-1] -join '') -cne 'browserControls.ClearForRebuild();lobbyChrome.ClearForRebuild();ClearBrowserPresentation();') {
     throw 'Browser reset order'
