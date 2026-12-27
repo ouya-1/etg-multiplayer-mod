@@ -825,8 +825,15 @@ namespace EtgMultiplayer
             {
                 if (EnemyChildAnimatorWire.IsNewer(record.seq, pending.record.seq))
                 {
+                    // 收包可能先于本帧清理。复用已过期的槽位时，旧记录到期，新记录重新入队。
+                    float now = Time.unscaledTime;
+                    if (now > pending.expiresAt)
+                    {
+                        childAnimState.enemyChildPendingExpired++;
+                        childAnimState.enemyChildQueuedPending++;
+                    }
                     pending.record = record;
-                    pending.expiresAt = Time.unscaledTime + EnemyChildPendingSeconds;
+                    pending.expiresAt = now + EnemyChildPendingSeconds;
                 }
                 return;
             }
