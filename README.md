@@ -4,13 +4,15 @@
 
 ## 最新下载
 
-[v0.417.1 正式发布 · 2026-12-26](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/tag/v0.417.1)。兼容代保持 **`417`**（与 `v0.417.0` 底层协议互通，强烈建议全员升级至 `v0.417.1`；不与 `v0.416.0` 及更早版本互通；玩法内包字节 **`255`**；原生网络桥接保持 **ABI 5（`2026120301`）**，与 `0.388.5`～`0.417.0` 相同）。
+[v0.417.2 正式发布 · 2026-12-27](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/tag/v0.417.2)。兼容代保持 **`417`**（与 `v0.417.0`、`v0.417.1` 底层协议互通，强烈建议全员升级至 `v0.417.2`；不与 `v0.416.0` 及更早版本互通；玩法内包字节 **`255`**；原生网络桥接保持 **ABI 5（`2026120301`）**，与 `0.388.5`～`0.417.1` 相同）。
 
-- **第一次安装**：下载[整包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.417.1/EtG-Multiplayer-v0.417.1-full-20261226.zip)，退出游戏后解压到含 `EtG.exe` 的目录。整包会覆盖 `doorstop_config.ini`，自定义过请先备份。
-- **已有 BepInEx**：下载[插件升级包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.417.1/EtG-Multiplayer-v0.417.1.zip)。退出游戏，把包里的 `EtgMultiplayerMod.dll` 和整个 `etgm_native/` 目录一并覆盖替换到 `BepInEx/plugins/`（从 `v0.388.4` 或更早版本升级切勿只换 DLL）。
-- **Thunderstore / r2modman**：下载[Thunderstore 标准包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.417.1/ouya_1-EtgMultiplayerMod-0.417.1.zip)（含 `256x256` 正式 Logo 与 `manifest.json`，支持插件子目录自动加载 Steam 原生桥接，已同步上架 Thunderstore）。
+- **第一次安装**：下载[整包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.417.2/EtG-Multiplayer-v0.417.2-full-20261227.zip)，退出游戏后解压到含 `EtG.exe` 的目录。整包会覆盖 `doorstop_config.ini`，自定义过请先备份。
+- **已有 BepInEx**：下载[插件升级包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.417.2/EtG-Multiplayer-v0.417.2.zip)。退出游戏，把包里的 `EtgMultiplayerMod.dll` 和整个 `etgm_native/` 目录一并覆盖替换到 `BepInEx/plugins/`（从 `v0.388.4` 或更早版本升级切勿只换 DLL）。
+- **Thunderstore / r2modman**：下载[Thunderstore 标准包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.417.2/ouya_1-EtgMultiplayerMod-0.417.2.zip)（含 `256x256` 正式 Logo 与 `manifest.json`，支持插件子目录自动加载 Steam 原生桥接，已同步上架 Thunderstore）。
 
-[本版大白话说明](docs/current/RELEASE-v0.417.1.md)逐类以大白话汇总自 `v0.417.0` 以来已合入主线的全部 **80 余项深度修复（`#3516`–`#3700`）**：涵盖战斗与敌人同步/变身/超时清理/双巫妖星空材质、道具与武器音效/双持蓄力/空响护符/逃生绳/地面液体、全地牢机关精确目标路由（矿车/火盆/蛇笼/龙蛋/隐形桥/秘密开关/门）、小地图与死亡结算页/大厅昵称与挑战入口，以及客机防误断连/UDP 直连解析/大厅地址复制提示全场景修复。
+[本版大白话说明](docs/current/RELEASE-v0.417.2.md)逐类以大白话汇总自 `v0.417.1` 以来已合入主线的全部 **近 90 项深度修复（`#3701`–`#3885`）**：涵盖宝箱开箱防误选邻箱与私有箱、宝箱引信点燃/灭火/爆炸与拟态怪变身全链路加固、敌人血量/形态/状态/死亡碎片与枪龙骨屑/双巫妖/Fuselier/杀戮石柱同步修复、弹丸机关/喷火管/火盆/矿车/密室开关/交互门/挤压门加固、建房期间全入口防误触与 Steam 失败原因展示，以及 UDP 端口/地址防呆与自动开房稳定性提升。
+
+[v0.417.1 大白话说明](docs/current/RELEASE-v0.417.1.md)逐类以大白话汇总自 `v0.417.0` 以来已合入主线的全部 **80 余项深度修复（`#3516`–`#3700`）**：涵盖战斗与敌人同步/变身/超时清理/双巫妖星空材质、道具与武器音效/双持蓄力/空响护符/逃生绳/地面液体、全地牢机关精确目标路由（矿车/火盆/蛇笼/龙蛋/隐形桥/秘密开关/门）、小地图与死亡结算页/大厅昵称与挑战入口，以及客机防误断连/UDP 直连解析/大厅地址复制提示全场景修复。
 
 [v0.417.0 大白话说明](docs/current/RELEASE-v0.417.0.md)逐条以大白话汇总自 `v0.416.0` 以来已合入主线的全部 **6 项双人实机深度修复**：连续打过去关时客机抢在切层清场前锁存原装备（多轮过去不再丢失枪械弹药、瓶中内容与主动冷却）、客机携带协同透视随从看宝箱改为向房主精准查询自己的专属首件奖励而不打乱掉落随机序列、海绵清液改为房主按 0.15 秒节奏统一清理并消除客机刷屏请求、未同步大型可破坏物受击不再提前消耗请求编号或把排队队列顶满、吸币范围与房主距离核验统一对齐偏移碰撞体中心，以及底层 UDP 收包复用端点模板减少联机 GC 卡顿。
 

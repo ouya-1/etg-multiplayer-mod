@@ -41,6 +41,12 @@
   4. `POST https://thunderstore.io/api/experimental/submission/submit/`：提交 `{"author_name": "ouya_1", "communities": ["enter-the-gungeon"], "community_categories": {"enter-the-gungeon": ["mods", "misc", "ai-generated"]}, "has_nsfw_content": false, "upload_uuid": "<uuid>"}`（注意分类必须写在 `community_categories` 字典内，不要用全局旧字段 `categories`）。
 - **上传后复核**：查询 `GET https://thunderstore.io/api/experimental/package/ouya_1/EtgMultiplayerMod/<Version>/`，确认 `is_active == true` 且主页 `https://thunderstore.io/c/enter-the-gungeon/p/ouya_1/EtgMultiplayerMod/` 正常。
 
+## 2026-12-27 v0.417.2正式发行
+
+- 覆盖自 `v0.417.1` 以来合入主线的全部 **近 90 项深度修复**（`#3701`–`#3885`，232 个提交）：涵盖宝箱开箱/近邻歧义/私有箱隔离/引信点燃熄灭与拟态怪变身全链路、敌人血量重建/待定表满表过期清理/死亡碎片与枪龙骨屑/双巫妖/Fuselier/杀戮石柱特效、弹丸机关/喷火管/火盆/矿车/密室开关/交互门/挤压门/隐形桥加固、建房期间全入口防误触与 Steam 建房失败提示、大厅悬停昵称与复制提示撤销，以及 UDP 端口/地址防呆与自动开房清理。兼容代保持 **417 / wire255**（与 `v0.417.0`/`v0.417.1` 底层互通，建议全员升级），tag `v0.417.2` 固定 `f6254c895903c973a9522fb74a8907142a18bf6b`。[发布说明（大白话版）](RELEASE-v0.417.2.md)。
+- 原生桥沿用 ABI 5 / `buildId=2026120301`；`EtgMultiplayerMod.dll` = `9,006,592` B，SHA256 `7EF236277260939D86B0444AD3DFF8FE16CEB80BA5053835F40BB53B00BDA367`；Harmony 静态校验 1,619 补丁点 / 2,710 补丁对 / 19,437 成员引用 0 错 0 警告；Core 离线套件 11/11 全通；`Build` 470 项、本地 `Verify` 462 项、下载回读 `Verify` 462 项均通过。
+- Gitea Release `id=90`（asset `231`/`232`/`233`）、GitHub Release `id=499692129`（asset `952925699`/`952925870`/`952926065`，脱敏提交 `4a50b4ff`）、Thunderstore `ouya_1-EtgMultiplayerMod-0.417.2`（`is_active=true`；Thunderstore 包内 `CHANGELOG.md` 为 77,506 字符）三平台同步完成。
+
 ## 2026-12-26 v0.417.1正式发行
 
 - 覆盖自 `v0.417.0` 以来合入主线的全部 **80 余项边界深度修复**（`#3516`–`#3700`，212 个提交）：涵盖战斗/敌人形态与超时清理/枪巫双巫妖星空材质、道具/武器音效/双持副手蓄力/空响护符/逃生绳/地面液体离滩、全地牢机关精确目标路由与休眠查找、小地图与结算页/大厅昵称与挑战入口，以及客机下行静默防误断连、UDP 直连地址解析与大厅复制提示全场景修复。兼容代保持 **417 / wire255**（与 `v0.417.0` 底层互通，建议全员升级），tag `v0.417.1` 固定 `29e7a4f4c14fdda554befa60868b1ccaa9002286`。[发布说明（大白话版）](RELEASE-v0.417.1.md)。
