@@ -96,10 +96,13 @@ namespace EtgMultiplayer
                         && player.CurrentRoom.CompletelyPreventLeaving) return false;
                 }
             }
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin != null && plugin.sessionStarted && plugin.TryHandleHoveredTeammateMapTeleport())
+                return false;
+
             RoomHandler target = CurrentMapTeleportTarget(__instance);
             if (target == null) return false;
 
-            EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.sessionStarted) return true;
             if (!plugin.IsClient) return plugin.LocalCartKey() == 0;
             plugin.RequestMapTeleport(target);
@@ -209,6 +212,7 @@ namespace EtgMultiplayer
                 return;
             }
             mapTeleportTail.mapTeleportGranted++;
+            if (TryExecutePendingTeammateMapTeleport(txn)) return;
             ExecuteMapTeleport(mapTeleportPendingRoom);
         }
 
