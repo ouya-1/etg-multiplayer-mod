@@ -2370,7 +2370,23 @@ namespace EtgMultiplayer
             internal string LinkProblem { get { return !owner.HasManualPeer && !owner.hosting && !owner.steamJoining ? owner.linkError : null; } }
             internal bool SteamAvailable { get { return owner.steamLobby != null && owner.steamLobby.SteamEntryAvailable; } }
             internal bool CreatingLobby { get { return owner.steamLobby != null && owner.steamLobby.Phase == SteamLobbyPhase.CreatingLobby; } }
-            internal bool LobbyCreateFailed { get { return owner.steamLobby != null && owner.steamLobby.LastReason == "lobby-create-failed"; } }
+            internal string LobbyCreateError
+            {
+                get
+                {
+                    if (owner.steamLobby == null) return null;
+                    switch (owner.steamLobby.LastReason)
+                    {
+                        case "lobby-create-failed":
+                            return Text("Steam room creation failed. Please retry.", "Steam 房间创建失败，请重试。");
+                        case "leave:operation-timeout":
+                        case "leave:publish-failed":
+                            return owner.steamError;
+                        default:
+                            return null;
+                    }
+                }
+            }
             internal bool NeedsRepair { get { return owner.steamAvailabilityReason == SteamGameBridge.InstallFailure; } }
             internal bool IsClient { get { return owner.IsClient; } }
             internal bool HasSteamLobby { get { return owner.SteamHasLobby; } }

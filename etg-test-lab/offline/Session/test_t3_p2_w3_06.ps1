@@ -188,6 +188,7 @@ public class EtgMultiplayerPlugin {
     readonly dfButton hostButton = new dfButton(), createButton = new dfButton();
     readonly InputBox roomName = new InputBox { Text = "My Room" };
     readonly SteamLobbySession steamLobby = new SteamLobbySession(true);
+    string steamError = "";
     readonly dfLabel directStatus = new dfLabel(), createStatus = new dfLabel();
     private struct LobbyChromePort {
         private readonly EtgMultiplayerPlugin owner;
@@ -273,6 +274,26 @@ public class EtgMultiplayerPlugin {
         lobbyChrome.LayoutLobbyForm(page, 1, true, false, false);
         lobbyChrome.LayoutLobbyForm(page, 1, false, true, false);
         Check(directStatus.Text == "Save slot 1" && createStatus.Text == "Steam unavailable", "preserve newer status");
+        steamLobby.BeginCreateLobby("76561198000000001");
+        directStatus.Text = "Opening Steam + LAN room...";
+        steamLobby.Leave("operation-timeout");
+        steamError = "Steam request timed out. Please retry.";
+        lobbyChrome.LayoutLobbyForm(page, 1, true, false, false);
+        string timeoutStatus = directStatus.Text;
+        Check(hostButton.IsEnabled, "timeout permits retry");
+        operation = steamLobby.BeginCreateLobby("76561198000000001");
+        directStatus.Text = "Opening Steam + LAN room...";
+        lobbyChrome.LayoutLobbyForm(page, 1, true, false, false);
+        Check(directStatus.Text == "Opening Steam + LAN room..." && !hostButton.IsEnabled, "retry ignores previous timeout");
+        Check(steamLobby.HandleLobbyCreated(operation, true, "109775241000000001"), "created before publication");
+        steamLobby.Leave("publish-failed");
+        steamError = "Room publication failed. Please retry.";
+        lobbyChrome.LayoutLobbyForm(page, 1, true, false, false);
+        Check(timeoutStatus == "Steam request timed out. Please retry." && directStatus.Text == steamError,
+            "direct host timeout / publication: " + timeoutStatus + " / " + directStatus.Text);
+        directStatus.Text = "Save slot 2";
+        lobbyChrome.LayoutLobbyForm(page, 1, true, false, false);
+        Check(directStatus.Text == "Save slot 2", "publication error preserves newer status");
         operation = steamLobby.BeginCreateLobby("76561198000000001");
         directStatus.Text = "Opening Steam + LAN room...";
         lobbyChrome.LayoutLobbyForm(page, 1, true, false, false);
@@ -330,7 +351,7 @@ $real = @(
     (Member $presentation 'CreateChromeNavigationButton').ToString()
 ) + $facades
 $port = Member $presentation 'LobbyChromePort'
-$lobbyState = $port.Members | Where-Object { $_.Identifier.ValueText -cin 'CreatingLobby','LobbyCreateFailed' }
+$lobbyState = $port.Members | Where-Object { $_.Identifier.ValueText -cin 'CreatingLobby','LobbyCreateError' }
 $fixture = $fixture.Replace('/*lobbyState*/', ($lobbyState -join [Environment]::NewLine))
 $steam = Get-Content -Raw (Join-Path $src 'Networking/EtgMultiplayerSteamLobby.cs')
 $transport = Get-Content -Raw (Join-Path $src 'Networking/EtgMultiplayerTransport.cs')
