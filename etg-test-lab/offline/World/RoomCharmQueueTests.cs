@@ -53,12 +53,18 @@ public sealed partial class EtgMultiplayerPlugin
     static void BeginCrestOffering(CrestOfferingTransaction offering, int slot) { throw new NotSupportedException(); }
     static byte ApplyEnvironmentRequest(byte[] packet, int slot, uint txn, PeerHandle source) { throw new NotSupportedException(); }
     static bool EnvironmentRequestAnswersWithoutWork(int id, byte kind) { return false; }
-    static byte ReplyEnvironmentTerminalState(int id, uint txn, PeerHandle source) { throw new NotSupportedException(); }
+    byte ReplyEnvironmentTerminalState(int id, uint txn, PeerHandle source)
+    {
+        // The retired chest has no terminal under the trap ID.
+        SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
+        return EnvironmentAckUnknown;
+    }
 
     void ApplyEnvironmentTrapRequest(int id, int slot, uint txn, PeerHandle source, Vector2 position,
         byte direction, byte[] packet, bool retryOnIndexMiss)
     {
         Check(environmentState.resolvingEnvironmentTrap.packet == packet, "trap runs inside queued resolution");
+        if (!ApplyChestFuseExtinguishTrapPrefix(this, id, slot, txn, source, position, direction)) return;
         Check(!ApplyYellowChamberTrapPrefix(this, id, slot, txn, source, position, direction), "0xF4 consumed by charm prefix");
     }
 
@@ -66,6 +72,57 @@ public sealed partial class EtgMultiplayerPlugin
     {
         ack = packet[6];
         if (receiver != null) receiver.HandleEnvironmentAck(packet);
+    }
+
+    static void CheckChestFuseRequests()
+    {
+        var host = Instance = new EtgMultiplayerPlugin();
+        var client = new EtgMultiplayerPlugin { IsClient = true, hosting = false };
+        var room = roomsByCell[42] = roomsByCell[43] = new RoomHandler();
+        var peer = host.remotePlayers[1] = new Peer { netPos = new Vector2(42, 1) };
+        var source = new Chest { id = 17 };
+        source.transform.position = peer.netPos;
+        var neighbor = new Chest { id = 18 };
+        neighbor.transform.position = new Vector2(43, 1);
+        candidates = new Chest[] { neighbor };
+        StaticReferenceManager.AllChests.Add(neighbor);
+        Time.unscaledTime = 10f;
+        uint txn = 0;
+        Func<Chest,byte> request = delegate(Chest chest) {
+            byte[] packet = client.BuildEnvironmentTrapRequestPacket(chest.id, chest.transform.position, ++txn, ChestFuseExtinguishTrapAction);
+            int before = host.environmentState.environmentAcksSent;
+            host.AdmitTrap(packet, peer);
+            host.TickHostEnvironmentRequests();
+            Check(host.environmentState.environmentAcksSent == before + 1 && peer.environmentLedger.StatusOf(txn) == host.ack,
+                "fuse request acknowledged once with matching ledger");
+            return host.ack;
+        };
+
+        // A carried source has already left the scene when its packet arrives.
+        byte late = request(source);
+        Console.WriteLine("Retired: neighbor extinguished={0}, wakes={1}, ack={2}", neighbor.extantFuse == null, host.wakes, late);
+        bool retiredSafe = neighbor.extantFuse != null && host.wakes == 0 && late == EnvironmentAckUnknown;
+        neighbor.extantFuse = new object();
+        StaticReferenceManager.AllChests.Add(source);
+        byte dynamicAck = request(source);
+        bool dynamicHit = source.extantFuse == null && neighbor.extantFuse != null && dynamicAck == EnvironmentAckApplied;
+        Console.WriteLine("Dynamic: neighbor extinguished={0}, source extinguished={1}, ack={2}",
+            neighbor.extantFuse == null, source.extantFuse == null, dynamicAck);
+        Check(retiredSafe && dynamicHit, "late and dynamic extinguish requests must not kill a neighbor's fuse");
+        peer.netPos = new Vector2 { x = 100, room = room };
+        Check(request(neighbor) == EnvironmentAckUnknown && neighbor.extantFuse != null, "remote too far");
+        peer.netPos = source.transform.position;
+        neighbor.personal = true;
+        Check(request(neighbor) == EnvironmentAckUnknown && neighbor.extantFuse != null, "private chest excluded");
+        neighbor.personal = false;
+        neighbor.IsOpen = true;
+        Check(request(neighbor) == EnvironmentAckApplied && neighbor.extantFuse != null, "opened chest left alone");
+        neighbor.IsOpen = false;
+        neighbor.IsBroken = true;
+        Check(request(neighbor) == EnvironmentAckApplied && neighbor.extantFuse != null, "broken chest left alone");
+        neighbor.IsBroken = false;
+        Check(request(neighbor) == EnvironmentAckApplied && neighbor.extantFuse == null, "neighbor accepts its own request");
+        StaticReferenceManager.AllChests.Clear();
     }
 
     sealed class CharmRun
