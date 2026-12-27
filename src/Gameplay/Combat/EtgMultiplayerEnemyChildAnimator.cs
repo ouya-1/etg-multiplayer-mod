@@ -820,13 +820,13 @@ namespace EtgMultiplayer
         private void QueueEnemyChildRecord(EnemyChildAnimatorWire.Record record)
         {
             int key = (record.id << 4) | record.slot;
+            float now = Time.unscaledTime;
             EnemyChildPending pending;
             if (childAnimState.enemyChildPending.TryGetValue(key, out pending))
             {
                 if (EnemyChildAnimatorWire.IsNewer(record.seq, pending.record.seq))
                 {
                     // 收包可能先于本帧清理。复用已过期的槽位时，旧记录到期，新记录重新入队。
-                    float now = Time.unscaledTime;
                     if (now > pending.expiresAt)
                     {
                         childAnimState.enemyChildPendingExpired++;
@@ -839,12 +839,26 @@ namespace EtgMultiplayer
             }
             if (childAnimState.enemyChildPending.Count >= EnemyChildPendingMax)
             {
-                childAnimState.enemyChildPendingOverflow++;
-                return;
+                // 满表时只借用一个过期槽位，其他记录仍由 Tick 重放。
+                int expiredKey = -1;
+                foreach (KeyValuePair<int, EnemyChildPending> pair in childAnimState.enemyChildPending)
+                {
+                    if (now <= pair.Value.expiresAt) continue;
+                    expiredKey = pair.Key;
+                    pending = pair.Value;
+                    break;
+                }
+                if (expiredKey < 0)
+                {
+                    childAnimState.enemyChildPendingOverflow++;
+                    return;
+                }
+                childAnimState.enemyChildPending.Remove(expiredKey);
+                childAnimState.enemyChildPendingExpired++;
             }
-            pending = new EnemyChildPending();
+            else pending = new EnemyChildPending();
             pending.record = record;
-            pending.expiresAt = Time.unscaledTime + EnemyChildPendingSeconds;
+            pending.expiresAt = now + EnemyChildPendingSeconds;
             childAnimState.enemyChildPending[key] = pending;
             childAnimState.enemyChildQueuedPending++;
         }
