@@ -18,7 +18,7 @@ namespace EtgMultiplayer
     internal sealed class KeyConflictDisplayState
     {
         private static readonly GungeonActions.GungeonActionType[] NativeGameplayActionTypes = BuildNativeGameplayActionTypes();
-        internal static readonly string[] RowNames = { "panel", "share", "invite", "cycle", "dropinfo", "signals", "ping" };
+        internal static readonly string[] RowNames = { "panel", "share", "invite", "cycle", "dropinfo", "signals", "ping", "chat" };
         private readonly string[] multiplayerKeyConflicts = new string[RowNames.Length];
         private readonly List<string> keyConflictScratchNames = new List<string>(8);
         private string keyConflictNotice;

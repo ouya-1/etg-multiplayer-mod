@@ -534,6 +534,8 @@ namespace EtgMultiplayer
             if (gunSelectLock) player.ClearInputOverride("metal gear");
             if (pauseLock) player.ClearInputOverride(PersonalPauseSource);
             if (panelLock) player.ClearInputOverride(NetworkPanelInputSource);
+            bool chatLock = Instance != null && Instance.chatInputLockedPlayer == player;
+            if (chatLock) player.ClearInputOverride(ChatInputSource);
             bool waiting = Instance != null && Instance.reconnectWait.LockedPlayer == player;
             if (waiting) player.ClearInputOverride(ReconnectWait.InputKey);
             bool coopPastDuelLock = Instance != null && Instance.coopPastDuelInputLocked
@@ -576,6 +578,7 @@ namespace EtgMultiplayer
                 if (seqPastLock) player.SetInputOverride("seq_past_transition");
                 if (coopPastDuelLock) player.SetInputOverride("coop_past_duel");
                 if (waiting) player.SetInputOverride(ReconnectWait.InputKey);
+                if (chatLock) player.SetInputOverride(ChatInputSource);
                 if (panelLock) player.SetInputOverride(NetworkPanelInputSource);
                 if (pauseLock) player.SetInputOverride(PersonalPauseSource);
                 if (gunSelectLock) player.SetInputOverride("metal gear");
@@ -1339,6 +1342,7 @@ namespace EtgMultiplayer
         // **同一份**代码——否则"换绑后哪些状态被清、哪些被保留"会在两条路径上悄悄分叉。
         private void ResetCurrentClientForReconnect()
         {
+            CloseCoopChat();
             coopSignals.Clear();
             const string cleanupPhase = "reconnect";
             RunCleanupStepIsolated(cleanupPhase, "ResetRatMazeRecoveryBaseline", ResetRatMazeRecoveryBaseline);

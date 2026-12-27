@@ -1040,6 +1040,7 @@ namespace EtgMultiplayer
 
         internal void SendCoopPing(float x, float y) { CoopSignalRouting.Ping(new CoopSignalPort(this), x, y); }
         internal void SendCoopPhrase(byte id) { CoopSignalRouting.Phrase(new CoopSignalPort(this), id); }
+        internal bool SendCoopChat(string text) { return CoopSignalRouting.Chat(new CoopSignalPort(this), text); }
         private int CoopSignalFloor { get { return CoopSignalRouting.Floor(new CoopSignalPort(this)); } }
         internal bool TryGetCoopPing(int slot, out float x, out float y)
         {
@@ -1049,6 +1050,12 @@ namespace EtgMultiplayer
         {
             return coopSignals.TryGetPhrase(slot, CoopSignalFloor, Time.unscaledTime, out id);
         }
+        internal bool TryGetCoopChatBubble(int slot, out string text, out float age)
+        {
+            return coopSignals.TryGetChatBubble(slot, Time.unscaledTime, out text, out age);
+        }
+        internal int CoopChatHistoryCount { get { return coopSignals.ChatHistoryCount; } }
+        internal CoopSignalState.ChatMessage GetCoopChatMessage(int index) { return coopSignals.GetChatMessage(index); }
         private void HandleCoopSignal(byte[] packet) { CoopSignalRouting.Downlink(new CoopSignalPort(this), packet); }
         private void HandleCoopSignalUplink(byte[] packet, Peer connection)
         {

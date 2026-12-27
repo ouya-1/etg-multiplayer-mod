@@ -36,7 +36,7 @@ using UnityEngine;
 namespace EtgMultiplayer
 {
     [BepInPlugin(PluginGuid, PluginName, PluginVersion)]
-    public sealed partial class EtgMultiplayerPlugin : BaseUnityPlugin, CoopCommsHud.IContext, VersionBadge.IView
+    public sealed partial class EtgMultiplayerPlugin : BaseUnityPlugin, CoopCommsHud.IContext, CoopChatHud.IContext, VersionBadge.IView
     {
         public const string PluginGuid = "com.local.etg.multiplayer";
         public const string PluginName = "EtG Multiplayer";
@@ -143,7 +143,7 @@ namespace EtgMultiplayer
         // 0.392.13 = #2244（PR #2245 彻底关闭联机复活宝箱，队友倒地后统一由长按救援、击杀 Boss 复活与切层复活承担，不再把普通宝箱变成复活宝箱），兼容代 392 / wire 255 不变，已完成全量编译、Harmony 契约 0 错、核心离线套件与 test_version_badge 验证。
         // 0.392.14 = 三轮静态+实机对抗审查确认的 25 项深层缺陷修复（11 项 P1 + 14 项 P2：闪烁消弹/吊灯机关/主机幽灵态切层门控/未握手包静默丢弃/Steam 主机离房与重连守卫/拾取回退清理/复活协程恢复/钻头房断连释放/诅咒版本单调递增/英雄献祭暂停守卫/迷你锁与原版锁同步/老鼠光束多目标与怪物穿墙视线/盾徽传送幽灵拦截/影分身与幽灵清理/高频热路径零分配与缓存加固），兼容代 392 / wire 255 不变，已完成全量编译、Harmony 契约 0 错、离线套件与隔离实机 EtG.exe 12/12 PASS 验证。
         // 0.392.15 = #2246（PR #2247 恢复房主权威资源鼠偷取、资源鼠戒指团队每层 1 次换货与客机动画/纸条同步）+ #2248（PR #2249 客机同步累加被老鼠偷取次数以支持前 5 张老鼠纸条解锁）+ #2250（PR #2251 修复客机嘲讽纸条预制体提取导致纸条不落地），兼容代 392 / wire 255 不变，已完成全量编译、Harmony 契约 0 错、离线线协议与版本徽章单测、以及双端隔离实机验证（S1+S2+S3 100% PASS）。
-        public const string PluginVersion = "0.417.2";
+        public const string PluginVersion = "0.418.0";
         private const byte MsgBlankBossCap = WireProtocol.MsgBlankBossCap;
         private const byte MsgFoyerShortcutSync = 0xC5;
 
@@ -323,7 +323,7 @@ namespace EtgMultiplayer
         private ConfigEntry<bool> cfgDropInfoEnabled;
         private ConfigEntry<bool> cfgHighlightSelf, cfgHighlightTeammates;
         private ConfigEntry<KeyCode> cfgDropInfoToggleKey;
-        private ConfigEntry<KeyCode> cfgSignalWheelKey, cfgPingKey;
+        private ConfigEntry<KeyCode> cfgSignalWheelKey, cfgPingKey, cfgChatKey;
         private ConfigEntry<string> cfgTeamHudDock;
         private ConfigEntry<float> cfgTeamHudOffsetX;
         private ConfigEntry<float> cfgTeamHudOffsetY;
@@ -518,8 +518,9 @@ namespace EtgMultiplayer
                 "Show slot-coloured outlines on remote teammates.");
             cfgDropInfoToggleKey = Config.Bind("UI", "DropInfoToggleKey", KeyCode.F8,
                 "Key to toggle the left-side drop & NPC info panel.");
-            cfgSignalWheelKey = Config.Bind("UI", "SignalWheelKey", KeyCode.T, "Hold for co-op signals, release to send.");
+            cfgSignalWheelKey = Config.Bind("UI", "SignalWheelKey", KeyCode.Y, "Hold for co-op signals, release to send.");
             cfgPingKey = Config.Bind("UI", "PingKey", KeyCode.H, "Ping the cursor, controller aim point or map center.");
+            cfgChatKey = Config.Bind("UI", "ChatKey", KeyCode.T, "Open in-game co-op text chat.");
             cfgTeamHudDock = Config.Bind("UI", "TeamHudDock", "TopLeft",
                 new ConfigDescription("Corner where the co-op team status HUD docks (TopLeft, TopRight, BottomLeft, BottomRight).",
                     new AcceptableValueList<string>("TopLeft", "TopRight", "BottomLeft", "BottomRight")));
@@ -1257,7 +1258,8 @@ namespace EtgMultiplayer
             workGovernor.Exit((System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
             ProfileMark("window");
             tickMark = tickSectionAllocEnabled ? TickSectionBegin() : 0L; TickKeyConflictNotice(); TickSectionEnd(TickAllocSlotKeyConflictNotice, tickMark);
-            bool allowHotkeys = nativeRebindTarget < 0 && !(dfGUIManager.ActiveControl is dfTextbox);
+            coopChatHud.Tick(this);
+            bool allowHotkeys = nativeRebindTarget < 0 && !IsChatInputActive() && !(dfGUIManager.ActiveControl is dfTextbox);
             if (allowHotkeys && Input.GetKeyDown(cfgToggleKey.Value))
             {
                 ToggleNetworkUi();
@@ -1812,6 +1814,135 @@ namespace EtgMultiplayer
 
         // The HUD owns local input and drawing; the plugin supplies the current session and map facts.
         private readonly CoopCommsHud coopCommsHud = new CoopCommsHud(MaxPeers, MinimapWorldScale);
+        private readonly CoopChatHud coopChatHud = new CoopChatHud();
+        private const string ChatInputSource = "etgm-chat";
+        private PlayerController chatInputLockedPlayer;
+
+        internal bool IsChatInputActive()
+        {
+            return coopChatHud.IsInputActiveOrJustClosed();
+        }
+
+        internal void CloseCoopChat()
+        {
+            coopChatHud.ForceClose(this);
+            if (chatInputLockedPlayer != null)
+            {
+                chatInputLockedPlayer.ClearInputOverride(ChatInputSource);
+                chatInputLockedPlayer = null;
+            }
+        }
+
+        bool CoopChatHud.IContext.CanOpenChat()
+        {
+            if (!sessionStarted || localSessionLeftNatively || !GameManager.HasInstance || IsHostOrClientLoading()
+                || gameOverRequested || settlementPending || settlementVisible || settlementFinalized
+                || ClientRecoveryBlocked || (IsClient && mySlot == 0)) return false;
+            GameManager gm = GameManager.Instance;
+            if (gm.IsPaused || personalPauseActive || GameManager.IsBossIntro || clientBossIntro
+                || gm.PrimaryPlayer == null || gm.PrimaryPlayer.healthHaver == null || gm.PrimaryPlayer.healthHaver.IsDead
+                || panelOpen || nativeRebindTarget >= 0 || dfGUIManager.ActiveControl is dfTextbox
+                || (multiplayerOptionsMenu != null && multiplayerOptionsMenu.IsVisible)
+                || (AmmonomiconController.HasInstance && (AmmonomiconController.Instance.IsOpen || AmmonomiconController.Instance.IsOpening))
+                || (GameUIRoot.HasInstance && GameUIRoot.Instance != null && (GameUIRoot.Instance.MetalGearActive || GameUIRoot.Instance.DisplayingConversationBar))) return false;
+            return true;
+        }
+
+        bool CoopChatHud.IContext.CanDrawFeed()
+        {
+            if (!sessionStarted || localSessionLeftNatively || !GameManager.HasInstance || IsHostOrClientLoading()
+                || gameOverRequested || settlementVisible || panelOpen) return false;
+            GameManager gm = GameManager.Instance;
+            if (gm.IsPaused || personalPauseActive || gm.PrimaryPlayer == null) return false;
+            if (AmmonomiconController.HasInstance && (AmmonomiconController.Instance.IsOpen || AmmonomiconController.Instance.IsOpening)) return false;
+            return true;
+        }
+
+        bool CoopChatHud.IContext.TryGetBubbleCamera(out Camera camera)
+        {
+            camera = null;
+            if (!sessionStarted || localSessionLeftNatively || !GameManager.HasInstance || IsHostOrClientLoading()
+                || gameOverRequested || settlementVisible || panelOpen) return false;
+            GameManager gm = GameManager.Instance;
+            if (gm.IsPaused || personalPauseActive || GameManager.IsBossIntro || clientBossIntro
+                || gm.PrimaryPlayer == null || gm.MainCameraController == null) return false;
+            if (Minimap.HasInstance && Minimap.Instance != null && Minimap.Instance.IsFullscreen) return false;
+            if (AmmonomiconController.HasInstance && (AmmonomiconController.Instance.IsOpen || AmmonomiconController.Instance.IsOpening)) return false;
+            camera = gm.MainCameraController.Camera;
+            return camera != null;
+        }
+
+        bool CoopChatHud.IContext.TryGetBubbleAnchor(int slot, out Vector3 worldTop)
+        {
+            worldTop = Vector3.zero;
+            int local = IsClient ? mySlot : 0;
+            if (slot == local)
+            {
+                PlayerController player = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
+                if (player == null) return false;
+                if (player.sprite != null && player.sprite.renderer != null && player.sprite.renderer.enabled)
+                {
+                    Bounds b = player.sprite.renderer.bounds;
+                    worldTop = new Vector3(b.center.x, b.max.y, 0f);
+                    return true;
+                }
+                worldTop = new Vector3(player.CenterPosition.x, player.CenterPosition.y + 0.9f, 0f);
+                return true;
+            }
+            Peer peer;
+            RemotePresentation presentation;
+            GameObject ghost;
+            if (!remotePlayers.TryGetValue(slot, out peer) || !peer.hasPos || peer.floor != (IsClient ? myFloor : hostFloorCounter)
+                || !CoopSlotConnected(slot) || !remotePresentations.TryGetValue(slot, out presentation) || !presentation.visible
+                || !ghosts.TryGetValue(slot, out ghost)) return false;
+            tk2dBaseSprite body = BodySpriteFor(slot, ghost);
+            if (body != null && body.renderer != null && body.renderer.enabled)
+            {
+                Bounds bounds = body.renderer.bounds;
+                worldTop = new Vector3(bounds.center.x, bounds.max.y, 0f);
+                return true;
+            }
+            worldTop = new Vector3(ghost.transform.position.x, ghost.transform.position.y + 1.1f, 0f);
+            return true;
+        }
+
+        float CoopChatHud.IContext.HudScale() { return HudScale(); }
+        int CoopChatHud.IContext.LocalSlot { get { return IsClient ? mySlot : 0; } }
+        int CoopChatHud.IContext.MaxPeers { get { return MaxPeers; } }
+        KeyCode CoopChatHud.IContext.ChatKey { get { return cfgChatKey != null ? cfgChatKey.Value : KeyCode.T; } }
+        bool CoopChatHud.IContext.IsChinese { get { return UiLanguageIsChinese(); } }
+        Color CoopChatHud.IContext.SlotColor(int slot) { return SlotColor(slot); }
+        string CoopChatHud.IContext.SlotLabel(int slot) { return slotLabels[slot]; }
+        string CoopChatHud.IContext.DisplayName(int slot) { return DisplayName(slot); }
+        int CoopChatHud.IContext.HistoryCount { get { return CoopChatHistoryCount; } }
+        CoopSignalState.ChatMessage CoopChatHud.IContext.GetHistory(int index) { return GetCoopChatMessage(index); }
+        bool CoopChatHud.IContext.TryGetChatBubble(int slot, out string text, out float age) { return TryGetCoopChatBubble(slot, out text, out age); }
+        bool CoopChatHud.IContext.SendChat(string text) { return SendCoopChat(text); }
+
+        void CoopChatHud.IContext.SetChatInputLock(bool locked)
+        {
+            if (locked)
+            {
+                PlayerController player = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
+                if (chatInputLockedPlayer != null && chatInputLockedPlayer != player)
+                {
+                    chatInputLockedPlayer.ClearInputOverride(ChatInputSource);
+                    chatInputLockedPlayer = null;
+                }
+                if (player != null)
+                {
+                    player.SetInputOverride(ChatInputSource);
+                    chatInputLockedPlayer = player;
+                }
+            }
+            else if (chatInputLockedPlayer != null)
+            {
+                BraveInput input;
+                if (TryGetBraveInput(chatInputLockedPlayer, out input) && input != null) input.Flush();
+                chatInputLockedPlayer.ClearInputOverride(ChatInputSource);
+                chatInputLockedPlayer = null;
+            }
+        }
 
         bool CoopCommsHud.IContext.TryGetView(out Camera camera, out Minimap map)
         {
@@ -1819,7 +1950,7 @@ namespace EtgMultiplayer
             map = null;
             if (!sessionStarted || !GameManager.HasInstance || IsHostOrClientLoading()
                 || gameOverRequested || settlementPending || settlementVisible || settlementFinalized
-                || ClientRecoveryBlocked || (IsClient && mySlot == 0)) return false;
+                || ClientRecoveryBlocked || IsChatInputActive() || (IsClient && mySlot == 0)) return false;
             GameManager gm = GameManager.Instance;
             if (gm.IsFoyer || gm.IsPaused || personalPauseActive || GameManager.IsBossIntro || clientBossIntro
                 || gm.PrimaryPlayer == null || gm.Dungeon == null || gm.Dungeon.data == null
@@ -1934,6 +2065,7 @@ namespace EtgMultiplayer
                     DrawDropInfoPanel();
                 }
                 coopCommsHud.Draw(this); // World and expanded-map HUD; pause and menus are gated separately.
+                coopChatHud.Draw(this);
                 DrawMinimapDockTooltip();
             }
             DrawSequentialPastTransition();

@@ -123,7 +123,7 @@ public sealed class BadgeFrameProbe {
         public bool Draw(BadgeFrameProbe h) { h.Record("overlay"); return h.reconnect; }
         public void ClearPanel() {}
     }
-    readonly Port versionBadgeTailState=new Port(),teamVitalsLayout=new Port(),coopCommsHud=new Port(),reconnectWait=new Port();
+    readonly Port versionBadgeTailState=new Port(),teamVitalsLayout=new Port(),coopCommsHud=new Port(),coopChatHud=new Port(),reconnectWait=new Port();
     enum SeqPastOverlayPhase { Hidden, Opaque }
     SeqPastOverlayPhase seqPastOverlayPhase;
     bool settlementVisible, blocking, panelOpen, reconnect;
