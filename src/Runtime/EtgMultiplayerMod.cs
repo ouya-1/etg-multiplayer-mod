@@ -2015,6 +2015,7 @@ namespace EtgMultiplayer
         float CoopCommsHud.IContext.HudScale() { return HudScale(); }
         KeyCode CoopCommsHud.IContext.WheelKey { get { return cfgSignalWheelKey.Value; } }
         KeyCode CoopCommsHud.IContext.PingKey { get { return cfgPingKey.Value; } }
+        KeyCode CoopCommsHud.IContext.ChatKey { get { return cfgChatKey != null ? cfgChatKey.Value : KeyCode.T; } }
         Vector2 CoopCommsHud.IContext.ControllerAimPoint { get { return GameManager.Instance.PrimaryPlayer.unadjustedAimPoint; } }
         Vector2 CoopCommsHud.IContext.AimStick
         {

@@ -12,6 +12,7 @@ namespace EtgMultiplayer
             int LocalSlot { get; }
             KeyCode WheelKey { get; }
             KeyCode PingKey { get; }
+            KeyCode ChatKey { get; }
             Vector2 AimStick { get; }
             Vector2 ControllerAimPoint { get; }
             Vector3 AimPlanePoint { get; }
@@ -37,7 +38,7 @@ namespace EtgMultiplayer
         private bool wheelOpen, moved;
         private Vector2 openingMouse;
         private int selected;
-        private KeyCode hintWheel, hintPing;
+        private KeyCode hintWheel, hintPing, hintChat;
         private bool hintChinese;
         private string mapHint, wheelHint, playHint;
 
@@ -176,21 +177,24 @@ namespace EtgMultiplayer
                 UiTheme.Chip(new Rect(row.x + 29f * scale, row.y, row.width - 29f * scale, row.height), phrases[phrase], font, UiTheme.Band, UiTheme.Ink);
             }
             if (wheelOpen && map == null) DrawWheel(hud.center, scale, phrases, zh);
-            if (playHint == null || hintWheel != context.WheelKey || hintPing != context.PingKey || hintChinese != zh)
+            if (playHint == null || hintWheel != context.WheelKey || hintPing != context.PingKey || hintChat != context.ChatKey || hintChinese != zh)
             {
                 hintWheel = context.WheelKey;
                 hintPing = context.PingKey;
+                hintChat = context.ChatKey;
                 hintChinese = zh;
                 mapHint = ControllerKey(hintPing)
-                    ? (zh ? hintPing + " 标记地图中心" : hintPing + " to ping map center")
-                    : (zh ? "鼠标指向地图 · " + hintPing + " 标点" : "Point at the map · " + hintPing + " to ping");
+                    ? (zh ? hintPing + " 标记地图中心 · 选中队友头像传送" : hintPing + " to ping map center · Select teammate icon to teleport")
+                    : (zh ? "鼠标指向地图 · " + hintPing + " 标点 · 点击队友头像传送" : "Point at the map · " + hintPing + " to ping · Click teammate icon to teleport");
                 wheelHint = ControllerKey(hintWheel)
                     ? (zh ? "右摇杆选择，松键发送，回中取消" : "Aim stick to select · Release to send · Center to cancel")
                     : (zh ? "移向短语，松 " + hintWheel + " 发送；移回中心松开取消" : "Point to a phrase and release " + hintWheel + " · Center to cancel");
-                playHint = zh ? hintPing + " 标点 · 按住 " + hintWheel + " 打开短语轮盘" : hintPing + " to ping · Hold " + hintWheel + " for phrases";
+                playHint = zh
+                    ? hintPing + " 标点 · 按住 " + hintWheel + " 短语轮盘 · " + hintChat + " 发消息 · 小地图点队友头像传送"
+                    : hintPing + " to ping · Hold " + hintWheel + " for phrases · " + hintChat + " to chat · Map: click teammate to teleport";
             }
             string hint = map != null ? mapHint : wheelOpen ? wheelHint : playHint;
-            float width = Mathf.Min(405f * scale, hud.width);
+            float width = Mathf.Min(680f * scale, hud.width);
             UiTheme.ShadowedLabel(new Rect(hud.center.x - width / 2f, hud.yMax - (map == null ? 30f * scale : hud.height * .16f),
                 width, 21f * scale), hint, font, UiTheme.Ink, TextAnchor.MiddleCenter, false, scale);
         }
