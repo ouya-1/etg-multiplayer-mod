@@ -64,7 +64,7 @@ $members = @(
     }
     foreach ($name in 'HostYellowChamberWave','LiveRoomClearEnemies','YellowChamberReinforcementPostfix') { Member $rooms $name }
     foreach ($name in 'EnvironmentPacketSize','EnvironmentFlipDirectionOffset','EnvironmentTrapRequest','EnvironmentTrap','EnvironmentRequestTotalTimeout',
-        'EnvironmentAckApplied','EnvironmentAckUnknown','EnvironmentAckBusy','EnvironmentLedgerRetryable','MsgEnvironmentAck','MsgEnvironmentState','EnvironmentChest',
+        'EnvironmentAckApplied','EnvironmentAckUnknown','EnvironmentAckBusy','EnvironmentLedgerRetryable','MsgEnvironmentAck','MsgEnvironmentState','EnvironmentChest','EnvironmentDamaged',
         'TrapIndexRefreshSeconds','HostEnvironmentRequestsPerFrame','PendingHostRequestCapacity','PendingHostRequestPerConnection','EnvironmentReplaysPerFrame') {
         [regex]::Match($environment, "(?:private|internal) const \w+ $name = [^;]+;").Value
     }
@@ -79,7 +79,7 @@ $members = @(
     {
         int id = BitConverter.ToInt32(packet, 8);
         uint txn = BitConverter.ToUInt32(packet, 12);
-        byte kind = packet[25];
+        byte status = packet[24], kind = packet[25];
         bool fireplace = false, kickable = false, torch = false, demonFace = false, truthChest = false,
             blockner = false, bigShotgun = false, crest = false, ratTrapdoor = false, hanging = false;
         object torchValue = null, water = null;
@@ -175,7 +175,10 @@ $($guards -join "`n")
     static EtgMultiplayerPlugin Instance;
     const int MaxPeers=3;
     bool hosting=true,sessionStarted=true,IsClient;
-    sealed partial class EnvironmentState { public bool replayingChestFuse; }
+    sealed partial class EnvironmentState {
+        public bool replayingChestFuse;
+        public readonly Dictionary<int, int> chestIdAliases = new Dictionary<int, int>();
+    }
     sealed class ProjectilesState { public readonly Dictionary<Projectile,int> remoteProjectileIds=new Dictionary<Projectile,int>(); }
     readonly EnvironmentState environmentState=new EnvironmentState();
     readonly ProjectilesState projectilesState=new ProjectilesState();

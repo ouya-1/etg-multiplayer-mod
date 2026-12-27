@@ -713,7 +713,11 @@ namespace EtgMultiplayer
                 if (known != TransactionLedger.Unknown)
                 {
                     environmentState.environmentRequestDuplicates++;
-                    SendEnvironmentAck(source: connection.handle, status: known, txn: txn, id: id, applied: 0f);
+                    // A retry may be the first ACK the client sees after a near-match open.
+                    int resolvedId = 0;
+                    if (known == EnvironmentAckApplied && kind == EnvironmentChest && status == EnvironmentDamaged)
+                        environmentState.chestIdAliases.TryGetValue(id, out resolvedId);
+                    SendEnvironmentAck(connection.handle, known, txn, id, 0f, resolvedId: resolvedId);
                 }
                 else
                 {

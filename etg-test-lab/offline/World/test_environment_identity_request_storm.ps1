@@ -25,6 +25,14 @@ function Get-Members([string]$path, [string[]]$names, [string]$owner = 'EtgMulti
     }
 }
 
+$admission = Get-Members ($environment + 'Requests.cs') 'HandleEnvironmentRequest'
+$duplicate = foreach ($statement in [Microsoft.CodeAnalysis.CSharp.SyntaxFactory]::ParseMemberDeclaration($admission).Body.Statements) {
+    if ($statement.ToString().StartsWith('EnvironmentTransactionLedger ledger =')) { $inLedger = $true }
+    if ($inLedger) {
+        $statement.ToString()
+        if ($statement -is [Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax]) { break }
+    }
+}
 $members = @(
     Get-Members "${environment}SceneObjects.cs" @(
         'PublishFlamePipeBurst', 'ResolveChestIdAlias', 'ResolveAuthoritativeChest', 'ChestOpenPostfix', 'TryReplayChestOpen'
@@ -36,7 +44,7 @@ $members = @(
         'EnvironmentTrap', 'EnvironmentColumn', 'EnvironmentPedestal', 'EnvironmentColumnCracked', 'ChestFuseDuration',
         'EnvironmentAlive', 'EnvironmentBroken', 'EnvironmentSpawned', 'EnvironmentOpened', 'EnvironmentDamaged',
         'EnvironmentTriggered', 'EnvironmentFlipRequest', 'EnvironmentTrapRequest', 'EnvironmentFlipDirectionOffset',
-        'EnvironmentAckApplied', 'EnvironmentAckTerminal', 'EnvironmentAckUnknown', 'EnvironmentAckBusy',
+        'EnvironmentAckApplied', 'EnvironmentAckTerminal', 'EnvironmentAckUnknown', 'EnvironmentAckBusy', 'EnvironmentLedgerRetryable',
         'EnvironmentSourceHostRequest', 'EnvironmentSourceState', 'EnvironmentRequestRetryInterval',
         'EnvironmentRequestTotalTimeout', 'EnvironmentSendRatePerSecond', 'EnvironmentSendBurst',
         'PendingEnvironmentSendsCapacity', 'EnvironmentMissingCacheSeconds', 'EnvironmentIndexRebuildSeconds',
@@ -81,7 +89,8 @@ $writer = Get-Members (Join-Path $network 'EtgMultiplayerProjectileWire.cs') @('
 $domain = foreach ($file in @(
     ($environment + 'IdentityStormCore.cs'), ($environment + 'RefactorRules.cs'),
     (Join-Path $world 'EtgMultiplayerEnvTransactionCursor.cs'), (Join-Path $world 'EtgMultiplayerTrapAndFuseRules.cs'),
-    (Join-Path $network 'EnvironmentWire.cs')
+    (Join-Path $network 'EnvironmentWire.cs'),
+    (Join-Path $root 'src/Gameplay/ItemsAndOther/Economy/EtgMultiplayerTransactionLedger.cs')
 )) {
     [IO.File]::ReadAllText($file) -replace '(?m)^using [^\r\n]+;\r?\n?', ''
 }
@@ -298,6 +307,7 @@ namespace EtgMultiplayer
             public readonly Dictionary<int, int> chestIdAliases = new Dictionary<int, int>();
             public readonly Dictionary<int, Vector2> confirmedChestOpenPositions = new Dictionary<int, Vector2>();
             public readonly HashSet<int> completedMimicChestSources = new HashSet<int>();
+            public int environmentRequestDuplicates, environmentRequestsStale;
             public readonly List<MinorBreakable> minorList = new List<MinorBreakable>();
             public readonly List<MajorBreakable> majorList = new List<MajorBreakable>();
             public readonly List<BreakableObject> breakableList = new List<BreakableObject>();
@@ -786,10 +796,41 @@ namespace EtgMultiplayer
                 UnknownBreakableKey(EnvironmentObject, id)), "floor reset clears tracking and first-failure diagnostics");
         }
 
+        sealed class RequestPeer
+        {
+            public PeerHandle handle;
+            public readonly EnvironmentTransactionLedger environmentLedger = new EnvironmentTransactionLedger();
+        }
+
+        void ReceiveDuplicate(byte[] packet, RequestPeer connection)
+        {
+            Instance = this;
+            int id = BitConverter.ToInt32(packet, 8);
+            uint txn = BitConverter.ToUInt32(packet, 12);
+            byte status = packet[24], kind = packet[25];
+            $duplicate
+            throw new Exception("executed transaction admitted again");
+        }
+
+        void CheckDuplicateWithoutAlias(byte[] original, byte status, byte kind, byte result)
+        {
+            byte[] packet = (byte[])original.Clone();
+            packet[24] = status;
+            packet[25] = kind;
+            uint txn = BitConverter.ToUInt32(packet, 12);
+            var peer = new RequestPeer { handle = manualPeer };
+            peer.environmentLedger.Admit(txn, result);
+            int before = sentPackets.Count;
+            ReceiveDuplicate(packet, peer);
+            byte[] reply = sentPackets[before];
+            Check(reply[6] == result && BitConverter.ToInt32(reply, 21) == 0 && broadcasts.Count == 1,
+                "duplicate without chest alias: status=" + status + " kind=" + kind + " result=" + result);
+        }
+
         static void ChestOpenAlias()
         {
             bool bothOpened = true;
-            foreach (bool ackFirst in new bool[] { true, false })
+            foreach (string order in new string[] { "ack-first", "snapshot-first", "lost-ack" })
             {
                 var client = new EtgMultiplayerPlugin { IsClient = true, deferNativeReplay = true };
                 var host = new EtgMultiplayerPlugin();
@@ -812,14 +853,36 @@ namespace EtgMultiplayer
                 all.Clear();
                 all.Add(local);
                 all.Add(neighbor);
-                if (ackFirst) client.Receive(ack);
+                if (order == "ack-first") client.Receive(ack);
                 client.Receive(snapshot);
                 byte[] replay = client.environmentState.pendingEnvironmentReplays[hostId];
                 var position = new Vector2(BitConverter.ToSingle(replay, 16), BitConverter.ToSingle(replay, 20));
-                if (!ackFirst)
+                if (order != "ack-first")
                 {
                     Check(!client.TryReplayChestOpen(hostId, position) && !local.IsOpen && !neighbor.IsOpen,
                         "snapshot before ACK cannot select a nearby chest");
+                    if (order == "lost-ack")
+                    {
+                        uint txn = BitConverter.ToUInt32(request, 12);
+                        var peer = new RequestPeer { handle = host.manualPeer };
+                        peer.environmentLedger.Admit(txn, EnvironmentAckBusy);
+                        peer.environmentLedger.Update(txn, ack[6]);
+                        Time.unscaledTime += 0.6f;
+                        client.TickEnvironmentRequests();
+                        Check(client.sentPackets.Count == 2 && BitConverter.ToUInt32(client.sentPackets[1], 12) == txn,
+                            "lost ACK resends original transaction");
+                        host.ReceiveDuplicate(client.sentPackets[1], peer);
+                        ack = host.sentPackets[1];
+                        int resolved = BitConverter.ToInt32(ack, 21);
+                        Console.WriteLine("Chest retry: status={0}, resolved={1}, expected={2}, broadcasts={3}",
+                            ack[6], resolved, hostId, host.broadcasts.Count);
+                        Check(ack[6] == EnvironmentAckApplied && resolved == hostId && host.broadcasts.Count == 1,
+                            "duplicate success preserves resolved chest ID without reopening");
+                        host.CheckDuplicateWithoutAlias(request, EnvironmentDamaged, EnvironmentChest, EnvironmentAckBusy);
+                        host.CheckDuplicateWithoutAlias(request, EnvironmentDamaged, EnvironmentChest, EnvironmentAckTerminal);
+                        host.CheckDuplicateWithoutAlias(request, EnvironmentTruthChestUnsealed, EnvironmentChest, EnvironmentAckApplied);
+                        host.CheckDuplicateWithoutAlias(request, EnvironmentDamaged, EnvironmentMinor, EnvironmentAckApplied);
+                    }
                     client.Receive(ack);
                 }
                 Check(client.ResolveChestIdAlias(hostId) == localId && client.environmentState.pendingEnvironmentRequests.Count == 0,
@@ -828,7 +891,7 @@ namespace EtgMultiplayer
                 byte[] declined = rejected.Request(local, EnvironmentChest, 1f);
                 host.SendEnvironmentAck(host.manualPeer, EnvironmentAckTerminal, BitConverter.ToUInt32(declined, 12),
                     localId, 0f, (byte)ChestRejectReason.Sealed, hostId);
-                rejected.Receive(host.sentPackets[1]);
+                rejected.Receive(host.sentPackets[host.sentPackets.Count - 1]);
                 Check(!rejected.TryReplayChestOpen(hostId, position) && !local.IsOpen,
                     "rejected alias does not authorize replay at request position");
                 Instance = client;
@@ -840,11 +903,11 @@ namespace EtgMultiplayer
                 Check(!client.TryReplayChestOpen(hostId, position) && !local.IsOpen && !twin.IsOpen, "ambiguous local target stays pending");
                 all.Remove(twin);
                 bool done = client.TryReplayChestOpen(hostId, position);
-                Console.WriteLine("Chest alias: ackFirst={0}, replay={1}, local={2}, neighbor={3}", ackFirst, done, local.IsOpen, neighbor.IsOpen);
+                Console.WriteLine("Chest alias: order={0}, replay={1}, local={2}, neighbor={3}", order, done, local.IsOpen, neighbor.IsOpen);
                 bothOpened &= done && local.IsOpen && !neighbor.IsOpen;
                 all.Clear();
             }
-            Check(bothOpened, "confirmed chest alias replays at original request position in both orders");
+            Check(bothOpened, "confirmed chest alias replays at original request position in all delivery orders");
         }
 
         static void ChestOpenRetries()

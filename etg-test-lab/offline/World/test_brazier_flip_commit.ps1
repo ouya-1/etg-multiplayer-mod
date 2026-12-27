@@ -179,7 +179,7 @@ public class EtgMultiplayerPlugin {
     void PublishMineCartSwitchState(MineCartSwitch target,bool alternate) { throw new Exception(); }
     $($members -join "`n")
     void AdmitTrap(byte[] packet,Peer connection) {
-        int id=BitConverter.ToInt32(packet,8); byte kind=packet[25]; uint txn=BitConverter.ToUInt32(packet,12);
+        int id=BitConverter.ToInt32(packet,8); byte status=packet[24], kind=packet[25]; uint txn=BitConverter.ToUInt32(packet,12);
         bool fireplace=false,kickable=false,torch=false,demonFace=false,truthChest=false,blockner=false,bigShotgun=false,crest=false,ratTrapdoor=false,hanging=false;
         TorchEvent torchValue=new TorchEvent(); DemonFaceWaterEvent water=new DemonFaceWaterEvent(); uint bigShotgunBinding=0;
         $admit
