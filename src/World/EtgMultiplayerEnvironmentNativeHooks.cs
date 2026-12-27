@@ -479,11 +479,17 @@ namespace EtgMultiplayer
                 EnvironmentState state;
                 if (id > 0 && environmentState.environmentStates.TryGetValue(id, out state)
                     && state.lastStatus == EnvironmentChestFuseLit)
-                {
-                    if (chest.IsBroken) { state.destroyed = true; state.lastStatus = EnvironmentBroken; }
-                    else state.lastStatus = EnvironmentOpened;
-                }
+                    FinishHostChestFuse(state, chest.IsBroken);
             }
+        }
+
+        private static void FinishHostChestFuse(EnvironmentState state, bool broken)
+        {
+            // The next snapshot must supersede the ignition already held by clients.
+            state.revision++;
+            if (state.revision == 0) state.revision = 1;
+            if (broken) state.destroyed = true;
+            state.lastStatus = broken ? EnvironmentBroken : EnvironmentOpened;
         }
 
         public static void ChestForceKillFusePrefix(Chest __instance, out bool __state)
