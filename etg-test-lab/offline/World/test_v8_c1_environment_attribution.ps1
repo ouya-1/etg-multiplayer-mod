@@ -42,7 +42,7 @@ function Add-C1FloorTrapInputs([string[]]$Texts, [string]$SourceRoot) {
         Get-C1Members $environment @('MsgEnvironmentState','EnvironmentTrapRequest','ResolveEnvironmentTransaction','EnvironmentAlive',
             'EnvironmentChest','EnvironmentTriggered','ClientEnvironmentRequest','EnvironmentSendBurst','EnvironmentSendRatePerSecond',
             'PendingEnvironmentSendsCapacity','EnvironmentRequestRetryInterval','EnvironmentRequestWait','EnvironmentRequestResend',
-            'EnvironmentRequestExpire','ChestRejectReason')
+            'EnvironmentRequestExpire','ChestRejectReason','EnvironmentDamaged','ChestEnd')
         'private void ReceiveState(int id, byte kind, byte status, byte[] packet) {' + ($predicates -join [Environment]::NewLine) + $cleanup[0].ToString() + '}'
     )
     foreach ($file in 'EtgMultiplayerEnvTransactionCursor.cs','EtgMultiplayerEnvironmentRefactorRules.cs','EtgMultiplayerTrapAndFuseRules.cs','EnvironmentWire.cs') {

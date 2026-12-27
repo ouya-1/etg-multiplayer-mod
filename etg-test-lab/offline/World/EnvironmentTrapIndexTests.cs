@@ -159,6 +159,7 @@ namespace EtgMultiplayer
         private bool BreakableInBackoff(byte kind, int id) { throw new NotSupportedException(); }
         private bool TryStartBreakableSend(byte[] packet, int id, ref uint txn, bool fromQueue = false) { return txn != 0; }
         private bool HasChestKeyEscrow(uint txn) { return false; }
+        private ChestEnd ChestLedgerEnd(int id, byte kind) { throw new InvalidOperationException("trap queried chest state"); }
         private bool IsNpcPersonalVariantPacket(byte[] packet) { return false; }
         private void CancelUnsentChestKeys(float now) { }
         private void SettleChestKey(uint txn, byte status) { }
