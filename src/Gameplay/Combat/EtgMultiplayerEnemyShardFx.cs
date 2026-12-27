@@ -516,14 +516,18 @@ namespace EtgMultiplayer
                         + " pending=" + (shardReplayed ? 0 : 1) + " tc=" + ShardClock());
                 if (!shardReplayed)
                 {
-                    if (enemyShardFxState.shardBurstPending.Count >= EnemyShardBurstPendingMax)
+                    List<EnemyShardBurstRecord> pending = enemyShardFxState.shardBurstPending;
+                    float now = Time.unscaledTime;
+                    if (pending.Count >= EnemyShardBurstPendingMax)
                     {
+                        // 同一寿命、按到达顺序追加。满表时丢弃已超时的队首，否则丢弃新记录。
                         shardDropped++;
-                        continue;
+                        if (now <= pending[0].expiresAt) continue;
+                        pending.RemoveAt(0);
                     }
                     // The queue owns this decoded record until replay or expiry.
-                    record.expiresAt = Time.unscaledTime + 6f;
-                    enemyShardFxState.shardBurstPending.Add(record);
+                    record.expiresAt = now + 6f;
+                    pending.Add(record);
                     enemyShardFxState.shardBurstScratch = new EnemyShardBurstRecord();
                 }
             }

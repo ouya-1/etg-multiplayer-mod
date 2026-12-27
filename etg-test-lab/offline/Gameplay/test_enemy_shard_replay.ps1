@@ -89,13 +89,58 @@ public class ShardReplayProbe {
     long shardReplayMissing, shardReplays;
     readonly AIActor actor = new AIActor();
     bool ready = true;
-    AIActor ShardPrefabFor(ushort id) { return ready ? actor : null; }
+    ushort? preparedId;
+    AIActor ShardPrefabFor(ushort id) { return ready || id == preparedId ? actor : null; }
     ShardCluster ResolveFlattenedShardCluster(AIActor prefab, byte index) { return prefab.clusters[index]; }
 
     void Tick(int frame) {
         Time.frameCount = frame;
         Time.unscaledTime = frame / 60f;
         TickEnemyShardFx();
+    }
+
+    void FullTableAtExpiry(bool tickFirst, ShardCluster[] clusters) {
+        Instance = this;
+        actor.clusters = clusters;
+        ready = false;
+        var scene = new DebrisObject();
+        SpawnManager.instance = new GameObject { debris = scene };
+        var record = new EnemyShardBurstRecord {
+            id = 42, forceX = -150, forceY = 200, forceZ = 25, height = 1250
+        };
+        var records = new List<EnemyShardBurstRecord> { record };
+        Tick(0);
+        var stale = BuildEnemyShardBurstPacket(ProtocolRevision, records, 0, 1);
+        for (int i = 0; i < EnemyShardBurstPendingMax - 1; i++) HandleEnemyShardBurst(stale);
+        Tick(300);
+        record.id = 43;
+        record.cluster = 1;
+        HandleEnemyShardBurst(BuildEnemyShardBurstPacket(ProtocolRevision, records, 0, 1));
+
+        Tick(360);
+        HandleEnemyShardBurst(stale);
+        if (shardDropped != 1) throw new Exception("Full queue must reject overflow at exactly six seconds");
+
+        Time.frameCount = 361;
+        Time.unscaledTime = 361 / 60f;
+        if (tickFirst) TickEnemyShardFx();
+        record.id = 44;
+        record.cluster = 2;
+        HandleEnemyShardBurst(BuildEnemyShardBurstPacket(ProtocolRevision, records, 0, 1));
+        if (!tickFirst) TickEnemyShardFx();
+        Tick(362);
+        preparedId = 44;
+        Tick(368);
+        if (scene.triggers != 1 || scene.spin != 0.75f || ShardFxReplayFrameMax != 7 || shardDropped != EnemyShardBurstPendingMax)
+            throw new Exception("Full queue: tickFirst=" + tickFirst + ", triggers=" + scene.triggers
+                + ", frames=" + ShardFxReplayFrameMax + ", dropped=" + shardDropped);
+        ready = true;
+        Tick(369);
+        Tick(370);
+        if (scene.triggers != 2 || scene.spin != -1.5f || ShardFxReplayFrameMax != 69 || shardReplays != 2
+            || shardRecordsReceived != EnemyShardBurstPendingMax + 2 || shardReplayMissing != shardRecordsReceived
+            || shardInvalid != 0 || shardDropped != EnemyShardBurstPendingMax)
+            throw new Exception("Lost live shard, replayed stale shard or counted retries as first attempts");
     }
 
     public void Run() {
@@ -156,6 +201,9 @@ public class ShardReplayProbe {
         Tick(543);
         if (shardDropped != 1 || scene.triggers != 3 || ShardFxReplayFrameMax != 31)
             throw new Exception("Expired record affected replay or maximum delay");
+
+        new ShardReplayProbe().FullTableAtExpiry(true, actor.clusters);
+        new ShardReplayProbe().FullTableAtExpiry(false, actor.clusters);
     }
 }
 }
@@ -163,3 +211,4 @@ public class ShardReplayProbe {
 [EtgMultiplayer.ShardReplayProbe]::new().Run()
 'PASS 0x1B shard rotation (zero, negative, positive), force, height, single trigger and invalid object index'
 'PASS 0x1B client receive-to-trigger delay: immediate 0, pending 31, shorter retry and expiry'
+'PASS 0x1B full queue: six-second boundary, receive before/after tick, live shard, delays and counters'
