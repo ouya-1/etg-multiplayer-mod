@@ -517,6 +517,7 @@ namespace EtgMultiplayer
             host.Back.Tooltip = connecting ? host.Text("Cancel", "取消连接") : host.Text("Back", "返回");
             host.Back.Text = host.Back.Tooltip;
             LobbyActionStyle(host.Back, ButtonKind.Quiet, "browser_back", true, true);
+            if (!choose) host.Back.IsEnabled = true;
 
             IpTab.IsVisible = menuTabRule.IsVisible = browser || choose;
             if (!IpTab.IsVisible) return;
@@ -610,7 +611,7 @@ namespace EtgMultiplayer
         {
             float x = LobbyMetrics.LobbyMargin * 2, width = page.LeftWidth - 2 * LobbyMetrics.LobbyMargin;
             float half = (width - LobbyMetrics.LobbyGap) / 2;
-            bool busy = create && host.CreatingLobby;
+            bool busy = host.CreatingLobby;
             host.MidRunJoin.IsVisible = choose || create;
             if (choose || create)
             {
@@ -639,6 +640,7 @@ namespace EtgMultiplayer
                 host.Join.IsEnabled = chooseActionsAvailable;
                 host.Reconnect.IsEnabled = chooseActionsAvailable;
                 host.ContinueHost.IsEnabled = chooseActionsAvailable;
+                host.Back.IsEnabled = chooseActionsAvailable;
                 host.Host.Text = host.CreatingLobby ? host.Text("CREATING", "创建中...")
                     : host.Text("HOST ROOM", "创建房间");
                 host.Join.Text = host.Text("ID / ADDRESS", "房间号 / 地址加入");

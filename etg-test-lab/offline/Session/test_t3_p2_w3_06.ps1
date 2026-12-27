@@ -121,7 +121,8 @@ $headerText = $header.ToString()
 if (-not $headerText.Contains('bool lobbyNavigationAvailable = !host.CreatingLobby;') -or
     -not $headerText.Contains('host.Text("PUBLIC ROOMS", "公开房间"), lobbyNavigationAvailable, true)') -or
     -not $headerText.Contains('host.Text("FRIEND ROOMS", "好友房间"), lobbyNavigationAvailable, true)') -or
-    -not $headerText.Contains('host.Text("DIRECT / RESUME", "直连 / 续档"), lobbyNavigationAvailable, true)')) {
+    -not $headerText.Contains('host.Text("DIRECT / RESUME", "直连 / 续档"), lobbyNavigationAvailable, true)') -or
+    -not $headerText.Contains('if (!choose) host.Back.IsEnabled = true;')) {
     throw 'Choose navigation must follow CreatingLobby availability'
 }
 $tail = (Member $menu 'ClearNativeNetworkMenu').Body.Statements
@@ -194,7 +195,7 @@ public class EtgMultiplayerPlugin {
     void SetNetworkMenuView(NetworkMenuView next) { view = next; }
 
     readonly dfButton hostButton = new dfButton(), joinButton = new dfButton(), reconnectButton = new dfButton(),
-        createButton = new dfButton(), continueHostButton = new dfButton();
+        createButton = new dfButton(), continueHostButton = new dfButton(), backButton = new dfButton();
     readonly InputBox roomName = new InputBox { Text = "My Room" };
     readonly SteamLobbySession steamLobby = new SteamLobbySession(true);
     string steamError = "";
@@ -207,6 +208,7 @@ public class EtgMultiplayerPlugin {
             Reconnect = owner.reconnectButton;
             MidRunJoin = new dfButton();
             ContinueHost = owner.continueHostButton;
+            Back = owner.backButton;
             Status = owner.directStatus;
             SteamStatus = owner.createStatus;
         }
@@ -218,7 +220,7 @@ public class EtgMultiplayerPlugin {
         internal string Text(string english, string chinese) { return english; }
         internal SteamRoomVisibility Visibility { get { return SteamRoomVisibility.Friends; } }
         internal bool AllowsMidRunJoin, NeedsRepair;
-        internal dfButton Join, MidRunJoin, Reconnect, ContinueHost, Public, Friends, SteamHost, SteamJoin, Browse;
+        internal dfButton Back, Join, MidRunJoin, Reconnect, ContinueHost, Public, Friends, SteamHost, SteamJoin, Browse;
         internal dfLabel Status, SteamStatus, AddressLabel;
         internal InputBox Address;
         internal LobbyFrame RuleCard {get{return owner.ruleCard;}}
@@ -232,6 +234,10 @@ public class EtgMultiplayerPlugin {
     /*real*/
     dfControl ReadChromeField(string name){
         return (dfControl)typeof(LobbyChromePresentation).GetField(name,System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic).GetValue(lobbyChrome);
+    }
+    dfControl ReadMidRunJoin(){
+        object host = typeof(LobbyChromePresentation).GetField("host",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic).GetValue(lobbyChrome);
+        return (dfControl)typeof(LobbyChromePort).GetField("MidRunJoin",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic).GetValue(host);
     }
     static int checks;
     static void Check(bool ok, string what) { if (!ok) throw new Exception(what); ++checks; }
@@ -263,26 +269,27 @@ public class EtgMultiplayerPlugin {
     void CheckHostButtons() {
         var page = new LobbyLayout();
         lobbyChrome.LayoutLobbyForm(page, 1, true, false, false);
-        Check(hostButton.IsEnabled && hostButton.Text == "HOST ROOM" && continueHostButton.IsEnabled, "direct host and continuation available");
+        Check(hostButton.IsEnabled && hostButton.Text == "HOST ROOM" && continueHostButton.IsEnabled && backButton.IsEnabled, "direct host, continuation and back available");
         Check(joinButton.IsEnabled && reconnectButton.IsEnabled, "join and reconnect available");
         int operation = steamLobby.BeginCreateLobby("76561198000000001");
         directStatus.Text = "Opening Steam + LAN room...";
         createStatus.Text = "CREATING ROOM...";
         lobbyChrome.LayoutLobbyForm(page, 1, true, false, false);
         Check(!hostButton.IsEnabled && !continueHostButton.IsEnabled
-            && !joinButton.IsEnabled && !reconnectButton.IsEnabled,
-            "direct host, join, reconnect and continuation disabled during Steam creation");
+            && !joinButton.IsEnabled && !reconnectButton.IsEnabled && !backButton.IsEnabled,
+            "direct host, join, reconnect, continuation and back disabled during Steam creation");
+        Check(!ReadMidRunJoin().IsEnabled, "direct mid-run join disabled during Steam creation");
         Check(hostButton.Text == "CREATING", "direct host progress while pending");
         lobbyChrome.LayoutLobbyForm(page, 1, false, true, false);
-        Check(!createButton.IsEnabled && roomName.ReadOnly, "named room pending");
+        Check(!createButton.IsEnabled && roomName.ReadOnly && !ReadMidRunJoin().IsEnabled, "named room pending");
         Check(!steamLobby.HandleLobbyCreated(operation, false, "") && steamLobby.Phase == SteamLobbyPhase.Idle,
             "failed callback returns to idle");
         lobbyChrome.LayoutLobbyForm(page, 1, true, false, false);
         Check(hostButton.IsEnabled && hostButton.Text == "HOST ROOM" && continueHostButton.IsEnabled
-            && joinButton.IsEnabled && reconnectButton.IsEnabled,
-            "direct retry, join, reconnect and continuation after failure");
+            && joinButton.IsEnabled && reconnectButton.IsEnabled && backButton.IsEnabled && ReadMidRunJoin().IsEnabled,
+            "direct retry, join, reconnect, continuation and back after failure");
         lobbyChrome.LayoutLobbyForm(page, 1, false, true, false);
-        Check(createButton.IsEnabled && !roomName.ReadOnly, "named room retry");
+        Check(createButton.IsEnabled && !roomName.ReadOnly && ReadMidRunJoin().IsEnabled, "named room retry");
         Check(directStatus.Text == "Steam room creation failed. Please retry." && createStatus.Text == directStatus.Text,
             "failed callback left progress: " + directStatus.Text + " / " + createStatus.Text);
         directStatus.Text = "Save slot 1";
@@ -297,17 +304,20 @@ public class EtgMultiplayerPlugin {
         lobbyChrome.LayoutLobbyForm(page, 1, true, false, false);
         string timeoutStatus = directStatus.Text;
         Check(hostButton.IsEnabled && continueHostButton.IsEnabled
-            && joinButton.IsEnabled && reconnectButton.IsEnabled,
-            "timeout permits retry, join, reconnect and continuation");
+            && joinButton.IsEnabled && reconnectButton.IsEnabled && backButton.IsEnabled && ReadMidRunJoin().IsEnabled,
+            "timeout permits retry, join, reconnect, continuation and back");
         operation = steamLobby.BeginCreateLobby("76561198000000001");
         directStatus.Text = "Opening Steam + LAN room...";
         lobbyChrome.LayoutLobbyForm(page, 1, true, false, false);
         Check(directStatus.Text == "Opening Steam + LAN room..." && !hostButton.IsEnabled, "retry ignores previous timeout");
         Check(steamLobby.HandleLobbyCreated(operation, true, "109775241000000001"), "created before publication");
+        lobbyChrome.LayoutLobbyForm(page, 1, true, false, false);
+        Check(backButton.IsEnabled, "successful creation restores direct-page back");
         steamLobby.Leave("publish-failed");
         steamError = "Room publication failed. Please retry.";
         lobbyChrome.LayoutLobbyForm(page, 1, true, false, false);
-        Check(timeoutStatus == "Steam request timed out. Please retry." && directStatus.Text == steamError,
+        Check(timeoutStatus == "Steam request timed out. Please retry." && directStatus.Text == steamError
+            && ReadMidRunJoin().IsEnabled,
             "direct host timeout / publication: " + timeoutStatus + " / " + directStatus.Text);
         directStatus.Text = "Save slot 2";
         lobbyChrome.LayoutLobbyForm(page, 1, true, false, false);
