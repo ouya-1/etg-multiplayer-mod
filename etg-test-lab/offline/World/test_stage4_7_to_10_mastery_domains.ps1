@@ -92,10 +92,11 @@ $members = @(
     Member $status ApplyClientCharmStatusTrapPrefix
     foreach($name in 'FindSleepingEnvTarget','FindSleepingHangingPostfix','FindSleepingGungeonEggPostfix') { Member $sleep $name }
     foreach($name in 'MirrorProjectileCollisionPrefix','ClientChestFuseTimeoutPrefix','ApplyChestFuseExtinguishTrapPrefix') { Member $envSource $name }
-    foreach($name in 'HostChestMimicPrefirePrefix','HostChestMimicPrefirePostfix','FindChestByTrapIdOrPosition') { Member $chests $name }
+    foreach($name in 'HostChestMimicPrefirePrefix','HostChestMimicPrefirePostfix','FindChestByTrapIdOrPosition',
+        'ApplyChestStateTrapPrefix','TryReplayChestStateTrapPrefix') { Member $chests $name }
     foreach($name in 'CountRemotePeersHoldingAnyPickupId','ResetRemoteGlobalStatPassivesOnHost','ReconcileRemoteGlobalStatPassivesOnHost') { Member $remote $name }
 ) -join [Environment]::NewLine
-$trapHosts = @($envSource; Source RoomDamageControlSummons; Source HitCallbacksRoomItems; Source EnvActionSendSynergies; $status) -join "`n"
+$trapHosts = @($envSource; $chests; Source RoomDamageControlSummons; Source HitCallbacksRoomItems; Source EnvActionSendSynergies; $status) -join "`n"
 $actions = [ordered]@{
     FireplaceExtinguish=0xFE; ChestFuseExtinguish=0xFD; MagazineRack=0xF7; BombCompanionApp=0xF6
     IronCoin=0xF5; YellowChamber=0xF4; TableTechStun=0xF3; ChaffGrenade=0xF0; BracketKey=0xEF
@@ -155,6 +156,12 @@ $($guards -join "`n")
     static readonly System.Reflection.FieldInfo ChestExtantFuseField = typeof(Chest).GetField("extantFuse");
     static bool IsFinite(float value){return !float.IsNaN(value) && !float.IsInfinity(value);}
     sealed class Chest : Component {
+        public enum SpecialChestIdentifier { NORMAL, SECRET_RAINBOW }
+        public SpecialChestIdentifier ChestIdentifier;
+        public bool IsLocked, IsLockBroken, IsSealed, revealed;
+        public void ForceUnlock(){IsLocked=false;}
+        public void BreakLock(){IsLocked=false;IsLockBroken=true;IsSealed=true;}
+        public void RevealSecretRainbow(){revealed=true;}
         public bool IsOpen, IsBroken;
         public object extantFuse = new object();
         public void ForceKillFuse(){extantFuse=null;}
@@ -197,6 +204,7 @@ $members
         CheckRoomCharms();
         CheckRoomCharmQueue();
         CheckChestFuseRequests();
+        CheckChestStateTraps();
         scans = 0;
 $($guardChecks -join "`n")
         var plugin=Instance=new EtgMultiplayerPlugin();
