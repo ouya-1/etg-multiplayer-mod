@@ -524,9 +524,10 @@ namespace EtgMultiplayer
             LobbyPlace(host.Public, LobbyMetrics.LobbyMargin, 98, 192, LobbyMetrics.LobbyRow, s);
             LobbyPlace(host.Friends, LobbyMetrics.LobbyMargin + 200, 98, 192, LobbyMetrics.LobbyRow, s);
             LobbyPlace(IpTab, LobbyMetrics.LobbyMargin + 400, 98, 216, LobbyMetrics.LobbyRow, s);
-            SetLobbySegment(host.Public, browser && !host.FriendDirectory, host.Text("PUBLIC ROOMS", "公开房间"), true, true);
-            SetLobbySegment(host.Friends, browser && host.FriendDirectory, host.Text("FRIEND ROOMS", "好友房间"), true, true);
-            SetLobbySegment(IpTab, choose, host.Text("DIRECT / RESUME", "直连 / 续档"), true, true);
+            bool lobbyNavigationAvailable = !host.CreatingLobby;
+            SetLobbySegment(host.Public, browser && !host.FriendDirectory, host.Text("PUBLIC ROOMS", "公开房间"), lobbyNavigationAvailable, true);
+            SetLobbySegment(host.Friends, browser && host.FriendDirectory, host.Text("FRIEND ROOMS", "好友房间"), lobbyNavigationAvailable, true);
+            SetLobbySegment(IpTab, choose, host.Text("DIRECT / RESUME", "直连 / 续档"), lobbyNavigationAvailable, true);
         }
 
         internal void LayoutMenuPresentation()
@@ -633,8 +634,11 @@ namespace EtgMultiplayer
             if (choose)
             {
                 menuFieldTitle.Text = host.Text("DIRECT / RESUME", "直连与续档");
-                host.Host.IsEnabled = !host.CreatingLobby;
-                host.ContinueHost.IsEnabled = !host.CreatingLobby;
+                bool chooseActionsAvailable = !host.CreatingLobby;
+                host.Host.IsEnabled = chooseActionsAvailable;
+                host.Join.IsEnabled = chooseActionsAvailable;
+                host.Reconnect.IsEnabled = chooseActionsAvailable;
+                host.ContinueHost.IsEnabled = chooseActionsAvailable;
                 host.Host.Text = host.CreatingLobby ? host.Text("CREATING", "创建中...")
                     : host.Text("HOST ROOM", "创建房间");
                 host.Join.Text = host.Text("ID / ADDRESS", "房间号 / 地址加入");
