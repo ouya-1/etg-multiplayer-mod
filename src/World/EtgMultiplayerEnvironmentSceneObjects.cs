@@ -711,18 +711,18 @@ namespace EtgMultiplayer
         {
             int resolvedAliasId = ResolveChestIdAlias(id);
             if (!IsChestFuseStatus(status) || IsChestCarrySourceTerminal(id)) return true;
-            Chest chest = FindTruthChest(resolvedAliasId) ?? FindChestCarrySource(resolvedAliasId, position);
-            if (chest == null)
+            EnvironmentState state = environmentState.environmentStates[id];
+            Chest chest = state.fuseChest ?? FindTruthChest(resolvedAliasId) ?? FindChestCarrySource(resolvedAliasId, position);
+            if (ReferenceEquals(chest, null))
             {
+                // A frozen ID tolerates drift only when it identifies one distinct chest.
                 foreach (Chest candidate in StaticReferenceManager.AllChests)
                 {
                     if (candidate == null) continue;
                     int cid = EnvironmentId(EnvironmentChest, candidate);
-                    if (cid == id || cid == resolvedAliasId)
-                    {
-                        chest = candidate;
-                        break;
-                    }
+                    if (cid != id && cid != resolvedAliasId) continue;
+                    if (chest != null && !ReferenceEquals(chest, candidate)) return false;
+                    chest = candidate;
                 }
             }
             if (chest == null) return false;
@@ -733,9 +733,9 @@ namespace EtgMultiplayer
             {
                 if (chest.IsBroken || chest.IsOpen || chest.pickedUp) return true;
                 chest.m_hasBeenCheckedForFuses = true;
+                state.fuseChest = chest;
                 if (chest.extantFuse != null) return true;
-                environmentState.lightingClientChest = environmentState.environmentStates[id];
-                environmentState.lightingClientChest.fuseChest = chest;
+                environmentState.lightingClientChest = state;
                 try { chest.TriggerCountdownTimer(); }
                 finally { environmentState.lightingClientChest = null; }
                 AkSoundEngine.PostEvent("Play_OBJ_fuse_loop_01", chest.gameObject);
