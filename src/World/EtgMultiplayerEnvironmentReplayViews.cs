@@ -1091,7 +1091,9 @@ namespace EtgMultiplayer
                 return;
             }
             // Alive synchronizes HP, not unacknowledged damage transactions.
-            if (status != EnvironmentAlive)
+            // Ignition and extinguishing do not answer a pending chest open.
+            bool fuseUpdate = kind == EnvironmentChest && IsChestFuseStatus(status) && status != EnvironmentChestFuseExploded;
+            if (status != EnvironmentAlive && !fuseUpdate)
                 ClearPendingEnvironmentRequestsForObject(id, status == EnvironmentTruthChestUnsealed ? status : (byte)0,
                     kind == EnvironmentTrap && status == EnvironmentTriggered ? packet[EnvironmentFlipDirectionOffset] : (byte)0);
             if (status == EnvironmentAlive && kind != EnvironmentMajor) return;

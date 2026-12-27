@@ -350,14 +350,15 @@ namespace EtgMultiplayer
         void HandleTorchState(object state) { throw new NotSupportedException(); }
         void HandleDemonFaceWaterState(object state) { throw new NotSupportedException(); }
         bool ClientRecoveryEnvironmentHeld() { return false; }
-        bool EnvironmentReplayAllowed() { return true; }
+        bool deferNativeReplay;
+        bool EnvironmentReplayAllowed() { return !deferNativeReplay; }
         void EnvironmentReplayEpisodeClear(int id) { }
         void ClearPendingEnvironmentReplay(int id) { }
         void ConfirmEnvironmentApplied(byte[] packet) { }
         int missingPipeId;
         void DeferEnvironmentReplay(int id, byte[] packet, bool readyForUpdate = false)
         {
-            if (id != missingPipeId || missingPipeId == 0) throw new Exception("unexpected deferral");
+            if (!deferNativeReplay && (id != missingPipeId || missingPipeId == 0)) throw new Exception("unexpected deferral");
             environmentState.pendingEnvironmentReplays[id] = packet;
         }
         bool TryReplayEnvironmentState(byte[] packet, Component target = null, bool indexedOnly = false)
@@ -743,6 +744,35 @@ namespace EtgMultiplayer
                 UnknownBreakableKey(EnvironmentObject, id)), "floor reset clears tracking and first-failure diagnostics");
         }
 
+        static void ChestOpenRetries()
+        {
+            bool correct = true;
+            foreach (byte status in new byte[] { EnvironmentChestFuseLit, EnvironmentChestFuseKilled,
+                EnvironmentOpened, EnvironmentChestFuseExploded })
+            {
+                var client = new EtgMultiplayerPlugin { IsClient = true, deferNativeReplay = true };
+                var host = new EtgMultiplayerPlugin();
+                const int id = 602;
+                const uint txn = 41;
+                byte[] request = client.BuildEnvironmentRequestPacket(id, EnvironmentChest, 1f, Vector2.zero, txn);
+                client.DispatchEnvironmentRequest(request, id, txn);
+                Check(client.sentPackets.Count == 1, "first chest open sent");
+                // Drop the request. A host snapshot arrives before the first retry.
+                var state = new EnvironmentState { id = id, kind = EnvironmentChest, revision = 2 };
+                client.Receive(host.BuildEnvironmentStatePacket(state, status));
+                Check(client.environmentState.pendingEnvironmentReplays[id][24] == status, "chest snapshot admitted");
+                Time.unscaledTime += 0.6f;
+                client.TickEnvironmentRequests();
+                bool pending = client.environmentState.pendingEnvironmentRequests.ContainsKey(txn);
+                Console.WriteLine("Chest open: status={0}, pending={1}, sends={2}", status, pending, client.sentPackets.Count);
+                if (status == EnvironmentChestFuseLit || status == EnvironmentChestFuseKilled)
+                    correct &= pending && client.sentPackets.Count == 2 && BitConverter.ToUInt32(client.sentPackets[1], 12) == txn;
+                else
+                    correct &= !pending && client.sentPackets.Count == 1;
+            }
+            Check(correct, "fuse snapshots must not settle an unanswered chest open");
+        }
+
         static void LateChestRequests()
         {
             var client = new EtgMultiplayerPlugin { IsClient = true };
@@ -817,6 +847,7 @@ namespace EtgMultiplayer
             DeferredMajorHits();
             QueuedObjectAndStart();
             LateChestRequests();
+            ChestOpenRetries();
             FlamePipeSnapshots(0f);
             FlamePipeSnapshots(0.0625f);
             return "ENV_IDENTITY_STORM_PASS checks=" + checks;
