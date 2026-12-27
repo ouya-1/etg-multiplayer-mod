@@ -633,8 +633,11 @@ namespace EtgMultiplayer
             if (choose)
             {
                 menuFieldTitle.Text = host.Text("DIRECT / RESUME", "直连与续档");
-                host.Host.IsEnabled = !host.CreatingLobby;
-                host.ContinueHost.IsEnabled = !host.CreatingLobby;
+                bool chooseActionsAvailable = !host.CreatingLobby;
+                host.Host.IsEnabled = chooseActionsAvailable;
+                host.Join.IsEnabled = chooseActionsAvailable;
+                host.Reconnect.IsEnabled = chooseActionsAvailable;
+                host.ContinueHost.IsEnabled = chooseActionsAvailable;
                 host.Host.Text = host.CreatingLobby ? host.Text("CREATING", "创建中...")
                     : host.Text("HOST ROOM", "创建房间");
                 host.Join.Text = host.Text("ID / ADDRESS", "房间号 / 地址加入");
