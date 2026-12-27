@@ -945,6 +945,42 @@ namespace EtgMultiplayer
             all.Clear();
         }
 
+        static void IndependentChestOpenAfterRejection()
+        {
+            var client = new EtgMultiplayerPlugin { IsClient = true, deferNativeReplay = true };
+            var host = new EtgMultiplayerPlugin();
+            var original = Prop<Chest>(42f);
+            var remote = Prop<Chest>(43f);
+            var all = StaticReferenceManager.AllChests;
+            remote.IsSealed = true;
+            all.Add(remote);
+            byte[] request = client.Request(original, EnvironmentChest, 1f);
+            byte[] rejected = host.Process(request, EnvironmentAckTerminal);
+            int id = EnvironmentId(EnvironmentChest, remote);
+            Check(rejected[20] == (byte)ChestRejectReason.Sealed && BitConverter.ToInt32(rejected, 21) == id
+                && id != BitConverter.ToInt32(request, 8) && host.broadcasts.Count == 0,
+                "host declined a different chest without publishing");
+            client.Receive(rejected);
+
+            Instance = host;
+            remote.IsSealed = false;
+            remote.IsOpen = true;
+            ChestOpenPostfix(remote, null);
+            var exact = Prop<Chest>(43f);
+            all.Clear();
+            all.Add(original);
+            all.Add(exact);
+            client.Receive(host.broadcasts[0]);
+            byte[] replay = client.environmentState.pendingEnvironmentReplays[id];
+            var position = new Vector2(BitConverter.ToSingle(replay, 16), BitConverter.ToSingle(replay, 20));
+            bool done = client.TryReplayChestOpen(id, position);
+            Console.WriteLine("Independent neighbor: id={0}, replay={1}, exact={2}, original={3}",
+                id, done, exact.IsOpen, original.IsOpen);
+            Check(replay[24] == EnvironmentOpened && done && exact.IsOpen && !original.IsOpen,
+                "rejected request cannot redirect an independent host open");
+            all.Clear();
+        }
+
         static void ChestOpenTies()
         {
             var client = new EtgMultiplayerPlugin { IsClient = true };
@@ -1351,6 +1387,7 @@ namespace EtgMultiplayer
             MimicOpenAlias();
             ChestOpenPersonalNeighbors();
             RejectedChestNeighbor();
+            IndependentChestOpenAfterRejection();
             ChestOpenTies();
             MissingChestWithNeighbor();
             FlamePipeSnapshots(0f);
