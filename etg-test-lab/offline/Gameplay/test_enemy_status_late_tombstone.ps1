@@ -75,9 +75,14 @@ public class EnemyStatusLateTombstoneHarness {
     void DropEnemyEliteMarker(int id) {}
     int deferred { get { return enemyStatusState.enemyStatusDeferred; } }
     int applied, appliedId = -1;
+    byte appliedFlags;
     void LogBoth(string message) {}
     void ReceiveEnemyFlashSequence(int id, byte flashSeq, int flashCollider) {}
-    void ApplyEnemyStatusToActor(int id, AIActor actor, byte flags, Color tint, byte eliteKind) { applied++; appliedId = id; }
+    void ApplyEnemyStatusToActor(int id, AIActor actor, byte flags, Color tint, byte eliteKind) {
+        applied++;
+        appliedId = id;
+        appliedFlags = flags;
+    }
     $($methods -join [Environment]::NewLine)
     void Retire(int id) {
         DiscardPendingEnemyUpdates(id);
@@ -86,17 +91,36 @@ public class EnemyStatusLateTombstoneHarness {
         enemyStates.Remove(id);
     }
     static void Check(bool condition, string message) { if (!condition) throw new Exception(message); }
-    static byte[] Frame(ushort id, uint sequence = 100) {
+    static byte[] Frame(ushort id, uint sequence = 100, byte flags = 1) {
         byte[] data = new byte[8 + EnemyStatusRecordSize];
         data[6] = 1;
         int off = 8;
         Array.Copy(BitConverter.GetBytes(id), 0, data, off, 2);
-        data[off + 2] = 1;
+        data[off + 2] = flags;
         data[off + 3] = 10; data[off + 4] = 20; data[off + 5] = 30; data[off + 6] = 255;
         data[off + 7] = 2;
         Array.Copy(BitConverter.GetBytes(sequence), 0, data, off + 8, 4);
         Array.Copy(BitConverter.GetBytes(-1), 0, data, off + 12, 4);
         return data;
+    }
+    public void RefreshPending(float now, bool sweepFirst, int expectedExpired) {
+        Time.unscaledTime = 0f;
+        HandleEnemyStatus(Frame(5, 100));
+        Time.unscaledTime = now;
+        if (sweepFirst) TickPendingEnemyStatus(0.5f);
+        HandleEnemyStatus(Frame(5, 101, 2));
+        if (!sweepFirst) TickPendingEnemyStatus(0.5f);
+        HandleEnemyStatus(Frame(5, 100));
+
+        AIActor actor = new AIActor();
+        ApplyPendingEnemyStatus(5, actor);
+        ApplyPendingEnemyStatus(5, actor);
+        Check(deferred == 2 && enemyStatusSequenceSeen[5] == 101 && enemyStatusPending.Count == 0
+            && applied == 1 && appliedId == 5 && appliedFlags == 2 && enemyStatusState.enemyStatusDeferredApplied == 1,
+            "refresh failed to reject stale status or replay the newest status exactly once");
+        Check(enemyStatusState.enemyStatusDeferredExpired == expectedExpired,
+            "refresh at " + now + ", sweepFirst=" + sweepFirst + ": expected expired=" + expectedExpired
+            + ", got " + enemyStatusState.enemyStatusDeferredExpired);
     }
     public void FullPendingTable(bool sweepFirst) {
         Time.unscaledTime = 0f;
@@ -177,5 +201,10 @@ Add-Type -CompilerOptions '/langversion:5' -TypeDefinition $code
 [EnemyStatusLateTombstoneHarness]::new().Run()
 [EnemyStatusLateTombstoneHarness]::new().FullPendingTable($true)
 [EnemyStatusLateTombstoneHarness]::new().FullPendingTable($false)
+foreach ($sweepFirst in $true, $false) {
+    [EnemyStatusLateTombstoneHarness]::new().RefreshPending(5.9, $sweepFirst, 0)
+    [EnemyStatusLateTombstoneHarness]::new().RefreshPending(6, $sweepFirst, 1)
+    [EnemyStatusLateTombstoneHarness]::new().RefreshPending(6.1, $sweepFirst, 1)
+}
 'ENEMY-STATUS-PENDING PASS: full table, six-second expiry in both orders, refresh, sequence and single replay'
 'ENEMY-STATUS-LATE-TOMBSTONE PASS: retirement frees sequences, late records drop, temporary unbind preserves ordering'
