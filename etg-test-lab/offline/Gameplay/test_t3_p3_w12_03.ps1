@@ -310,6 +310,27 @@ $driver = @'
         a.ApplyPendingEnemyHealth(138,a.enemyStates[138].actor);
         Check(existing.current == 1 && incoming.current == 2 && s.enemyHealthDeferredApplied == 2,
             "existing and newly admitted live health both replay");
+        FullTableAtExpiry(true);
+        FullTableAtExpiry(false);
+    }
+    static void FullTableAtExpiry(bool sweepFirst) {
+        var client = new EtgMultiplayerPlugin { IsClient = true };
+        var state = client.enemyHealthState;
+        Time.unscaledTime = 10f;
+        for (int id = 0; id < 128; id++) client.HandleEnemyHealth(Packet(id,2,3,1,2));
+        Time.unscaledTime = 15f;
+        client.HandleEnemyHealth(Packet(1,1,3,2,0));
+        Time.unscaledTime = 16f;
+        if (sweepFirst) client.TickPendingEnemyHealth(.5f);
+        client.HandleEnemyHealth(Packet(128,7,24,3,2));
+        if (!sweepFirst) client.TickPendingEnemyHealth(.5f);
+        var hp = client.Put(128,5,5);
+        client.ApplyPendingEnemyHealth(128,client.enemyStates[128].actor);
+        Check(hp.maximum == 24 && hp.current == 7 && hp.writes == "MC" && state.enemyHealthDeferredApplied == 1,
+            "expiry at capacity: sweepFirst=" + sweepFirst + ", hp=" + hp.current + "/" + hp.maximum + ", writes=" + hp.writes);
+        Check(state.enemyHealthDeferredExpired == 127 && state.enemyHealthPending.Count == 1
+            && state.enemyHealthPending[1].seq == 2 && state.enemyHealthSeqSeen[128] == 3,
+            "expiry must retain the refreshed id and the newly bound health sequence");
     }
     static void ClientRetirementAndIsolation() {
         Time.unscaledTime = 50;
