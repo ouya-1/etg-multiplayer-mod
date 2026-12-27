@@ -867,7 +867,7 @@ namespace EtgMultiplayer
                     {
                         int candidateId = EnvironmentId(EnvironmentChest, c);
                         if (candidateId <= 0) continue;
-                        if (uniqueNeighbor != null)
+                        if (uniqueNeighbor != null && !ReferenceEquals(c, uniqueNeighbor))
                         {
                             reason = ChestRejectReason.Busy;
                             LogChestDiagThrottled("l2-ambig", "[chest-diag][host] L2 ambiguous neighbors=2 id=" + id + " pos=" + position);
