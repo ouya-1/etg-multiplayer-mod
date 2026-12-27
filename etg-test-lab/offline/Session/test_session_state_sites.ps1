@@ -4,6 +4,7 @@ param([ValidateSet(0)][int]$ExpectWrites = 0)
 
 $expectedCalls = @{
     'Mod.ParseArgs' = 'EnableAutoHost'
+    'ModNetworkHeartbeat.StartListen' = 'LeaveSessionFlags'
     'Floors.BeginHostFloor' = 'PublishHostFloor'
     'Floors.ApplyRecoveryFloor' = 'AcceptClientEpoch ResetLocalFloor PublishClientFloor'
     'HostContinuation.BeginHostContinuation' = 'InstallEpoch RestoreHost RestoreHostFloors'
