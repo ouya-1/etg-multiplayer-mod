@@ -981,6 +981,29 @@ namespace EtgMultiplayer
             all.Clear();
         }
 
+        static void RejectedAckDoesNotClearIndependentChestGuard()
+        {
+            var client = new EtgMultiplayerPlugin { IsClient = true };
+            var host = new EtgMultiplayerPlugin();
+            var original = Prop<Chest>(42f);
+            var neighbor = Prop<Chest>(43f);
+            neighbor.IsSealed = true;
+            var all = StaticReferenceManager.AllChests;
+            all.Add(neighbor);
+            byte[] request = client.Request(original, EnvironmentChest, 1f);
+            int originalId = BitConverter.ToInt32(request, 8);
+            int neighborId = EnvironmentId(EnvironmentChest, neighbor);
+            client.environmentState.pendingUnlockedChestOpens.Add(originalId);
+            client.environmentState.pendingUnlockedChestOpens.Add(neighborId);
+            byte[] rejected = host.Process(request, EnvironmentAckTerminal);
+            client.Receive(rejected);
+            Check(!client.environmentState.pendingUnlockedChestOpens.Contains(originalId)
+                && client.environmentState.pendingUnlockedChestOpens.Contains(neighborId)
+                && client.environmentState.pendingEnvironmentRequests.Count == 0,
+                "a rejected request cannot clear an independent neighbor chest guard");
+            all.Clear();
+        }
+
         static void ChestOpenTies()
         {
             var client = new EtgMultiplayerPlugin { IsClient = true };
@@ -1388,6 +1411,7 @@ namespace EtgMultiplayer
             ChestOpenPersonalNeighbors();
             RejectedChestNeighbor();
             IndependentChestOpenAfterRejection();
+            RejectedAckDoesNotClearIndependentChestGuard();
             ChestOpenTies();
             MissingChestWithNeighbor();
             FlamePipeSnapshots(0f);
