@@ -1593,7 +1593,8 @@ namespace EtgMultiplayer
         private bool TryReplayBrokenChest(int id, Vector2 position)
         {
             int resolved = ResolveChestIdAlias(id);
-            Chest chest = FindTruthChest(resolved) ?? FindChestCarrySource(resolved, position);
+            Chest chest = environmentState.environmentStates[id].fuseChest
+                ?? FindTruthChest(resolved) ?? FindChestCarrySource(resolved, position);
             if (chest == null) return false;
             if (CurrentChestEnd(chest, id) == ChestEnd.Retired) return true;
             return TrackChestEnd(chest, ChestEnd.Broken, null, !chest.IsBroken);

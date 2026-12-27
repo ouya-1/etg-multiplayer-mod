@@ -42,6 +42,7 @@ $members = @(
     Member 'private void PublishChestFuseState('
     Member 'private Chest FindChestCarrySource('
     Member 'private bool TryReplayChestFuse('
+    Member 'private bool TryReplayBrokenChest('
     Member 'internal sealed class ChestTerminalView'
     Member 'private ChestEnd ChestLedgerEnd('
     Member 'private ChestEnd CurrentChestEnd('
@@ -456,8 +457,59 @@ class EtgMultiplayerPlugin
         }
         Check(passed,"defer ambiguous ignition and finish the lit chest");
     }
+    static void CheckLitChestBreak() {
+        var host = Instance = new EtgMultiplayerPlugin();
+        var source = new Chest();
+        source.TriggerCountdownTimer();
+        byte[] lit = host.sent;
+        int id = BitConverter.ToInt32(lit,8);
+        source.IsBroken = true;
+        Check(!source.timer.MoveNext(),"ordinary break ends the host fuse");
+        Time.unscaledTime += 1f;
+        host.PollEnvironmentStates();
+        byte[] broken = host.sent;
+        Check(broken[24] == EnvironmentBroken && BitConverter.ToInt32(broken,8) == id,"ordinary chest break snapshot");
+
+        var all = StaticReferenceManager.AllChests;
+        bool passed = true;
+        foreach (bool hold in new bool[] { false, true }) {
+            foreach (bool addNeighbor in new bool[] { false, true }) {
+                var original = new Chest { position = new Vector2(0.125f,0) };
+                var neighbor = new Chest();
+                all.Add(original);
+                var client = Client(lit);
+                Check(original.starts == 1,"unique drifted chest lit");
+                if (addNeighbor) all.Add(neighbor);
+                client.held = hold;
+                client.HandleEnvironmentState(broken);
+                if (hold) {
+                    Check(client.environmentState.pendingEnvironmentReplays[id][24] == EnvironmentBroken,
+                        "hold the ordinary break for recovery");
+                    client.held = false;
+                }
+                // The fixture has no animation. Retry the visual without repeating fuse side effects.
+                client.TryReplayBrokenChest(id,source.position);
+                client.TryReplayBrokenChest(id,source.position);
+                Console.WriteLine("Lit break: held={0}, neighbor={1}, broken={2}/{3}, stops={4}",
+                    hold,addNeighbor,original.IsBroken,neighbor.IsBroken,original.fuseStops);
+                passed &= original.IsBroken && original.fuseStops == 1 && !neighbor.IsBroken;
+                all.Clear();
+            }
+        }
+        var unlit = new Chest { position = new Vector2(0.125f,0) };
+        all.Add(unlit);
+        var late = Client(broken);
+        late.TryReplayBrokenChest(id,source.position);
+        Check(!unlit.IsBroken,"a break without ignition still requires strict matching");
+        unlit.position = source.position;
+        late.TryReplayBrokenChest(id,source.position);
+        Check(unlit.IsBroken,"unlit exact target remains eligible");
+        all.Clear();
+        Check(passed,"ordinary break follows the ignited replica");
+    }
     static void Main() {
         BraveTime.ScaledTimeSinceStartup = BraveTime.DeltaTime = 0.1f;
+        CheckLitChestBreak();
         CheckFuseTargets();
         bool ended = CheckFuseEnd(false, true, 1);
         ended &= CheckFuseEnd(true, true, 1);
