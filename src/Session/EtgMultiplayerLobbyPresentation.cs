@@ -611,7 +611,7 @@ namespace EtgMultiplayer
         {
             float x = LobbyMetrics.LobbyMargin * 2, width = page.LeftWidth - 2 * LobbyMetrics.LobbyMargin;
             float half = (width - LobbyMetrics.LobbyGap) / 2;
-            bool busy = create && host.CreatingLobby;
+            bool busy = host.CreatingLobby;
             host.MidRunJoin.IsVisible = choose || create;
             if (choose || create)
             {

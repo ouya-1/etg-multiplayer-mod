@@ -235,6 +235,10 @@ public class EtgMultiplayerPlugin {
     dfControl ReadChromeField(string name){
         return (dfControl)typeof(LobbyChromePresentation).GetField(name,System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic).GetValue(lobbyChrome);
     }
+    dfControl ReadMidRunJoin(){
+        object host = typeof(LobbyChromePresentation).GetField("host",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic).GetValue(lobbyChrome);
+        return (dfControl)typeof(LobbyChromePort).GetField("MidRunJoin",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic).GetValue(host);
+    }
     static int checks;
     static void Check(bool ok, string what) { if (!ok) throw new Exception(what); ++checks; }
     dfControl[] Controls() {
@@ -274,17 +278,18 @@ public class EtgMultiplayerPlugin {
         Check(!hostButton.IsEnabled && !continueHostButton.IsEnabled
             && !joinButton.IsEnabled && !reconnectButton.IsEnabled && !backButton.IsEnabled,
             "direct host, join, reconnect, continuation and back disabled during Steam creation");
+        Check(!ReadMidRunJoin().IsEnabled, "direct mid-run join disabled during Steam creation");
         Check(hostButton.Text == "CREATING", "direct host progress while pending");
         lobbyChrome.LayoutLobbyForm(page, 1, false, true, false);
-        Check(!createButton.IsEnabled && roomName.ReadOnly, "named room pending");
+        Check(!createButton.IsEnabled && roomName.ReadOnly && !ReadMidRunJoin().IsEnabled, "named room pending");
         Check(!steamLobby.HandleLobbyCreated(operation, false, "") && steamLobby.Phase == SteamLobbyPhase.Idle,
             "failed callback returns to idle");
         lobbyChrome.LayoutLobbyForm(page, 1, true, false, false);
         Check(hostButton.IsEnabled && hostButton.Text == "HOST ROOM" && continueHostButton.IsEnabled
-            && joinButton.IsEnabled && reconnectButton.IsEnabled && backButton.IsEnabled,
+            && joinButton.IsEnabled && reconnectButton.IsEnabled && backButton.IsEnabled && ReadMidRunJoin().IsEnabled,
             "direct retry, join, reconnect, continuation and back after failure");
         lobbyChrome.LayoutLobbyForm(page, 1, false, true, false);
-        Check(createButton.IsEnabled && !roomName.ReadOnly, "named room retry");
+        Check(createButton.IsEnabled && !roomName.ReadOnly && ReadMidRunJoin().IsEnabled, "named room retry");
         Check(directStatus.Text == "Steam room creation failed. Please retry." && createStatus.Text == directStatus.Text,
             "failed callback left progress: " + directStatus.Text + " / " + createStatus.Text);
         directStatus.Text = "Save slot 1";
@@ -299,7 +304,7 @@ public class EtgMultiplayerPlugin {
         lobbyChrome.LayoutLobbyForm(page, 1, true, false, false);
         string timeoutStatus = directStatus.Text;
         Check(hostButton.IsEnabled && continueHostButton.IsEnabled
-            && joinButton.IsEnabled && reconnectButton.IsEnabled && backButton.IsEnabled,
+            && joinButton.IsEnabled && reconnectButton.IsEnabled && backButton.IsEnabled && ReadMidRunJoin().IsEnabled,
             "timeout permits retry, join, reconnect, continuation and back");
         operation = steamLobby.BeginCreateLobby("76561198000000001");
         directStatus.Text = "Opening Steam + LAN room...";
@@ -311,7 +316,8 @@ public class EtgMultiplayerPlugin {
         steamLobby.Leave("publish-failed");
         steamError = "Room publication failed. Please retry.";
         lobbyChrome.LayoutLobbyForm(page, 1, true, false, false);
-        Check(timeoutStatus == "Steam request timed out. Please retry." && directStatus.Text == steamError,
+        Check(timeoutStatus == "Steam request timed out. Please retry." && directStatus.Text == steamError
+            && ReadMidRunJoin().IsEnabled,
             "direct host timeout / publication: " + timeoutStatus + " / " + directStatus.Text);
         directStatus.Text = "Save slot 2";
         lobbyChrome.LayoutLobbyForm(page, 1, true, false, false);
