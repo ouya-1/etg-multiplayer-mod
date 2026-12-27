@@ -67,11 +67,30 @@ namespace EtgMultiplayer {
             EtgMultiplayerPlugin a=new EtgMultiplayerPlugin(), b=new EtgMultiplayerPlugin();
             StatueTrailOwner owner=StatueTrailFlow.GetOwner(a.statueTrailOwners,7,new AIActor(),new BossStatueController());
             Check(owner==StatueTrailFlow.GetOwner(a.statueTrailOwners,7,owner.actor,owner.statue),"stable owner");
-            Check(owner!=StatueTrailFlow.GetOwner(a.statueTrailOwners,7,new AIActor(),owner.statue),"reused owner id");
+            StatueTrailOwner first = owner;
+            owner = StatueTrailFlow.GetOwner(a.statueTrailOwners, 7, new AIActor(), new BossStatueController());
+            Check(owner != null && owner != first, "reused owner id");
+            for (int id = 1; id <= StatueTrailWire.MaxOwners; id++) {
+                if (id != 7) StatueTrailFlow.GetOwner(a.statueTrailOwners, id, new AIActor(), new BossStatueController());
+            }
+            Check(a.statueTrailOwners.Count == StatueTrailWire.MaxOwners
+                && StatueTrailFlow.GetOwner(a.statueTrailOwners, 7, owner.actor, owner.statue) == owner,
+                "full table retains the same actor");
+            Check(StatueTrailFlow.GetOwner(a.statueTrailOwners, StatueTrailWire.MaxOwners + 1,
+                new AIActor(), new BossStatueController()) == null, "full table rejects a new enemy id");
+            owner.level = 3;
+            owner.visibleAt = 10f;
+            AIActor newActor = new AIActor();
+            BossStatueController newStatue = new BossStatueController();
+            StatueTrailOwner rebound = StatueTrailFlow.GetOwner(a.statueTrailOwners, 7, newActor, newStatue);
+            Check(rebound != null && rebound != owner && rebound.actor == newActor && rebound.statue == newStatue,
+                "full table must rebind an existing enemy id to the new actor");
+            Check(a.statueTrailOwners.Count == StatueTrailWire.MaxOwners && a.statueTrailOwners[7] == rebound
+                && rebound.level == 0 && rebound.visibleAt == 0f, "replacement resets the old trail state in place");
             StatueTrailResources.Node[] nodes=new StatueTrailResources.Node[2];
             for(int i=0;i<2;i++) nodes[i]=new StatueTrailResources.Node {Id=(uint)(11+i),WorldPoints=new float[180],MaterialKey="authored",StartWidth=.2f,EndWidth=.1f,WidthMultiplier=1f,Enabled=true};
-            a.statueTrailSequence=4; owner.level=2;
-            StatueTrailWire.Frame frame=a.BuildStatueTrailFrame(7,owner,nodes,true);
+            a.statueTrailSequence=4; rebound.level=2;
+            StatueTrailWire.Frame frame=a.BuildStatueTrailFrame(7,rebound,nodes,true);
             Check(frame.Sequence==4 && frame.Level==2 && frame.Materials.Length==1 && frame.Trails[1].MaterialIndex==1,"frame binding");
             byte[][] p=StatueTrailWire.Encode(frame,ProtocolRevision);
             Check(p!=null && p.Length==2,"real multipart codec");

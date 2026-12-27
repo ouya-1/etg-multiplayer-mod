@@ -32,11 +32,11 @@ namespace EtgMultiplayer
         internal static Owner GetOwner(Dictionary<int, Owner> owners, int id, AIActor actor, BossStatueController statue)
         {
             Owner owner;
-            if (!owners.TryGetValue(id, out owner) || owner.actor != actor)
-            {
-                if (owners.Count >= StatueTrailWire.MaxOwners) return null;
-                owners[id] = owner = new Owner { actor = actor, statue = statue };
-            }
+            bool known = owners.TryGetValue(id, out owner);
+            if (known && owner.actor == actor) return owner;
+            if (!known && owners.Count >= StatueTrailWire.MaxOwners) return null;
+            owner = new Owner { actor = actor, statue = statue };
+            owners[id] = owner;
             return owner;
         }
 
