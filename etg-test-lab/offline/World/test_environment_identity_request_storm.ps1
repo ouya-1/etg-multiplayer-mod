@@ -908,6 +908,40 @@ namespace EtgMultiplayer
             Check(passed, "late chest request repeats terminal without adopting neighbor");
         }
 
+        static void ChestOpenTies()
+        {
+            var client = new EtgMultiplayerPlugin { IsClient = true };
+            byte[] request = client.Request(Prop<Chest>(42f), EnvironmentChest, 1f);
+            int id = BitConverter.ToInt32(request, 8);
+            uint txn = BitConverter.ToUInt32(request, 12);
+            var all = StaticReferenceManager.AllChests;
+            bool passed = true;
+            foreach (string scene in new string[] { "left-first", "right-first", "duplicate", "closer", "single" })
+            {
+                var host = Instance = new EtgMultiplayerPlugin();
+                var left = Prop<Chest>(41.875f);
+                var right = Prop<Chest>(42.125f);
+                var center = Prop<Chest>(42f);
+                Check(EnvironmentId(EnvironmentChest, left) == id && EnvironmentId(EnvironmentChest, right) == id,
+                    "equidistant chests share the request ID");
+                all.Add(scene == "right-first" ? right : left);
+                if (scene != "single") all.Add(scene == "right-first" || scene == "duplicate" ? left : right);
+                if (scene == "closer") all.Add(center);
+                byte result = host.ApplyEnvironmentRequest(request, request[5], txn, host.manualPeer);
+                byte[] ack = host.sentPackets[0];
+                Console.WriteLine("Chest tie: {0}, ack={1}, left={2}, right={3}, center={4}, broadcasts={5}",
+                    scene, result, left.IsOpen, right.IsOpen, center.IsOpen, host.broadcasts.Count);
+                bool tie = scene == "left-first" || scene == "right-first";
+                passed &= result == (tie ? EnvironmentAckBusy : EnvironmentAckApplied) && ack[6] == result
+                    && BitConverter.ToUInt32(ack, 8) == txn && BitConverter.ToInt32(ack, 12) == id
+                    && (!tie || ack[20] == (byte)ChestRejectReason.Busy) && host.broadcasts.Count == (tie ? 0 : 1)
+                    && left.IsOpen == (scene == "duplicate" || scene == "single") && !right.IsOpen
+                    && center.IsOpen == (scene == "closer");
+                all.Clear();
+            }
+            Check(passed, "distinct nearest chests tied for the same ID must stay closed");
+        }
+
         static void ChestOpenPersonalNeighbors()
         {
             var client = new EtgMultiplayerPlugin { IsClient = true };
@@ -1271,6 +1305,7 @@ namespace EtgMultiplayer
             ChestOpenAlias();
             MimicOpenAlias();
             ChestOpenPersonalNeighbors();
+            ChestOpenTies();
             MissingChestWithNeighbor();
             FlamePipeSnapshots(0f);
             FlamePipeSnapshots(0.0625f);
