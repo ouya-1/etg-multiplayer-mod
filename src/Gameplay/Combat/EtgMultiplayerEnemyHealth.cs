@@ -270,6 +270,7 @@ namespace EtgMultiplayer
             bool queued = enemyHealthState.enemyHealthPending.TryGetValue(id, out existing);
             if (queued && !HealthPort.IsNewer(seq, existing.seq)) return;
             float now = Time.unscaledTime;
+            if (queued && now >= existing.until) enemyHealthState.enemyHealthDeferredExpired++;
             if (!queued && enemyHealthState.enemyHealthPending.Count >= EnemyHealthPendingMax)
             {
                 ExpirePending(enemyHealthState, now);
