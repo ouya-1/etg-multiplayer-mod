@@ -2404,6 +2404,7 @@ namespace EtgMultiplayer
             enemyHealthState.enemyHealthLogAt.Remove(id);
             enemyFormState.Pending.Remove(id);
             enemyFormState.SeqSeen.Remove(id);
+            enemyStatusPending.Remove(id);
             enemyStatusSequenceSeen.Remove(id);
         }
 

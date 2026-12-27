@@ -1572,6 +1572,8 @@ namespace EtgMultiplayer
         private void BackFromNetworkMenu()
         {
             if (networkMenuView == NetworkMenuView.Closed || networkMenuBackFrame == Time.frameCount) return;
+            if (networkMenuView == NetworkMenuView.Choose && steamLobby != null
+                && steamLobby.Phase == SteamLobbyPhase.CreatingLobby) return;
             networkMenuBackFrame = Time.frameCount;
             if (networkMenuView == NetworkMenuView.Steam && TeamRoomOpen())
             {
