@@ -125,17 +125,22 @@ namespace EtgMultiplayer
 
         private static Chest FindChestByTrapIdOrPosition(int id, Vector2 position)
         {
-            Chest[] chests = HiddenFloorCandidates<Chest>();
             Chest nearest = null;
             float best = 4f;
             bool finitePos = IsFinite(position.x) && IsFinite(position.y);
-            for (int i = 0; i < chests.Length; i++)
+            // Spawned chests register in Awake. Sleeping rooms can still have cache-only chests.
+            for (int pass = 0; pass < 2; pass++)
             {
-                Chest candidate = chests[i];
-                if (candidate == null || !candidate.gameObject.scene.IsValid()) continue;
-                if (EnvironmentId(EnvironmentTrap, candidate) == id) return candidate;
-                if (finitePos)
+                IList<Chest> chests = pass == 0
+                    ? (IList<Chest>)StaticReferenceManager.AllChests : HiddenFloorCandidates<Chest>();
+                for (int i = 0; i < chests.Count; i++)
                 {
+                    Chest candidate = chests[i];
+                    if (candidate == null || !candidate.gameObject.scene.IsValid()) continue;
+                    int candidateId = EnvironmentId(EnvironmentTrap, candidate);
+                    if (candidateId <= 0) continue;
+                    if (candidateId == id) return candidate;
+                    if (!finitePos) continue;
                     float sq = ((Vector2)candidate.transform.position - position).sqrMagnitude;
                     if (sq <= best)
                     {

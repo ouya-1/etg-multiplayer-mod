@@ -165,6 +165,7 @@ public sealed partial class EtgMultiplayerPlugin
         bool deferred = !applied && !personal.IsSealed && !personal.IsLockBroken;
         target.IsLocked = true;
         StaticReferenceManager.AllChests.Add(target);
+        applied = false;
         Check(!TryReplayChestStateTrapPrefix(client, state, ref applied), "retry handled by chest replay");
         Console.WriteLine("After spawn: applied={0}, target sealed={1}", applied, target.IsSealed);
         Check(unlocked && peer.environmentLedger.StatusOf(1) == EnvironmentAckApplied, "host unlocks newly registered chest");
@@ -176,12 +177,15 @@ public sealed partial class EtgMultiplayerPlugin
         rainbow.transform.position = new Vector2(42.5f, 1);
         StaticReferenceManager.AllChests.Remove(target);
         StaticReferenceManager.AllChests.Add(rainbow);
+        applied = false;
         state[EnvironmentFlipDirectionOffset] = ChestSecretRainbowRevealTrapAction;
         Check(!TryReplayChestStateTrapPrefix(client, state, ref applied) && applied && rainbow.revealed,
             "dynamic secret rainbow accepts a half-cell offset");
         candidates = new Chest[] { target };
         Check(FindChestByTrapIdOrPosition(target.id, peer.netPos) == target,
             "sleeping exact ID wins over a live positional fallback");
+        Check(FindChestByTrapIdOrPosition(rainbow.id, peer.netPos) == rainbow,
+            "live exact ID wins over a closer cached chest");
         StaticReferenceManager.AllChests.Clear();
     }
 
