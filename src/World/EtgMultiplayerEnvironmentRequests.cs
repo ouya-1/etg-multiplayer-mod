@@ -1665,17 +1665,20 @@ namespace EtgMultiplayer
                     environmentState.pendingEnvironmentSends.RemoveAt(index);
                     continue;
                 }
-                if (IsTerminalEnvironmentRequest(packet))
+                uint txn = BitConverter.ToUInt32(packet, 12);
+                // A queued open can lose the race to a chest snapshot. Escrow still needs its own ACK.
+                bool obsoleteOpen = packet[25] == EnvironmentChest && packet[24] == EnvironmentDamaged
+                    && !HasChestKeyEscrow(txn) && ChestLedgerEnd(id, EnvironmentChest) != ChestEnd.Live;
+                if (obsoleteOpen || IsTerminalEnvironmentRequest(packet))
                 {
                     environmentState.pendingEnvironmentSends.RemoveAt(index);
-                    ClearPredictedCheeseEat(packet, BitConverter.ToInt32(packet, 8));
+                    ClearPredictedCheeseEat(packet, id);
                     if (packet[25] == EnvironmentChest)
-                        SettleChestKey(BitConverter.ToUInt32(packet, 12), EnvironmentAckTerminal);
+                        SettleChestKey(txn, EnvironmentAckTerminal);
                     EnvironmentLogThrottled("terminal-send-suppressed", "Environment terminal suppress source=dequeue id="
-                        + BitConverter.ToInt32(packet, 8) + " txn=" + BitConverter.ToUInt32(packet, 12));
+                        + id + " txn=" + txn);
                     continue;
                 }
-                uint txn = BitConverter.ToUInt32(packet, 12);
                 if (!TryStartBreakableSend(packet, id, ref txn, fromQueue: true)) { index++; continue; }
                 environmentState.environmentSendTokens -= 1f;
                 if (!TrySendQueuedEnvironmentRequest(packet)) { index++; continue; }
