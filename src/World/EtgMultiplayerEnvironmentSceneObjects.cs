@@ -834,6 +834,13 @@ namespace EtgMultiplayer
                 }
                 if (bestL1 != null) return bestL1;
 
+                // A late request for a vanished chest must replay its terminal, not adopt a neighbor.
+                if (ChestLedgerEnd(lookupId, EnvironmentChest) != ChestEnd.Live)
+                {
+                    reason = ChestRejectReason.Terminal;
+                    return null;
+                }
+
                 // L2: Same-room unique-neighbor fallback within <= 1.5f (sqr <= 2.25f)
                 RoomHandler reqRoom = position.GetAbsoluteRoom();
                 Chest uniqueNeighbor = null;
