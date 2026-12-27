@@ -880,8 +880,6 @@ namespace EtgMultiplayer
                 if (uniqueNeighbor != null)
                 {
                     resolvedId = neighborId;
-                    environmentState.chestIdAliases[id] = neighborId;
-                    if (lookupId != id) environmentState.chestIdAliases[lookupId] = neighborId;
                     LogChestDiagThrottled("l2", "[chest-diag][host] L2 unique-neighbor id=" + id
                         + " -> resolvedId=" + resolvedId + " pos=" + position);
                     return uniqueNeighbor;

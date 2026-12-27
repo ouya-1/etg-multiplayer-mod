@@ -207,7 +207,7 @@ public class Chest : Component
     public enum SpecialChestIdentifier { NORMAL, SECRET_RAINBOW, RAT }
     public SpecialChestIdentifier ChestIdentifier;
     public string overrideOpenAnimName, openAnimName = "open";
-    public bool IsOpen, IsBroken, IsTruthChest, pickedUp, personal;
+    public bool IsOpen, IsBroken, IsTruthChest, IsSealed, pickedUp, personal;
     public MajorBreakable majorBreakable;
     public UnityEngine.Object gameObject = new UnityEngine.Object();
     public SpeculativeRigidbody specRigidbody;
@@ -396,6 +396,11 @@ namespace EtgMultiplayer
             }
             Chest target = ResolveAuthoritativeChest(id, pos, out resolvedId, out reason);
             if (target == null) return EnvironmentAckBusy;
+            if (target.IsSealed)
+            {
+                reason = ChestRejectReason.Sealed;
+                return EnvironmentAckTerminal;
+            }
             if (target.IsMimic)
             {
                 var state = new EnvironmentState { id = resolvedId, kind = EnvironmentChest, revision = 1,
@@ -908,6 +913,38 @@ namespace EtgMultiplayer
             Check(passed, "late chest request repeats terminal without adopting neighbor");
         }
 
+        static void RejectedChestNeighbor()
+        {
+            var client = new EtgMultiplayerPlugin { IsClient = true };
+            var host = new EtgMultiplayerPlugin();
+            var original = Prop<Chest>(42f);
+            var neighbor = Prop<Chest>(43f);
+            neighbor.IsSealed = true;
+            var all = StaticReferenceManager.AllChests;
+            all.Add(neighbor);
+            byte[] first = client.Request(original, EnvironmentChest, 1f);
+            int id = BitConverter.ToInt32(first, 8);
+            byte[] rejected = host.Process(first, EnvironmentAckTerminal);
+            Check(rejected[20] == (byte)ChestRejectReason.Sealed && !neighbor.IsOpen && host.broadcasts.Count == 0
+                && BitConverter.ToInt32(rejected, 21) == EnvironmentId(EnvironmentChest, neighbor),
+                "sealed neighbor rejects without opening or publishing");
+            client.Receive(rejected);
+
+            all.Add(original);
+            neighbor.IsSealed = false;
+            byte[] second = client.Request(original, EnvironmentChest, 1f);
+            Check(BitConverter.ToInt32(second, 8) == id && BitConverter.ToUInt32(first, 12) != BitConverter.ToUInt32(second, 12),
+                "fresh transaction requests the same chest");
+            byte[] applied = host.Process(second, EnvironmentAckApplied);
+            int resolved = BitConverter.ToInt32(applied, 21);
+            Console.WriteLine("Rejected neighbor: id={0}, resolved={1}, exact={2}, neighbor={3}, broadcasts={4}",
+                id, resolved, original.IsOpen, neighbor.IsOpen, host.broadcasts.Count);
+            Check(original.IsOpen && !neighbor.IsOpen && resolved == id && host.broadcasts.Count == 1
+                && BitConverter.ToInt32(host.broadcasts[0], 8) == id && host.broadcasts[0][24] == EnvironmentOpened,
+                "rejected neighbor cannot redirect the next exact open");
+            all.Clear();
+        }
+
         static void ChestOpenTies()
         {
             var client = new EtgMultiplayerPlugin { IsClient = true };
@@ -1313,6 +1350,7 @@ namespace EtgMultiplayer
             ChestOpenAlias();
             MimicOpenAlias();
             ChestOpenPersonalNeighbors();
+            RejectedChestNeighbor();
             ChestOpenTies();
             MissingChestWithNeighbor();
             FlamePipeSnapshots(0f);

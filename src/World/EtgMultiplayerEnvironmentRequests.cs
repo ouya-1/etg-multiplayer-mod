@@ -1152,6 +1152,16 @@ namespace EtgMultiplayer
                 {
                     return ReplyEnvironmentTerminalState(resolvedId > 0 ? resolvedId : id, txn, source);
                 }
+                // Only a successful open binds a nearby chest for subsequent requests and duplicate ACKs.
+                if (answer == EnvironmentAckApplied)
+                {
+                    int lookupId = ResolveChestIdAlias(id);
+                    if (resolvedId != lookupId)
+                    {
+                        environmentState.chestIdAliases[id] = resolvedId;
+                        if (lookupId != id) environmentState.chestIdAliases[lookupId] = resolvedId;
+                    }
+                }
                 SendEnvironmentAck(source, answer, txn, id, 0f, (byte)reason, resolvedId);
                 if (answer == EnvironmentAckApplied) environmentState.environmentRequestsApplied++;
                 return answer;
