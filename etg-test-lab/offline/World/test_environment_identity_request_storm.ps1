@@ -26,7 +26,9 @@ function Get-Members([string]$path, [string[]]$names, [string]$owner = 'EtgMulti
 }
 
 $members = @(
-    Get-Members "${environment}SceneObjects.cs" 'PublishFlamePipeBurst'
+    Get-Members "${environment}SceneObjects.cs" @(
+        'PublishFlamePipeBurst', 'ResolveChestIdAlias', 'ResolveAuthoritativeChest', 'ChestOpenPostfix', 'TryReplayChestOpen'
+    )
     Get-Members (Join-Path $world 'EtgMultiplayerChestPreview.cs') 'EnvironmentChestPreview'
     Get-Members ($environment + '.cs') @(
         'ResetEnvironmentIdentityStorm', 'MsgEnvironmentState', 'MsgEnvironmentAck', 'EnvironmentPacketSize',
@@ -65,7 +67,7 @@ $members = @(
         'MinorBreakPrefix', 'MinorBreakPostfix', 'MajorDamagePostfix', 'BreakableObjectPrefix', 'BreakableObjectPostfix',
         'PublishBreakable', 'PublishEnvironmentState', 'BuildEnvironmentStatePacket', 'HandleEnvironmentState', 'TryReplayMajorHitPoints'
     )
-    Get-Members (Join-Path $world 'EtgMultiplayerChestCarrySource.cs') 'EnvironmentChestCarried'
+    Get-Members (Join-Path $world 'EtgMultiplayerChestCarrySource.cs') @('EnvironmentChestCarried', 'FindChestCarrySource')
     Get-Members (Join-Path $PSScriptRoot 'EnvironmentTerminalReplayTests.cs') @(
         'RatTrapdoorWire', 'RatMazeWire', 'RatBossRoomWire', 'CompatCustomChestWire', 'CompatChestReconnectWire',
         'NpcBlocknerWire', 'BossRewardChestPacketSize', 'EnvironmentCursePot', 'MaxPeers', 'HandleRatTrapdoorState',
@@ -98,6 +100,7 @@ namespace UnityEngine
         public float x, y;
         public Vector2(float x, float y) { this.x = x; this.y = y; }
         public static Vector2 zero { get { return new Vector2(0f, 0f); } }
+        public RoomHandler GetAbsoluteRoom() { return RoomHandler.ForgeRoom; }
         public float sqrMagnitude { get { return x * x + y * y; } }
         public static Vector2 operator -(Vector2 a, Vector2 b) { return new Vector2(a.x - b.x, a.y - b.y); }
     }
@@ -157,6 +160,7 @@ public static class StaticReferenceManager
 {
     public static List<MinorBreakable> AllMinorBreakables = new List<MinorBreakable>();
     public static List<MajorBreakable> AllMajorBreakables = new List<MajorBreakable>();
+    public static List<Chest> AllChests = new List<Chest>();
 }
 
 public struct IntVector2
@@ -165,7 +169,22 @@ public struct IntVector2
     public static IntVector2 Zero;
 }
 public class RewardPedestal : Component { }
-public class Chest : Component { public string overrideOpenAnimName; }
+public class PlayerController { }
+public class tk2dSpriteAnimator { public void Play() { throw new NotSupportedException(); } }
+public static class AkSoundEngine { public static void PostEvent(string name, object target) { } }
+public class Chest : Component
+{
+    public enum SpecialChestIdentifier { NORMAL, SECRET_RAINBOW, RAT }
+    public SpecialChestIdentifier ChestIdentifier;
+    public string overrideOpenAnimName, openAnimName = "open";
+    public bool IsOpen, IsBroken, IsTruthChest, pickedUp;
+    public MajorBreakable majorBreakable;
+    public object gameObject = new object();
+    public tk2dSpriteAnimator[] SubAnimators;
+    public void RevealSecretRainbow() { throw new NotSupportedException(); }
+    public void DeregisterChestOnMinimap() { }
+    public void StartCoroutine(object action) { throw new NotSupportedException(); }
+}
 public class DraGunRoomPlaceable { }
 public class ShrineChestResult { public byte prefab, lootKind, chestType, identifier; public ushort flags; public float x, y, z; }
 static class BraveTime { public static float ScaledTimeSinceStartup, DeltaTime; }
@@ -277,6 +296,8 @@ namespace EtgMultiplayer
             public readonly Dictionary<long, float> clientKnownUnknownBreakables = new Dictionary<long, float>();
             public readonly HashSet<int> pendingUnlockedChestOpens = new HashSet<int>();
             public readonly Dictionary<int, int> chestIdAliases = new Dictionary<int, int>();
+            public readonly Dictionary<int, Vector2> confirmedChestOpenPositions = new Dictionary<int, Vector2>();
+            public readonly HashSet<int> completedMimicChestSources = new HashSet<int>();
             public readonly List<MinorBreakable> minorList = new List<MinorBreakable>();
             public readonly List<MajorBreakable> majorList = new List<MajorBreakable>();
             public readonly List<BreakableObject> breakableList = new List<BreakableObject>();
@@ -333,18 +354,38 @@ namespace EtgMultiplayer
         byte OpenChestForClient(int id, Vector2 pos, bool paid, int slot, uint txn, PeerHandle source, out int resolvedId,
             out ChestRejectReason reason)
         {
-            resolvedId = id;
-            reason = chestRejection;
-            if (reason == ChestRejectReason.NotFound) return EnvironmentAckBusy;
-            if (reason == ChestRejectReason.Terminal) return EnvironmentAckTerminal;
-            throw new NotSupportedException();
+            if (chestRejection != ChestRejectReason.None)
+            {
+                resolvedId = id;
+                reason = chestRejection;
+                return reason == ChestRejectReason.NotFound ? EnvironmentAckBusy : EnvironmentAckTerminal;
+            }
+            Chest target = ResolveAuthoritativeChest(id, pos, out resolvedId, out reason);
+            if (target == null) return EnvironmentAckBusy;
+            target.IsOpen = true;
+            ChestOpenPostfix(target, null);
+            return EnvironmentAckApplied;
         }
         uint? escrowedChestTxn;
         bool HasChestKeyEscrow(uint txn) { return escrowedChestTxn == txn; }
         bool BossRewardChestSpawning(Chest chest) { return false; }
-        ChestEnd CurrentChestEnd(Chest chest, int id) { throw new NotSupportedException(); }
-        bool TryReplayBossRewardChestBirth(int id) { throw new NotSupportedException(); }
-        bool TryReplayChestOpen(int id, Vector2 pos) { throw new NotSupportedException(); }
+        ChestEnd CurrentChestEnd(Chest chest, int id) { return ChestLedgerEnd(id, EnvironmentChest); }
+        bool TryReplayBossRewardChestBirth(int id) { return true; }
+        Chest FindTruthChest(int id) { return null; }
+        void NotifyCustomChestOpenChanged(int id, bool opened) { }
+        void NotifyCompatChestReconnectOpenChanged(int id, bool opened) { }
+        void StopChestIdle(Chest chest) { }
+        void ApplyTruthChestUnseal(Chest chest) { throw new NotSupportedException(); }
+        object RunChestExchange(Chest chest, bool open) { throw new NotSupportedException(); }
+        bool TryApplyCustomChestOpenVisual(int id, Chest chest, out string clip) { clip = null; return false; }
+        sealed class CoopView { public object routine; }
+        CoopView ChangeCoopChest(Chest chest, bool coop) { return new CoopView(); }
+        bool TrackChestEnd(Chest chest, ChestEnd end, string clip, bool first)
+        {
+            Check(end == ChestEnd.Opened && clip == "open", "replay requested ordinary chest open");
+            chest.IsOpen = true;
+            return true;
+        }
         bool ReplayRetiredChestCarry(int id, Vector2 pos) { throw new NotSupportedException(); }
         bool TrySpawnFoldingTable(EnvironmentState state) { throw new NotSupportedException(); }
         bool ReadFoldingTableSource(EnvironmentState state, int source) { throw new NotSupportedException(); }
@@ -745,6 +786,67 @@ namespace EtgMultiplayer
                 UnknownBreakableKey(EnvironmentObject, id)), "floor reset clears tracking and first-failure diagnostics");
         }
 
+        static void ChestOpenAlias()
+        {
+            bool bothOpened = true;
+            foreach (bool ackFirst in new bool[] { true, false })
+            {
+                var client = new EtgMultiplayerPlugin { IsClient = true, deferNativeReplay = true };
+                var host = new EtgMultiplayerPlugin();
+                var local = Prop<Chest>(42f);
+                var remote = Prop<Chest>(42.5f);
+                var neighbor = Prop<Chest>(42.125f);
+                var all = StaticReferenceManager.AllChests;
+                all.Add(local);
+                byte[] request = client.Request(local, EnvironmentChest, 1f);
+                int localId = BitConverter.ToInt32(request, 8);
+                Check(EnvironmentId(EnvironmentChest, neighbor) == localId, "neighbor shares local half-cell ID");
+                all.Clear();
+                all.Add(remote);
+                byte[] ack = host.Process(request, EnvironmentAckApplied);
+                byte[] snapshot = host.broadcasts[0];
+                int hostId = BitConverter.ToInt32(snapshot, 8);
+                Check(remote.IsOpen && hostId != localId && BitConverter.ToInt32(ack, 21) == hostId
+                    && snapshot[24] == EnvironmentOpened && BitConverter.ToSingle(snapshot, 16) == 42.5f,
+                    "host resolved unique neighbor and published its own position");
+                all.Clear();
+                all.Add(local);
+                all.Add(neighbor);
+                if (ackFirst) client.Receive(ack);
+                client.Receive(snapshot);
+                byte[] replay = client.environmentState.pendingEnvironmentReplays[hostId];
+                var position = new Vector2(BitConverter.ToSingle(replay, 16), BitConverter.ToSingle(replay, 20));
+                if (!ackFirst)
+                {
+                    Check(!client.TryReplayChestOpen(hostId, position) && !local.IsOpen && !neighbor.IsOpen,
+                        "snapshot before ACK cannot select a nearby chest");
+                    client.Receive(ack);
+                }
+                Check(client.ResolveChestIdAlias(hostId) == localId && client.environmentState.pendingEnvironmentRequests.Count == 0,
+                    "applied ACK has settled and resolved the local request");
+                var rejected = new EtgMultiplayerPlugin { IsClient = true };
+                byte[] declined = rejected.Request(local, EnvironmentChest, 1f);
+                host.SendEnvironmentAck(host.manualPeer, EnvironmentAckTerminal, BitConverter.ToUInt32(declined, 12),
+                    localId, 0f, (byte)ChestRejectReason.Sealed, hostId);
+                rejected.Receive(host.sentPackets[1]);
+                Check(!rejected.TryReplayChestOpen(hostId, position) && !local.IsOpen,
+                    "rejected alias does not authorize replay at request position");
+                Instance = client;
+                all.Remove(local);
+                Check(!client.TryReplayChestOpen(hostId, position) && !neighbor.IsOpen, "missing target cannot open same-ID neighbor");
+                all.Add(local);
+                var twin = Prop<Chest>(42f);
+                all.Add(twin);
+                Check(!client.TryReplayChestOpen(hostId, position) && !local.IsOpen && !twin.IsOpen, "ambiguous local target stays pending");
+                all.Remove(twin);
+                bool done = client.TryReplayChestOpen(hostId, position);
+                Console.WriteLine("Chest alias: ackFirst={0}, replay={1}, local={2}, neighbor={3}", ackFirst, done, local.IsOpen, neighbor.IsOpen);
+                bothOpened &= done && local.IsOpen && !neighbor.IsOpen;
+                all.Clear();
+            }
+            Check(bothOpened, "confirmed chest alias replays at original request position in both orders");
+        }
+
         static void ChestOpenRetries()
         {
             bool correct = true;
@@ -925,6 +1027,7 @@ namespace EtgMultiplayer
             EscrowedChestOpen();
             QueuedChestOpens();
             ChestOpenBeforeReplay();
+            ChestOpenAlias();
             FlamePipeSnapshots(0f);
             FlamePipeSnapshots(0.0625f);
             return "ENV_IDENTITY_STORM_PASS checks=" + checks;

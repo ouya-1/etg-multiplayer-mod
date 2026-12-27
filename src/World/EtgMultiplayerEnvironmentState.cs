@@ -185,6 +185,7 @@ namespace EtgMultiplayer
             new Dictionary<Chest, EtgMultiplayerPlugin.ChestTerminalView>();
         internal readonly Dictionary<int, int> chestFrozenIdByInstance = new Dictionary<int, int>(256);
         internal readonly Dictionary<int, int> chestIdAliases = new Dictionary<int, int>(64);
+        internal readonly Dictionary<int, Vector2> confirmedChestOpenPositions = new Dictionary<int, Vector2>();
         internal readonly Dictionary<int, float> pendingUnlockedChestOpens = new Dictionary<int, float>();
         internal readonly HashSet<int> hostOpeningChestInstances = new HashSet<int>();
         internal readonly HashSet<uint> settledChestKeyTxnTombstones = new HashSet<uint>();

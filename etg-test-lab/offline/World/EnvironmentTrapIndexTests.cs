@@ -148,6 +148,7 @@ namespace EtgMultiplayer
         private readonly List<uint> environmentAnsweredScratch = new List<uint>();
         private readonly HashSet<int> pendingUnlockedChestOpens = new HashSet<int>();
         private readonly Dictionary<int, int> chestIdAliases = new Dictionary<int, int>();
+        private readonly Dictionary<int, Vector2> confirmedChestOpenPositions = new Dictionary<int, Vector2>();
         private float environmentSendTokens = EnvironmentSendBurst, environmentSendTokenAt;
         private int environmentRequestAcks, environmentRequestUnknown, environmentRequestExpired, environmentRequestRetries;
         private EtgMultiplayerPlugin replayQueue { get { return this; } }
