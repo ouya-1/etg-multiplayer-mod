@@ -20,14 +20,18 @@ function Slice([string]$body, [string]$from, [string]$until) {
     $body.Substring($a, $b - $a)
 }
 $receive = Member 'private void HandleEnvironmentState('
+$convergence = Member 'private void TickEnvironmentConvergence('
+$stateSweep = Slice $convergence 'EnvironmentDue due =' "`n        }"
 $members = @(
     Slice $src 'private const byte MsgTableFlip' 'internal sealed class ChestTerminalView'
     Member 'internal sealed class EnvironmentState'
     Member 'internal sealed class EnvironmentLedger'
+    Member 'internal sealed class EnvironmentDue'
     Member 'public static void ChestTriggerCountdownPostfix('
     Member 'public static void ChestFuseCountdownPostfix('
     Member 'private System.Collections.IEnumerator PlayClientChestFuse('
     Member 'private System.Collections.IEnumerator ObserveHostChestFuse('
+    Member 'private static void FinishHostChestFuse('
     Member 'private static void ClientObserveChestFusePostfix('
     Member 'private System.Collections.IEnumerator ObserveClientChestFuse('
     'static class MasteryHiddenFloorRules {'
@@ -85,7 +89,12 @@ class EtgMultiplayerPlugin
     static EtgMultiplayerPlugin Instance;
     $replays
     $($core[0].ToString())
-    internal class EtgMultiplayerEnvironmentState { $($projection -join [Environment]::NewLine) }
+    internal class EtgMultiplayerEnvironmentState {
+        $($projection -join [Environment]::NewLine)
+        internal int environmentSweepResetGen;
+        internal uint terminalAudience;
+        internal bool AllTerminalPeersApplied(EnvironmentState state) { return false; }
+    }
     internal readonly EtgMultiplayerEnvironmentState environmentState = new EtgMultiplayerEnvironmentState();
 
     bool IsClient, held, verboseLogs, sessionStarted = true;
@@ -102,7 +111,13 @@ class EtgMultiplayerPlugin
     Chest target = new Chest();
 
 
-    internal class EnvironmentDue { public void Wake() {} }
+    const int EnvironmentStatesPerTick = 8;
+    bool HasCapturedKickableBreak(int id) { return false; }
+    bool IsReceiptTerminal(EnvironmentState state) { return state.destroyed || state.lastStatus == EnvironmentOpened; }
+    void PollEnvironmentStates() {
+        $stateSweep
+    }
+
     internal class FlippableCover {}
     internal class DraGunRoomPlaceable {}
     internal class ShrineChestResult { public byte prefab, lootKind, chestType, identifier; public ushort flags; public float x,y,z; }
@@ -246,8 +261,9 @@ class EtgMultiplayerPlugin
     void ClearPendingEnvironmentReplay(int id) { environmentState.pendingEnvironmentReplays.Remove(id); }
     void DeferEnvironmentReplay(int id, byte[] p, bool readyForUpdate=false) { environmentState.pendingEnvironmentReplays[id]=p; }
     readonly List<byte[]> published = new List<byte[]>();
-    void PublishEnvironmentState(EnvironmentState s,byte status) {
-        sent = BuildEnvironmentStatePacket(s,status); s.lastStatus=status;
+    void PublishEnvironmentState(EnvironmentState s,byte status,byte direction=0) {
+        sent = BuildEnvironmentStatePacket(s,status,direction); s.lastStatus=status;
+        s.lastPublished = Time.unscaledTime;
         published.Add(sent);
     }
 
@@ -267,8 +283,43 @@ class EtgMultiplayerPlugin
     static byte[] Sample(byte[] template, float seconds) {
         byte[] p=(byte[])template.Clone(); ProjectileWire.WriteSingle(p,36,seconds); return p;
     }
+    static bool CheckFuseEnd(bool pollFirst, bool broken, uint litRevision) {
+        var host = Instance = new EtgMultiplayerPlugin();
+        host.target.TriggerCountdownTimer();
+        var state = host.environmentState.environmentStates[1];
+        state.revision = litRevision;
+        byte[] lit = host.BuildEnvironmentStatePacket(state, state.lastStatus);
+        host.target.IsBroken = broken;
+        host.target.IsOpen = !broken;
+        if (pollFirst) host.PollEnvironmentStates();
+        Check(!host.target.timer.MoveNext(), "host countdown finished");
+        Time.unscaledTime += 1f;
+        host.PollEnvironmentStates();
+        byte[] terminal = host.sent;
+        byte expected = broken ? EnvironmentBroken : EnvironmentOpened;
+        Check(terminal[24] == expected, "host published chest terminal");
+
+        var live = Client(lit);
+        live.HandleEnvironmentState(terminal);
+        var waiting = Client(lit, true);
+        waiting.HandleEnvironmentState(terminal);
+        waiting.HandleEnvironmentState(lit);
+        byte[] queued = waiting.environmentState.pendingEnvironmentReplays[1];
+        var received = live.environmentState.environmentStates[1];
+        Console.WriteLine("Fuse end: pollFirst={0}, status={1}, revision={2}->{3}, live={4}, queued={5}",
+            pollFirst, expected, litRevision, state.revision, received.lastStatus, queued[24]);
+        uint next = litRevision == uint.MaxValue ? 1u : litRevision + 1;
+        return state.revision == next && received.revision == next && received.lastStatus == expected
+            && received.destroyed == broken && queued[24] == expected && BitConverter.ToUInt32(queued,12) == next;
+    }
     static void Main() {
         BraveTime.ScaledTimeSinceStartup = BraveTime.DeltaTime = 0.1f;
+        bool ended = CheckFuseEnd(false, true, 1);
+        ended &= CheckFuseEnd(true, true, 1);
+        ended &= CheckFuseEnd(false, false, 1);
+        ended &= CheckFuseEnd(true, false, uint.MaxValue);
+        Check(ended, "chest terminal must supersede ignition once for live and recovering clients");
+
         var wet = Instance = new EtgMultiplayerPlugin();
         wet.target.extinguishOnFirstStep = true;
         wet.target.TriggerCountdownTimer();

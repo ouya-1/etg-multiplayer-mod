@@ -1149,8 +1149,7 @@ namespace EtgMultiplayer
                 }
                 if (state.lastStatus == EnvironmentChestFuseLit && (state.fuseChest == null || state.fuseChest.IsBroken || state.fuseChest.IsOpen))
                 {
-                    if (state.fuseChest != null && state.fuseChest.IsBroken) { state.destroyed = true; state.lastStatus = EnvironmentBroken; }
-                    else state.lastStatus = EnvironmentOpened;
+                    FinishHostChestFuse(state, state.fuseChest != null && state.fuseChest.IsBroken);
                     continue;
                 }
                 bool activeFuseRepublish = state.lastStatus == EnvironmentChestFuseLit
