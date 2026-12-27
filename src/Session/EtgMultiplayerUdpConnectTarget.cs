@@ -68,8 +68,10 @@ namespace EtgMultiplayer
                         return null;
                 address = new IPAddress(octets);
             }
-            else if (!IPAddress.TryParse(host, out address))
+            else
             {
+                // Legacy literals such as 0xC0.168.001.010 also turn the last octet into octal.
+                if (IPAddress.TryParse(host, out address)) return null;
                 // Uri.CheckHostName accepts labels ending in a hyphen, including incomplete names like 123-.
                 if (host.Length > 254 || host.EndsWith("-", StringComparison.Ordinal) || host.Contains("-.")
                     || Uri.CheckHostName(host) != UriHostNameType.Dns) return null;
