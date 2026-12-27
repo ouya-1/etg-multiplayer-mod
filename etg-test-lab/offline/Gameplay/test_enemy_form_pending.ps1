@@ -232,6 +232,29 @@ namespace EtgMultiplayer {
                 " pending=" + deferred.IsGone + "/" + deferred.specRigidbody.CollideWithOthers +
                 "/" + deferred.specRigidbody.enabled);
         }
+        void ExerciseFullTableAtExpiry(bool tickFirst) {
+            Time.unscaledTime = 10f;
+            for (ushort id = 1; id <= 512; id++) Send(id, 7, true);
+            Time.unscaledTime = 11f;
+            Send(1, 7, true);
+            Send(513, 8, true);
+            Check(enemyFormState.Unknown == 1, "full live table accepted overflow");
+
+            Time.unscaledTime = 12f;
+            if (tickFirst) TickEnemyFormClient();
+            Send(514, 9, true);
+            if (!tickFirst) TickEnemyFormClient();
+            var fresh = Spawn(514);
+            Check(fresh.IsGone && !fresh.specRigidbody.CollideWithOthers && enemyFormState.Unknown == 1,
+                "full form table: tickFirst=" + tickFirst + ", hidden=" + fresh.IsGone + ", unknown=" + enemyFormState.Unknown);
+            Check(SpawnTransmogrified(1).actor.IsGone, "expired slots displaced the refreshed form");
+            Check(!Spawn(2).IsGone && !Spawn(513).IsGone && enemyFormState.Applied == 2,
+                "expired or overflow form replayed");
+            Send(514, 8, false);
+            Check(fresh.IsGone && enemyFormState.Applied == 2, "late form replaced the new birth state");
+            Send(514, 10, false);
+            Check(!fresh.IsGone && enemyFormState.Applied == 3, "live update lost after full-table replay");
+        }
         void ExerciseRetirement() {
             // Leave two slots for live births. Exercise both packet orders in one frame.
             for (ushort id = 1; id <= 510; id++) Send(id, 1, true);
@@ -337,6 +360,8 @@ namespace EtgMultiplayer {
             new FormReceiver().Exercise();
             new FormReceiver().ExerciseTransmogrifiedBirth();
             new FormReceiver().ExerciseRetirement();
+            new FormReceiver().ExerciseFullTableAtExpiry(true);
+            new FormReceiver().ExerciseFullTableAtExpiry(false);
             new FormReceiver().ExerciseOutlines();
         }
     }
@@ -345,3 +370,4 @@ namespace EtgMultiplayer {
 Add-Type -TypeDefinition $fixture -CompilerOptions '/langversion:5','/nowarn:0649'
 [EtgMultiplayer.FormReceiver]::Run()
 'PASS enemy form receive, spawn and transmogrify bind, sequence wrap, refresh, expiry, reset, terminal, pre-snapshot collision and retirement capacity'
+'PASS full form table: live overflow, refreshed form and receive before/after two-second expiry sweep'
