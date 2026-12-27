@@ -185,7 +185,7 @@ public class EtgMultiplayerPlugin {
     }
     void SetNetworkMenuView(NetworkMenuView next) { view = next; }
 
-    readonly dfButton hostButton = new dfButton(), createButton = new dfButton();
+    readonly dfButton hostButton = new dfButton(), createButton = new dfButton(), continueHostButton = new dfButton();
     readonly InputBox roomName = new InputBox { Text = "My Room" };
     readonly SteamLobbySession steamLobby = new SteamLobbySession(true);
     string steamError = "";
@@ -196,6 +196,7 @@ public class EtgMultiplayerPlugin {
             this.owner = owner;
             Join = new dfButton();
             MidRunJoin = new dfButton();
+            ContinueHost = owner.continueHostButton;
             Status = owner.directStatus;
             SteamStatus = owner.createStatus;
         }
@@ -252,19 +253,19 @@ public class EtgMultiplayerPlugin {
     void CheckHostButtons() {
         var page = new LobbyLayout();
         lobbyChrome.LayoutLobbyForm(page, 1, true, false, false);
-        Check(hostButton.IsEnabled && hostButton.Text == "HOST ROOM", "direct host available");
+        Check(hostButton.IsEnabled && hostButton.Text == "HOST ROOM" && continueHostButton.IsEnabled, "direct host and continuation available");
         int operation = steamLobby.BeginCreateLobby("76561198000000001");
         directStatus.Text = "Opening Steam + LAN room...";
         createStatus.Text = "CREATING ROOM...";
         lobbyChrome.LayoutLobbyForm(page, 1, true, false, false);
-        Check(!hostButton.IsEnabled, "direct host remains clickable during Steam creation");
+        Check(!hostButton.IsEnabled && !continueHostButton.IsEnabled, "direct host and continuation disabled during Steam creation");
         Check(hostButton.Text == "CREATING", "direct host progress while pending");
         lobbyChrome.LayoutLobbyForm(page, 1, false, true, false);
         Check(!createButton.IsEnabled && roomName.ReadOnly, "named room pending");
         Check(!steamLobby.HandleLobbyCreated(operation, false, "") && steamLobby.Phase == SteamLobbyPhase.Idle,
             "failed callback returns to idle");
         lobbyChrome.LayoutLobbyForm(page, 1, true, false, false);
-        Check(hostButton.IsEnabled && hostButton.Text == "HOST ROOM", "direct retry after failure");
+        Check(hostButton.IsEnabled && hostButton.Text == "HOST ROOM" && continueHostButton.IsEnabled, "direct retry and continuation after failure");
         lobbyChrome.LayoutLobbyForm(page, 1, false, true, false);
         Check(createButton.IsEnabled && !roomName.ReadOnly, "named room retry");
         Check(directStatus.Text == "Steam room creation failed. Please retry." && createStatus.Text == directStatus.Text,
@@ -280,7 +281,7 @@ public class EtgMultiplayerPlugin {
         steamError = "Steam request timed out. Please retry.";
         lobbyChrome.LayoutLobbyForm(page, 1, true, false, false);
         string timeoutStatus = directStatus.Text;
-        Check(hostButton.IsEnabled, "timeout permits retry");
+        Check(hostButton.IsEnabled && continueHostButton.IsEnabled, "timeout permits retry and continuation");
         operation = steamLobby.BeginCreateLobby("76561198000000001");
         directStatus.Text = "Opening Steam + LAN room...";
         lobbyChrome.LayoutLobbyForm(page, 1, true, false, false);
