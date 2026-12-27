@@ -99,6 +99,36 @@ public class ChildPendingProbe {
             throw new Exception("Refresh before bind: expected expired/queued=" + expired + "/" + (1 + expired)
                 + ", got " + childAnimState.enemyChildPendingExpired + "/" + childAnimState.enemyChildQueuedPending);
     }
+    public void FullTableAtExpiry(bool sweepFirst) {
+        Time.unscaledTime = 0;
+        for (ushort id = 100; id < 116; id++)
+            for (byte slot = 0; slot < 16; slot++) Receive(id, 1, slot);
+        Time.unscaledTime = 3;
+        Receive(100, 2);
+        Time.unscaledTime = 4;
+        Receive(600, 7);
+        if (childAnimState.enemyChildPending.Count != 256 || childAnimState.enemyChildPendingOverflow != 1
+            || childAnimState.enemyChildPendingExpired != 0 || childAnimState.enemyChildQueuedPending != 256)
+            throw new Exception("All 256 slots are live at the four-second deadline");
+
+        Time.unscaledTime = 4.1f;
+        if (sweepFirst) TickEnemyChildAnimatorClient();
+        var refreshed = new AIActor();
+        enemyStates[100] = new EnemyState { actor = refreshed };
+        Receive(600, 9);
+        if (presented.Count != 0) throw new Exception("Admission replayed another slot before Tick");
+        var incoming = new AIActor();
+        enemyStates[600] = new EnemyState { actor = incoming };
+        TickEnemyChildAnimatorClient();
+        TickEnemyChildAnimatorClient();
+        if (presented.Count != 2 || !presented.Contains(refreshed) || !presented.Contains(incoming)
+            || sequences[presented.IndexOf(refreshed)] != 2 || sequences[presented.IndexOf(incoming)] != 9
+            || childAnimState.enemyChildPending.Count != 0 || childAnimState.enemyChildPendingExpired != 255
+            || childAnimState.enemyChildQueuedPending != 257 || childAnimState.enemyChildPendingOverflow != 1)
+            throw new Exception("Full table: sweepFirst=" + sweepFirst + ", sequences=" + String.Join(",", sequences)
+                + ", expired/queued/overflow=" + childAnimState.enemyChildPendingExpired + "/"
+                + childAnimState.enemyChildQueuedPending + "/" + childAnimState.enemyChildPendingOverflow);
+    }
     public void Run() {
         tombstones.Add(1);
         Receive(1);
@@ -136,3 +166,6 @@ public class ChildPendingProbe {
 [EtgMultiplayer.ChildPendingProbe]::new().RefreshBeforeBind(4.1, $true, 1)
 [EtgMultiplayer.ChildPendingProbe]::new().RefreshBeforeBind(4.1, $false, 1)
 'PASS 0xD2 pending replacement at the deadline and after expiry with either receive/tick order'
+[EtgMultiplayer.ChildPendingProbe]::new().FullTableAtExpiry($true)
+[EtgMultiplayer.ChildPendingProbe]::new().FullTableAtExpiry($false)
+'PASS 0xD2 full table at four seconds, expired capacity in both orders and replay only on Tick'
