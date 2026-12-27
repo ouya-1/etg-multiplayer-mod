@@ -953,28 +953,36 @@ namespace EtgMultiplayer
             personal.personal = true;
             var shared = Prop<Chest>(43f);
             var all = StaticReferenceManager.AllChests;
-            all.Add(personal);
             Check(EnvironmentId(EnvironmentChest, personal) == 0, "personal chest has no shared ID");
             bool passed = true;
-            foreach (string scene in new string[] { "personal", "mixed", "two-shared", "exact" })
+            foreach (string scene in new string[] { "personal", "mixed", "duplicate", "same-id", "two-shared", "exact" })
             {
-                if (scene == "mixed") all.Add(shared);
-                if (scene == "two-shared") all.Add(Prop<Chest>(41f));
+                all.Add(personal);
+                if (scene != "personal") all.Add(shared);
+                if (scene == "duplicate") all.Add(shared);
+                var other = Prop<Chest>(scene == "same-id" ? 43.125f : 41f);
+                if (scene == "same-id")
+                    Check(EnvironmentId(EnvironmentChest, other) == EnvironmentId(EnvironmentChest, shared),
+                        "distinct neighbors share a half-cell ID");
+                if (scene == "same-id" || scene == "two-shared" || scene == "exact") all.Add(other);
                 if (scene == "exact") all.Add(original);
                 var host = new EtgMultiplayerPlugin();
                 Instance = host;
                 byte result = host.ApplyEnvironmentRequest(request, request[5], txn, host.manualPeer);
-                int resolved = BitConverter.ToInt32(host.sentPackets[0], 21);
-                Console.WriteLine("Chest neighbors: scene={0}, ack={1}, private={2}, shared={3}, exact={4}",
-                    scene, result, personal.IsOpen, shared.IsOpen, original.IsOpen);
-                bool matched = scene == "mixed" || scene == "exact";
-                passed &= !personal.IsOpen && shared.IsOpen == (scene == "mixed") && original.IsOpen == (scene == "exact")
-                    && result == (matched ? EnvironmentAckApplied : EnvironmentAckBusy)
-                    && resolved == (scene == "mixed" ? EnvironmentId(EnvironmentChest, shared) : id);
-                personal.IsOpen = shared.IsOpen = false;
+                byte[] ack = host.sentPackets[0];
+                int resolved = BitConverter.ToInt32(ack, 21);
+                Console.WriteLine("Chest neighbors: scene={0}, ack={1}, private={2}, shared={3}, exact={4}, other={5}, resolved={6}, broadcasts={7}",
+                    scene, result, personal.IsOpen, shared.IsOpen, original.IsOpen, other.IsOpen, resolved, host.broadcasts.Count);
+                bool useNeighbor = scene == "mixed" || scene == "duplicate";
+                bool matched = useNeighbor || scene == "exact";
+                passed &= !personal.IsOpen && !other.IsOpen && shared.IsOpen == useNeighbor && original.IsOpen == (scene == "exact")
+                    && result == (matched ? EnvironmentAckApplied : EnvironmentAckBusy) && ack[6] == result
+                    && resolved == (useNeighbor ? EnvironmentId(EnvironmentChest, shared) : id)
+                    && host.broadcasts.Count == (matched ? 1 : 0);
+                personal.IsOpen = shared.IsOpen = original.IsOpen = false;
+                all.Clear();
             }
-            all.Clear();
-            Check(passed, "only shared chests participate in host open selection and ambiguity");
+            Check(passed, "host open selection counts distinct shared chest instances");
         }
 
         static void MimicOpenAlias()
