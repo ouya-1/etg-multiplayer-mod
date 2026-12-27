@@ -745,7 +745,6 @@ namespace EtgMultiplayer
             if (status == EnvironmentChestFuseKilled)
             {
                 chest.ForceKillFuse();
-                AkSoundEngine.PostEvent("stop_obj_fuse_loop_01", chest.gameObject);
                 return true;
             }
             if (chest.IsBroken) return TrackChestEnd(chest, ChestEnd.Broken, null, false);

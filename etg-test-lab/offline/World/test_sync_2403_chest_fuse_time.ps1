@@ -168,7 +168,7 @@ class EtgMultiplayerPlugin
         public Renderer sprite,specRigidbody;
         public ChestFuseController extantFuse;
         public IEnumerator timer;
-        public int starts, nativeSteps, explosions, sounds;
+        public int starts, nativeSteps, explosions, sounds, fuseStops;
         public int GetInstanceID() { return 1; }
         public Chest transform { get { return this; } }
         public Chest gameObject { get { return this; } }
@@ -187,7 +187,11 @@ class EtgMultiplayerPlugin
             timer.MoveNext();
             ChestTriggerCountdownPostfix(this);
         }
-        public void ForceKillFuse() { extantFuse = null; }
+        public void ForceKillFuse() {
+            if (extantFuse == null) return;
+            AkSoundEngine.PostEvent("stop_obj_fuse_loop_01", gameObject);
+            extantFuse = null;
+        }
         public void ExplodeInSadness() { if (ChestExplodeInSadnessPrefix(this)) { explosions++; IsBroken=true; } }
     }
     public class MajorBreakable { public bool IsDestroyed, usesTemporaryZeroHitPointsState; }
@@ -201,7 +205,12 @@ class EtgMultiplayerPlugin
     static class CompatChestReconnectApplier { public static bool ApplyStaticFrame(Chest c,tk2dSpriteAnimationClip clip,bool b){return false;} }
     int EnvironmentId(byte kind,MajorBreakable m){throw new Exception("No major component in fuse fixture");}
     static class StaticReferenceManager { public static Chest[] AllChests = new Chest[0]; }
-    static class AkSoundEngine { public static void PostEvent(string s,Chest c) { if (s.StartsWith("Play")) c.sounds++; } }
+    static class AkSoundEngine {
+        public static void PostEvent(string eventName, Chest chest) {
+            if (eventName.StartsWith("Play")) chest.sounds++;
+            if (eventName == "stop_obj_fuse_loop_01") chest.fuseStops++;
+        }
+    }
     static bool IsFinite(float x) { return !float.IsNaN(x) && !float.IsInfinity(x); }
     static bool IsNpcPersonalReward(Chest c) { return false; }
     static bool IsChestFuseStatus(byte s) { return EtgMultiplayer.TrapAndFuseRules.IsChestFuseStatus(s); }
@@ -328,6 +337,9 @@ class EtgMultiplayerPlugin
         c.HandleEnvironmentState(killed); c.HandleEnvironmentState(late);
         Check(!c.target.timer.MoveNext() && c.target.extantFuse==null && c.target.explosions==0,"killed stays off");
         Check(c.extinguishRequests == 0, "host kill is not a client extinguish");
+        int stopsAfterKill = c.target.fuseStops;
+        c.HandleEnvironmentState(killed);
+        int stopsAfterRepeat = c.target.fuseStops;
 
         c = Client(late,true);
         c.HandleEnvironmentState(Sample(late,3));
@@ -350,6 +362,10 @@ class EtgMultiplayerPlugin
         Check(hasKill && c.target.starts == 0,"hold latest kill despite stale ignition");
         c.held = false;
         Check(c.TryReplayChestFuse(1,new Vector2(),queued[24]) && c.target.starts == 0,"release only latest kill");
+        Console.WriteLine("Fuse stops: lit={0}, after repeat={1}, never lit={2}",
+            stopsAfterKill, stopsAfterRepeat, c.target.fuseStops);
+        Check(stopsAfterKill == 1 && stopsAfterRepeat == 1, "stop an active fuse once");
+        Check(c.target.fuseStops == 0, "no stop for a deferred fuse that never started");
 
         c = Client(host.sent,true);
         Check(c.environmentState.pendingEnvironmentReplays.TryGetValue(1,out queued)
