@@ -129,10 +129,35 @@ $fixture = @'
 using System;
 using System.Collections.Generic;
 public class EtgMultiplayerPlugin {
-    class dfControl { public string name; }
+    class dfControl {
+        public string name, Text;
+        public bool IsVisible, IsEnabled = true;
+    }
     class dfTextureSprite : dfControl { }
     class dfLabel : dfControl { public bool WordWrap; public TextAlignment TextAlignment; }
     class dfButton : dfControl { public Action Click; }
+    class InputBox : dfControl {
+        public float TextScale;
+        public bool ReadOnly;
+        public InputBox Font { get { return this; } }
+        public int FontSize = 16;
+    }
+    class LobbyLayout { public float LeftWidth = 800, FooterY = 653; }
+    static class LobbyMetrics {
+        public const float LobbyMargin = 32, LobbyGap = 16, LobbyRow = 44, LobbyAction = 48, LobbySecondaryWidth = 260;
+        public static float LobbyTextScale(float pixels, int size, float scale) { return 1; }
+    }
+    static class SteamRoomText { public static string Clean(string text, int limit) { return text.Trim(); } }
+    enum SteamRoomVisibility { Unselected, Friends }
+    enum ButtonKind { Primary, Secondary }
+    enum CheckState { Checked, Unchecked }
+    static void LobbyPlace(dfControl widget, float x, float y, float width, float height, float scale) { }
+    static void LobbyHeading(dfLabel label, int size) { }
+    static void LobbyLabelStyle(dfLabel label, int size) { }
+    static void LobbyActionStyle(dfButton button, ButtonKind kind, string icon = null, bool browser = false) { }
+    static void SetLobbyCheck(dfButton button, CheckState state, string text, bool enabled) { button.IsEnabled = enabled; }
+    static void SetVisibilitySegments(bool enabled) { }
+    static float LobbyPixelsPerUnit(InputBox box) { return 1; }
     enum TextAlignment { Left, Center }
     enum NetworkMenuView { Closed, Choose, Join }
     enum UiTheme { Surface, Band, Brass, Border, Line }
@@ -162,10 +187,29 @@ public class EtgMultiplayerPlugin {
     }
     void SetNetworkMenuView(NetworkMenuView next) { view = next; }
 
+    readonly dfButton hostButton = new dfButton(), createButton = new dfButton();
+    readonly InputBox roomName = new InputBox { Text = "My Room" };
+    bool creating;
     private struct LobbyChromePort {
         private readonly EtgMultiplayerPlugin owner;
-        internal LobbyChromePort(EtgMultiplayerPlugin owner){this.owner=owner;}
+        internal LobbyChromePort(EtgMultiplayerPlugin owner) : this() {
+            this.owner = owner;
+            Join = new dfButton();
+            MidRunJoin = new dfButton();
+            Status = new dfLabel();
+            SteamStatus = new dfLabel();
+        }
         internal List<string> Menu {get{return owner.networkMenu;}}
+        internal bool CreatingLobby { get { return owner.creating; } }
+        internal dfButton Host { get { return owner.hostButton; } }
+        internal dfButton Create { get { return owner.createButton; } }
+        internal InputBox RoomName { get { return owner.roomName; } }
+        internal string Text(string english, string chinese) { return english; }
+        internal SteamRoomVisibility Visibility { get { return SteamRoomVisibility.Friends; } }
+        internal bool AllowsMidRunJoin, NeedsRepair;
+        internal dfButton Join, MidRunJoin, Reconnect, ContinueHost, Public, Friends, SteamHost, SteamJoin, Browse;
+        internal dfLabel Status, SteamStatus, AddressLabel;
+        internal InputBox Address;
         internal LobbyFrame RuleCard {get{return owner.ruleCard;}}
         internal LobbyFrame Frame(string name, object edge, object fill, bool rivets){return LobbyMakeFrame(Menu,name,edge,fill,rivets);}
         internal object Sprite(string name,bool browser){return owner.LobbySprite(name,browser);}
@@ -205,11 +249,31 @@ public class EtgMultiplayerPlugin {
         Check(networkMenu.Count == 23 && ReadChromeField("menuBackdrop") == items[0], "build once");
         return items;
     }
+    void CheckHostButtons() {
+        var page = new LobbyLayout();
+        lobbyChrome.LayoutLobbyForm(page, 1, true, false, false);
+        Check(hostButton.IsEnabled && hostButton.Text == "HOST ROOM", "direct host available");
+        creating = true;
+        lobbyChrome.LayoutLobbyForm(page, 1, true, false, false);
+        Check(!hostButton.IsEnabled, "direct host remains clickable during Steam creation");
+        Check(hostButton.Text == "CREATING", "direct host progress while pending");
+        lobbyChrome.LayoutLobbyForm(page, 1, false, true, false);
+        Check(!createButton.IsEnabled && roomName.ReadOnly, "named room pending");
+        creating = false;
+        lobbyChrome.LayoutLobbyForm(page, 1, true, false, false);
+        Check(hostButton.IsEnabled && hostButton.Text == "HOST ROOM", "direct retry after failure");
+        lobbyChrome.LayoutLobbyForm(page, 1, false, true, false);
+        Check(createButton.IsEnabled && !roomName.ReadOnly, "named room retry");
+        roomName.Text = "";
+        lobbyChrome.LayoutLobbyForm(page, 1, false, true, false);
+        Check(!createButton.IsEnabled, "blank room name stays disabled");
+    }
     public static int Run() {
         var a = new EtgMultiplayerPlugin();
         var b = new EtgMultiplayerPlugin();
         a.Defaults(); b.Defaults();
         var first = a.Build(); b.Defaults();
+        a.CheckHostButtons();
         var other = b.Build();
         a.lobbyChrome.IpTab.Click();
         Check(a.view == NetworkMenuView.Choose && b.view == NetworkMenuView.Closed, "IP choose");
@@ -243,6 +307,7 @@ $real = @(
     $chromeViews
     (Member $core 'EnsureBuilt').ToString().Replace('private void EnsureBuilt()', 'internal void EnsureBuilt()')
     (Member $core 'ClearForRebuild').ToString()
+    (Member $core 'LayoutLobbyForm').ToString().Replace('private void LayoutLobbyForm', 'internal void LayoutLobbyForm')
     '}'
     $managerCode
     $bindingCode
