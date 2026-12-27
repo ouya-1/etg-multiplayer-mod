@@ -812,6 +812,21 @@ namespace EtgMultiplayer
             throw new Exception("executed transaction admitted again");
         }
 
+        void CheckDuplicateWithoutAlias(byte[] original, byte status, byte kind, byte result)
+        {
+            byte[] packet = (byte[])original.Clone();
+            packet[24] = status;
+            packet[25] = kind;
+            uint txn = BitConverter.ToUInt32(packet, 12);
+            var peer = new RequestPeer { handle = manualPeer };
+            peer.environmentLedger.Admit(txn, result);
+            int before = sentPackets.Count;
+            ReceiveDuplicate(packet, peer);
+            byte[] reply = sentPackets[before];
+            Check(reply[6] == result && BitConverter.ToInt32(reply, 21) == 0 && broadcasts.Count == 1,
+                "duplicate without chest alias: status=" + status + " kind=" + kind + " result=" + result);
+        }
+
         static void ChestOpenAlias()
         {
             bool bothOpened = true;
@@ -863,6 +878,10 @@ namespace EtgMultiplayer
                             ack[6], resolved, hostId, host.broadcasts.Count);
                         Check(ack[6] == EnvironmentAckApplied && resolved == hostId && host.broadcasts.Count == 1,
                             "duplicate success preserves resolved chest ID without reopening");
+                        host.CheckDuplicateWithoutAlias(request, EnvironmentDamaged, EnvironmentChest, EnvironmentAckBusy);
+                        host.CheckDuplicateWithoutAlias(request, EnvironmentDamaged, EnvironmentChest, EnvironmentAckTerminal);
+                        host.CheckDuplicateWithoutAlias(request, EnvironmentTruthChestUnsealed, EnvironmentChest, EnvironmentAckApplied);
+                        host.CheckDuplicateWithoutAlias(request, EnvironmentDamaged, EnvironmentMinor, EnvironmentAckApplied);
                     }
                     client.Receive(ack);
                 }
