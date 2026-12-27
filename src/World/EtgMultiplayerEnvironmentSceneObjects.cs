@@ -837,7 +837,7 @@ namespace EtgMultiplayer
                 // L2: Same-room unique-neighbor fallback within <= 1.5f (sqr <= 2.25f)
                 RoomHandler reqRoom = position.GetAbsoluteRoom();
                 Chest uniqueNeighbor = null;
-                int neighborCount = 0;
+                int neighborId = 0;
                 for (int i = 0; i < StaticReferenceManager.AllChests.Count; i++)
                 {
                     Chest c = StaticReferenceManager.AllChests[i];
@@ -846,30 +846,26 @@ namespace EtgMultiplayer
                     float sqr = ((Vector2)c.transform.position - position).sqrMagnitude;
                     if (sqr <= 2.25f)
                     {
+                        int candidateId = EnvironmentId(EnvironmentChest, c);
+                        if (candidateId <= 0) continue;
+                        if (uniqueNeighbor != null)
+                        {
+                            reason = ChestRejectReason.Busy;
+                            LogChestDiagThrottled("l2-ambig", "[chest-diag][host] L2 ambiguous neighbors=2 id=" + id + " pos=" + position);
+                            return null;
+                        }
                         uniqueNeighbor = c;
-                        neighborCount++;
-                        if (neighborCount > 1) break;
+                        neighborId = candidateId;
                     }
                 }
-                if (neighborCount == 1 && uniqueNeighbor != null)
+                if (uniqueNeighbor != null)
                 {
-                    int actualId = EnvironmentId(EnvironmentChest, uniqueNeighbor);
-                    if (actualId > 0)
-                    {
-                        resolvedId = actualId;
-                        environmentState.chestIdAliases[id] = actualId;
-                        if (lookupId != id) environmentState.chestIdAliases[lookupId] = actualId;
-                    }
+                    resolvedId = neighborId;
+                    environmentState.chestIdAliases[id] = neighborId;
+                    if (lookupId != id) environmentState.chestIdAliases[lookupId] = neighborId;
                     LogChestDiagThrottled("l2", "[chest-diag][host] L2 unique-neighbor id=" + id
                         + " -> resolvedId=" + resolvedId + " pos=" + position);
                     return uniqueNeighbor;
-                }
-                if (neighborCount > 1)
-                {
-                    reason = ChestRejectReason.Busy;
-                    LogChestDiagThrottled("l2-ambig", "[chest-diag][host] L2 ambiguous neighbors=" + neighborCount
-                        + " id=" + id + " pos=" + position);
-                    return null;
                 }
             }
 

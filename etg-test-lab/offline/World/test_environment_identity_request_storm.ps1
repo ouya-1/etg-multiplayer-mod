@@ -186,7 +186,7 @@ public class Chest : Component
     public enum SpecialChestIdentifier { NORMAL, SECRET_RAINBOW, RAT }
     public SpecialChestIdentifier ChestIdentifier;
     public string overrideOpenAnimName, openAnimName = "open";
-    public bool IsOpen, IsBroken, IsTruthChest, pickedUp;
+    public bool IsOpen, IsBroken, IsTruthChest, pickedUp, personal;
     public MajorBreakable majorBreakable;
     public object gameObject = new object();
     public tk2dSpriteAnimator[] SubAnimators;
@@ -349,7 +349,7 @@ namespace EtgMultiplayer
         void EnvironmentLogThrottled(string channel, string msg) { throttledLogs.Add(channel + ":" + msg); }
         bool IsChestCarrySourceTerminal(int id) { return false; }
         bool IsExcludedMajorBreakable(MajorBreakable m) { return false; }
-        static bool IsNpcPersonalReward(Component target) { return false; }
+        static bool IsNpcPersonalReward(Component target) { return target is Chest && ((Chest)target).personal; }
         static int KickableEnvironmentId(Component target) { return 0; }
         bool IsExcludedMajorEnvironmentView(Component target) { return false; }
         bool IsReplicaOrConvertedPedestal(RewardPedestal target) { return false; }
@@ -827,6 +827,41 @@ namespace EtgMultiplayer
                 "duplicate without chest alias: status=" + status + " kind=" + kind + " result=" + result);
         }
 
+        static void ChestOpenPersonalNeighbors()
+        {
+            var client = new EtgMultiplayerPlugin { IsClient = true };
+            var original = Prop<Chest>(42f);
+            byte[] request = client.Request(original, EnvironmentChest, 1f);
+            int id = BitConverter.ToInt32(request, 8);
+            uint txn = BitConverter.ToUInt32(request, 12);
+            var personal = Prop<Chest>(42.5f);
+            personal.personal = true;
+            var shared = Prop<Chest>(43f);
+            var all = StaticReferenceManager.AllChests;
+            all.Add(personal);
+            Check(EnvironmentId(EnvironmentChest, personal) == 0, "personal chest has no shared ID");
+            bool passed = true;
+            foreach (string scene in new string[] { "personal", "mixed", "two-shared", "exact" })
+            {
+                if (scene == "mixed") all.Add(shared);
+                if (scene == "two-shared") all.Add(Prop<Chest>(41f));
+                if (scene == "exact") all.Add(original);
+                var host = new EtgMultiplayerPlugin();
+                Instance = host;
+                byte result = host.ApplyEnvironmentRequest(request, request[5], txn, host.manualPeer);
+                int resolved = BitConverter.ToInt32(host.sentPackets[0], 21);
+                Console.WriteLine("Chest neighbors: scene={0}, ack={1}, private={2}, shared={3}, exact={4}",
+                    scene, result, personal.IsOpen, shared.IsOpen, original.IsOpen);
+                bool matched = scene == "mixed" || scene == "exact";
+                passed &= !personal.IsOpen && shared.IsOpen == (scene == "mixed") && original.IsOpen == (scene == "exact")
+                    && result == (matched ? EnvironmentAckApplied : EnvironmentAckBusy)
+                    && resolved == (scene == "mixed" ? EnvironmentId(EnvironmentChest, shared) : id);
+                personal.IsOpen = shared.IsOpen = false;
+            }
+            all.Clear();
+            Check(passed, "only shared chests participate in host open selection and ambiguity");
+        }
+
         static void ChestOpenAlias()
         {
             bool bothOpened = true;
@@ -1091,6 +1126,7 @@ namespace EtgMultiplayer
             QueuedChestOpens();
             ChestOpenBeforeReplay();
             ChestOpenAlias();
+            ChestOpenPersonalNeighbors();
             FlamePipeSnapshots(0f);
             FlamePipeSnapshots(0.0625f);
             return "ENV_IDENTITY_STORM_PASS checks=" + checks;
