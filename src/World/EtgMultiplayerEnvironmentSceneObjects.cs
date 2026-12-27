@@ -1609,9 +1609,14 @@ namespace EtgMultiplayer
             Vector2 requestedPosition;
             if (resolvedId != id && environmentState.confirmedChestOpenPositions.TryGetValue(id, out requestedPosition))
                 position = requestedPosition;
+            EnvironmentState chestState;
+            environmentState.environmentStates.TryGetValue(id, out chestState);
+            if (chestState == null && resolvedId > 0 && resolvedId != id)
+                environmentState.environmentStates.TryGetValue(resolvedId, out chestState);
             // A late replay cannot adopt the next nearby unopened chest once
             // the original has been transformed or carried away.
-            Chest chest = FindTruthChest(resolvedId) ?? FindChestCarrySource(resolvedId, position);
+            Chest litChest = resolvedId == id && chestState != null ? chestState.fuseChest : null;
+            Chest chest = litChest ?? FindTruthChest(resolvedId) ?? FindChestCarrySource(resolvedId, position);
             if (chest == null) return false;
             ChestEnd strongest = CurrentChestEnd(chest, id);
             if (strongest == ChestEnd.Retired) return true;
@@ -1622,10 +1627,6 @@ namespace EtgMultiplayer
                     return true;
                 return TrackChestEnd(chest, ChestEnd.Broken, null, false);
             }
-            EnvironmentState chestState;
-            environmentState.environmentStates.TryGetValue(id, out chestState);
-            if (chestState == null && resolvedId > 0 && resolvedId != id)
-                environmentState.environmentStates.TryGetValue(resolvedId, out chestState);
             bool isCoopChest = chestState != null && chestState.coopChest;
             if (ChangeCoopChest(chest, isCoopChest).routine != null) return false;
             try
