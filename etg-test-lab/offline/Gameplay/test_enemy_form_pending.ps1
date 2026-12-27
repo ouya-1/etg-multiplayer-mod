@@ -17,6 +17,8 @@ $members = @(
     Source "T:$plugin.EnemyFormState"
     Source "F:$plugin.enemyFormState"
     Source "F:$plugin.pendingTransmogrifiedIds"
+    Source "T:$plugin.PendingEnemyStatus"
+    Source "F:$plugin.enemyStatusPending"
     Source "F:$plugin.enemyStatusSequenceSeen"
     Source "T:$plugin.EnemyFormDiagnosticBudgetCore"
     Source "F:$plugin.enemyFormDiagnosticBudget"
