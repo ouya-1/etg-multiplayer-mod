@@ -104,6 +104,25 @@ namespace EtgMultiplayer {
             a.HandleStatueEye(corrupt[0]); a.ClearStatueTrailGlow();
             Check(replacement.dead && !replacement.line.enabled && replacement.line.positionCount==0 && a.statueTrailViews.Count==0 && a.statueTrailReplay.Count==0 && a.statueTrailOwners.Count==0 && a.statueTrailPending.Count==0 && a.statueTrailTailState.statueTrailEpoch==1,"clear retires pending, replay, owners and live renderer");
             Check(b.statueTrailTailState.statueTrailEpoch==0 && b.statueTrailReplay.Count==0,"two-instance isolation");
+
+            foreach (float delay in new float[] { 0.34f, 0.35f, 0.36f }) {
+                var client = new EtgMultiplayerPlugin();
+                Time.unscaledTime = 0f;
+                client.HandleStatueEye(p[1]);
+                Time.unscaledTime = 0.25f;
+                client.HandleStatueEye(p[1]); // A duplicate cannot extend the first chunk's lifetime.
+                Time.unscaledTime = delay;
+                client.HandleStatueEye(p[0]);
+                if (delay > 0.35f) {
+                    Check(client.statueTrailReplay.Count == 0 && client.statueTrailTailState.statueTrailReceived == 0,
+                        "late chunk completed an expired trail before cleanup");
+                    Time.unscaledTime = 0.6f;
+                    client.HandleStatueEye(p[1]);
+                }
+                Check(client.statueTrailReplay[7].Sequence == 4 && client.statueTrailReplay[7].At == Time.unscaledTime
+                    && client.statueTrailTailState.statueTrailReceived == 1 && client.statueTrailPending.Count == 0,
+                    "fresh pair must publish once at completion, delay=" + delay);
+            }
             return checks;
         }
     }
