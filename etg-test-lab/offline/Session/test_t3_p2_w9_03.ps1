@@ -273,8 +273,9 @@ public static class W903Audit
             Need(rejected, "negative control missed: " + bad[i]);
         }
 
-        var cli = Method(roots[mod], "ParseArgs").DescendantNodes().OfType<IfStatementSyntax>()
-            .Single(x => Flat(x.Condition).Contains("\"-etgm-connect\"")).Statement;
+        var options = Method(roots[mod], "ParseArgs").DescendantNodes().OfType<IfStatementSyntax>();
+        var cli = options.Single(x => Flat(x.Condition).Contains("\"-etgm-connect\"")).WithElse(null);
+        var host = options.Single(x => Flat(x.Condition).Contains("\"-etgm-autohost\"")).WithElse(null);
         var draw = Method(roots[ui], "DrawPanel"); var edit = Expr(draw, "host." + Owner + ".SetAddress(");
         var drawBlock = (BlockSyntax)edit.Parent; var connect = drawBlock.Statements[drawBlock.Statements.IndexOf(edit) + 1];
         var native = Method(roots[menu], "CreateNativeNetworkMenu");
@@ -346,7 +347,7 @@ public static class W903Audit
             "\n" + Port(roots[corpse], "NetworkUiHost", "lobbyPanelInput", "ipField", "listenFailed", "JoinDirect", "ResolvingHost",
                 "MenuText", "panelOpen", "nativeRebindTarget", "coopRecoveryInteraction", "SyncNetworkPanelInputLock", "LogBoth") +
             "\n" + Port(roots[menu], "LobbyBoardPort", "lobbyPanelInput", "lobbyPanelState", "View", "networkMenuView", "TeamRoomOpen") +
-            "\nvoid Cli(string[] args, int i) " + cli +
+            "\nvoid Cli(string[] args, int i) { string a=args[i]; " + cli + "\n" + host + "\n}" +
             "\nvoid NativeAddress() {\n" + limit + "\n" + view + "\n}";
     }
 }
@@ -423,6 +424,7 @@ $fixture = @'
     struct PeerHandle { internal bool IsValid; }
     class Udp { internal bool valid=true; internal IPEndPoint last; internal PeerHandle HandleFor(IPEndPoint ep) { last=ep; return new PeerHandle{IsValid=valid}; } }
     class State {
+        internal Action EnableAutoHost;
         internal Action<string> mark;
         internal string error;
         internal void SetLinkError(string s) { error=s; mark("reject"); } internal void SetLink(LinkState v) { mark("cli"); }
@@ -451,6 +453,7 @@ $fixture = @'
     EtgMultiplayerPlugin() {
         lobbyPanelState.closing=CloseRuleDialog;
         connectionState.mark=sessionAuthority.mark=Mark;
+        sessionAuthority.EnableAutoHost=delegate { hosting=true; };
         multiplayerOptionsMenu.clearing=delegate { Check(lobbyPanelInput.WasEscapeConsumed(Time.frameCount),"rebind marks before closing"); modals++; };
     }
     void Mark(string what) { events.Add(what+"="+ipField); }
@@ -554,6 +557,17 @@ $fixture = @'
         Check(a.sessionAdmission.ClientTeamEntryGranted && !b.sessionAdmission.ClientTeamEntryGranted,"actual entry grant is per session");
         Check(a.lobbyPanelInput!=b.lobbyPanelInput && a.ipField=="127.0.0.1" && b.ipField=="127.0.0.1","per-instance default address");
         Check(a.lobbyPanelInput.WasEscapeConsumed(-1) && !a.lobbyPanelInput.WasEscapeConsumed(0) && b.lobbyPanelInput.WasEscapeConsumed(-1),"frame default -1, not zero");
+        foreach(string address in new[]{"192.0.2.3:3210", "play.example.org:3210"})
+        foreach(bool hostFirst in new[]{true, false}) {
+            var room=new EtgMultiplayerPlugin();
+            string[] args=hostFirst ? new[]{"-etgm-autohost", "-etgm-connect", address}
+                                    : new[]{"-etgm-connect", address, "-etgm-autohost"};
+            for(int i=0; i<args.Length; i++) room.Cli(args,i);
+            room.ApplyPendingConnectTarget();
+            Check(room.hosting && room.grantAtPeerInstall.Count==0 && room.udpTransport.last==null
+                && room.waiting==null && !room.events.Any(e=>e.StartsWith("cli=")),
+                "autohost must stay host-only: "+string.Join(" ",args)+" events="+string.Join(",",room.events));
+        }
         var startupIp=new EtgMultiplayerPlugin();
         startupIp.Cli(new[]{"-etgm-connect","invalid host"},0);
         startupIp.ApplyPendingConnectTarget();
