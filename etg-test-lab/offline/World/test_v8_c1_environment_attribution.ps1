@@ -33,7 +33,7 @@ function Add-C1FloorTrapInputs([string[]]$Texts, [string]$SourceRoot) {
     $rules = @(
         Get-C1Members ([IO.File]::ReadAllText((Get-C1Source $SourceRoot 'EtgMultiplayerChestPreview.cs'))) 'EnvironmentChestPreview'
         Get-C1Members $requests @('ModuleBlankInRange','ModuleRequestIsCurrent','SendEnvironmentTrapRequest','BuildEnvironmentTrapRequestPacket',
-            'DispatchEnvironmentRequest','RefillEnvironmentSendTokens','RegisterEnvironmentRequest','ClearPendingEnvironmentRequestsForObject',
+            'IsObsoleteChestOpen','DispatchEnvironmentRequest','RefillEnvironmentSendTokens','RegisterEnvironmentRequest','ClearPendingEnvironmentRequestsForObject',
             'TickEnvironmentRequests','TickEnvironmentSends','ClassifyEnvironmentRequest','HandleEnvironmentAck',
             'TryDecodeMineCartSwitchDirection','TryDecodeInvisibleBridgeGeneration','IsChestFuseStatus','EnvironmentChestFuseExploded')
         Get-C1Members $hooks @('MineCartSwitchCollisionPrefix','InteractableDoorIsOpen','InteractableDoorCanOpen','InteractableDoorInteractPrefix')

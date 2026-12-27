@@ -45,7 +45,7 @@ $members = @(
     )
     Get-Members ($environment + 'Requests.cs') @(
         'SendEnvironmentRequest', 'ApplyEnvironmentRequest', 'ReplyEnvironmentTerminalState', 'EnvironmentIndexedTerminal',
-        'DispatchEnvironmentRequest', 'RefillEnvironmentSendTokens', 'RegisterEnvironmentRequest', 'SendEnvironmentAck',
+        'IsObsoleteChestOpen', 'DispatchEnvironmentRequest', 'RefillEnvironmentSendTokens', 'RegisterEnvironmentRequest', 'SendEnvironmentAck',
         'TickEnvironmentSends', 'HandleEnvironmentAck', 'RecordKnownUnknownBreakable', 'IsTerminalEnvironmentRequest',
         'SuppressBreakableHit', 'BreakableInBackoff', 'TryStartBreakableSend', 'IsBreakableEnvironmentKind',
         'UnknownBreakableKey', 'BuildEnvironmentTrapRequestPacket',
@@ -805,6 +805,32 @@ namespace EtgMultiplayer
             Check(correct, "a terminal snapshot must cancel a queued open before its first send, a live fuse must not");
         }
 
+        static void ChestOpenBeforeReplay()
+        {
+            bool correct = true;
+            foreach (byte status in new byte[] { EnvironmentChestFuseLit, EnvironmentChestFuseKilled,
+                EnvironmentOpened, EnvironmentChestFuseExploded, EnvironmentBroken, EnvironmentChestMimicTransformed })
+            {
+                var client = new EtgMultiplayerPlugin { IsClient = true, deferNativeReplay = true };
+                var host = new EtgMultiplayerPlugin();
+                var chest = Prop<Chest>(44f);
+                Instance = client;
+                int id = EnvironmentId(EnvironmentChest, chest);
+                var state = new EnvironmentState { id = id, kind = EnvironmentChest, revision = 2 };
+                client.Receive(host.BuildEnvironmentStatePacket(state, status));
+                Check(client.environmentState.pendingEnvironmentReplays[id][24] == status, "snapshot precedes local open");
+                client.Request(chest, EnvironmentChest, 1f);
+                int pending = client.environmentState.pendingEnvironmentRequests.Count;
+                Console.WriteLine("Open before replay: status={0}, pending={1}, sends={2}", status, pending, client.sentPackets.Count);
+                int expected = status == EnvironmentChestFuseLit || status == EnvironmentChestFuseKilled ? 1 : 0;
+                correct &= client.sentPackets.Count == expected && pending == expected
+                    && client.environmentState.pendingEnvironmentSends.Count == 0;
+                byte[] other = client.Request(Prop<Chest>(46f), EnvironmentChest, 1f);
+                Check(other != null && BitConverter.ToInt32(other, 8) != id, "another chest can still open");
+            }
+            Check(correct, "terminal chest must not start a new open before native replay");
+        }
+
         static void EscrowedChestOpen()
         {
             const int id = 603;
@@ -898,6 +924,7 @@ namespace EtgMultiplayer
             ChestOpenRetries();
             EscrowedChestOpen();
             QueuedChestOpens();
+            ChestOpenBeforeReplay();
             FlamePipeSnapshots(0f);
             FlamePipeSnapshots(0.0625f);
             return "ENV_IDENTITY_STORM_PASS checks=" + checks;
