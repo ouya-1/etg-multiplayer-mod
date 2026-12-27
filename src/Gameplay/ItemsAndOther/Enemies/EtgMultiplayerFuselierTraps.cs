@@ -301,7 +301,7 @@ namespace EtgMultiplayer
         {
             List<int> keys = new List<int>();
             foreach (KeyValuePair<int, List<FuselierTrapWire.Record>> pair in fuselierTrapsState.fuselierTrapPending)
-                if ((pair.Key >> 16) == enemy) keys.Add(pair.Key);
+                if (((uint)pair.Key >> 16) == enemy) keys.Add(pair.Key);
             for (int index = 0; index < keys.Count; index++)
                 RemoveFuselierTrapPending(keys[index]);
         }
