@@ -84,6 +84,21 @@ public class ChildPendingProbe {
         if (actual != expected || childAnimState.enemyChildPending.Count != 0)
             throw new Exception("on bind: expected " + expected + ", got " + actual + ", pending=" + childAnimState.enemyChildPending.Count);
     }
+    public void RefreshBeforeBind(float delay, bool sweepFirst, int expired) {
+        Time.unscaledTime = 0;
+        Receive(600, 8, 2);
+        Time.unscaledTime = delay;
+        if (sweepFirst) TickEnemyChildAnimatorClient();
+        Receive(600, 9, 2);
+        enemyStates[600] = new EnemyState { actor = new AIActor() };
+        TickEnemyChildAnimatorClient();
+        TickEnemyChildAnimatorClient();
+        if (String.Join(",", sequences) != "9" || childAnimState.enemyChildPending.Count != 0)
+            throw new Exception("Expected only the replacement to reach the renderer");
+        if (childAnimState.enemyChildPendingExpired != expired || childAnimState.enemyChildQueuedPending != 1 + expired)
+            throw new Exception("Refresh before bind: expected expired/queued=" + expired + "/" + (1 + expired)
+                + ", got " + childAnimState.enemyChildPendingExpired + "/" + childAnimState.enemyChildQueuedPending);
+    }
     public void Run() {
         tombstones.Add(1);
         Receive(1);
@@ -117,3 +132,7 @@ public class ChildPendingProbe {
 [EtgMultiplayer.ChildPendingProbe]::new().BindAndReceive(8, 7, 1, 3, 1, '7,8')
 [EtgMultiplayer.ChildPendingProbe]::new().BindAndReceive(8, 7, 1, 2, 2, '7,8')
 'PASS 0xD2 tombstones, dying body, capacity, live replay, bind order, wraparound, expiry, slot and path isolation'
+[EtgMultiplayer.ChildPendingProbe]::new().RefreshBeforeBind(4, $false, 0)
+[EtgMultiplayer.ChildPendingProbe]::new().RefreshBeforeBind(4.1, $true, 1)
+[EtgMultiplayer.ChildPendingProbe]::new().RefreshBeforeBind(4.1, $false, 1)
+'PASS 0xD2 pending replacement at the deadline and after expiry with either receive/tick order'
