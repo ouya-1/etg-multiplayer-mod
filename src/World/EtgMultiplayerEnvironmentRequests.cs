@@ -1598,9 +1598,17 @@ namespace EtgMultiplayer
             return true;
         }
 
+        // A snapshot can precede the local interaction or arrive while waiting for a token.
+        // Escrow still needs its own ACK.
+        private bool IsObsoleteChestOpen(byte[] packet, int id, uint txn)
+        {
+            return packet[25] == EnvironmentChest && packet[24] == EnvironmentDamaged
+                && !HasChestKeyEscrow(txn) && ChestLedgerEnd(id, EnvironmentChest) != ChestEnd.Live;
+        }
+
         private void DispatchEnvironmentRequest(byte[] packet, int id, uint txn)
         {
-            if (IsTerminalEnvironmentRequest(packet))
+            if (IsObsoleteChestOpen(packet, id, txn) || IsTerminalEnvironmentRequest(packet))
             {
                 EnvironmentLogThrottled("terminal-send-suppressed", "Environment terminal suppress source=dispatch id="
                     + id + " txn=" + txn);
@@ -1666,10 +1674,7 @@ namespace EtgMultiplayer
                     continue;
                 }
                 uint txn = BitConverter.ToUInt32(packet, 12);
-                // A queued open can lose the race to a chest snapshot. Escrow still needs its own ACK.
-                bool obsoleteOpen = packet[25] == EnvironmentChest && packet[24] == EnvironmentDamaged
-                    && !HasChestKeyEscrow(txn) && ChestLedgerEnd(id, EnvironmentChest) != ChestEnd.Live;
-                if (obsoleteOpen || IsTerminalEnvironmentRequest(packet))
+                if (IsObsoleteChestOpen(packet, id, txn) || IsTerminalEnvironmentRequest(packet))
                 {
                     environmentState.pendingEnvironmentSends.RemoveAt(index);
                     ClearPredictedCheeseEat(packet, id);
