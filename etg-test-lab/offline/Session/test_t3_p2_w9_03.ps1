@@ -381,7 +381,7 @@ namespace EtgMultiplayer {
             if(host=="group.example") return new[]{IPAddress.Broadcast, IPAddress.Parse("224.0.0.251")};
             if(host=="mixed.example") return new[]{IPAddress.Any, IPAddress.Broadcast, IPAddress.Parse("239.255.255.250"),
                 IPAddress.Parse("192.0.2.44"), IPAddress.Parse("192.0.2.45")};
-            if(host!="play.example.org" && host!="123-456") throw new Exception("unexpected DNS query: "+host);
+            if(host!="play.example.org" && host!="123-456" && host!="0x1234.lan") throw new Exception("unexpected DNS query: "+host);
             return new[]{IPAddress.IPv6Loopback,IPAddress.Parse("192.0.2.44"),IPAddress.Parse("192.0.2.45")};
         }
     }
@@ -670,7 +670,8 @@ $fixture = @'
         Check(UdpConnectTarget.Parse("127.0.0.1",7777).Endpoint.ToString()=="127.0.0.1:7777","IPv4 default port");
         Check(UdpConnectTarget.Parse("10.0.0.255:9000",7777).Endpoint.ToString()=="10.0.0.255:9000", "last octet alone cannot identify a broadcast");
         foreach (string input in new[]{"192.168.1:9000", "192.168", "7777", "0.0.0.0", "000.000.000.000:7777",
-            "255.255.255.255", "224.0.0.0", "239.255.255.255:9000"})
+            "255.255.255.255", "224.0.0.0", "239.255.255.255:9000",
+            "0xC0.168.001.010:9000", "0x7f.1", "0X7F000001"})
         {
             var incomplete = new EtgMultiplayerPlugin();
             incomplete.Cli(new[]{"-etgm-connect", input}, 0);
@@ -687,15 +688,15 @@ $fixture = @'
         Check(UdpConnectTarget.Parse("192.168.001.0300",7777)==null, "out-of-range decimal must not fall back to octal");
         Check(UdpConnectTarget.Parse("play.example.org",0)==null,"invalid configured port");
         Check(UdpConnectTarget.Parse("play.example.org:1",0)!=null,"explicit port overrides default");
-        foreach (string input in new[]{"123-456", "123-456:9000"})
+        foreach (string input in new[]{"123-456", "123-456:9000", "0x1234.lan"})
         {
             var lan = new EtgMultiplayerPlugin();
             lan.Cli(new[]{"-etgm-connect", input}, 0);
             lan.ApplyPendingConnectTarget();
-            Check(lan.waiting != null && Dns.requested == "123-456" && lan.udpTransport.last == null,
+            Check(lan.waiting != null && Dns.requested == input.Split(':')[0] && lan.udpTransport.last == null,
                 "CLI must resolve " + input + " before binding, draft=" + lan.ipField + ", query=" + Dns.requested);
             Dns.lookup.SetResult(Dns.requested);
-            int port = input == "123-456" ? lan.cfgRemotePort.Value : 9000;
+            int port = input.EndsWith(":9000") ? 9000 : lan.cfgRemotePort.Value;
             Check(!lan.waiting.MoveNext() && lan.ipField == input && lan.udpTransport.last.ToString() == "192.0.2.44:" + port,
                 "CLI uses the first IPv4 and the selected port for " + input);
         }
