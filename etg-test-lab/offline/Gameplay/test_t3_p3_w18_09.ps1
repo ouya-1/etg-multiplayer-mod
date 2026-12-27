@@ -103,6 +103,10 @@ namespace EtgMultiplayer {
             GameObject replacement=v.staging=new GameObject();
             a.HandleStatueEye(corrupt[0]); a.ClearStatueTrailGlow();
             Check(replacement.dead && !replacement.line.enabled && replacement.line.positionCount==0 && a.statueTrailViews.Count==0 && a.statueTrailReplay.Count==0 && a.statueTrailOwners.Count==0 && a.statueTrailPending.Count==0 && a.statueTrailTailState.statueTrailEpoch==1,"clear retires pending, replay, owners and live renderer");
+            a.statueTrailTailState.statueTrailAt = 4f;
+            a.ClearStatueTrailGlow();
+            Check(a.statueTrailTailState.statueTrailEpoch == 2 && a.statueTrailTailState.statueTrailAt == 0f
+                && a.statueTrailSequence == 4, "repeated clear resets timing and preserves sequence");
             Check(b.statueTrailTailState.statueTrailEpoch==0 && b.statueTrailReplay.Count==0,"two-instance isolation");
 
             foreach (float delay in new float[] { 0.34f, 0.35f, 0.36f }) {
