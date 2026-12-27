@@ -31,14 +31,7 @@ namespace EtgMultiplayer
         private string copiedRoomId; // 复制 LAN 地址时为 null。
         private string copiedClientHostAddress;
         private int copiedLanIndex;
-        internal int ClientHostPort;
-
-        // 地址框保留用户输入，分享时用当前 UDP 对端的端口补全省略项。
-        private string ClientHostAddress(string input)
-        {
-            if (ClientHostPort == 0 || input.Length == 0 || input.IndexOf(':') >= 0) return input;
-            return input + ":" + ClientHostPort;
-        }
+        internal string ClientHostAddress = "";
 
         private sealed class RuleSlider
         {
@@ -488,7 +481,7 @@ namespace EtgMultiplayer
                 if (boardPort.networkMenuView != NetworkMenuView.Steam || !boardPort.TeamRoomOpen()) return;
                 boardPort.ScanFoyerLanAddresses();
                 string address = boardPort.SteamHasLobby ? boardPort.steamLobby.CurrentLobbyId
-                    : boardPort.IsClient ? ClientHostAddress(boardPort.ipField)
+                    : boardPort.IsClient ? ClientHostAddress
                     : boardPort.foyerLanAddresses.Count > 0 ? boardPort.foyerLanAddresses[boardPort.foyerLanIndex] + ":" + boardPort.boundPort : "";
                 if (address.Length > 0 && ClipboardBridge.SetText(address))
                 {
@@ -593,6 +586,8 @@ namespace EtgMultiplayer
 
         internal void HideSteamBoardControls(LobbyBoardPort boardPort)
         {
+            boardPort.steamBoardCopyFeedbackUntil = 0f;
+            boardPort.lobbyPanelState.lanCopyFeedbackUntil = 0f;
             if (boardPort.lobbyPanelState.ruleDialog != null)
             {
                 CloseRuleDialog(boardPort, false);
@@ -675,7 +670,7 @@ namespace EtgMultiplayer
                 ? LobbyBoardPort.MenuText("INVITE", "邀请好友") : LobbyBoardPort.MenuText("SWITCH LAN IP", "切换局域网地址");
             boardPort.networkSteamHostButton.IsEnabled = boardPort.SteamHasLobby || boardPort.foyerLanAddresses.Count > 1;
             boardPort.networkSteamHostButton.IsVisible = boardPort.SteamHasLobby || !boardPort.IsClient;
-            boardPort.networkSteamJoinButton.Text = Time.unscaledTime < boardPort.teamLeaveConfirmUntil
+            boardPort.networkSteamJoinButton.Text = Time.unscaledTime <= boardPort.teamLeaveConfirmUntil
                 ? LobbyBoardPort.MenuText("CONFIRM LEAVE", "确认退出")
                 : boardPort.hosting && !boardPort.IsClient ? LobbyBoardPort.MenuText("DISBAND TEAM", "解散队伍") : LobbyBoardPort.MenuText("LEAVE TEAM", "离开队伍");
         }
@@ -716,7 +711,7 @@ namespace EtgMultiplayer
             LobbyBoardPort.LobbyPlaceRaw(boardPort.menuDivider, x * s, 267 * s, width * s, LobbyBoardPort.LobbyLine(s));
             LayoutRuleCard(boardPort, page.Width, page.Height, s);
             LobbyBoardEntry[] entries = boardPort.TeamRoomEntries();
-            string clientHost = boardPort.IsClient && !boardPort.SteamHasLobby ? ClientHostAddress(boardPort.ipField) : null;
+            string clientHost = boardPort.IsClient && !boardPort.SteamHasLobby ? ClientHostAddress : null;
             if (Time.unscaledTime < boardPort.steamBoardCopyFeedbackUntil)
             {
                 bool sameTarget;
@@ -743,10 +738,16 @@ namespace EtgMultiplayer
             float rightX = page.RightX + LobbyMetrics.LobbyGap, rightWidth = page.RightWidth - 2 * LobbyMetrics.LobbyGap;
             LobbyBoardPort.LobbyPlaceFrame(boardPort.menuDetailFrame, page.RightX, LobbyMetrics.LobbyHeader + LobbyMetrics.LobbyGap, page.RightWidth,
                 page.Bottom - LobbyMetrics.LobbyHeader - LobbyMetrics.LobbyGap, s);
-            LobbyBoardPort.LobbyPlace(boardPort.menuGateCaption, rightX, 118, rightWidth, 32, s);
-            boardPort.menuGateCaption.Text = LobbyBoardPort.MenuText("SQUAD", "小队席位");
-            LobbyBoardPort.LobbyHeading(boardPort.menuGateCaption, 22);
-            UpdateSteamBoardSlots(boardPort, page, s, entries);
+            string hoveredName = UpdateSteamBoardSlots(boardPort, page, s, entries);
+            dfLabel caption = boardPort.menuGateCaption;
+            LobbyBoardPort.LobbyPlace(caption, rightX, 118, rightWidth, 32, s);
+            caption.Text = hoveredName ?? LobbyBoardPort.MenuText("SQUAD", "小队席位");
+            LobbyBoardPort.LobbyHeading(caption, 22);
+            if (hoveredName != null && caption.Font != null && caption.Font.IsValid)
+            {
+                float widthNeeded = caption.GetAutosizeWidth();
+                if (widthNeeded > caption.Width) caption.TextScale *= caption.Width / widthNeeded;
+            }
             float toolsY = page.Bottom - LobbyMetrics.LobbyGap - LobbyMetrics.LobbyRow;
             float inviteWidth = boardPort.networkLanSwitchButton.IsVisible ? (rightWidth - LobbyMetrics.LobbyGap) / 2 : rightWidth;
             LobbyBoardPort.LobbyPlace(boardPort.networkSteamHostButton, rightX, toolsY, inviteWidth, LobbyMetrics.LobbyRow, s);
@@ -769,9 +770,10 @@ namespace EtgMultiplayer
         }
 
         // 右卡四席按卡片宽度伸缩，最下方为邀请 / 网卡操作保留一行。
-        private static void UpdateSteamBoardSlots(LobbyBoardPort boardPort, LobbyLayout page, float s, LobbyBoardEntry[] entries)
+        private static string UpdateSteamBoardSlots(LobbyBoardPort boardPort, LobbyLayout page, float s, LobbyBoardEntry[] entries)
         {
-            if (boardPort.networkMenu == null || !boardPort.steamBoardCache.HasSlots) return;
+            if (boardPort.networkMenu == null || !boardPort.steamBoardCache.HasSlots) return null;
+            string hoveredName = null;
             boardPort.lobbyPanelState.steamBoardUsingFallback = false;
             if (boardPort.networkSteamMembers != null) boardPort.networkSteamMembers.IsVisible = false;
             float cellW = (page.RightWidth - 2 * LobbyMetrics.LobbyGap) * s;
@@ -837,6 +839,13 @@ namespace EtgMultiplayer
                     if (entry.Present && displayName.Length == 0)
                         displayName = LobbyBoardPort.FitLobbyLabel(name, LobbyBoardPort.MenuText("SLOT ", "座位 ") + (slot + 1));
                     name.Text = displayName;
+                    // 非交互标签不参与 dfGUI 命中。只在当前大厅检查被省略的昵称，屏幕矩形以左上为原点。
+                    if (entry.Present && displayName != name.Tooltip && name.IsVisible && dfGUIManager.GetModalControl() == boardPort.networkMenu)
+                    {
+                        Vector3 mouse = Input.mousePosition;
+                        if (name.GetScreenRect().Contains(new Vector2(mouse.x, Screen.height - mouse.y)))
+                            hoveredName = name.Tooltip;
+                    }
                     name.Color = !entry.Present || entry.Reconnecting ? LobbyBoardPort.LobbyMuted
                         : entry.Self ? LobbyBoardPort.LobbyGreen : LobbyBoardPort.LobbyInk;
                 }
@@ -866,6 +875,7 @@ namespace EtgMultiplayer
                     icon.Color = sprite != null ? Color.white : (Color)UiTheme.Brass;
                 }
             }
+            return hoveredName;
         }
 
         internal string SteamBoardFallbackText(LobbyBoardPort boardPort, LobbyBoardEntry[] entries)

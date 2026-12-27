@@ -30,6 +30,7 @@ public sealed partial class EtgMultiplayerPlugin
     {
         public PendingEnvironmentRequest resolvingEnvironmentTrap;
         public readonly EnvironmentReplayQueueCore replayQueue = new EnvironmentReplayQueueCore();
+        public bool replayingTrap { get { return replayQueue.ReplayingTrap; } }
         public readonly List<HostEnvironmentQueue> pendingHostEnvironmentRequests = new List<HostEnvironmentQueue>();
         public int pendingHostEnvironmentCount { get { return replayQueue.PendingCount; } }
         public int pendingHostEnvironmentCursor { get { return replayQueue.HostCursor; } }
@@ -53,12 +54,19 @@ public sealed partial class EtgMultiplayerPlugin
     static void BeginCrestOffering(CrestOfferingTransaction offering, int slot) { throw new NotSupportedException(); }
     static byte ApplyEnvironmentRequest(byte[] packet, int slot, uint txn, PeerHandle source) { throw new NotSupportedException(); }
     static bool EnvironmentRequestAnswersWithoutWork(int id, byte kind) { return false; }
-    static byte ReplyEnvironmentTerminalState(int id, uint txn, PeerHandle source) { throw new NotSupportedException(); }
+    byte ReplyEnvironmentTerminalState(int id, uint txn, PeerHandle source)
+    {
+        // The retired chest has no terminal under the trap ID.
+        SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
+        return EnvironmentAckUnknown;
+    }
 
     void ApplyEnvironmentTrapRequest(int id, int slot, uint txn, PeerHandle source, Vector2 position,
         byte direction, byte[] packet, bool retryOnIndexMiss)
     {
         Check(environmentState.resolvingEnvironmentTrap.packet == packet, "trap runs inside queued resolution");
+        if (!ApplyChestFuseExtinguishTrapPrefix(this, id, slot, txn, source, position, direction)) return;
+        if (!ApplyChestStateTrapPrefix(this, id, slot, txn, source, position, direction)) return;
         Check(!ApplyYellowChamberTrapPrefix(this, id, slot, txn, source, position, direction), "0xF4 consumed by charm prefix");
     }
 
@@ -66,6 +74,119 @@ public sealed partial class EtgMultiplayerPlugin
     {
         ack = packet[6];
         if (receiver != null) receiver.HandleEnvironmentAck(packet);
+    }
+
+    static void CheckChestFuseRequests()
+    {
+        var host = Instance = new EtgMultiplayerPlugin();
+        var client = new EtgMultiplayerPlugin { IsClient = true, hosting = false };
+        var room = roomsByCell[42] = roomsByCell[43] = new RoomHandler();
+        var peer = host.remotePlayers[1] = new Peer { netPos = new Vector2(42, 1) };
+        var source = new Chest { id = 17 };
+        source.transform.position = peer.netPos;
+        var neighbor = new Chest { id = 18 };
+        neighbor.transform.position = new Vector2(43, 1);
+        candidates = new Chest[] { neighbor };
+        Check(FindChestByTrapIdOrPosition(source.id, source.transform.position) == neighbor,
+            "lock and rainbow actions retain their position fallback");
+        StaticReferenceManager.AllChests.Add(neighbor);
+        Time.unscaledTime = 10f;
+        uint txn = 0;
+        Func<Chest,byte> request = delegate(Chest chest) {
+            byte[] packet = client.BuildEnvironmentTrapRequestPacket(chest.id, chest.transform.position, ++txn, ChestFuseExtinguishTrapAction);
+            int before = host.environmentState.environmentAcksSent;
+            host.AdmitTrap(packet, peer);
+            host.TickHostEnvironmentRequests();
+            Check(host.environmentState.environmentAcksSent == before + 1 && peer.environmentLedger.StatusOf(txn) == host.ack,
+                "fuse request acknowledged once with matching ledger");
+            return host.ack;
+        };
+
+        // A carried source has already left the scene when its packet arrives.
+        byte late = request(source);
+        Console.WriteLine("Retired: neighbor extinguished={0}, wakes={1}, ack={2}", neighbor.extantFuse == null, host.wakes, late);
+        bool retiredSafe = neighbor.extantFuse != null && host.wakes == 0 && late == EnvironmentAckUnknown;
+        neighbor.extantFuse = new object();
+        StaticReferenceManager.AllChests.Add(source);
+        byte dynamicAck = request(source);
+        bool dynamicHit = source.extantFuse == null && neighbor.extantFuse != null && dynamicAck == EnvironmentAckApplied;
+        Console.WriteLine("Dynamic: neighbor extinguished={0}, source extinguished={1}, ack={2}",
+            neighbor.extantFuse == null, source.extantFuse == null, dynamicAck);
+        Check(retiredSafe && dynamicHit, "late and dynamic extinguish requests must not kill a neighbor's fuse");
+        peer.netPos = new Vector2 { x = 100, room = room };
+        Check(request(neighbor) == EnvironmentAckUnknown && neighbor.extantFuse != null, "remote too far");
+        peer.netPos = source.transform.position;
+        neighbor.personal = true;
+        Check(request(neighbor) == EnvironmentAckUnknown && neighbor.extantFuse != null, "private chest excluded");
+        neighbor.personal = false;
+        neighbor.IsOpen = true;
+        Check(request(neighbor) == EnvironmentAckApplied && neighbor.extantFuse != null, "opened chest left alone");
+        neighbor.IsOpen = false;
+        neighbor.IsBroken = true;
+        Check(request(neighbor) == EnvironmentAckApplied && neighbor.extantFuse != null, "broken chest left alone");
+        neighbor.IsBroken = false;
+        Check(request(neighbor) == EnvironmentAckApplied && neighbor.extantFuse == null, "neighbor accepts its own request");
+        StaticReferenceManager.AllChests.Clear();
+    }
+
+    static void CheckChestStateTraps()
+    {
+        var host = Instance = new EtgMultiplayerPlugin();
+        var client = new EtgMultiplayerPlugin { IsClient = true, hosting = false };
+        roomsByCell[42] = roomsByCell[43] = new RoomHandler();
+        var peer = host.remotePlayers[1] = new Peer { netPos = new Vector2(42, 1) };
+        var target = new Chest { id = 21, IsLocked = true };
+        target.transform.position = peer.netPos;
+        var personal = new Chest { id = 22, personal = true };
+        personal.transform.position = new Vector2(43, 1);
+        candidates = new Chest[0];
+        StaticReferenceManager.AllChests.Add(target);
+        byte[] request = client.BuildEnvironmentTrapRequestPacket(target.id, peer.netPos, 1, ChestLockUnlockTrapAction);
+        host.AdmitTrap(request, peer);
+        host.TickHostEnvironmentRequests();
+        Console.WriteLine("Dynamic unlock: locked={0}, wakes={1}, ack={2}", target.IsLocked, host.wakes, host.ack);
+        bool unlocked = !target.IsLocked && host.wakes == 1 && host.ack == EnvironmentAckApplied;
+
+        // The client receives the state before the shared chest appears. The private prize is already present.
+        Instance = client;
+        candidates = new Chest[] { personal };
+        StaticReferenceManager.AllChests.Clear();
+        StaticReferenceManager.AllChests.Add(personal);
+        var state = new byte[EnvironmentPacketSize];
+        BitConverter.GetBytes(target.id).CopyTo(state, 8);
+        BitConverter.GetBytes(peer.netPos.x).CopyTo(state, 16);
+        BitConverter.GetBytes(peer.netPos.y).CopyTo(state, 20);
+        state[24] = 5; // EnvironmentTriggered
+        state[25] = EnvironmentTrap;
+        state[EnvironmentFlipDirectionOffset] = ChestLockBreakTrapAction;
+        bool applied = false;
+        Check(!TryReplayChestStateTrapPrefix(client, state, ref applied), "break-lock handled by chest replay");
+        Console.WriteLine("Before spawn: applied={0}, private sealed={1}", applied, personal.IsSealed);
+        bool deferred = !applied && !personal.IsSealed && !personal.IsLockBroken;
+        target.IsLocked = true;
+        StaticReferenceManager.AllChests.Add(target);
+        applied = false;
+        Check(!TryReplayChestStateTrapPrefix(client, state, ref applied), "retry handled by chest replay");
+        Console.WriteLine("After spawn: applied={0}, target sealed={1}", applied, target.IsSealed);
+        Check(unlocked && peer.environmentLedger.StatusOf(1) == EnvironmentAckApplied, "host unlocks newly registered chest");
+        Check(deferred && applied && target.IsSealed && target.IsLockBroken && !personal.IsSealed,
+            "retry breaks only the newly registered shared lock");
+        Check(!client.environmentState.replayingTrap, "replay scope restored");
+
+        var rainbow = new Chest { id = 23, ChestIdentifier = Chest.SpecialChestIdentifier.SECRET_RAINBOW };
+        rainbow.transform.position = new Vector2(42.5f, 1);
+        StaticReferenceManager.AllChests.Remove(target);
+        StaticReferenceManager.AllChests.Add(rainbow);
+        applied = false;
+        state[EnvironmentFlipDirectionOffset] = ChestSecretRainbowRevealTrapAction;
+        Check(!TryReplayChestStateTrapPrefix(client, state, ref applied) && applied && rainbow.revealed,
+            "dynamic secret rainbow accepts a half-cell offset");
+        candidates = new Chest[] { target };
+        Check(FindChestByTrapIdOrPosition(target.id, peer.netPos) == target,
+            "sleeping exact ID wins over a live positional fallback");
+        Check(FindChestByTrapIdOrPosition(rainbow.id, peer.netPos) == rainbow,
+            "live exact ID wins over a closer cached chest");
+        StaticReferenceManager.AllChests.Clear();
     }
 
     sealed class CharmRun

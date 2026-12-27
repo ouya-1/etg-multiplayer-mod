@@ -67,11 +67,30 @@ namespace EtgMultiplayer {
             EtgMultiplayerPlugin a=new EtgMultiplayerPlugin(), b=new EtgMultiplayerPlugin();
             StatueTrailOwner owner=StatueTrailFlow.GetOwner(a.statueTrailOwners,7,new AIActor(),new BossStatueController());
             Check(owner==StatueTrailFlow.GetOwner(a.statueTrailOwners,7,owner.actor,owner.statue),"stable owner");
-            Check(owner!=StatueTrailFlow.GetOwner(a.statueTrailOwners,7,new AIActor(),owner.statue),"reused owner id");
+            StatueTrailOwner first = owner;
+            owner = StatueTrailFlow.GetOwner(a.statueTrailOwners, 7, new AIActor(), new BossStatueController());
+            Check(owner != null && owner != first, "reused owner id");
+            for (int id = 1; id <= StatueTrailWire.MaxOwners; id++) {
+                if (id != 7) StatueTrailFlow.GetOwner(a.statueTrailOwners, id, new AIActor(), new BossStatueController());
+            }
+            Check(a.statueTrailOwners.Count == StatueTrailWire.MaxOwners
+                && StatueTrailFlow.GetOwner(a.statueTrailOwners, 7, owner.actor, owner.statue) == owner,
+                "full table retains the same actor");
+            Check(StatueTrailFlow.GetOwner(a.statueTrailOwners, StatueTrailWire.MaxOwners + 1,
+                new AIActor(), new BossStatueController()) == null, "full table rejects a new enemy id");
+            owner.level = 3;
+            owner.visibleAt = 10f;
+            AIActor newActor = new AIActor();
+            BossStatueController newStatue = new BossStatueController();
+            StatueTrailOwner rebound = StatueTrailFlow.GetOwner(a.statueTrailOwners, 7, newActor, newStatue);
+            Check(rebound != null && rebound != owner && rebound.actor == newActor && rebound.statue == newStatue,
+                "full table must rebind an existing enemy id to the new actor");
+            Check(a.statueTrailOwners.Count == StatueTrailWire.MaxOwners && a.statueTrailOwners[7] == rebound
+                && rebound.level == 0 && rebound.visibleAt == 0f, "replacement resets the old trail state in place");
             StatueTrailResources.Node[] nodes=new StatueTrailResources.Node[2];
             for(int i=0;i<2;i++) nodes[i]=new StatueTrailResources.Node {Id=(uint)(11+i),WorldPoints=new float[180],MaterialKey="authored",StartWidth=.2f,EndWidth=.1f,WidthMultiplier=1f,Enabled=true};
-            a.statueTrailSequence=4; owner.level=2;
-            StatueTrailWire.Frame frame=a.BuildStatueTrailFrame(7,owner,nodes,true);
+            a.statueTrailSequence=4; rebound.level=2;
+            StatueTrailWire.Frame frame=a.BuildStatueTrailFrame(7,rebound,nodes,true);
             Check(frame.Sequence==4 && frame.Level==2 && frame.Materials.Length==1 && frame.Trails[1].MaterialIndex==1,"frame binding");
             byte[][] p=StatueTrailWire.Encode(frame,ProtocolRevision);
             Check(p!=null && p.Length==2,"real multipart codec");
@@ -103,7 +122,30 @@ namespace EtgMultiplayer {
             GameObject replacement=v.staging=new GameObject();
             a.HandleStatueEye(corrupt[0]); a.ClearStatueTrailGlow();
             Check(replacement.dead && !replacement.line.enabled && replacement.line.positionCount==0 && a.statueTrailViews.Count==0 && a.statueTrailReplay.Count==0 && a.statueTrailOwners.Count==0 && a.statueTrailPending.Count==0 && a.statueTrailTailState.statueTrailEpoch==1,"clear retires pending, replay, owners and live renderer");
+            a.statueTrailTailState.statueTrailAt = 4f;
+            a.ClearStatueTrailGlow();
+            Check(a.statueTrailTailState.statueTrailEpoch == 2 && a.statueTrailTailState.statueTrailAt == 0f
+                && a.statueTrailSequence == 4, "repeated clear resets timing and preserves sequence");
             Check(b.statueTrailTailState.statueTrailEpoch==0 && b.statueTrailReplay.Count==0,"two-instance isolation");
+
+            foreach (float delay in new float[] { 0.34f, 0.35f, 0.36f }) {
+                var client = new EtgMultiplayerPlugin();
+                Time.unscaledTime = 0f;
+                client.HandleStatueEye(p[1]);
+                Time.unscaledTime = 0.25f;
+                client.HandleStatueEye(p[1]); // A duplicate cannot extend the first chunk's lifetime.
+                Time.unscaledTime = delay;
+                client.HandleStatueEye(p[0]);
+                if (delay > 0.35f) {
+                    Check(client.statueTrailReplay.Count == 0 && client.statueTrailTailState.statueTrailReceived == 0,
+                        "late chunk completed an expired trail before cleanup");
+                    Time.unscaledTime = 0.6f;
+                    client.HandleStatueEye(p[1]);
+                }
+                Check(client.statueTrailReplay[7].Sequence == 4 && client.statueTrailReplay[7].At == Time.unscaledTime
+                    && client.statueTrailTailState.statueTrailReceived == 1 && client.statueTrailPending.Count == 0,
+                    "fresh pair must publish once at completion, delay=" + delay);
+            }
             return checks;
         }
     }

@@ -273,8 +273,9 @@ public static class W903Audit
             Need(rejected, "negative control missed: " + bad[i]);
         }
 
-        var cli = Method(roots[mod], "ParseArgs").DescendantNodes().OfType<IfStatementSyntax>()
-            .Single(x => Flat(x.Condition).Contains("\"-etgm-connect\"")).Statement;
+        var options = Method(roots[mod], "ParseArgs").DescendantNodes().OfType<IfStatementSyntax>();
+        var cli = options.Single(x => Flat(x.Condition).Contains("\"-etgm-connect\"")).WithElse(null);
+        var host = options.Single(x => Flat(x.Condition).Contains("\"-etgm-autohost\"")).WithElse(null);
         var draw = Method(roots[ui], "DrawPanel"); var edit = Expr(draw, "host." + Owner + ".SetAddress(");
         var drawBlock = (BlockSyntax)edit.Parent; var connect = drawBlock.Statements[drawBlock.Statements.IndexOf(edit) + 1];
         var native = Method(roots[menu], "CreateNativeNetworkMenu");
@@ -346,7 +347,7 @@ public static class W903Audit
             "\n" + Port(roots[corpse], "NetworkUiHost", "lobbyPanelInput", "ipField", "listenFailed", "JoinDirect", "ResolvingHost",
                 "MenuText", "panelOpen", "nativeRebindTarget", "coopRecoveryInteraction", "SyncNetworkPanelInputLock", "LogBoth") +
             "\n" + Port(roots[menu], "LobbyBoardPort", "lobbyPanelInput", "lobbyPanelState", "View", "networkMenuView", "TeamRoomOpen") +
-            "\nvoid Cli(string[] args, int i) " + cli +
+            "\nvoid Cli(string[] args, int i) { string a=args[i]; " + cli + "\n" + host + "\n}" +
             "\nvoid NativeAddress() {\n" + limit + "\n" + view + "\n}";
     }
 }
@@ -377,7 +378,11 @@ namespace EtgMultiplayer {
             calls++;
             if(host=="missing.example") throw new SocketException((int)SocketError.HostNotFound);
             if(host=="v6.example") return new[]{IPAddress.IPv6Loopback};
-            if(host!="play.example.org" && host!="123-456") throw new Exception("unexpected DNS query: "+host);
+            if(host=="any.example") return new[]{IPAddress.Any};
+            if(host=="group.example") return new[]{IPAddress.Broadcast, IPAddress.Parse("224.0.0.251")};
+            if(host=="mixed.example") return new[]{IPAddress.Any, IPAddress.Broadcast, IPAddress.Parse("239.255.255.250"),
+                IPAddress.Parse("192.0.2.44"), IPAddress.Parse("192.0.2.45")};
+            if(host!="play.example.org" && host!="123-456" && host!="0x1234.lan") throw new Exception("unexpected DNS query: "+host);
             return new[]{IPAddress.IPv6Loopback,IPAddress.Parse("192.0.2.44"),IPAddress.Parse("192.0.2.45")};
         }
     }
@@ -419,6 +424,7 @@ $fixture = @'
     struct PeerHandle { internal bool IsValid; }
     class Udp { internal bool valid=true; internal IPEndPoint last; internal PeerHandle HandleFor(IPEndPoint ep) { last=ep; return new PeerHandle{IsValid=valid}; } }
     class State {
+        internal Action EnableAutoHost;
         internal Action<string> mark;
         internal string error;
         internal void SetLinkError(string s) { error=s; mark("reject"); } internal void SetLink(LinkState v) { mark("cli"); }
@@ -447,6 +453,7 @@ $fixture = @'
     EtgMultiplayerPlugin() {
         lobbyPanelState.closing=CloseRuleDialog;
         connectionState.mark=sessionAuthority.mark=Mark;
+        sessionAuthority.EnableAutoHost=delegate { hosting=true; };
         multiplayerOptionsMenu.clearing=delegate { Check(lobbyPanelInput.WasEscapeConsumed(Time.frameCount),"rebind marks before closing"); modals++; };
     }
     void Mark(string what) { events.Add(what+"="+ipField); }
@@ -550,6 +557,17 @@ $fixture = @'
         Check(a.sessionAdmission.ClientTeamEntryGranted && !b.sessionAdmission.ClientTeamEntryGranted,"actual entry grant is per session");
         Check(a.lobbyPanelInput!=b.lobbyPanelInput && a.ipField=="127.0.0.1" && b.ipField=="127.0.0.1","per-instance default address");
         Check(a.lobbyPanelInput.WasEscapeConsumed(-1) && !a.lobbyPanelInput.WasEscapeConsumed(0) && b.lobbyPanelInput.WasEscapeConsumed(-1),"frame default -1, not zero");
+        foreach(string address in new[]{"192.0.2.3:3210", "play.example.org:3210"})
+        foreach(bool hostFirst in new[]{true, false}) {
+            var room=new EtgMultiplayerPlugin();
+            string[] args=hostFirst ? new[]{"-etgm-autohost", "-etgm-connect", address}
+                                    : new[]{"-etgm-connect", address, "-etgm-autohost"};
+            for(int i=0; i<args.Length; i++) room.Cli(args,i);
+            room.ApplyPendingConnectTarget();
+            Check(room.hosting && room.grantAtPeerInstall.Count==0 && room.udpTransport.last==null
+                && room.waiting==null && !room.events.Any(e=>e.StartsWith("cli=")),
+                "autohost must stay host-only: "+string.Join(" ",args)+" events="+string.Join(",",room.events));
+        }
         var startupIp=new EtgMultiplayerPlugin();
         startupIp.Cli(new[]{"-etgm-connect","invalid host"},0);
         startupIp.ApplyPendingConnectTarget();
@@ -646,19 +664,34 @@ $fixture = @'
     }
     static void CheckHostnames()
     {
+        foreach (string input in new[]{"0.0.0.0:7777", "255.255.255.255:7777", "224.0.0.251:7777", "239.255.255.250:7777"})
+        {
+            var current = new EtgMultiplayerPlugin();
+            current.hosting = true;
+            current.coopRecoveryInteraction.OpenNetworkPanel();
+            GUILayout.next = input;
+            GUILayout.click = true;
+            current.DrawPanel(0);
+            GUILayout.click = false;
+            Check(current.udpTransport.last == null && current.waiting == null && current.events.Single().StartsWith("reject="),
+                input + " replaced session: " + string.Join(",", current.events));
+        }
         foreach(string invalid in new[]{null,"",":7777","play.example.org:","play.example.org:0","play.example.org:65536",
             "play.example.org:abc","play.example.org:+80","play.example.org:80:81","https://play.example.org:7777",
             "bad host","bad..host","-123","123-","123-.456","123-456:0",
             "999.0.0.1:80","127.0.0.1:0","127.0.0.1:99999","::1","[::1]:7777","steam:76561198000000001"})
             Check(UdpConnectTarget.Parse(invalid,7777)==null,"invalid target: "+invalid);
         Check(UdpConnectTarget.Parse("127.0.0.1",7777).Endpoint.ToString()=="127.0.0.1:7777","IPv4 default port");
-        foreach (string input in new[]{"192.168.1:9000", "192.168", "7777"})
+        Check(UdpConnectTarget.Parse("10.0.0.255:9000",7777).Endpoint.ToString()=="10.0.0.255:9000", "last octet alone cannot identify a broadcast");
+        foreach (string input in new[]{"192.168.1:9000", "192.168", "7777", "0.0.0.0", "000.000.000.000:7777",
+            "255.255.255.255", "224.0.0.0", "239.255.255.255:9000",
+            "0xC0.168.001.010:9000", "0x7f.1", "0X7F000001"})
         {
             var incomplete = new EtgMultiplayerPlugin();
             incomplete.Cli(new[]{"-etgm-connect", input}, 0);
             incomplete.ApplyPendingConnectTarget();
             Check(incomplete.udpTransport.last == null && incomplete.waiting == null && incomplete.events.Count == 0
-                && incomplete.ipField == "127.0.0.1", "incomplete CLI address " + input + " became " + incomplete.udpTransport.last);
+                && incomplete.ipField == "127.0.0.1", "invalid CLI address " + input + " became " + incomplete.udpTransport.last);
         }
         var padded = new EtgMultiplayerPlugin();
         padded.Cli(new[]{"-etgm-connect","192.168.001.010:9000"},0);
@@ -669,15 +702,15 @@ $fixture = @'
         Check(UdpConnectTarget.Parse("192.168.001.0300",7777)==null, "out-of-range decimal must not fall back to octal");
         Check(UdpConnectTarget.Parse("play.example.org",0)==null,"invalid configured port");
         Check(UdpConnectTarget.Parse("play.example.org:1",0)!=null,"explicit port overrides default");
-        foreach (string input in new[]{"123-456", "123-456:9000"})
+        foreach (string input in new[]{"123-456", "123-456:9000", "0x1234.lan"})
         {
             var lan = new EtgMultiplayerPlugin();
             lan.Cli(new[]{"-etgm-connect", input}, 0);
             lan.ApplyPendingConnectTarget();
-            Check(lan.waiting != null && Dns.requested == "123-456" && lan.udpTransport.last == null,
+            Check(lan.waiting != null && Dns.requested == input.Split(':')[0] && lan.udpTransport.last == null,
                 "CLI must resolve " + input + " before binding, draft=" + lan.ipField + ", query=" + Dns.requested);
             Dns.lookup.SetResult(Dns.requested);
-            int port = input == "123-456" ? lan.cfgRemotePort.Value : 9000;
+            int port = input.EndsWith(":9000") ? 9000 : lan.cfgRemotePort.Value;
             Check(!lan.waiting.MoveNext() && lan.ipField == input && lan.udpTransport.last.ToString() == "192.0.2.44:" + port,
                 "CLI uses the first IPv4 and the selected port for " + input);
         }
@@ -731,7 +764,12 @@ $fixture = @'
         Check(!join.MoveNext() && menu.udpTransport.last.ToString()=="192.0.2.44:30020" && menu.ipField=="play.example.org"
             && menu.networkMenuView==NetworkMenuView.Connecting && menu.networkMenuJoinView.direct && menu.joinClock.ConnectStarted==10f,
             "menu uses configured port and starts handshake clock after resolution");
-        foreach(string host in new[]{"missing.example","v6.example","play.example.org"}) {
+        var mixed = UdpConnectTarget.Parse("mixed.example:9000", 7777);
+        var lookup = mixed.BeginLookup();
+        Dns.lookup.SetResult(Dns.requested);
+        mixed.FinishLookup(lookup);
+        Check(mixed.Endpoint.ToString() == "192.0.2.44:9000", "skip wildcard, broadcast and multicast before first usable IPv4");
+        foreach(string host in new[]{"missing.example","v6.example","any.example","group.example","play.example.org"}) {
             var rejected=new EtgMultiplayerPlugin();
             rejected.sessionAdmission.ObserveTeamEntryGrant(1);
             rejected.networkMenuView=NetworkMenuView.Join;

@@ -88,7 +88,8 @@ function LiveExtraction([string]$name,[string]$domain) {
     $hostNode=HostSlice $hostText $spec[2] $spec[3]
     $acceptedHost=HostSlice (FrozenText $ref $hp) $spec[2] $spec[3]
     $domainNode=Plugin $domain $spec[4]
-    if ($name -cne 'Meters') {
+    # StatueTrail 拼帧由实际收包测试覆盖，K4 继续验证实例隔离和清场。
+    if ($name -cnotin 'Meters','StatueTrail') {
         $acceptedDomain=FrozenText $ref $dp
         if ((Tokens ([CSharpSyntaxTree]::ParseText($domain,$options).GetRoot())) -cne (Tokens ([CSharpSyntaxTree]::ParseText($acceptedDomain,$options).GetRoot()))) {
             throw "Extracted service drift: $name ($dp)"

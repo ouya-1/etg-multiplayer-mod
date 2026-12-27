@@ -517,6 +517,7 @@ namespace EtgMultiplayer
             host.Back.Tooltip = connecting ? host.Text("Cancel", "取消连接") : host.Text("Back", "返回");
             host.Back.Text = host.Back.Tooltip;
             LobbyActionStyle(host.Back, ButtonKind.Quiet, "browser_back", true, true);
+            if (!choose) host.Back.IsEnabled = true;
 
             IpTab.IsVisible = menuTabRule.IsVisible = browser || choose;
             if (!IpTab.IsVisible) return;
@@ -524,9 +525,10 @@ namespace EtgMultiplayer
             LobbyPlace(host.Public, LobbyMetrics.LobbyMargin, 98, 192, LobbyMetrics.LobbyRow, s);
             LobbyPlace(host.Friends, LobbyMetrics.LobbyMargin + 200, 98, 192, LobbyMetrics.LobbyRow, s);
             LobbyPlace(IpTab, LobbyMetrics.LobbyMargin + 400, 98, 216, LobbyMetrics.LobbyRow, s);
-            SetLobbySegment(host.Public, browser && !host.FriendDirectory, host.Text("PUBLIC ROOMS", "公开房间"), true, true);
-            SetLobbySegment(host.Friends, browser && host.FriendDirectory, host.Text("FRIEND ROOMS", "好友房间"), true, true);
-            SetLobbySegment(IpTab, choose, host.Text("DIRECT / RESUME", "直连 / 续档"), true, true);
+            bool lobbyNavigationAvailable = !host.CreatingLobby;
+            SetLobbySegment(host.Public, browser && !host.FriendDirectory, host.Text("PUBLIC ROOMS", "公开房间"), lobbyNavigationAvailable, true);
+            SetLobbySegment(host.Friends, browser && host.FriendDirectory, host.Text("FRIEND ROOMS", "好友房间"), lobbyNavigationAvailable, true);
+            SetLobbySegment(IpTab, choose, host.Text("DIRECT / RESUME", "直连 / 续档"), lobbyNavigationAvailable, true);
         }
 
         internal void LayoutMenuPresentation()
@@ -609,10 +611,19 @@ namespace EtgMultiplayer
         {
             float x = LobbyMetrics.LobbyMargin * 2, width = page.LeftWidth - 2 * LobbyMetrics.LobbyMargin;
             float half = (width - LobbyMetrics.LobbyGap) / 2;
-            bool busy = create && host.CreatingLobby;
+            bool busy = host.CreatingLobby;
             host.MidRunJoin.IsVisible = choose || create;
             if (choose || create)
             {
+                // The failure reason outlives this page. Only replace the progress line from the pending request.
+                string createError = host.LobbyCreateError;
+                if (!string.IsNullOrEmpty(createError))
+                {
+                    dfLabel status = choose ? host.Status : host.SteamStatus;
+                    string pending = choose ? host.Text("Opening Steam + LAN room...", "正在创建 Steam + 局域网房间...")
+                        : host.Text("CREATING ROOM...", "正在创建房间…");
+                    if (status.Text == pending) status.Text = createError;
+                }
                 LobbyPlace(host.MidRunJoin, x, choose ? 238 : 342, half, LobbyMetrics.LobbyRow, s);
                 SetLobbyCheck(host.MidRunJoin, host.AllowsMidRunJoin ? CheckState.Checked : CheckState.Unchecked,
                     host.Text("Mid-run join", "允许中途加入"), !busy);
@@ -624,7 +635,14 @@ namespace EtgMultiplayer
             if (choose)
             {
                 menuFieldTitle.Text = host.Text("DIRECT / RESUME", "直连与续档");
-                host.Host.Text = host.Text("HOST ROOM", "创建房间");
+                bool chooseActionsAvailable = !host.CreatingLobby;
+                host.Host.IsEnabled = chooseActionsAvailable;
+                host.Join.IsEnabled = chooseActionsAvailable;
+                host.Reconnect.IsEnabled = chooseActionsAvailable;
+                host.ContinueHost.IsEnabled = chooseActionsAvailable;
+                host.Back.IsEnabled = chooseActionsAvailable;
+                host.Host.Text = host.CreatingLobby ? host.Text("CREATING", "创建中...")
+                    : host.Text("HOST ROOM", "创建房间");
                 host.Join.Text = host.Text("ID / ADDRESS", "房间号 / 地址加入");
                 LobbyPlace(host.Join, LobbyMetrics.LobbyMargin, page.FooterY, LobbyMetrics.LobbySecondaryWidth, LobbyMetrics.LobbyAction, s);
                 LobbyActionStyle(host.Join, ButtonKind.Secondary, "browser_join", true);

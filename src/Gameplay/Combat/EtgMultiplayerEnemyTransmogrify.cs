@@ -319,12 +319,13 @@ namespace EtgMultiplayer
             st.hittable = !st.clientTerminal && !sessionStarted;
             st.prev = st.net = position;
             st.createdAt = Time.unscaledTime;
+            st.lastPoseAt = st.createdAt;
             st.visible = true;
             BindEnemyState(newEntityId, st);
             missingEnemyIds.Remove(newEntityId);
             ApplyPendingEnemyStatus(newEntityId, st.actor);
             EnemyFormWire.Record pendingForm;
-            if (enemyFormState.Pending.TryTake(newEntityId, out pendingForm)) ApplyEnemyForm(st, pendingForm);
+            if (enemyFormState.Pending.TryTake(newEntityId, Time.unscaledTime, out pendingForm)) ApplyEnemyForm(st, pendingForm);
             ApplyPendingEnemyHealth(newEntityId, st.actor);
             ApplyPendingEnemyChildAnim(newEntityId, st.actor);
             ApplyPendingEnemyChildAnimation(newEntityId, st.actor);

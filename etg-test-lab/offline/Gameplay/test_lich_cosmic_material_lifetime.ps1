@@ -9,19 +9,24 @@ $static = [Reflection.BindingFlags]'Static,NonPublic'
 $packet = $plugin.GetMethod('Packet', $static)
 $receive = $plugin.GetMethod('HandleLichCosmic', $instance)
 $retire = $plugin.GetMethod('RestoreLichCosmic', $instance)
-$errors = @()
-foreach ($reactivate in $false, $true) {
+function New-LichClient {
     $client = [EtgMultiplayer.EtgMultiplayerPlugin]::new()
     $plugin.GetField('IsClient', $instance).SetValue($client, $true)
     $actor = $plugin.GetMethod('Actor', $static).Invoke($null, @($false))
     $enemy = [Activator]::CreateInstance($plugin.GetNestedType('EnemyState', [Reflection.BindingFlags]::NonPublic))
     $enemy.actor = $actor
     $plugin.GetField('enemyStates', $instance).GetValue($client).Add(5, $enemy)
+    return $client, $actor
+}
+
+$active = $packet.Invoke($null, @(5, [uint32]1, $true, 'stars', [byte]1))
+$errors = @()
+foreach ($reactivate in $false, $true) {
+    $client, $actor = New-LichClient
     $renderer = $actor.sprite.renderer
     $first = $renderer.sharedMaterial
     # A base shader can have neither clamp keyword set.
     $first.DisableKeyword('BRIGHTNESS_CLAMP_ON')
-    $active = $packet.Invoke($null, @(5, [uint32]1, $true, 'stars', [byte]1))
     $inactive = $packet.Invoke($null, @(5, [uint32]2, $false, '', [byte]0))
     $receive.Invoke($client, (,$active))
     $clone = $renderer.sharedMaterial
@@ -63,3 +68,42 @@ foreach ($reactivate in $false, $true) {
 }
 if ($errors.Count) { throw ($errors -join ', ') }
 'LICH-COSMIC-LIFETIME PASS: deactivation and retirement preserve material ownership and independent clamp keywords'
+
+$retry = $plugin.GetMethod('ApplyPendingLichCosmics', $instance)
+$refresh = $packet.Invoke($null, @(5, [uint32]2, $true, 'later', [byte]0))
+foreach ($tickFirst in $true, $false) {
+    foreach ($previouslyApplied in $false, $true) {
+        [UnityEngine.Time]::unscaledTime = 10
+        $client, $actor = New-LichClient
+        $state = $plugin.GetField('lichCosmicsState', $instance).GetValue($client)
+        $renderer = $actor.sprite.renderer
+        $original = $renderer.sharedMaterial
+        if ($previouslyApplied) { $receive.Invoke($client, (,$active)) }
+        $prior = $renderer.sharedMaterial
+        $receive.Invoke($client, (,$refresh))
+        [UnityEngine.Time]::unscaledTime = 24.5
+        $receive.Invoke($client, (,$refresh))
+        if ($state.pendingLichCosmics[5].pendingUntil -ne 25 -or $renderer.sharedMaterial -ne $prior) {
+            throw 'early refresh moved the deadline or replaced the material'
+        }
+
+        [UnityEngine.Time]::unscaledTime = 25
+        $texture = [UnityEngine.Texture]::new()
+        $texture.name = 'later'
+        $actor.intro.CosmicTex = $texture
+        if ($tickFirst) { $retry.Invoke($client, $null) }
+        $receive.Invoke($client, (,$refresh))
+        if (!$tickFirst) { $retry.Invoke($client, $null) }
+        $material = $renderer.sharedMaterial
+        if ($material.GetTexture('_EeveeTex') -ne $texture -or $state.pendingLichCosmics.Count -ne 0 -or
+            $state.lichCosmicReceived -ne 2 -or $state.lichCosmicApplied -ne (1 + [int]$previouslyApplied) -or
+            ($previouslyApplied -and $material -ne $prior)) {
+            $errors += "expiry refresh: tickFirst=$tickFirst previous=$previouslyApplied received=$($state.lichCosmicReceived) applied=$($state.lichCosmicApplied)"
+            continue
+        }
+        $retire.Invoke($client, @(5))
+        if ($renderer.sharedMaterial -ne $original -or $material.destroys -ne 1) { throw 'retry leaked its clone' }
+    }
+}
+if ($errors.Count) { throw ($errors -join ', ') }
+'LICH-COSMIC-RETRY PASS: equal refresh before/after expiry sweep, first application and owned material update'

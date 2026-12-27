@@ -42,12 +42,21 @@ $sleeping = Classes (Join-Path $world 'EtgMultiplayerSleepingEnvFinders.cs')
 $bridges += $sleeping.Members | Where-Object {
     $_.Identifier.ValueText -ceq 'FindSleepingSimpleSecretSwitchPostfix'
 } | ForEach-Object { $_.ToString() }
+$hooks = Classes (Join-Path $world 'EtgMultiplayerEnvironmentNativeHooks.cs')
+$bridges += $hooks.Members | Where-Object {
+    $_.Identifier.ValueText -cin 'InvisibleBridgeRegeneratePrefix','InvisibleBridgeRegeneratePostfix'
+} | ForEach-Object { $_.ToString() }
+$requests = Classes (Join-Path $world 'EtgMultiplayerEnvironmentRequests.cs')
+$bridges += $requests.Members | Where-Object {
+    $_.Identifier.ValueText -ceq 'ComputeInvisibleBridgeSeed'
+} | ForEach-Object { $_.ToString() }
 $fixture = @'
 using System;
 using System.Collections.Generic;
 using Dungeonator;
 using UnityEngine;
 using UnityEngine.SceneManagement;
+using Random = UnityEngine.Random;
 
 namespace UnityEngine.SceneManagement {
     public class Scene {
@@ -58,8 +67,18 @@ namespace UnityEngine.SceneManagement {
     }
 }
 namespace UnityEngine {
+    public static class Random {
+        public struct State { public int Cursor; }
+        public static State state;
+        public static void InitState(int seed) { state.Cursor = seed; }
+    }
+    public enum VectorConversions { Floor }
+    public struct IntVector2 { public int x, y; }
     public struct Vector2 {
         public float x, y;
+        public IntVector2 IntXY(VectorConversions mode) {
+            return new IntVector2 { x = (int)Math.Floor(x), y = (int)Math.Floor(y) };
+        }
         public float sqrMagnitude { get { return x*x + y*y; } }
         public static Vector2 operator -(Vector2 a, Vector2 b) { return new Vector2 { x = a.x-b.x, y = a.y-b.y }; }
     }
@@ -156,6 +175,11 @@ namespace EtgMultiplayer {
         }
         readonly ReplayState environmentState = new ReplayState();
         bool IsClient, hosting, sessionStarted;
+        class Floor { public int seed; }
+        Floor currentFloorDescriptor;
+        int sessionSeedCache, sessionEpoch;
+        const byte EnvironmentTrap = 6;
+        static int EnvironmentId(byte kind, Component item) { return item.Id; }
         static Transform woken;
         static Component ResolveHiddenFloorRoom(Component item, Dungeon dungeon) { return item; }
         void WakeHiddenFloorRoom(Component room, Transform target) { woken = target; }
@@ -202,6 +226,25 @@ namespace EtgMultiplayer {
             sleeping.scene = new Scene { Valid = false };
             Check(LookupSwitch(target.Id, at) == null && woken == null, "invalid scene and distant switch excluded");
             Check(root.Scans == 1, "switch lookups reuse the floor scan");
+        }
+        static void CheckBridgeRandom(bool inSession, bool client, int before) {
+            var bridge = new InvisibleBridgeMaker { Id = 81 };
+            bridge.transform.position = new Vector2 { x = 4.5f, y = 9 };
+            Instance = new EtgMultiplayerPlugin {
+                sessionStarted = inSession, IsClient = client, hosting = inSession && !client,
+                currentFloorDescriptor = new Floor { seed = 123 }
+            };
+            Instance.environmentState.invisibleBridgeGeneration[bridge.Id] = 7;
+            Random.InitState(before);
+            Random.State saved;
+            InvisibleBridgeRegeneratePrefix(bridge, out saved);
+            int start = inSession ? TrapAndFuseRules.ComputeInvisibleBridgeSeed(123, 4, 9, 7) : before;
+            Check(Random.state.Cursor == start, "only multiplayer seeds the bridge");
+            // Stand in for the native RegenerateBridge draw for the starting row.
+            Random.state.Cursor++;
+            InvisibleBridgeRegeneratePostfix(saved);
+            Check(Random.state.Cursor == (inSession ? before : before + 1), String.Format(
+                "bridge RNG after draw: session={0}, cursor={1}", inSession, Random.state.Cursor));
         }
         static bool ReplayBridge(int id, Vector2 at, int generation) {
             var found = FindInvisibleBridge(id, at);
@@ -379,6 +422,9 @@ namespace EtgMultiplayer {
             CheckTrapLookup();
             CheckSimpleSwitch(true);
             CheckSimpleSwitch(false);
+            CheckBridgeRandom(true, false, 17);
+            CheckBridgeRandom(true, true, 89);
+            CheckBridgeRandom(false, false, 42);
             CheckBridgeReplay();
             CheckJailReplay();
             Console.WriteLine("PASS T3-P3-W9-07: {0} C#5 cache/entry checks; offline", checks);
@@ -386,4 +432,5 @@ namespace EtgMultiplayer {
     }
 }
 '@
-Invoke-P2Fixture $fixture @($cacheFile, $scenesFile, $trapFile) 'EtgMultiplayer.EtgMultiplayerPlugin'
+$rulesFile = Join-Path $world 'EtgMultiplayerTrapAndFuseRules.cs'
+Invoke-P2Fixture $fixture @($cacheFile, $scenesFile, $trapFile, $rulesFile) 'EtgMultiplayer.EtgMultiplayerPlugin'

@@ -1220,7 +1220,7 @@ namespace EtgMultiplayer
             // 否则那条记录在接收端会被丢掉，稳态状态就永远不显示（`EtgMultiplayerEnemyStatus.cs`）。
             ApplyPendingEnemyStatus(id, st.actor);
             EnemyFormWire.Record pendingForm;
-            if (enemyFormState.Pending.TryTake(id, out pendingForm)) ApplyEnemyForm(st, pendingForm);
+            if (enemyFormState.Pending.TryTake(id, Time.unscaledTime, out pendingForm)) ApplyEnemyForm(st, pendingForm);
             // #240：血量读数可能比定义先到（新实体的定义晚一个往返）——建出镜像的这一刻落上去，
             // 否则这一具会一直停在 prefab 的满血值上（实测 B 端 key=33 恒 90/90 的成因之一）。
             ApplyPendingEnemyHealth(id, st.actor);
@@ -1654,6 +1654,9 @@ namespace EtgMultiplayer
                     RememberDeadEnemyGuid(removeIds[i], removed.guid);
                 RemoveEnemyState(removeIds[i]);
                 hostEnemyChildAnimCandidates.Remove(removeIds[i]);
+                enemyStatusState.LastSent.Remove(removeIds[i]);
+                enemyFormState.LastSent.Remove(removeIds[i]);
+                enemyFormState.Skipped.Remove(removeIds[i]);
                 lichCosmicsState.lichCosmics.Remove(removeIds[i]);
                 RemoveHostBossCandidate(removeIds[i]);
             }
@@ -2154,7 +2157,10 @@ namespace EtgMultiplayer
             PendingEnemyPose pose;
             if (!pendingEnemyPoses.TryGetValue(id, out pose)) return false;
             bool applied = false;
-            if (!state.hasSampleSeq || IsEnemySampleNewer(pose.seq, state.sampleSeq))
+            // 建体可能落在两次缓存清理之间，按回放时刻判断待定姿态是否仍有效。
+            if (Time.unscaledTime - pose.receivedAt > PendingEnemyPoseSeconds)
+                enemyPoseExpiries++;
+            else if (!state.hasSampleSeq || IsEnemySampleNewer(pose.seq, state.sampleSeq))
             {
                 state.lastPacket = pose.receivedAt;
                 state.flip = pose.flip;
@@ -2391,8 +2397,15 @@ namespace EtgMultiplayer
             pendingTransmogrifiedIds.Remove(id);
             pendingEnemySpawnAt.Remove(id);
             pendingEnemyPoses.Remove(id);
+            // 仅永久退场释放血量记录。超时解绑后同一 ID 重建仍要拒绝旧包、恢复镜像。
             enemyHealthState.enemyHealthPending.Remove(id);
+            enemyHealthState.enemyHealthSeqSeen.Remove(id);
+            enemyHealthState.enemyHealthMirrored.Remove(id);
+            enemyHealthState.enemyHealthLogAt.Remove(id);
             enemyFormState.Pending.Remove(id);
+            enemyFormState.SeqSeen.Remove(id);
+            enemyStatusPending.Remove(id);
+            enemyStatusSequenceSeen.Remove(id);
         }
 
         private void HandleEnemyRemove(byte[] data)

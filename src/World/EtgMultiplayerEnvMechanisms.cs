@@ -433,6 +433,9 @@ namespace EtgMultiplayer
             {
                 return;
             }
+            // Network playback ends at the visual deadline without calling ExplodeInSadness.
+            EnvironmentState replay = plugin.environmentState.lightingClientChest;
+            if (replay != null && replay.fuseChest == __instance) return;
             plugin.clientChestFuseTimedOut.Remove(__instance.GetInstanceID());
             __result = plugin.ObserveClientChestFuse(__instance, __result);
         }
@@ -464,7 +467,14 @@ namespace EtgMultiplayer
                 __instance.SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
                 return false;
             }
-            Chest chest = FindChestByTrapIdOrPosition(id, position);
+            // A carried chest may already be gone, and a new one may postdate the floor snapshot.
+            Chest chest = null;
+            foreach (Chest candidate in StaticReferenceManager.AllChests)
+            {
+                if (candidate == null || EnvironmentId(EnvironmentTrap, candidate) != id) continue;
+                chest = candidate;
+                break;
+            }
             if (chest == null)
             {
                 __instance.ReplyEnvironmentTerminalState(id, txn, source);

@@ -232,24 +232,6 @@ namespace EtgMultiplayer
             enemyHealthState.enemyHealthScratchIds.Clear();
         }
 
-        private static void PruneEnemyHealthClientMaps(HealthPort port)
-        {
-            HealthState enemyHealthState = port.State;
-            enemyHealthState.enemyHealthScratchIds.Clear();
-            foreach (KeyValuePair<int, uint> kv in enemyHealthState.enemyHealthSeqSeen)
-                if (!port.ContainsEnemy(kv.Key)) enemyHealthState.enemyHealthScratchIds.Add(kv.Key);
-            for (int i = 0; i < enemyHealthState.enemyHealthScratchIds.Count; i++) enemyHealthState.enemyHealthSeqSeen.Remove(enemyHealthState.enemyHealthScratchIds[i]);
-            enemyHealthState.enemyHealthScratchIds.Clear();
-            foreach (KeyValuePair<int, EnemyHealthLast> kv in enemyHealthState.enemyHealthMirrored)
-                if (!port.ContainsEnemy(kv.Key)) enemyHealthState.enemyHealthScratchIds.Add(kv.Key);
-            for (int i = 0; i < enemyHealthState.enemyHealthScratchIds.Count; i++) enemyHealthState.enemyHealthMirrored.Remove(enemyHealthState.enemyHealthScratchIds[i]);
-            enemyHealthState.enemyHealthScratchIds.Clear();
-            foreach (KeyValuePair<int, float> kv in enemyHealthState.enemyHealthLogAt)
-                if (!port.ContainsEnemy(kv.Key)) enemyHealthState.enemyHealthScratchIds.Add(kv.Key);
-            for (int i = 0; i < enemyHealthState.enemyHealthScratchIds.Count; i++) enemyHealthState.enemyHealthLogAt.Remove(enemyHealthState.enemyHealthScratchIds[i]);
-            enemyHealthState.enemyHealthScratchIds.Clear();
-        }
-
         // 接收端：按**实例级线上 id**落写。找不到这一具（定义还没到）就先存起来。
         internal static void Receive(HealthPort port, byte[] data)
         {
@@ -285,43 +267,47 @@ namespace EtgMultiplayer
         private static void DeferEnemyHealth(HealthState enemyHealthState, int id, byte mode, float current, float max, uint seq)
         {
             PendingEnemyHealth existing;
-            if (enemyHealthState.enemyHealthPending.TryGetValue(id, out existing)
-                && !HealthPort.IsNewer(seq, existing.seq)) return;
-            if (!enemyHealthState.enemyHealthPending.ContainsKey(id) && enemyHealthState.enemyHealthPending.Count >= EnemyHealthPendingMax)
+            bool queued = enemyHealthState.enemyHealthPending.TryGetValue(id, out existing);
+            if (queued && !HealthPort.IsNewer(seq, existing.seq)) return;
+            float now = Time.unscaledTime;
+            if (queued && now >= existing.until) enemyHealthState.enemyHealthDeferredExpired++;
+            if (!queued && enemyHealthState.enemyHealthPending.Count >= EnemyHealthPendingMax)
             {
-                enemyHealthState.enemyHealthDeferredExpired++;
-                return;
+                ExpirePending(enemyHealthState, now);
+                if (enemyHealthState.enemyHealthPending.Count >= EnemyHealthPendingMax)
+                {
+                    enemyHealthState.enemyHealthDeferredExpired++;
+                    return;
+                }
             }
             PendingEnemyHealth pending = new PendingEnemyHealth();
             pending.current = current;
             pending.max = max;
             pending.seq = seq;
             pending.mode = mode;
-            pending.until = Time.unscaledTime + EnemyHealthPendingSeconds;
+            pending.until = now + EnemyHealthPendingSeconds;
             enemyHealthState.enemyHealthPending[id] = pending;
             enemyHealthState.enemyHealthDeferred++;
         }
 
-        // `HandleEnemySpawn` 建出镜像之后立刻调用：把等着的那条读数落上去（通常就是 src=spawn 那条）。
+        // 建体时优先写入新到的读数。同层重建若没有可用的新读数，恢复上次已接受的血量。
         internal static void ApplyPending(HealthPort port, int id, AIActor actor)
         {
             HealthState enemyHealthState = port.State;
             if (actor == null) return;
             PendingEnemyHealth pending;
-            if (!enemyHealthState.enemyHealthPending.TryGetValue(id, out pending)) return;
-            enemyHealthState.enemyHealthPending.Remove(id);
-            if (Time.unscaledTime >= pending.until)
+            if (enemyHealthState.enemyHealthPending.TryGetValue(id, out pending))
             {
+                enemyHealthState.enemyHealthPending.Remove(id);
+                if (Time.unscaledTime < pending.until)
+                {
+                    if (ApplyEnemyHealth(port, id, actor, pending.mode, pending.current, pending.max, pending.seq, onBind: true))
+                        enemyHealthState.enemyHealthDeferredApplied++;
+                    return;
+                }
                 enemyHealthState.enemyHealthDeferredExpired++;
-                return;
             }
-            if (actor.healthHaver == null)
-            {
-                enemyHealthState.enemyHealthMissing++;
-                return;
-            }
-            ApplyEnemyHealth(port, id, actor, pending.mode, pending.current, pending.max, pending.seq);
-            enemyHealthState.enemyHealthDeferredApplied++;
+            Reapply(port, id, actor);
         }
 
         internal static void TickPending(HealthPort port, float dt)
@@ -331,20 +317,19 @@ namespace EtgMultiplayer
             if (enemyHealthState.enemyHealthPendingTimer < 0.5f) return;
             enemyHealthState.enemyHealthPendingTimer = 0f;
             if (enemyHealthState.enemyHealthPending.Count > 0)
+                ExpirePending(enemyHealthState, Time.unscaledTime);
+        }
+
+        private static void ExpirePending(HealthState enemyHealthState, float now)
+        {
+            enemyHealthState.enemyHealthPendingScratch.Clear();
+            foreach (KeyValuePair<int, PendingEnemyHealth> kv in enemyHealthState.enemyHealthPending)
+                if (now >= kv.Value.until) enemyHealthState.enemyHealthPendingScratch.Add(kv.Key);
+            for (int i = 0; i < enemyHealthState.enemyHealthPendingScratch.Count; i++)
             {
-                enemyHealthState.enemyHealthPendingScratch.Clear();
-                foreach (KeyValuePair<int, PendingEnemyHealth> kv in enemyHealthState.enemyHealthPending)
-                    if (Time.unscaledTime >= kv.Value.until) enemyHealthState.enemyHealthPendingScratch.Add(kv.Key);
-                for (int i = 0; i < enemyHealthState.enemyHealthPendingScratch.Count; i++)
-                {
-                    enemyHealthState.enemyHealthPending.Remove(enemyHealthState.enemyHealthPendingScratch[i]);
-                    enemyHealthState.enemyHealthDeferredExpired++;
-                }
+                enemyHealthState.enemyHealthPending.Remove(enemyHealthState.enemyHealthPendingScratch[i]);
+                enemyHealthState.enemyHealthDeferredExpired++;
             }
-            if (enemyHealthState.enemyHealthSeqSeen.Count > port.EnemyCount + 32
-                || enemyHealthState.enemyHealthMirrored.Count > port.EnemyCount + 32
-                || enemyHealthState.enemyHealthLogAt.Count > port.EnemyCount + 32)
-                PruneEnemyHealthClientMaps(port);
         }
 
         // 同一个原生入口（`EtgMultiplayerBosses.cs:426-427`）：**先上限、再当前值**。
@@ -370,31 +355,33 @@ namespace EtgMultiplayer
             }
         }
 
-        private static void ApplyEnemyHealth(HealthPort port, int id, AIActor actor, byte mode, float current, float max, uint seq)
+        private static bool ApplyEnemyHealth(HealthPort port, int id, AIActor actor, byte mode, float current, float max, uint seq,
+            bool onBind = false)
         {
             HealthState enemyHealthState = port.State;
-            if (actor == null) return;
+            if (actor == null) return false;
             HealthHaver health = actor.healthHaver;
             if (health == null)
             {
                 enemyHealthState.enemyHealthMissing++;
-                return;
+                return false;
             }
             uint seen;
             if (enemyHealthState.enemyHealthSeqSeen.TryGetValue(id, out seen) && !HealthPort.IsNewer(seq, seen))
             {
                 enemyHealthState.enemyHealthStale++;
-                return;
+                if (onBind) Reapply(port, id, actor);
+                return false;
             }
             if (!EnemyHealthWire.Finite(current) || !EnemyHealthWire.Finite(max)
                 || current < 0f || max < 0f)
             {
                 enemyHealthState.enemyHealthFailed++;
-                return;
+                return false;
             }
             float beforeCurrent = health.GetCurrentHealth();
             float beforeMax = health.GetMaxHealth();
-            if (!WriteEnemyHealth(port, health, current, max, id)) return;
+            if (!WriteEnemyHealth(port, health, current, max, id)) return false;
             enemyHealthState.enemyHealthSeqSeen[id] = seq;
             EnemyHealthLast mirror;
             if (!enemyHealthState.enemyHealthMirrored.TryGetValue(id, out mirror))
@@ -409,8 +396,8 @@ namespace EtgMultiplayer
             bool changed = beforeCurrent != current || beforeMax != max;
             // 每个 key 第一次拿到主机读数时也记一行（否则"这一具根本没有读数"和"读数没变"分不开）。
             bool first = enemyHealthState.enemyHealthLoggedOnce.Add(id);
-            if (!changed && !first) return;
-            LogEnemyHealthClient(port, id, mode, current, health);
+            if (changed || first) LogEnemyHealthClient(port, id, mode, current, health);
+            return true;
         }
 
         // 本端还有第二处会改敌人的**上限**：Jammed 重放里的 `AIActor.BecomeBlackPhantom`

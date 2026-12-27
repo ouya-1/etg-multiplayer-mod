@@ -11,8 +11,16 @@ namespace EtgMultiplayer
         internal bool TryStartListen(int basePort, bool explicitPort, out int boundPort,
             out SocketError lastError, out string log)
         {
-            // Explicit ports are a connection contract; only configured ports may fall back.
             udpTransport = new UdpTransport();
+            if (basePort < 1 || basePort > 65535)
+            {
+                boundPort = 0;
+                lastError = SocketError.InvalidArgument;
+                log = "Invalid Network.ListenPort " + basePort + " (expected 1-65535)";
+                return false;
+            }
+
+            // Explicit ports are a connection contract; only configured ports may fall back.
             return udpTransport.TryBind(basePort, explicitPort ? 1 : 8, out boundPort, out lastError, out log);
         }
 

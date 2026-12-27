@@ -53,7 +53,9 @@ namespace EtgMultiplayer
             public short additionalHeightBoost;
             public uint hostFrame;
             public uint hostUtcMs;
-            public float expiresAt; // Client pending queue only; not on the wire.
+            // Client-local timing, not serialized.
+            public int receivedFrame;
+            public float expiresAt;
         }
 
         private const int ShardPrefabFlatClusterCacheCap = 256;
@@ -302,11 +304,11 @@ namespace EtgMultiplayer
             if (owner == null) return -1;
             AIActor actor = ShardOwnerActor(owner);
             if (actor == null || actor.gameObject == null) return -1;
-            int instance = actor.gameObject.GetInstanceID();
-            ushort wireId;
-            if (shardDeathWireIds.TryGetValue(instance, out wireId)) return wireId;
+            // OnDeath 可早于本次死亡登记，复用的实例号此时仍指向上一具身体。
             int resolved = EnemyIdForActor(actor);
-            return resolved >= 0 && resolved <= UInt16.MaxValue ? resolved : -1;
+            if (resolved >= 0 && resolved <= UInt16.MaxValue) return resolved;
+            ushort wireId;
+            return shardDeathWireIds.TryGetValue(actor.gameObject.GetInstanceID(), out wireId) ? wireId : -1;
         }
 
         public static void ShardSpawnPrefix(SpawnShardsOnDeath __instance)
@@ -437,6 +439,14 @@ namespace EtgMultiplayer
             objectIndex = 0;
             if (owner.shardClusters == null || clusterOffset < 0) return false;
             string debrisName = debris.gameObject.name;
+            // 只去掉 Unity 的 (Clone) 和其后的池编号；预制体名本身也可能以数字结尾。
+            const string clone = "(Clone)";
+            int suffixEnd = debrisName.Length;
+            while (suffixEnd > 0 && debrisName[suffixEnd - 1] >= '0' && debrisName[suffixEnd - 1] <= '9')
+                suffixEnd--;
+            int nameLength = debrisName.Length;
+            if (suffixEnd >= clone.Length && string.CompareOrdinal(debrisName, suffixEnd - clone.Length, clone, 0, clone.Length) == 0)
+                nameLength = suffixEnd - clone.Length;
             for (int c = 0; c < owner.shardClusters.Length; c++)
             {
                 ShardCluster cluster = owner.shardClusters[c];
@@ -447,8 +457,8 @@ namespace EtgMultiplayer
                 {
                     DebrisObject prefab = cluster.clusterObjects[o];
                     if (prefab == null || prefab.gameObject == null) continue;
-                    if (!String.Equals(prefab.gameObject.name + "(Clone)", debrisName, StringComparison.Ordinal)
-                        && !debrisName.StartsWith(prefab.gameObject.name, StringComparison.Ordinal)) continue;
+                    string prefabName = prefab.gameObject.name;
+                    if (prefabName.Length != nameLength || !debrisName.StartsWith(prefabName, StringComparison.Ordinal)) continue;
                     if (o > Byte.MaxValue) continue;
                     clusterIndex = (byte)flatCluster;
                     objectIndex = (byte)o;
@@ -497,6 +507,7 @@ namespace EtgMultiplayer
                     continue;
                 }
                 shardRecordsReceived++;
+                record.receivedFrame = Time.frameCount;
                 bool shardReplayed = ReplayShardRecord(record);
                 if (CanTraceShard())
                     ShardTrace("rx id=" + record.id + " guid=" + ShardGuidFor(record.id)
@@ -505,14 +516,18 @@ namespace EtgMultiplayer
                         + " pending=" + (shardReplayed ? 0 : 1) + " tc=" + ShardClock());
                 if (!shardReplayed)
                 {
-                    if (enemyShardFxState.shardBurstPending.Count >= EnemyShardBurstPendingMax)
+                    List<EnemyShardBurstRecord> pending = enemyShardFxState.shardBurstPending;
+                    float now = Time.unscaledTime;
+                    if (pending.Count >= EnemyShardBurstPendingMax)
                     {
+                        // 同一寿命、按到达顺序追加。满表时丢弃已超时的队首，否则丢弃新记录。
                         shardDropped++;
-                        continue;
+                        if (now <= pending[0].expiresAt) continue;
+                        pending.RemoveAt(0);
                     }
                     // The queue owns this decoded record until replay or expiry.
-                    record.expiresAt = Time.unscaledTime + 6f;
-                    enemyShardFxState.shardBurstPending.Add(record);
+                    record.expiresAt = now + 6f;
+                    pending.Add(record);
                     enemyShardFxState.shardBurstScratch = new EnemyShardBurstRecord();
                 }
             }
@@ -528,7 +543,6 @@ namespace EtgMultiplayer
         private bool ReplayShardRecord(EnemyShardBurstRecord record, bool countMissing)
         {
             int miss = countMissing ? 1 : 0;
-            int replayStartFrame = Time.frameCount;
             AIActor prefab = ShardPrefabFor(record.id);
             if (prefab == null)
             {
@@ -568,10 +582,9 @@ namespace EtgMultiplayer
                 return false;
             }
             float height = record.height / EnemyDeathDropWire.HeightUnits;
-            float angular = cluster.rotationMultiplier > 0f ? cluster.rotationMultiplier : 1f;
-            debris.Trigger(force, height, angular);
+            debris.Trigger(force, height, cluster.rotationMultiplier);
             debris.additionalHeightBoost = record.additionalHeightBoost / EnemyDeathDropWire.HeightUnits;
-            int replayDelayFrames = Time.frameCount - replayStartFrame;
+            int replayDelayFrames = Time.frameCount - record.receivedFrame;
             if (replayDelayFrames > enemyShardFxState.shardReplayFrameMax) enemyShardFxState.shardReplayFrameMax = replayDelayFrames;
             shardReplays++;
             return true;

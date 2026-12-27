@@ -425,37 +425,44 @@ namespace EtgMultiplayer
                 // Keep the native prefab, but never advance its gameplay countdown on a network replay.
                 EnvironmentState state = plugin.environmentState.lightingClientChest;
                 if (state != null && state.fuseChest == __instance)
-                    __result = PlayClientChestFuse(state, __instance.extantFuse);
+                    __result = plugin.PlayClientChestFuse(state, __instance.extantFuse);
             }
             else if (!IsNpcPersonalReward(__instance))
                 __result = plugin.ObserveHostChestFuse(__instance, __result);
         }
 
-        private static System.Collections.IEnumerator PlayClientChestFuse(EnvironmentState state, ChestFuseController fuse)
+        private System.Collections.IEnumerator PlayClientChestFuse(EnvironmentState state, ChestFuseController fuse)
         {
             Chest chest = state.fuseChest;
-            float length = 0f;
-            foreach (tk2dTiledSprite segment in fuse.fuseSegmentsInOrderOfAppearance)
-                length += segment.dimensions.x;
-            float previousEnd = float.PositiveInfinity;
+            bool extinguishRequested = false;
+            // Cache the full prefab length before a late first frame hides spent segments.
+            fuse.CalcLength();
             while (state.ledger != null && chest != null && !chest.IsBroken && !chest.IsOpen
                 && !chest.PreventFuse && fuse != null && chest.extantFuse == fuse)
             {
                 float remaining = state.fuseEndsAt - BraveTime.ScaledTimeSinceStartup;
                 float progress = Mathf.Clamp01(1f - remaining / ChestFuseDuration);
-                fuse.SetFuseCompletion(progress);
-                if (previousEnd != state.fuseEndsAt)
+                // Native playback returns the last segment it resizes, so clear the tail first.
+                float left = (1f - progress) * fuse.totalLength;
+                foreach (tk2dTiledSprite segment in fuse.fuseSegmentsInOrderOfAppearance)
                 {
-                    // Native playback shortens segments gradually. A seek can skip whole trailing segments.
-                    float left = (1f - progress) * length;
-                    foreach (tk2dTiledSprite segment in fuse.fuseSegmentsInOrderOfAppearance)
-                    {
-                        if (left <= 0f) segment.dimensions = segment.dimensions.WithX(0f);
-                        else left -= segment.dimensions.x;
-                    }
-                    previousEnd = state.fuseEndsAt;
+                    float width = segment.dimensions.x;
+                    if (left <= 0f && width > 0f) segment.dimensions = segment.dimensions.WithX(0f);
+                    left -= width;
                 }
+                Vector2? spark = fuse.SetFuseCompletion(progress);
                 if (remaining <= 0f) yield break;
+                if (!extinguishRequested && spark.HasValue)
+                {
+                    IntVector2 cell = (spark.Value / DeadlyDeadlyGoopManager.GOOP_GRID_SIZE).ToIntVector2(VectorConversions.Floor);
+                    DeadlyDeadlyGoopManager goop;
+                    if (DeadlyDeadlyGoopManager.allGoopPositionMap.TryGetValue(cell, out goop) && !goop.goopDefinition.CanBeIgnited)
+                    {
+                        // A local replica can sit across a half-cell boundary from the host's ignition.
+                        int trapId = ComputeEnvironmentId(EnvironmentTrap, state.position);
+                        extinguishRequested = SendCustomEnvironmentTrapRequest(trapId, state.position, ChestFuseExtinguishTrapAction);
+                    }
+                }
                 yield return null;
             }
         }
@@ -473,11 +480,17 @@ namespace EtgMultiplayer
                 EnvironmentState state;
                 if (id > 0 && environmentState.environmentStates.TryGetValue(id, out state)
                     && state.lastStatus == EnvironmentChestFuseLit)
-                {
-                    if (chest.IsBroken) { state.destroyed = true; state.lastStatus = EnvironmentBroken; }
-                    else state.lastStatus = EnvironmentOpened;
-                }
+                    FinishHostChestFuse(state, chest.IsBroken);
             }
+        }
+
+        private static void FinishHostChestFuse(EnvironmentState state, bool broken)
+        {
+            // The next snapshot must supersede the ignition already held by clients.
+            state.revision++;
+            if (state.revision == 0) state.revision = 1;
+            if (broken) state.destroyed = true;
+            state.lastStatus = broken ? EnvironmentBroken : EnvironmentOpened;
         }
 
         public static void ChestForceKillFusePrefix(Chest __instance, out bool __state)
@@ -993,7 +1006,8 @@ namespace EtgMultiplayer
 
         public static void InvisibleBridgeRegeneratePostfix(UnityEngine.Random.State __state)
         {
-            UnityEngine.Random.state = __state;
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin != null && plugin.sessionStarted) UnityEngine.Random.state = __state;
         }
 
         public static bool InvisibleBridgeDamagedPrefix(InvisibleBridgeMaker __instance, PlayerController __0)

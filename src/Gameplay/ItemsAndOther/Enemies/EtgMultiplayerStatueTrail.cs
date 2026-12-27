@@ -32,11 +32,11 @@ namespace EtgMultiplayer
         internal static Owner GetOwner(Dictionary<int, Owner> owners, int id, AIActor actor, BossStatueController statue)
         {
             Owner owner;
-            if (!owners.TryGetValue(id, out owner) || owner.actor != actor)
-            {
-                if (owners.Count >= StatueTrailWire.MaxOwners) return null;
-                owners[id] = owner = new Owner { actor = actor, statue = statue };
-            }
+            bool known = owners.TryGetValue(id, out owner);
+            if (known && owner.actor == actor) return owner;
+            if (!known && owners.Count >= StatueTrailWire.MaxOwners) return null;
+            owner = new Owner { actor = actor, statue = statue };
+            owners[id] = owner;
             return owner;
         }
 
@@ -135,8 +135,10 @@ namespace EtgMultiplayer
             else if (replay.Count >= StatueTrailWire.MaxOwners) return null;
             int total = BitConverter.ToUInt16(packet, 6);
             Assembler assembler;
+            // 收包早于本帧清理。首片已过期时，从当前分片重新拼帧。
             if (!pending.TryGetValue(part.Enemy, out assembler)
-                || BossChildrenWire.IsNewer(part.Sequence, assembler.sequence))
+                || BossChildrenWire.IsNewer(part.Sequence, assembler.sequence)
+                || !StatueTrailWire.Fresh(assembler.startedAt, now))
             {
                 if (assembler == null && pending.Count >= StatueTrailWire.MaxOwners) return null;
                 pending[part.Enemy] = assembler = new Assembler {

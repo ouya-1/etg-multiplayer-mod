@@ -28,22 +28,22 @@ namespace EtgMultiplayer
             }
             else if (pending.Count >= Capacity)
             {
-                return false;
+                Expire(now);
+                if (pending.Count >= Capacity) return false;
             }
 
             pending[record.id] = new PendingRecord { record = record, receivedAt = now };
             return true;
         }
 
-        internal bool TryTake(int id, out EnemyFormWire.Record record)
+        internal bool TryTake(int id, float now, out EnemyFormWire.Record record)
         {
+            record = default(EnemyFormWire.Record);
             PendingRecord current;
-            if (!pending.TryGetValue(id, out current))
-            {
-                record = default(EnemyFormWire.Record);
-                return false;
-            }
+            if (!pending.TryGetValue(id, out current)) return false;
             pending.Remove(id);
+            // A transmogrify packet can create the replica before this frame's expiry sweep.
+            if (now - current.receivedAt >= Lifetime) return false;
             record = current.record;
             return true;
         }

@@ -95,6 +95,7 @@ public class EtgMultiplayerPlugin {
         public bool replayingEnvironment = false;
         public uint terminalAudience = 3;
         public int environmentRequestsApplied;
+        public Dictionary<int,int> chestIdAliases = new Dictionary<int,int>();
         public Dictionary<int,EnvironmentState> environmentStates = new Dictionary<int,EnvironmentState>();
     }
     static EtgMultiplayerPlugin Instance;
@@ -118,6 +119,7 @@ public class EtgMultiplayerPlugin {
     }
     bool IsExcludedMajorBreakable(MajorBreakable item) { throw new Exception(); }
     bool IsChestCarrySourceTerminal(int id) { throw new Exception(); }
+    int ResolveChestIdAlias(int id) { throw new Exception(); }
     byte OpenChestForClient(int id, Vector2 pos, bool paid, int slot, uint txn, PeerHandle source, out int alias, out ChestRejectReason reason) { throw new Exception(); }
     byte ReplyEnvironmentTerminalState(int id, uint txn, PeerHandle peer) { throw new Exception(); }
     byte ApplyEnvironmentFlipRequest(byte[] packet, int id, int slot, uint txn, PeerHandle peer) { throw new Exception(); }

@@ -68,7 +68,7 @@ public static class SteamBoardAudit2667
         var files=Directory.GetFiles(src,"*.cs",SearchOption.AllDirectories); ClassDeclarationSyntax core=null,panel=null,menu=null,session=null,join=null,navigation=null;
         FieldDeclarationSyntax holder=null; int copies=0, arrayWrites=0, scalarWrites=0;
         MethodDeclarationSyntax preview=null, layoutBoard=null;
-        ClassDeclarationSyntax udpTarget=null;
+        ClassDeclarationSyntax udpTarget=null, panelInput=null;
         EnumDeclarationSyntax origin=null;
         NamespaceDeclarationSyntax metrics=null;
         ClassDeclarationSyntax roster=null, chrome=null, roomText=null;
@@ -82,6 +82,7 @@ public static class SteamBoardAudit2667
                     case "LobbyChromePresentation": chrome=type; break;
                     case "SteamRoomText": roomText=type; break;
                     case "UdpConnectTarget": udpTarget=type; break;
+                    case "LobbyPanelInputSessionCore": panelInput=type; break;
                 }
             }
             var c=cs.SingleOrDefault(x=>x.Identifier.ValueText==Owner);
@@ -154,16 +155,15 @@ public static class SteamBoardAudit2667
         var entry=panel.SyntaxTree.GetRoot().DescendantNodes().OfType<StructDeclarationSyntax>().Single(node=>node.Identifier.ValueText=="LobbyBoardEntry");
         var member=session.SyntaxTree.GetRoot().DescendantNodes().OfType<StructDeclarationSyntax>().Single(node=>node.Identifier.ValueText=="SteamRosterMember");
         return metrics+"\nnamespace EtgMultiplayer {\nclass SteamLobbySession {"+cap+"\n"+M(session,"SanitizeDisplayName")+"}\n"+
-            udpTarget+"\n"+origin+"\n"+entry+"\n"+member+"\n"+core+"\n"+navigation+"\n"+(peerJoin?join.ToString():"")+
+            udpTarget+"\n"+panelInput+"\n"+origin+"\n"+entry+"\n"+member+"\n"+core+"\n"+navigation+"\n"+(peerJoin?join.ToString():"")+
             "\nstatic class SteamRoster {\n"+string.Join("\n",roster.Members.OfType<FieldDeclarationSyntax>()
                 .Where(f=>f.Declaration.Variables.Any(v=>v.Identifier.ValueText=="UnknownName" || v.Identifier.ValueText=="MaxNameLength")))+"\n"+
             Methods(roster,"CleanName","FitDisplayWidth","DisplayWidth")+"}\n"+
             "static class SteamRoomText {"+Methods(roomText,"Clean")+"}\n"+
             "\npublic class SteamBoardProjection2667 {\n"+string.Join("\n",boardFields)+"\n"+
             layoutBoard.ToString().Replace("UnityEngine.Vector2","Vector2").Replace("internal void LayoutBoard","private void LayoutBoard")+"\n"+
-            Methods(panel,"ClientHostAddress")+"\n"+
             M(chrome,"FitLobbyLabel")+"\n"+holder+"\n"+(peerJoin?"":join.ToString())+"\n"+BoardFixture(build.ToString().Replace("internal void EnsureSteamBoardControls(LobbyBoardPort boardPort)","private void EnsureSteamBoardControls()"))+"\n"+clear+
-            "\n"+preview+"\n"+M(panel,"TickSteamBoardPage")+"\n"+M(panel,"LayoutSteamBoard")+"\n"+M(panel,"BoardSubtitle")+"\n"+M(panel,"UpdateSteamBoardSlots");
+            "\n"+preview+"\n"+M(panel,"HideSteamBoardControls")+"\n"+M(panel,"TickSteamBoardPage")+"\n"+M(panel,"LayoutSteamBoard")+"\n"+M(panel,"BoardSubtitle")+"\n"+M(panel,"UpdateSteamBoardSlots");
     }
 }
 '@
@@ -184,6 +184,9 @@ class dfLabel : Widget {
     public TextAlignment TextAlignment; public dfVerticalAlignment VerticalAlignment;
     public string Tooltip; public float TextScale=1f; public float Width { get { return Size.x; } }
     public FontStub Font=new FontStub();
+    public Rect ScreenBounds;
+    public Rect GetScreenRect(){return ScreenBounds;}
+    public float GetAutosizeWidth(){return Text.Length*10f*TextScale;}
 }
 class FontStub {
     public bool IsValid=true;
@@ -203,12 +206,27 @@ class dfButton : Widget { public Action Click; }
 class MainMenuFoyerController {}
 class dfPanel { public object gameObject {get {return this;}} public T AddControl<T>() where T:new(){return new T();} }
 struct Vector2 { public float x,y; public Vector2(float width,float height){x=width;y=height;} }
-struct Vector3 { public Vector3(float left,float top,float depth){} }
-struct Rect { public Rect(float left,float top,float width,float height){} }
+struct Vector3 {
+    public float x,y;
+    public Vector3(float left,float top,float depth){x=left;y=top;}
+}
+struct Rect {
+    readonly float x,y,w,h;
+    public Rect(float left,float top,float width,float height){x=left;y=top;w=width;h=height;}
+    public bool Contains(Vector2 point){return point.x>=x && point.x<x+w && point.y>=y && point.y<y+h;}
+}
+static class dfGUIManager {
+    public static dfPanel Modal;
+    public static dfPanel GetModalControl(){return Modal;}
+}
 enum TextAlignment {Center,Left} enum dfVerticalAlignment {Middle}
 enum LobbyButtonKind {Danger,Secondary} enum LobbyCheckState {Pending,Checked,Unchecked}
 enum KeyCode {None,F7,F8}
-static class Input { public static KeyCode pressed; public static bool GetKeyDown(KeyCode key){return key==pressed;} }
+static class Input {
+    public static Vector3 mousePosition;
+    public static KeyCode pressed;
+    public static bool GetKeyDown(KeyCode key){return key==pressed;}
+}
 static class Screen { public const int height=720; }
 static class Mathf {
     public static int Max(int left,int right){return Math.Max(left,right);}
@@ -220,6 +238,15 @@ static class FoyerLobbyRules { public static bool FriendlyGoopDamageAllowed(int 
 class Texture2D { public static readonly object whiteTexture=new object(); }
 class UiTheme { public const int Border=1,SurfaceRaised=2,Sky=3,Brass=4,Surface=5,Line=6,Backdrop=7; public static int WithAlpha(int color,float alpha){return color;} }
 class LobbyFrame { public bool HasValue=true; public dfTextureSprite Fill=new dfTextureSprite(); }
+class Dns {
+    public static IAsyncResult BeginGetHostAddresses(string host, AsyncCallback callback, object state) {
+        return System.Threading.Tasks.Task.FromResult(host);
+    }
+    public static IPAddress[] EndGetHostAddresses(IAsyncResult result) {
+        string host=((System.Threading.Tasks.Task<string>)result).Result;
+        return new[]{IPAddress.Parse(host=="other-server" ? "192.0.2.45" : "192.0.2.44")};
+    }
+}
 class ClipboardBridge {
     public static string Text;
     public static bool Fail;
@@ -233,7 +260,7 @@ class Time { public static float unscaledTime=1; }
 namespace UnityEngine { class Object { public static void Destroy(object o){} } }
 '@
 $fixture = @'
-    class State { public SteamBoardProjection2667 Presentation; public LobbyFrame[] steamBoardCards; public dfTextureSprite[] steamBoardSlotStrip,steamBoardChipBg; public dfLabel[] steamBoardChipText; public float lanCopyFeedbackUntil; public bool steamBoardUsingFallback; }
+    class State { public SteamBoardProjection2667 Presentation; public LobbyFrame[] steamBoardCards; public dfTextureSprite[] steamBoardSlotStrip,steamBoardChipBg; public dfLabel[] steamBoardChipText; public float lanCopyFeedbackUntil; public bool steamBoardUsingFallback; public dfPanel ruleDialog; }
     class Peer { public IPEndPoint endpoint; }
     readonly Peer manualPeer=new Peer();
     SteamBoardProjection2667 owner { get { return this; } }
@@ -242,7 +269,7 @@ $fixture = @'
     class Chrome { public void ClearForRebuild(){} }
     class Tail {public object networkInputMaterial;}
     class Steam {public string CurrentLobbyId="0";}
-    enum NetworkMenuView {Steam}
+    enum NetworkMenuView {Steam,Choose,SteamCreate}
     State lobbyPanelState=new State();
     Tail menuTailState=new Tail(); Chrome browserControls=new Chrome(),lobbyChrome=new Chrome(); Steam steamLobby=new Steam();
     readonly NetworkMenuJoinViewCore networkMenuJoinView=new NetworkMenuJoinViewCore();
@@ -250,7 +277,9 @@ $fixture = @'
     int foyerLanIndex { get { return foyerLobbySelection.LanIndex; } }
     dfPanel networkMenu; object networkSteamRoomNameInput,networkSteamRoomRows;
     dfButton networkLanCopyButton,networkLanSwitchButton;
-    bool IsClient,SteamHasLobby; NetworkMenuView networkMenuView; string ipField="";
+    bool IsClient,SteamHasLobby; NetworkMenuView networkMenuView;
+    readonly LobbyPanelInputSessionCore lobbyPanelInput=new LobbyPanelInputSessionCore();
+    string ipField { get { return lobbyPanelInput.Address; } }
     List<string> foyerLanAddresses=new List<string>(); int boundPort; float steamBoardCopyFeedbackUntil;
     static readonly string[] buffers={"steamBoardSlotBg","steamBoardSlotIcon","steamBoardSlotName","steamBoardSlotRole"};
     const BindingFlags Pri=BindingFlags.Instance|BindingFlags.NonPublic;
@@ -277,14 +306,18 @@ $fixture = @'
     void ScanFoyerLanAddresses(){if(foyerLanScanned)return; foyerLanScanned=true;foyerLanAddresses.AddRange(new[]{"lan-a","lan-b"});}
     void EnsureSteamBoardControls(LobbyBoardPort port){port.EnsureSteamBoardControls();}
     void TickRuleCard(LobbyBoardPort port){} void LayoutRuleCard(LobbyBoardPort port,float width,float height,float scale){}
+    void CloseRuleDialog(LobbyBoardPort port,bool apply){} void ShowRuleCard(LobbyBoardPort port,bool visible){}
     string TeamRoomNoticeText(){return "";} bool LobbyAdmissionsClear(){return true;}
     bool SteamIsHostSide(){return hosting;} bool SteamVisibilityChangeAvailable(){return true;}
     void SetVisibilitySegments(bool enabled){} void SetLobbyCheck(dfButton button,LobbyCheckState state,string text,bool enabled){}
     void LobbyActionStyle(dfButton button,LobbyButtonKind kind,string icon){} Texture2D LobbySprite(string icon,bool browser){return null;}
-    static void LobbyPlace(Widget widget,float left,float top,float width,float height,float scale){}
+    static void LobbyPlace(Widget widget,float left,float top,float width,float height,float scale){
+        widget.Size=new Vector2(width*scale,height*scale);
+    }
     static void LobbyPlaceRaw(Widget widget,float left,float top,float width,float height){}
     static void LobbyPlaceFrame(LobbyFrame frame,float left,float top,float width,float height,float scale){}
-    static void LobbyHeading(dfLabel label,int pixels){} static void LobbyLabelStyle(dfLabel label,int pixels){}
+    static void LobbyHeading(dfLabel label,int pixels){label.TextScale=pixels/16f;}
+    static void LobbyLabelStyle(dfLabel label,int pixels){}
     static int SlotColor(int slot){return slot;} static float LobbyLine(float scale){return scale;}
     static void LobbyFrameColors(LobbyFrame frame,int edge,int fill){}
     static string MenuText(string english,string chinese){return english;}
@@ -333,11 +366,38 @@ $fixture = @'
         TickSteamBoardPage(this);
         LayoutBoard(new LobbyLayout(1280,720),1280,new Vector2(1280,720),1);
     }
-    void GuestAddressCases(){
-        hosting=false;IsClient=true;SteamHasLobby=false;
-        var joined=UdpConnectTarget.Parse("192.168.1.42",9000);
+    void CheckLeaveConfirmation(string action){
+        teamLeaveConfirmUntil=Time.unscaledTime+3f;
+        TickSteamBoardPage(this);
+        Check(networkSteamJoinButton.Text=="CONFIRM LEAVE",action+" confirmation armed");
+        Time.unscaledTime=teamLeaveConfirmUntil;
+        TickSteamBoardPage(this);
+        Check(networkSteamJoinButton.Text=="CONFIRM LEAVE",action+" at inclusive deadline: "+networkSteamJoinButton.Text);
+        Time.unscaledTime+=0.25f;
+        TickSteamBoardPage(this);
+        Check(networkSteamJoinButton.Text==action,action+" after expiry");
+    }
+    void ReopenHostBoard(string roomId){
+        foyerLanScanned=false;
+        foyerLanAddresses.Clear();
+        foyerLobbySelection.ResetLanSelection();
+        networkMenuView=NetworkMenuView.Choose;
+        HideSteamBoardControls(this);
+        Time.unscaledTime+=1f;
+        steamLobby.CurrentLobbyId=roomId;
+        SteamHasLobby=roomId.Length>0;
+        networkMenuView=NetworkMenuView.Steam;
+    }
+    UdpConnectTarget JoinLan(string text, int port){
+        var joined=UdpConnectTarget.Parse(text,port);
+        if(joined.Endpoint==null) joined.FinishLookup(joined.BeginLookup());
         manualPeer.endpoint=joined.Endpoint;
-        ipField=joined.Text;
+        lobbyPanelInput.SetAddress(joined.Text);
+        hosting=false;IsClient=true;SteamHasLobby=false;
+        return joined;
+    }
+    void GuestAddressCases(){
+        var joined=JoinLan("192.168.1.42",9000);
         TickAndLayout();
         networkSteamCopyButton.Click();
         var shared=UdpConnectTarget.Parse(ClipboardBridge.Text,7777);
@@ -345,17 +405,42 @@ $fixture = @'
         Check(ipField=="192.168.1.42","copy preserves input");
         Refresh(KeyCode.None,"HOST 192.168.1.42:9000  0/4","OPEN SEAT",true);
         Check(networkSteamCopyButton.Text=="COPIED","guest feedback for complete target");
-        ipField="play.example.org";
+        foreach(string draft in new[]{"192.168.1.65:8001","","  other-server  "}){
+            lobbyPanelInput.SetAddress(draft);
+            TickAndLayout();
+            Check(networkSteamCopyButton.IsEnabled,"guest copy reachable");
+            string feedback=networkSteamCopyButton.Text;
+            ClipboardBridge.Text="before click";
+            networkSteamCopyButton.Click();
+            Check(ClipboardBridge.Text=="192.168.1.42:9000" && networkSteamStatus.Text=="HOST 192.168.1.42:9000  0/4"
+                && feedback=="COPIED" && ipField==draft,
+                "peer="+manualPeer.endpoint+" draft=["+ipField+"] status="+networkSteamStatus.Text+" feedback="+feedback+" copied="+ClipboardBridge.Text);
+        }
+        JoinLan("play.example.org",9000);
         Refresh(KeyCode.None,"HOST play.example.org:9000  0/4","OPEN SEAT",true);
         Check(networkSteamCopyButton.Text=="COPY ADDRESS","host change resets guest feedback");
+        var received=new IPEndPoint(IPAddress.Parse("192.0.2.44"),9000);
+        var handles=new Dictionary<IPEndPoint,int>{{manualPeer.endpoint,1}};
+        Check(handles[received]==1 && received.Equals(manualPeer.endpoint) && manualPeer.endpoint.ToString()==received.ToString(),
+            "UDP replies and recovery use the resolved IPv4 and port");
         networkSteamCopyButton.Click();
         Check(ClipboardBridge.Text=="play.example.org:9000" && ipField=="play.example.org","keep hostname and input");
-        manualPeer.endpoint=new IPEndPoint(joined.Endpoint.Address,3210);
+        JoinLan("play.example.org",3210);
         Refresh(KeyCode.None,"HOST play.example.org:3210  0/4","OPEN SEAT",true);
         Check(networkSteamCopyButton.Text=="COPY ADDRESS" && ClipboardBridge.Text=="play.example.org:9000","changed port retires feedback only");
-        ipField="play.example.org:03210";
+        JoinLan("play.example.org:03210",7777);
+        TickAndLayout();
         networkSteamCopyButton.Click();
         Check(ClipboardBridge.Text==ipField && ipField=="play.example.org:03210","preserve explicit port once");
+        lobbyPanelInput.SetAddress("other-server");
+        TickAndLayout();
+        ClipboardBridge.Text="";
+        networkSteamCopyButton.Click();
+        Check(ClipboardBridge.Text=="play.example.org:03210" && ipField=="other-server","keep submitted hostname after edit");
+        manualPeer.endpoint=received;
+        Refresh(KeyCode.None,"HOST 192.0.2.44:9000  0/4","OPEN SEAT",true);
+        networkSteamCopyButton.Click();
+        Check(ClipboardBridge.Text==received.ToString(),"plain UDP endpoint uses its actual address");
     }
     void RosterCases(){
         hosting=SteamHasLobby=UsesUdpTransport=cfgDebugFakeJoin.Value=true;
@@ -371,14 +456,16 @@ $fixture = @'
         Refresh(KeyCode.None,"LAN --:1234  0/4 · Mid-Run:OFF","OPEN SEAT",true);
         Check(!hybridLanEnabled && !networkSteamCopyButton.IsEnabled,
             "no local IPv4: hybrid LAN enabled="+hybridLanEnabled+", LAN host enabled="+networkSteamCopyButton.IsEnabled);
-        hosting=false;IsClient=true;ipField="server";
+        JoinLan("server",7777);
         TickAndLayout();
         Check(networkSteamCopyButton.IsEnabled,"guest uses the host address without a local IPv4");
         networkSteamCopyButton.Click();
-        Check(ClipboardBridge.Text=="server","guest copies the remote host");
+        Check(ClipboardBridge.Text=="server:7777","guest copies the remote host");
+        CheckLeaveConfirmation("LEAVE TEAM");
         hosting=true;IsClient=false;
         TickAndLayout();
         Check(!networkSteamCopyButton.IsEnabled,"host still has no local address");
+        CheckLeaveConfirmation("DISBAND TEAM");
         foyerLanScanned=false;
         TickAndLayout();
         Check(networkSteamCopyButton.IsEnabled,"LAN host copy available after address discovery");
@@ -437,6 +524,30 @@ $fixture = @'
         steamLobby.CurrentLobbyId="42";
         TickAndLayout();
         Check(networkSteamCopyButton.Text=="COPY ROOM ID", "old feedback does not return when rejoining");
+        networkLanSwitchButton.Click();
+        TickAndLayout();
+        networkLanCopyButton.Click();
+        TickAndLayout();
+        Check(ClipboardBridge.Text=="lan-b:1234" && networkLanCopyButton.Text=="LAN COPIED", "second NIC copied before disband");
+        ReopenHostBoard("44");
+        Refresh(KeyCode.None,"Steam+LAN · Room 44 · lan-a:1234  1/4 · Mid-Run:OFF","OPEN SEAT",true);
+        Check(ClipboardBridge.Text=="lan-b:1234" && networkLanCopyButton.Text=="COPY LAN IP",
+            "reopened hybrid: "+networkSteamStatus.Text+" / "+ClipboardBridge.Text+" / "+networkLanCopyButton.Text);
+        networkLanCopyButton.Click();
+        TickAndLayout();
+        Check(ClipboardBridge.Text=="lan-a:1234" && networkLanCopyButton.Text=="LAN COPIED", "new room copies its own NIC");
+        ReopenHostBoard("");
+        TickAndLayout();
+        networkSteamCopyButton.Click();
+        TickAndLayout();
+        Check(networkSteamCopyButton.Text=="COPIED", "LAN host copied before disband");
+        ReopenHostBoard("");
+        foyerLanScanned=true;
+        foyerLanAddresses.Add("lan-b");
+        Refresh(KeyCode.None,"LAN lan-b:1234  0/4 · Mid-Run:OFF","OPEN SEAT",true);
+        Check(ClipboardBridge.Text=="lan-a:1234" && networkSteamCopyButton.Text=="COPY ADDRESS",
+            "reopened LAN: "+networkSteamStatus.Text+" / "+ClipboardBridge.Text+" / "+networkSteamCopyButton.Text);
+        ReopenHostBoard("42");
         UsesUdpTransport=false;allowMidRunJoin=true;
         Refresh(KeyCode.F7,"ROOM 42  2/4 · Mid-Run:ON","PLAYER",true);
         cfgDebugFakeJoin.Value=false;
@@ -470,19 +581,19 @@ $fixture = @'
         networkSteamCopyButton.Click();
         Refresh(KeyCode.None,"LAN lan-b:1234  0/4 · Mid-Run:ON","OPEN SEAT",true);
         Check(ClipboardBridge.Text=="lan-b:1234" && networkSteamCopyButton.Text=="COPIED", "copy on newly selected NIC");
-        hosting=false;IsClient=true;ipField="server";
+        JoinLan("server",7777);
         rows=new[]{new LobbyBoardEntry{Present=true,Host=true,Origin=PeerTransportOrigin.Steam},
             new LobbyBoardEntry{Present=true,Name="Guest",Reconnecting=true,Origin=PeerTransportOrigin.Lan}};
-        Refresh(KeyCode.None,"HOST server  2/4","PLAYER · LAN · RECONNECTING",true);
+        Refresh(KeyCode.None,"HOST server:7777  2/4","PLAYER · LAN · RECONNECTING",true);
         Check(ClipboardBridge.Text=="lan-b:1234" && networkSteamCopyButton.Text=="COPY ADDRESS",
             "host-to-guest kept old copy feedback: "+networkSteamStatus.Text+" / "+ClipboardBridge.Text+" / "+networkSteamCopyButton.Text);
         networkSteamCopyButton.Click();
         TickAndLayout();
-        Check(ClipboardBridge.Text=="server" && networkSteamCopyButton.Text=="COPIED", "guest copied current host address");
-        ipField="other-server";
-        Refresh(KeyCode.None,"HOST other-server  2/4","PLAYER · LAN · RECONNECTING",true);
-        Check(ClipboardBridge.Text=="server" && networkSteamCopyButton.Text=="COPY ADDRESS", "guest changed hosts");
-        ipField="server";
+        Check(ClipboardBridge.Text=="server:7777" && networkSteamCopyButton.Text=="COPIED", "guest copied current host address");
+        JoinLan("other-server",7777);
+        Refresh(KeyCode.None,"HOST other-server:7777  2/4","PLAYER · LAN · RECONNECTING",true);
+        Check(ClipboardBridge.Text=="server:7777" && networkSteamCopyButton.Text=="COPY ADDRESS", "guest changed hosts");
+        JoinLan("server",7777);
         TickAndLayout();
         Check(networkSteamCopyButton.Text=="COPY ADDRESS", "returning to the previous host must not revive feedback");
         Check(lobbyPanelState.steamBoardChipText[1].IsVisible && steamBoardCache.NameAt(1).Text=="Guest","held card");
@@ -490,23 +601,51 @@ $fixture = @'
         rows[0].Name=prefix+"A";
         rows[1].Name=prefix+"B";
         rows[1].Reconnecting=false;
-        Refresh(KeyCode.None,"HOST server  2/4","PLAYER · LAN",true);
+        Refresh(KeyCode.None,"HOST server:7777  2/4","PLAYER · LAN",true);
         dfLabel first=steamBoardCache.NameAt(0), second=steamBoardCache.NameAt(1);
         Check(first.Text==rows[0].Name && second.Text==rows[1].Name,"wide seats lost distinct suffixes: "+first.Text+" / "+second.Text);
         rows[1].Reconnecting=true;
-        Refresh(KeyCode.None,"HOST server  2/4","PLAYER · LAN · RECONNECTING",true);
+        Refresh(KeyCode.None,"HOST server:7777  2/4","PLAYER · LAN · RECONNECTING",true);
         Check(second.Text.EndsWith("...") && second.Text.Length*10<=second.Width && second.Tooltip==rows[1].Name,
             "rejoin chip reduces available width but keeps full nickname in tooltip");
+        dfGUIManager.Modal=networkMenu;
+        second.ScreenBounds=new Rect(930,270,242,32);
+        Input.mousePosition=new Vector3(950,Screen.height-280,0);
+        TickAndLayout();
+        Check(menuGateCaption.Text==rows[1].Name,"hovered clipped name missing from squad heading: "+menuGateCaption.Text);
+        Check(!second.IsInteractive && !second.CanFocus && lobbyPanelState.steamBoardChipText[1].IsVisible,
+            "hover must preserve focus and the rejoin chip");
+        rows[1].Name=prefix+"AAAAAA";
+        TickAndLayout();
+        Check(menuGateCaption.Text==rows[1].Name && menuGateCaption.GetAutosizeWidth()<=menuGateCaption.Width,
+            "renamed occupant must fit the heading under a stationary pointer");
+        dfGUIManager.Modal=new dfPanel();
+        TickAndLayout();
+        Check(menuGateCaption.Text=="SQUAD","modal must suppress hover behind it");
+        dfGUIManager.Modal=networkMenu;
+        Input.mousePosition=new Vector3(1180,Screen.height-280,0);
+        TickAndLayout();
+        Check(menuGateCaption.Text=="SQUAD","pointer left the name");
+        Input.mousePosition=new Vector3(950,Screen.height-280,0);
+        rows[1].Name="Guest";
+        TickAndLayout();
+        Check(menuGateCaption.Text=="SQUAD","fully visible name must leave the heading alone");
+        rows[1].Name=prefix+"B";
+        TickAndLayout();
+        Check(menuGateCaption.Text==rows[1].Name,"pointer reentered the clipped name");
         rows=new[]{rows[0],default(LobbyBoardEntry),new LobbyBoardEntry{Present=true,Self=true,Name="Local",Origin=PeerTransportOrigin.Steam}};
-        Refresh(KeyCode.None,"HOST server  2/4","OPEN SEAT",false);
+        Refresh(KeyCode.None,"HOST server:7777  2/4","OPEN SEAT",false);
+        Check(menuGateCaption.Text=="SQUAD","departure must clear the hovered nickname");
+        dfGUIManager.Modal=null;
+        Input.mousePosition=new Vector3();
         Check(!lobbyPanelState.steamBoardChipText[1].IsVisible && steamBoardCache.RoleAt(2).Text=="PLAYER · YOU · Steam","standalone layout replaces held card");
         rows=null;
-        Refresh(KeyCode.None,"HOST server  0/4","OPEN SEAT",false);
+        Refresh(KeyCode.None,"HOST server:7777  0/4","OPEN SEAT",false);
         Check(steamBoardCache.RoleAt(2).Text=="OPEN SEAT","standalone layout clears old roster");
         networkSteamCopyButton.Click();
         hosting=true;IsClient=false;
         TickAndLayout();
-        Check(ClipboardBridge.Text=="server" && networkSteamCopyButton.Text=="COPY ADDRESS", "guest-to-host resets feedback on the same NIC");
+        Check(ClipboardBridge.Text=="server:7777" && networkSteamCopyButton.Text=="COPY ADDRESS", "guest-to-host resets feedback on the same NIC");
     }
     public static int Run(){
         var a=new SteamBoardProjection2667(); var b=new SteamBoardProjection2667(); a.Empty(false);b.Empty(false);

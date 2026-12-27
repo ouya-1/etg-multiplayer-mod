@@ -18,7 +18,7 @@ $codec = foreach ($method in 'WriteUInt16(System.Byte[],System.Int32,System.UInt
 $owner = 'EtgMultiplayer.EtgMultiplayerPlugin'
 $apply = Source "M:$owner.ApplyEnemyChildRecord(EtgMultiplayer.EnemyChildAnimatorWire.Record)"
 $render = $apply.IndexOf('EnemyChildEntity entity = EnemyChildEntityFor(')
-$receive = $apply.Substring(0, $render) + 'presented.Add(actor); return true; }'
+$receive = $apply.Substring(0, $render) + 'presented.Add(actor); sequences.Add(record.seq); return true; }'
 Add-Type -CompilerOptions '/langversion:5' -TypeDefinition @"
 using System;
 using System.Collections.Generic;
@@ -45,12 +45,14 @@ public class ChildPendingProbe {
         public readonly List<ushort> enemyChildStale = new List<ushort>();
         public readonly Dictionary<ushort,EnemyChildEntity> enemyChildEntities = new Dictionary<ushort,EnemyChildEntity>();
         public int enemyChildReceived, enemyChildRejected, enemyChildPendingExpired, enemyChildQueuedPending, enemyChildPendingOverflow;
+        public int enemyChildStaleSeq = 0;
     }
     readonly State childAnimState = new State();
     readonly Dictionary<int,EnemyState> enemyStates = new Dictionary<int,EnemyState>();
     readonly HashSet<int> tombstones = new HashSet<int>();
     readonly AIActor dying = new AIActor();
     readonly List<AIActor> presented = new List<AIActor>();
+    readonly List<uint> sequences = new List<uint>();
     const byte ProtocolRevision = WireProtocol.Revision;
     bool IsClient = true;
     bool IsEnemyTombstoned(int id) { return tombstones.Contains(id); }
@@ -65,9 +67,67 @@ public class ChildPendingProbe {
     $(Source "M:$owner.HandleEnemyChildAnimator(System.Byte[])")
     $(Source "M:$owner.QueueEnemyChildRecord(EtgMultiplayer.EnemyChildAnimatorWire.Record)")
     $(Source "M:$owner.TickEnemyChildAnimatorClient")
-    void Receive(ushort id) {
-        var record = new EnemyChildAnimatorWire.Record { id = id, pathHash = 1, seq = 1 };
+    void Receive(ushort id, uint seq = 1, byte slot = 0, uint path = 1) {
+        var record = new EnemyChildAnimatorWire.Record { id = id, slot = slot, pathHash = path, seq = seq };
         HandleEnemyChildAnimator(EnemyChildAnimatorWire.Build(new[] { record }, 0, 1, ProtocolRevision));
+    }
+    public void BindAndReceive(uint queued, uint incoming, float delay, byte slot, uint path, string expected) {
+        Time.unscaledTime = 0;
+        Receive(600, queued, 2);
+        enemyStates[600] = new EnemyState { actor = new AIActor() };
+        Time.unscaledTime = delay;
+        Receive(600, incoming, slot, path);
+        TickEnemyChildAnimatorClient();
+        string actual = String.Join(",", sequences);
+        if (childAnimState.enemyChildPendingExpired != (delay > EnemyChildPendingSeconds ? 1 : 0))
+            throw new Exception("incorrect pending expiry count");
+        if (actual != expected || childAnimState.enemyChildPending.Count != 0)
+            throw new Exception("on bind: expected " + expected + ", got " + actual + ", pending=" + childAnimState.enemyChildPending.Count);
+    }
+    public void RefreshBeforeBind(float delay, bool sweepFirst, int expired) {
+        Time.unscaledTime = 0;
+        Receive(600, 8, 2);
+        Time.unscaledTime = delay;
+        if (sweepFirst) TickEnemyChildAnimatorClient();
+        Receive(600, 9, 2);
+        enemyStates[600] = new EnemyState { actor = new AIActor() };
+        TickEnemyChildAnimatorClient();
+        TickEnemyChildAnimatorClient();
+        if (String.Join(",", sequences) != "9" || childAnimState.enemyChildPending.Count != 0)
+            throw new Exception("Expected only the replacement to reach the renderer");
+        if (childAnimState.enemyChildPendingExpired != expired || childAnimState.enemyChildQueuedPending != 1 + expired)
+            throw new Exception("Refresh before bind: expected expired/queued=" + expired + "/" + (1 + expired)
+                + ", got " + childAnimState.enemyChildPendingExpired + "/" + childAnimState.enemyChildQueuedPending);
+    }
+    public void FullTableAtExpiry(bool sweepFirst) {
+        Time.unscaledTime = 0;
+        for (ushort id = 100; id < 116; id++)
+            for (byte slot = 0; slot < 16; slot++) Receive(id, 1, slot);
+        Time.unscaledTime = 3;
+        Receive(100, 2);
+        Time.unscaledTime = 4;
+        Receive(600, 7);
+        if (childAnimState.enemyChildPending.Count != 256 || childAnimState.enemyChildPendingOverflow != 1
+            || childAnimState.enemyChildPendingExpired != 0 || childAnimState.enemyChildQueuedPending != 256)
+            throw new Exception("All 256 slots are live at the four-second deadline");
+
+        Time.unscaledTime = 4.1f;
+        if (sweepFirst) TickEnemyChildAnimatorClient();
+        var refreshed = new AIActor();
+        enemyStates[100] = new EnemyState { actor = refreshed };
+        Receive(600, 9);
+        if (presented.Count != 0) throw new Exception("Admission replayed another slot before Tick");
+        var incoming = new AIActor();
+        enemyStates[600] = new EnemyState { actor = incoming };
+        TickEnemyChildAnimatorClient();
+        TickEnemyChildAnimatorClient();
+        if (presented.Count != 2 || !presented.Contains(refreshed) || !presented.Contains(incoming)
+            || sequences[presented.IndexOf(refreshed)] != 2 || sequences[presented.IndexOf(incoming)] != 9
+            || childAnimState.enemyChildPending.Count != 0 || childAnimState.enemyChildPendingExpired != 255
+            || childAnimState.enemyChildQueuedPending != 257 || childAnimState.enemyChildPendingOverflow != 1)
+            throw new Exception("Full table: sweepFirst=" + sweepFirst + ", sequences=" + String.Join(",", sequences)
+                + ", expired/queued/overflow=" + childAnimState.enemyChildPendingExpired + "/"
+                + childAnimState.enemyChildQueuedPending + "/" + childAnimState.enemyChildPendingOverflow);
     }
     public void Run() {
         tombstones.Add(1);
@@ -94,4 +154,18 @@ public class ChildPendingProbe {
 }
 "@
 [EtgMultiplayer.ChildPendingProbe]::new().Run()
-'PASS 0xD2 bodyless tombstone, dying body, capacity, retirement during retry and live replay'
+[EtgMultiplayer.ChildPendingProbe]::new().BindAndReceive(8, 7, 0, 2, 1, '8')
+[EtgMultiplayer.ChildPendingProbe]::new().BindAndReceive(8, 8, 4, 2, 1, '8')
+[EtgMultiplayer.ChildPendingProbe]::new().BindAndReceive(1, [uint32]::MaxValue, 1, 2, 1, '1')
+[EtgMultiplayer.ChildPendingProbe]::new().BindAndReceive([uint32]::MaxValue, 1, 1, 2, 1, '1')
+[EtgMultiplayer.ChildPendingProbe]::new().BindAndReceive(8, 7, 4.1, 2, 1, '7')
+[EtgMultiplayer.ChildPendingProbe]::new().BindAndReceive(8, 7, 1, 3, 1, '7,8')
+[EtgMultiplayer.ChildPendingProbe]::new().BindAndReceive(8, 7, 1, 2, 2, '7,8')
+'PASS 0xD2 tombstones, dying body, capacity, live replay, bind order, wraparound, expiry, slot and path isolation'
+[EtgMultiplayer.ChildPendingProbe]::new().RefreshBeforeBind(4, $false, 0)
+[EtgMultiplayer.ChildPendingProbe]::new().RefreshBeforeBind(4.1, $true, 1)
+[EtgMultiplayer.ChildPendingProbe]::new().RefreshBeforeBind(4.1, $false, 1)
+'PASS 0xD2 pending replacement at the deadline and after expiry with either receive/tick order'
+[EtgMultiplayer.ChildPendingProbe]::new().FullTableAtExpiry($true)
+[EtgMultiplayer.ChildPendingProbe]::new().FullTableAtExpiry($false)
+'PASS 0xD2 full table at four seconds, expired capacity in both orders and replay only on Tick'

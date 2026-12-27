@@ -200,7 +200,6 @@ namespace EtgMultiplayer
             public Chest bossRewardChestInstance;
             public Chest fuseChest;
             public float fuseEndsAt;
-            public float fuseKillRepublishUntil;
             public byte switchDirection;
         }
 
@@ -1149,18 +1148,15 @@ namespace EtgMultiplayer
                 }
                 if (state.lastStatus == EnvironmentChestFuseLit && (state.fuseChest == null || state.fuseChest.IsBroken || state.fuseChest.IsOpen))
                 {
-                    if (state.fuseChest != null && state.fuseChest.IsBroken) { state.destroyed = true; state.lastStatus = EnvironmentBroken; }
-                    else state.lastStatus = EnvironmentOpened;
+                    FinishHostChestFuse(state, state.fuseChest != null && state.fuseChest.IsBroken);
                     continue;
                 }
-                bool activeFuseRepublish = state.lastStatus == EnvironmentChestFuseLit
-                    || (state.lastStatus == EnvironmentChestFuseKilled && Time.unscaledTime < state.fuseKillRepublishUntil);
-                float interval = activeFuseRepublish || Time.unscaledTime < state.convergenceUntil ? 0.75f : 5f;
+                float interval = state.lastStatus == EnvironmentChestFuseLit || Time.unscaledTime < state.convergenceUntil ? 0.75f : 5f;
                 if ((state.bossRewardChest != null || state.destroyed || state.lastStatus == EnvironmentOpened
                         || (state.kind == EnvironmentTableSpawn && state.lastStatus == EnvironmentSpawned)
                         || state.lastStatus == EnvironmentChestCarried
                         || state.lastStatus == EnvironmentTruthChestUnsealed
-                        || activeFuseRepublish
+                        || state.lastStatus == EnvironmentChestFuseLit || state.lastStatus == EnvironmentChestFuseKilled
                         || (state.terminalTrigger && state.lastStatus == EnvironmentTriggered)
                         || (state.kind == EnvironmentTrap && state.lastStatus == EnvironmentTriggered && state.switchDirection != 0))
                     && ((terminal && state.publishedAudience != environmentState.terminalAudience)
@@ -1283,6 +1279,7 @@ namespace EtgMultiplayer
             environmentState.chestTerminalViews.Clear();
             environmentState.chestFrozenIdByInstance.Clear();
             environmentState.chestIdAliases.Clear();
+            environmentState.confirmedChestOpenPositions.Clear();
             environmentState.pendingUnlockedChestOpens.Clear();
             environmentState.hostOpeningChestInstances.Clear();
             remoteChestAcquisitions.Clear();

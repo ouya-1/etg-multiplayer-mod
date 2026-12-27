@@ -298,8 +298,19 @@ namespace EtgMultiplayer
 
         private void DeferEnvironmentReplay(int id, byte[] packet, bool readyForUpdate = false)
         {
-            if (!environmentState.pendingEnvironmentReplays.ContainsKey(id) && environmentState.pendingEnvironmentReplays.Count >= EnvironmentIndexCapacity) return;
-            if (!environmentState.pendingEnvironmentReplays.ContainsKey(id)) environmentState.environmentReplaysDeferred++;
+            if (!environmentState.pendingEnvironmentReplays.ContainsKey(id))
+            {
+                if (environmentState.pendingEnvironmentReplays.Count >= EnvironmentIndexCapacity)
+                {
+                    // Keep the revision for ordering, but let its next snapshot retry admission.
+                    // A repeated trap trigger must not start a fresh replay window.
+                    EnvironmentState unresolved;
+                    if (packet[25] != EnvironmentTrap && environmentState.environmentStates.TryGetValue(id, out unresolved))
+                        unresolved.replayOnSnapshotAt = Time.unscaledTime;
+                    return;
+                }
+                environmentState.environmentReplaysDeferred++;
+            }
             environmentState.pendingEnvironmentReplays[id] = (byte[])packet.Clone();
             environmentState.pendingEnvironmentReplayDeferredAt[id] = Time.unscaledTime;
             // R3：记这一次尝试。首次排队开始一个"重放 episode"，随后的重排继续累加。
@@ -526,7 +537,7 @@ namespace EtgMultiplayer
                 | (1UL << EnvironmentObject) | (1UL << EnvironmentColumn)
                 | (1UL << EnvironmentPedestal) | (1UL << EnvironmentChest);
             const ulong chestStatuses = (1UL << EnvironmentOpened) | (1UL << EnvironmentChestMimicTransformed)
-                | (1UL << EnvironmentChestFuseExploded);
+                | (1UL << EnvironmentChestFuseExploded) | (1UL << EnvironmentChestFuseKilled);
             return EnvironmentRefactorRules.IsReceiptTerminal(kind, status, brokenKinds, chestStatuses,
                 EnvironmentChest, EnvironmentTrap, EnvironmentBroken, EnvironmentTriggered);
         }
@@ -702,7 +713,11 @@ namespace EtgMultiplayer
                 if (known != TransactionLedger.Unknown)
                 {
                     environmentState.environmentRequestDuplicates++;
-                    SendEnvironmentAck(source: connection.handle, status: known, txn: txn, id: id, applied: 0f);
+                    // A retry may be the first ACK the client sees after a near-match open.
+                    int resolvedId = 0;
+                    if (known == EnvironmentAckApplied && kind == EnvironmentChest && status == EnvironmentDamaged)
+                        environmentState.chestIdAliases.TryGetValue(id, out resolvedId);
+                    SendEnvironmentAck(connection.handle, known, txn, id, 0f, resolvedId: resolvedId);
                 }
                 else
                 {
@@ -952,6 +967,14 @@ namespace EtgMultiplayer
         private void ApplyEnvironmentTrapRequest(int id, int slot, uint txn, PeerHandle source, Vector2 position,
             byte direction, byte[] packet, bool retryOnIndexMiss)
         {
+            // A retired one-shot trap must not redirect a late request to its nearest neighbor.
+            EnvironmentState known;
+            environmentState.environmentStates.TryGetValue(id, out known);
+            if (known != null && known.kind == EnvironmentTrap && known.terminalTrigger)
+            {
+                SendEnvironmentAck(source, EnvironmentAckApplied, txn, id, 0f);
+                return;
+            }
             float lookupRefreshAt = trapIndexRefreshAt;
             bool wakeSleeping = MasteryHiddenFloorRules.ShouldWakeSleepingTargetOnHost(!IsClient && hosting, sessionStarted, false);
             bool isBreak;
@@ -961,6 +984,11 @@ namespace EtgMultiplayer
             if (TryDecodeBrazierAction(direction, out isBreak, out dx, out dy))
             {
                 target = FindFloorTrap(cachedBraziers, id, position, wakeSleeping, lookupRefreshAt, dedicatedAction: true);
+            }
+            else if (direction == 0 && packet[27] == 1)
+            {
+                var projectile = FindFloorTrap(cachedBasicTraps, id, position, wakeSleeping, lookupRefreshAt) as ProjectileTrapController;
+                target = projectile != null && projectile.triggerMethod != BasicTrapController.TriggerMethod.Timer ? projectile : null;
             }
             else
             {
@@ -975,9 +1003,8 @@ namespace EtgMultiplayer
             }
             if (target == null)
             {
-                EnvironmentState known;
                 if (retryOnIndexMiss && lookupRefreshAt == trapIndexRefreshAt && trapIndexDungeon != null
-                    && (!environmentState.environmentStates.TryGetValue(id, out known) || !known.destroyed)) return;
+                    && (known == null || !known.destroyed)) return;
                 ReplyEnvironmentTerminalState(id, txn, source);
                 return;
             }
@@ -1008,44 +1035,41 @@ namespace EtgMultiplayer
                 if (trap != null)
                 {
                     // Ready may already have been restored after an independent host trigger.
-                    EnvironmentState last;
                     if (!(trap is ProjectileTrapController) || trap.triggerMethod == BasicTrapController.TriggerMethod.Timer
-                        || !environmentState.environmentStates.TryGetValue(id, out last)
-                        || ModuleRequestIsCurrent(last.revision, packet)) trap.Trigger();
+                        || known == null || ModuleRequestIsCurrent(known.revision, packet)) trap.Trigger();
                     else if (packet[27] == 1)
                     {
-                        SendEnvironmentAck(source, EnvironmentAckApplied, txn, id, 0f, moduleRevision: last.revision);
+                        SendEnvironmentAck(source, EnvironmentAckApplied, txn, id, 0f, moduleRevision: known.revision);
                         return;
                     }
                 }
-                else if (crushDoor != null && TryStartCrushDoor(crushDoor)) PublishTrapTriggered(crushDoor);
+                else if (crushDoor != null) TryStartCrushDoor(crushDoor);
                 else if (mineSwitch != null)
                 {
                     RoomHandler room = mineSwitch.GetAbsoluteParentRoom();
-                    if (room != null)
+                    if (room == null) return;
+                    List<PathMover> movers = room.GetComponentsInRoom<PathMover>();
+                    bool? alternate = null;
+                    for (int i = 0; i < movers.Count; i++)
                     {
-                        List<PathMover> movers = room.GetComponentsInRoom<PathMover>();
-                        bool hasAny = false;
-                        bool altState = false;
-                        for (int i = 0; i < movers.Count; i++)
-                        {
-                            if (movers[i] == null) continue;
-                            movers[i].IsUsingAlternateTargets = !movers[i].IsUsingAlternateTargets;
-                            if (!hasAny) { altState = movers[i].IsUsingAlternateTargets; hasAny = true; }
-                        }
-                        if (hasAny) PublishMineCartSwitchState(mineSwitch, altState);
+                        PathMover mover = movers[i];
+                        if (mover == null) continue;
+                        mover.IsUsingAlternateTargets = !mover.IsUsingAlternateTargets;
+                        if (!alternate.HasValue) alternate = mover.IsUsingAlternateTargets;
                     }
+                    if (!alternate.HasValue) return;
+                    PublishMineCartSwitchState(mineSwitch, alternate.Value);
                 }
                 else if (flamePipe != null)
                 {
                     if (!flamePipe.m_hasBurst && TryBurstFlamePipe(flamePipe)) PublishFlamePipeBurst(flamePipe);
                 }
-                else if (brazier != null)
+                // A roll can break an upright brazier while an earlier flip is still queued.
+                else if (brazier != null && brazier.specRigidbody != null && brazier.specRigidbody.enabled)
                 {
                     if (isBreak)
                     {
-                        bool wasEnabled = brazier.specRigidbody != null && brazier.specRigidbody.enabled;
-                        if (wasEnabled && ApplyBrazierBreak(brazier))
+                        if (ApplyBrazierBreak(brazier))
                             PublishBrazierState(brazier, BrazierActionBreak, true);
                     }
                     else if (!brazier.m_flipped)
@@ -1068,14 +1092,20 @@ namespace EtgMultiplayer
                 else if (secretSwitch != null)
                 {
                     bool wasOpen = secretSwitch.referencedSecretRoom != null && secretSwitch.referencedSecretRoom.IsOpen;
-                    if (!wasOpen && ApplySimpleSecretSwitch(secretSwitch))
+                    if (!wasOpen)
+                    {
+                        if (!ApplySimpleSecretSwitch(secretSwitch)) return;
                         PublishSimpleSecretSwitch(secretSwitch);
+                    }
                 }
-                else if (interactableDoor != null)
+                else if (interactableDoor != null && !InteractableDoorIsOpen(interactableDoor))
                 {
-                    if (!InteractableDoorIsOpen(interactableDoor) && InteractableDoorCanOpen(interactableDoor)
-                        && ApplyInteractableDoor(interactableDoor))
-                        PublishInteractableDoor(interactableDoor);
+                    if (!InteractableDoorCanOpen(interactableDoor) || !ApplyInteractableDoor(interactableDoor))
+                    {
+                        SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
+                        return;
+                    }
+                    PublishInteractableDoor(interactableDoor);
                 }
                 else if (bridge != null)
                 {
@@ -1121,6 +1151,16 @@ namespace EtgMultiplayer
                     && (state.destroyed || state.lastStatus == EnvironmentOpened || state.lastStatus == EnvironmentChestCarried))
                 {
                     return ReplyEnvironmentTerminalState(resolvedId > 0 ? resolvedId : id, txn, source);
+                }
+                // Only a successful open binds a nearby chest for subsequent requests and duplicate ACKs.
+                if (answer == EnvironmentAckApplied)
+                {
+                    int lookupId = ResolveChestIdAlias(id);
+                    if (resolvedId != lookupId)
+                    {
+                        environmentState.chestIdAliases[id] = resolvedId;
+                        if (lookupId != id) environmentState.chestIdAliases[lookupId] = resolvedId;
+                    }
                 }
                 SendEnvironmentAck(source, answer, txn, id, 0f, (byte)reason, resolvedId);
                 if (answer == EnvironmentAckApplied) environmentState.environmentRequestsApplied++;
@@ -1248,7 +1288,10 @@ namespace EtgMultiplayer
             if (state != null)
             {
                 environmentState.environmentTerminalReplies++;
-                PublishEnvironmentState(state, EnvironmentBroken);
+                // A late open request must repeat the same terminal as the original chest receipt.
+                bool specialChest = state.kind == EnvironmentChest && (state.lastStatus == EnvironmentChestFuseExploded
+                    || state.lastStatus == EnvironmentChestMimicTransformed);
+                PublishEnvironmentState(state, specialChest ? state.lastStatus : EnvironmentBroken);
                 SendEnvironmentAck(source, EnvironmentAckTerminal, txn, id, 0f);
                 return EnvironmentAckTerminal;
             }
@@ -1569,9 +1612,17 @@ namespace EtgMultiplayer
             return true;
         }
 
+        // A snapshot can precede the local interaction or arrive while waiting for a token.
+        // Escrow still needs its own ACK.
+        private bool IsObsoleteChestOpen(byte[] packet, int id, uint txn)
+        {
+            return packet[25] == EnvironmentChest && packet[24] == EnvironmentDamaged
+                && !HasChestKeyEscrow(txn) && ChestLedgerEnd(id, EnvironmentChest) != ChestEnd.Live;
+        }
+
         private void DispatchEnvironmentRequest(byte[] packet, int id, uint txn)
         {
-            if (IsTerminalEnvironmentRequest(packet))
+            if (IsObsoleteChestOpen(packet, id, txn) || IsTerminalEnvironmentRequest(packet))
             {
                 EnvironmentLogThrottled("terminal-send-suppressed", "Environment terminal suppress source=dispatch id="
                     + id + " txn=" + txn);
@@ -1636,17 +1687,17 @@ namespace EtgMultiplayer
                     environmentState.pendingEnvironmentSends.RemoveAt(index);
                     continue;
                 }
-                if (IsTerminalEnvironmentRequest(packet))
+                uint txn = BitConverter.ToUInt32(packet, 12);
+                if (IsObsoleteChestOpen(packet, id, txn) || IsTerminalEnvironmentRequest(packet))
                 {
                     environmentState.pendingEnvironmentSends.RemoveAt(index);
-                    ClearPredictedCheeseEat(packet, BitConverter.ToInt32(packet, 8));
+                    ClearPredictedCheeseEat(packet, id);
                     if (packet[25] == EnvironmentChest)
-                        SettleChestKey(BitConverter.ToUInt32(packet, 12), EnvironmentAckTerminal);
+                        SettleChestKey(txn, EnvironmentAckTerminal);
                     EnvironmentLogThrottled("terminal-send-suppressed", "Environment terminal suppress source=dequeue id="
-                        + BitConverter.ToInt32(packet, 8) + " txn=" + BitConverter.ToUInt32(packet, 12));
+                        + id + " txn=" + txn);
                     continue;
                 }
-                uint txn = BitConverter.ToUInt32(packet, 12);
                 if (!TryStartBreakableSend(packet, id, ref txn, fromQueue: true)) { index++; continue; }
                 environmentState.environmentSendTokens -= 1f;
                 if (!TrySendQueuedEnvironmentRequest(packet)) { index++; continue; }
@@ -1770,9 +1821,13 @@ namespace EtgMultiplayer
             ApplyModuleRevisionAck(pending, packet);
             environmentState.pendingEnvironmentRequests.Remove(txn);
             environmentState.pendingUnlockedChestOpens.Remove(pending.id);
-            if (resolvedId > 0) environmentState.pendingUnlockedChestOpens.Remove(resolvedId);
-            if (pending.packet[25] == EnvironmentChest && resolvedId > 0 && resolvedId != pending.id)
+            if (status == EnvironmentAckApplied && pending.packet[25] == EnvironmentChest
+                && resolvedId > 0 && resolvedId != pending.id)
+            {
                 environmentState.chestIdAliases[resolvedId] = pending.id;
+                environmentState.confirmedChestOpenPositions[resolvedId] = new Vector2(
+                    BitConverter.ToSingle(pending.packet, 16), BitConverter.ToSingle(pending.packet, 20));
+            }
             SettleChestKey(txn, status);
             if (pending.packet[25] == EnvironmentChest && status != EnvironmentAckApplied)
             {
@@ -1900,15 +1955,23 @@ namespace EtgMultiplayer
             // Another player can change the same switch or bridge before our request arrives.
             bool repeatableTrigger = TryDecodeMineCartSwitchDirection(trapAction, out alternate)
                 || TryDecodeInvisibleBridgeGeneration(trapAction, out generation);
+            // A flip can arrive while the subsequent roll that broke the brazier is still in flight.
+            bool brazierFlip = trapAction >= TrapAndFuseRules.BrazierActionFlipNorth
+                && trapAction <= TrapAndFuseRules.BrazierActionFlipWest;
             List<uint> answered = environmentState.environmentAnsweredScratch;
             answered.Clear();
             foreach (KeyValuePair<uint, ClientEnvironmentRequest> request in environmentState.pendingEnvironmentRequests)
                 if (request.Value.id == id && !IsNpcPersonalVariantPacket(request.Value.packet)
-                    && !(repeatableTrigger && request.Value.packet[24] == EnvironmentTrapRequest && request.Value.packet[25] == EnvironmentTrap)
                     && request.Value.packet[25] != BigShotgunEnvironmentKind
                     && !HasChestKeyEscrow(request.Key)
                     && (status == 0 || request.Value.packet[24] == status))
                 {
+                    byte[] packet = request.Value.packet;
+                    if (packet[24] == EnvironmentTrapRequest && packet[25] == EnvironmentTrap)
+                    {
+                        if (repeatableTrigger) continue;
+                        if (brazierFlip && packet[EnvironmentFlipDirectionOffset] == TrapAndFuseRules.BrazierActionBreak) continue;
+                    }
                     answered.Add(request.Key);
                 }
             int clearedQueued = 0;

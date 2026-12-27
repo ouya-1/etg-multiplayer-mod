@@ -8,13 +8,10 @@ $c1Options = [Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default.WithLan
 # Keep the extracted product methods unchanged; take their new predicates from production.
 function Add-C1FloorTrapInputs([string[]]$Texts, [string]$SourceRoot) {
     $basic = 'public class BasicTrapController : BraveBehaviour {'
-    $state = 'private sealed class EnvironmentState { public bool destroyed; }'
-    if (@($Texts | Where-Object { $_.Contains($basic) }).Count -ne 1 -or
-        @($Texts | Where-Object { $_.Contains($state) }).Count -ne 1) { throw 'Missing or ambiguous floor trap fixture units' }
+    if (@($Texts | Where-Object { $_.Contains($basic) }).Count -ne 1) { throw 'Missing or ambiguous floor trap fixture unit' }
     foreach ($unit in $Texts) {
         $unit.Replace($basic, 'public class ProjectileTrapController : BasicTrapController {} ' + $basic +
-            ' public enum TriggerMethod { Timer, Other } public TriggerMethod triggerMethod; public bool triggerOnBlank; public UnityEngine.Vector2 CenterPoint() { return transform.position; }').Replace($state,
-            'private sealed class EnvironmentState { public bool destroyed; public uint revision; }')
+            ' public enum TriggerMethod { Timer, Other } public TriggerMethod triggerMethod; public bool triggerOnBlank; public UnityEngine.Vector2 CenterPoint() { return transform.position; }')
     }
     $requests = [IO.File]::ReadAllText((Get-C1Source $SourceRoot 'EtgMultiplayerEnvironmentRequests.cs'))
     $hooks = [IO.File]::ReadAllText((Get-C1Source $SourceRoot 'EtgMultiplayerEnvironmentNativeHooks.cs'))
@@ -22,22 +19,31 @@ function Add-C1FloorTrapInputs([string[]]$Texts, [string]$SourceRoot) {
     $environment = [IO.File]::ReadAllText((Get-C1Source $SourceRoot 'EtgMultiplayerEnvironment.cs'))
     $views = [IO.File]::ReadAllText((Get-C1Source $SourceRoot 'EtgMultiplayerEnvironmentReplayViews.cs'))
     $receive = Get-C1Members $views 'HandleEnvironmentState'
-    $cleanup = @([Microsoft.CodeAnalysis.CSharp.SyntaxFactory]::ParseMemberDeclaration($receive).Body.Statements |
+    $statements = [Microsoft.CodeAnalysis.CSharp.SyntaxFactory]::ParseMemberDeclaration($receive).Body.Statements
+    $cleanup = @($statements |
         Where-Object { $_.ToString().Contains('ClearPendingEnvironmentRequestsForObject') -and $_.Condition.ToString().Contains('EnvironmentAlive') })
     if ($cleanup.Count -ne 1) { throw 'Missing environment state receipt handling' }
+    # Include the local predicates referenced by the production receipt condition.
+    $condition = $cleanup[0].Condition.DescendantTokens().ValueText
+    $predicates = foreach ($statement in $statements) {
+        if ($statement -is [Microsoft.CodeAnalysis.CSharp.Syntax.LocalDeclarationStatementSyntax] -and
+            $statement.Declaration.Type.ToString() -ceq 'bool' -and
+            $condition -ccontains $statement.Declaration.Variables[0].Identifier.ValueText) { $statement.ToString() }
+    }
     $rules = @(
         Get-C1Members ([IO.File]::ReadAllText((Get-C1Source $SourceRoot 'EtgMultiplayerChestPreview.cs'))) 'EnvironmentChestPreview'
         Get-C1Members $requests @('ModuleBlankInRange','ModuleRequestIsCurrent','SendEnvironmentTrapRequest','BuildEnvironmentTrapRequestPacket',
-            'DispatchEnvironmentRequest','RefillEnvironmentSendTokens','RegisterEnvironmentRequest','ClearPendingEnvironmentRequestsForObject',
+            'IsObsoleteChestOpen','DispatchEnvironmentRequest','RefillEnvironmentSendTokens','RegisterEnvironmentRequest','ClearPendingEnvironmentRequestsForObject',
             'TickEnvironmentRequests','TickEnvironmentSends','ClassifyEnvironmentRequest','HandleEnvironmentAck',
-            'TryDecodeMineCartSwitchDirection','TryDecodeInvisibleBridgeGeneration')
-        Get-C1Members $hooks 'MineCartSwitchCollisionPrefix'
-        Get-C1Members $scene @('FindSimpleSecretSwitch','FindInteractableDoor','HasExactComplexTriggerOrBridge','HasExactSceneTrap')
+            'TryDecodeMineCartSwitchDirection','TryDecodeInvisibleBridgeGeneration','IsChestFuseStatus','EnvironmentChestFuseExploded')
+        Get-C1Members $hooks @('MineCartSwitchCollisionPrefix','InteractableDoorIsOpen','InteractableDoorCanOpen','InteractableDoorInteractPrefix')
+        Get-C1Members $scene @('FindSimpleSecretSwitch','ApplySimpleSecretSwitch','FindInteractableDoor','HasExactComplexTriggerOrBridge','HasExactSceneTrap',
+            'PublishAlarmMushroomTriggered','TryStartCrushDoor','PublishTrapTriggered')
         Get-C1Members $environment @('MsgEnvironmentState','EnvironmentTrapRequest','ResolveEnvironmentTransaction','EnvironmentAlive',
             'EnvironmentChest','EnvironmentTriggered','ClientEnvironmentRequest','EnvironmentSendBurst','EnvironmentSendRatePerSecond',
             'PendingEnvironmentSendsCapacity','EnvironmentRequestRetryInterval','EnvironmentRequestWait','EnvironmentRequestResend',
-            'EnvironmentRequestExpire','ChestRejectReason')
-        'private void ReceiveState(int id, byte kind, byte status, byte[] packet) {' + $cleanup[0].ToString() + '}'
+            'EnvironmentRequestExpire','ChestRejectReason','EnvironmentDamaged','ChestEnd')
+        'private void ReceiveState(int id, byte kind, byte status, byte[] packet) {' + ($predicates -join [Environment]::NewLine) + $cleanup[0].ToString() + '}'
     )
     foreach ($file in 'EtgMultiplayerEnvTransactionCursor.cs','EtgMultiplayerEnvironmentRefactorRules.cs','EtgMultiplayerTrapAndFuseRules.cs','EnvironmentWire.cs') {
         [IO.File]::ReadAllText((Get-C1Source $SourceRoot $file))

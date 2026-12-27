@@ -408,8 +408,14 @@ namespace EtgMultiplayer
         private void ApplyPendingConnectTarget()
         {
             if (pendingConnectAddress == null || udpTransport == null) return;
-            UdpConnectTarget target = UdpConnectTarget.Parse(pendingConnectAddress, cfgRemotePort.Value);
+            string address = pendingConnectAddress;
             pendingConnectAddress = null;
+            if (hosting)
+            {
+                Log.LogWarning("-etgm-autohost takes precedence over -etgm-connect; ignoring client target.");
+                return;
+            }
+            UdpConnectTarget target = UdpConnectTarget.Parse(address, cfgRemotePort.Value);
             if (target == null)
             {
                 Log.LogWarning("-etgm-connect requires an IPv4 address or hostname with optional :port (1-65535); ignoring target.");
@@ -512,6 +518,7 @@ namespace EtgMultiplayer
                 return;
             }
             if (!string.IsNullOrEmpty(bindLog)) LogBoth(bindLog);
+            sessionAuthority.LeaveSessionFlags();
             listenFailed = true;
             connectionState.SetLinkWithError(LinkState.Idle, "UDP bind failed at " + basePort + " (" + lastError + ")");
             LogCritical("UDP listen failed: " + linkError);

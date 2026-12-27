@@ -40,7 +40,9 @@ namespace EtgMultiplayer
             public bool deathDropHookLogged;
             public int deathDropTraceLines;
             public long deathDropLoggedRecv = -1, deathDropLoggedReplay = -1, deathDropLoggedMissing = -1;
+            public long deathDropLoggedDropped, deathDropLoggedInvalid;
             public long deathDropLoggedShardRecv = -1, deathDropLoggedShardReplay = -1;
+            public long deathDropLoggedShardDropped, deathDropLoggedShardInvalid;
             public int deathDropClientLogFrame;
         }
 
@@ -640,6 +642,7 @@ namespace EtgMultiplayer
                 return;
             }
             int count = data[5];
+            int lastBody = -1;
             for (int i = 0; i < count; i++)
             {
                 EnemyDeathDropWire.Record record;
@@ -649,6 +652,10 @@ namespace EtgMultiplayer
                     continue;
                 }
                 enemyDeathDropState.deathDropReceived++;
+                // 建体可能晚于上次重试。先回放这具身体已就绪的旧记录，其他身体仍按帧重试。
+                if (record.id != lastBody && enemyDeathDropState.deathDropPending.Count != 0)
+                    RetryPendingDeathDrops(record.id);
+                lastBody = record.id;
                 bool replayed = ReplayDeathDrop(record, true);
                 if (CanTraceDeathDrop())
                     DeathDropTrace("rx id=" + record.id + " guid=" + DeathDropGuidFor(record.id)
@@ -761,13 +768,25 @@ namespace EtgMultiplayer
                 spawned = SpawnManager.SpawnDebris(template.gameObject, position, Quaternion.identity);
             }
             if (spawned == null) { deathDropMissing += miss; return false; }
-            DebrisObject debris = spawned.GetComponent<DebrisObject>();
-            if (debris == null)
+            DebrisObject debris;
+            if (record.kind == EnemyDeathDropWire.KindSpawnBones)
             {
-                // 计数之后立刻收掉这个对象：这一条没能重放，就不该在客机场景里留一份无主碎屑。
-                UnityEngine.Object.Destroy(spawned);
-                deathDropMissing += miss;
-                return false;
+                // 两种枪龙的 SpawnBones 都在 Trigger 前补齐组件并覆盖预制体上的物理参数。
+                debris = spawned.GetOrAddComponent<DebrisObject>();
+                debris.decayOnBounce = 0.5f;
+                debris.bounceCount = 1;
+                debris.canRotate = true;
+            }
+            else
+            {
+                debris = spawned.GetComponent<DebrisObject>();
+                if (debris == null)
+                {
+                    // 计数之后立刻收掉这个对象：这一条没能重放，就不该在客机场景里留一份无主碎屑。
+                    UnityEngine.Object.Destroy(spawned);
+                    deathDropMissing += miss;
+                    return false;
+                }
             }
             debris.Trigger(force, height, spin > 0f ? spin : 1f);
             // 仅通用无参launcher有此原生额外高度速度；头盔/骨屑不改。
@@ -804,58 +823,79 @@ namespace EtgMultiplayer
             if (!IsClient) return;
             // 0x1B 的碎片通道在同一次死亡里也会动；两条一起看，客户端才有一行能回答「这一具的
             // 附属物与碎片各自到了多少」。
-            if (enemyDeathDropState.deathDropReceived == enemyDeathDropState.deathDropLoggedRecv && enemyDeathDropState.deathDropReplayed == enemyDeathDropState.deathDropLoggedReplay
-                && deathDropMissing == enemyDeathDropState.deathDropLoggedMissing
-                && shardRecordsReceived == enemyDeathDropState.deathDropLoggedShardRecv
-                && shardReplays == enemyDeathDropState.deathDropLoggedShardReplay) return;
-            if (Time.frameCount - enemyDeathDropState.deathDropClientLogFrame < 15 && enemyDeathDropState.deathDropLoggedRecv >= 0) return;
-            enemyDeathDropState.deathDropClientLogFrame = Time.frameCount;
-            enemyDeathDropState.deathDropLoggedRecv = enemyDeathDropState.deathDropReceived;
-            enemyDeathDropState.deathDropLoggedReplay = enemyDeathDropState.deathDropReplayed;
-            enemyDeathDropState.deathDropLoggedMissing = deathDropMissing;
-            enemyDeathDropState.deathDropLoggedShardRecv = shardRecordsReceived;
-            enemyDeathDropState.deathDropLoggedShardReplay = shardReplays;
+            EnemyDeathDropState state = enemyDeathDropState;
+            if (state.deathDropReceived == state.deathDropLoggedRecv
+                && state.deathDropReplayed == state.deathDropLoggedReplay
+                && deathDropMissing == state.deathDropLoggedMissing
+                && deathDropDropped == state.deathDropLoggedDropped
+                && deathDropInvalid == state.deathDropLoggedInvalid
+                && shardRecordsReceived == state.deathDropLoggedShardRecv
+                && shardReplays == state.deathDropLoggedShardReplay
+                && shardDropped == state.deathDropLoggedShardDropped
+                && shardInvalid == state.deathDropLoggedShardInvalid) return;
+            if (Time.frameCount - state.deathDropClientLogFrame < 15 && state.deathDropLoggedRecv >= 0) return;
+            state.deathDropClientLogFrame = Time.frameCount;
+            state.deathDropLoggedRecv = state.deathDropReceived;
+            state.deathDropLoggedReplay = state.deathDropReplayed;
+            state.deathDropLoggedMissing = deathDropMissing;
+            state.deathDropLoggedDropped = deathDropDropped;
+            state.deathDropLoggedInvalid = deathDropInvalid;
+            state.deathDropLoggedShardRecv = shardRecordsReceived;
+            state.deathDropLoggedShardReplay = shardReplays;
+            state.deathDropLoggedShardDropped = shardDropped;
+            state.deathDropLoggedShardInvalid = shardInvalid;
             LogBoth("DEATH-DROP-CLIENT tc=" + unchecked((uint)Environment.TickCount)
-                + " recv=" + enemyDeathDropState.deathDropReceived + " replay=" + enemyDeathDropState.deathDropReplayed
+                + " recv=" + state.deathDropReceived + " replay=" + state.deathDropReplayed
                 + " missing=" + deathDropMissing + " dropped=" + deathDropDropped
                 + " invalid=" + deathDropInvalid
                 + " shardRecv=" + shardRecordsReceived + " shardReplay=" + shardReplays
                 + " shardMissing=" + shardReplayMissing + " shardDropped=" + shardDropped
                 + " shardInvalid=" + shardInvalid
-                + " bonesReplay=" + enemyDeathDropState.deathDropBonesReplayed
-                + " bonesMissing=" + enemyDeathDropState.deathDropBonesMissing);
+                + " bonesReplay=" + state.deathDropBonesReplayed
+                + " bonesMissing=" + state.deathDropBonesMissing);
         }
 
         private void TickEnemyDeathDrop()
         {
             LogEnemyDeathDropClient();
-            if (enemyDeathDropState.deathDropPending.Count == 0) return;
+            RetryPendingDeathDrops(-1);
+        }
+
+        private void RetryPendingDeathDrops(int bodyId)
+        {
+            List<EnemyDeathDropWire.Record> pending = enemyDeathDropState.deathDropPending;
+            List<float> deadlines = enemyDeathDropState.deathDropPendingAt;
+            if (pending.Count == 0) return;
             float now = Time.unscaledTime;
-            for (int i = enemyDeathDropState.deathDropPending.Count - 1; i >= 0; i--)
+            // 按到达顺序重试，仍在等身体的记录连同原期限一起前移。
+            int kept = 0;
+            for (int i = 0; i < pending.Count; i++)
             {
-                if (i >= enemyDeathDropState.deathDropPendingAt.Count || now > enemyDeathDropState.deathDropPendingAt[i])
+                if (i >= deadlines.Count || now > deadlines[i])
                 {
-                    enemyDeathDropState.deathDropPending.RemoveAt(i);
-                    if (i < enemyDeathDropState.deathDropPendingAt.Count) enemyDeathDropState.deathDropPendingAt.RemoveAt(i);
                     deathDropDropped++;
                     continue;
                 }
-                if (ReplayDeathDrop(enemyDeathDropState.deathDropPending[i], false))
+                EnemyDeathDropWire.Record record = pending[i];
+                if ((bodyId >= 0 && record.id != bodyId) || !ReplayDeathDrop(record, false))
                 {
-                    // 迟到的重放也要留一行：票面判据是「脱落阶段什么时候真的开始」，
-                    // 只记首次尝试会把「等了 N 帧才落地」写成「当场没落地」。
-                    if (CanTraceDeathDrop())
+                    if (kept != i)
                     {
-                        EnemyDeathDropWire.Record late = enemyDeathDropState.deathDropPending[i];
-                        DeathDropTrace("rx-late id=" + late.id + " guid=" + DeathDropGuidFor(late.id)
-                            + " kind=" + DeathDropKindName(late.kind) + "(" + late.kind + ")"
-                            + " index=" + late.index + " hframe=" + late.hostFrame
-                            + " ok=1 pending=0 tc=" + DeathDropClock());
+                        pending[kept] = record;
+                        deadlines[kept] = deadlines[i];
                     }
-                    enemyDeathDropState.deathDropPending.RemoveAt(i);
-                    enemyDeathDropState.deathDropPendingAt.RemoveAt(i);
+                    kept++;
+                    continue;
                 }
+                // 迟到重放的时标取实际落地时刻。
+                if (CanTraceDeathDrop())
+                    DeathDropTrace("rx-late id=" + record.id + " guid=" + DeathDropGuidFor(record.id)
+                        + " kind=" + DeathDropKindName(record.kind) + "(" + record.kind + ")"
+                        + " index=" + record.index + " hframe=" + record.hostFrame
+                        + " ok=1 pending=0 tc=" + DeathDropClock());
             }
+            pending.RemoveRange(kept, pending.Count - kept);
+            deadlines.RemoveRange(kept, deadlines.Count - kept);
         }
 
         private void ClearEnemyDeathDrop()

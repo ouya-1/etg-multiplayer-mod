@@ -28,7 +28,8 @@ namespace EtgMultiplayer
             state.terminalTrigger = true;
             state.kind = EnvironmentTrap;
             state.position = pipe.transform.position;
-            state.flamePipeEndsAt = BraveTime.ScaledTimeSinceStartup + pipe.TimeToSpew;
+            // HandleBurst advances elapsed before its first yield on both host trigger paths.
+            state.flamePipeEndsAt = BraveTime.ScaledTimeSinceStartup - BraveTime.DeltaTime + pipe.TimeToSpew;
             state.revision++;
             if (state.revision == 0) state.revision = 1;
             if (verboseLogs) LogBoth("Environment publish id=" + id + " kind=" + EnvironmentTrap + " flamePipeBurst revision=" + state.revision);
@@ -579,7 +580,8 @@ namespace EtgMultiplayer
                     if (animator.renderer.enabled) animator.PlayAndDisableRenderer(pipe.OutAnimationName);
                 return true;
             }
-            if (remaining.HasValue) pipe.TimeToSpew = remaining.Value;
+            // The replay deadline already includes this frame. HandleBurst counts it on startup.
+            if (remaining.HasValue) pipe.TimeToSpew = remaining.Value + BraveTime.DeltaTime;
             pipe.StartCoroutine(pipe.HandleBurst());
             return true;
         }
@@ -661,9 +663,15 @@ namespace EtgMultiplayer
             RoomHandler room = sw.GetAbsoluteParentRoom();
             if (room == null) return false;
             List<PathMover> movers = room.GetComponentsInRoom<PathMover>();
+            bool applied = false;
             for (int i = 0; i < movers.Count; i++)
-                if (movers[i] != null) movers[i].IsUsingAlternateTargets = useAlternate;
-            return true;
+            {
+                PathMover mover = movers[i];
+                if (mover == null) continue;
+                mover.IsUsingAlternateTargets = useAlternate;
+                applied = true;
+            }
+            return applied;
         }
 
         private void PublishChestFuseState(Chest chest, byte status)
@@ -679,6 +687,9 @@ namespace EtgMultiplayer
                 environmentState.environmentStates[id] = state;
             }
             if (state.lastStatus == status) return;
+            // RoomEntered starts one fuse per chest. Water can end it before TriggerCountdownTimer returns.
+            if (status == EnvironmentChestFuseLit && state.lastStatus == EnvironmentChestFuseKilled
+                && state.fuseChest == chest) return;
             if (!ShouldApplyChestFuseTransition(chest.IsBroken && status != EnvironmentChestFuseExploded,
                 chest.IsOpen, state.lastStatus, status)) return;
             state.kind = EnvironmentChest;
@@ -690,7 +701,6 @@ namespace EtgMultiplayer
             state.revision++;
             if (state.revision == 0) state.revision = 1;
             if (status == EnvironmentChestFuseExploded) state.destroyed = true;
-            else if (status == EnvironmentChestFuseKilled) state.fuseKillRepublishUntil = Time.unscaledTime + 3f;
             if (verboseLogs)
                 LogBoth("Environment publish id=" + id + " kind=" + EnvironmentChest + " fuseStatus=" + status
                     + " revision=" + state.revision);
@@ -701,18 +711,18 @@ namespace EtgMultiplayer
         {
             int resolvedAliasId = ResolveChestIdAlias(id);
             if (!IsChestFuseStatus(status) || IsChestCarrySourceTerminal(id)) return true;
-            Chest chest = FindTruthChest(resolvedAliasId) ?? FindChestCarrySource(resolvedAliasId, position);
-            if (chest == null)
+            EnvironmentState state = environmentState.environmentStates[id];
+            Chest chest = state.fuseChest ?? FindTruthChest(resolvedAliasId) ?? FindChestCarrySource(resolvedAliasId, position);
+            if (ReferenceEquals(chest, null))
             {
+                // A frozen ID tolerates drift only when it identifies one distinct chest.
                 foreach (Chest candidate in StaticReferenceManager.AllChests)
                 {
                     if (candidate == null) continue;
                     int cid = EnvironmentId(EnvironmentChest, candidate);
-                    if (cid == id || cid == resolvedAliasId)
-                    {
-                        chest = candidate;
-                        break;
-                    }
+                    if (cid != id && cid != resolvedAliasId) continue;
+                    if (chest != null && !ReferenceEquals(chest, candidate)) return false;
+                    chest = candidate;
                 }
             }
             if (chest == null) return false;
@@ -723,9 +733,9 @@ namespace EtgMultiplayer
             {
                 if (chest.IsBroken || chest.IsOpen || chest.pickedUp) return true;
                 chest.m_hasBeenCheckedForFuses = true;
+                state.fuseChest = chest;
                 if (chest.extantFuse != null) return true;
-                environmentState.lightingClientChest = environmentState.environmentStates[id];
-                environmentState.lightingClientChest.fuseChest = chest;
+                environmentState.lightingClientChest = state;
                 try { chest.TriggerCountdownTimer(); }
                 finally { environmentState.lightingClientChest = null; }
                 AkSoundEngine.PostEvent("Play_OBJ_fuse_loop_01", chest.gameObject);
@@ -734,7 +744,6 @@ namespace EtgMultiplayer
             if (status == EnvironmentChestFuseKilled)
             {
                 chest.ForceKillFuse();
-                AkSoundEngine.PostEvent("stop_obj_fuse_loop_01", chest.gameObject);
                 return true;
             }
             if (chest.IsBroken) return TrackChestEnd(chest, ChestEnd.Broken, null, false);
@@ -750,12 +759,13 @@ namespace EtgMultiplayer
             finally { environmentState.replayQueue.EndChestFuseReplay(); }
         }
 
-        private static bool TryStartCrushDoor(ForgeCrushDoorController door)
+        private bool TryStartCrushDoor(ForgeCrushDoorController door)
         {
             if (door == null) return false;
             if (door.m_isCrushing) return true;
             door.m_isCrushing = true;
             door.StartCoroutine(door.HandleCrush());
+            PublishTrapTriggered(door);
             return true;
         }
 
@@ -810,6 +820,7 @@ namespace EtgMultiplayer
             {
                 Chest bestL1 = null;
                 float bestL1Sqr = float.MaxValue;
+                bool ambiguousL1 = false;
                 for (int i = 0; i < StaticReferenceManager.AllChests.Count; i++)
                 {
                     Chest c = StaticReferenceManager.AllChests[i];
@@ -820,14 +831,32 @@ namespace EtgMultiplayer
                     {
                         bestL1 = c;
                         bestL1Sqr = sqr;
+                        ambiguousL1 = false;
+                    }
+                    else if (sqr == bestL1Sqr && !ReferenceEquals(c, bestL1))
+                    {
+                        ambiguousL1 = true;
                     }
                 }
+                if (ambiguousL1)
+                {
+                    reason = ChestRejectReason.Busy;
+                    LogChestDiagThrottled("l1-ambig", "[chest-diag][host] L1 ambiguous nearest chests id=" + id + " pos=" + position);
+                    return null;
+                }
                 if (bestL1 != null) return bestL1;
+
+                // A late request for a vanished chest must replay its terminal, not adopt a neighbor.
+                if (ChestLedgerEnd(lookupId, EnvironmentChest) != ChestEnd.Live)
+                {
+                    reason = ChestRejectReason.Terminal;
+                    return null;
+                }
 
                 // L2: Same-room unique-neighbor fallback within <= 1.5f (sqr <= 2.25f)
                 RoomHandler reqRoom = position.GetAbsoluteRoom();
                 Chest uniqueNeighbor = null;
-                int neighborCount = 0;
+                int neighborId = 0;
                 for (int i = 0; i < StaticReferenceManager.AllChests.Count; i++)
                 {
                     Chest c = StaticReferenceManager.AllChests[i];
@@ -836,30 +865,24 @@ namespace EtgMultiplayer
                     float sqr = ((Vector2)c.transform.position - position).sqrMagnitude;
                     if (sqr <= 2.25f)
                     {
+                        int candidateId = EnvironmentId(EnvironmentChest, c);
+                        if (candidateId <= 0) continue;
+                        if (uniqueNeighbor != null && !ReferenceEquals(c, uniqueNeighbor))
+                        {
+                            reason = ChestRejectReason.Busy;
+                            LogChestDiagThrottled("l2-ambig", "[chest-diag][host] L2 ambiguous neighbors=2 id=" + id + " pos=" + position);
+                            return null;
+                        }
                         uniqueNeighbor = c;
-                        neighborCount++;
-                        if (neighborCount > 1) break;
+                        neighborId = candidateId;
                     }
                 }
-                if (neighborCount == 1 && uniqueNeighbor != null)
+                if (uniqueNeighbor != null)
                 {
-                    int actualId = EnvironmentId(EnvironmentChest, uniqueNeighbor);
-                    if (actualId > 0)
-                    {
-                        resolvedId = actualId;
-                        environmentState.chestIdAliases[id] = actualId;
-                        if (lookupId != id) environmentState.chestIdAliases[lookupId] = actualId;
-                    }
+                    resolvedId = neighborId;
                     LogChestDiagThrottled("l2", "[chest-diag][host] L2 unique-neighbor id=" + id
                         + " -> resolvedId=" + resolvedId + " pos=" + position);
                     return uniqueNeighbor;
-                }
-                if (neighborCount > 1)
-                {
-                    reason = ChestRejectReason.Busy;
-                    LogChestDiagThrottled("l2-ambig", "[chest-diag][host] L2 ambiguous neighbors=" + neighborCount
-                        + " id=" + id + " pos=" + position);
-                    return null;
                 }
             }
 
@@ -1317,7 +1340,15 @@ namespace EtgMultiplayer
         {
             if (environmentState.completedMimicChestSources.Contains(id)) return true;
             if (IsChestCarrySourceTerminal(id)) return true;
-            Chest chest = FindTruthChest(id) ?? FindChestCarrySource(id, position);
+            // A successful remote open can transform the chest instead of opening it.
+            int localId = id;
+            Vector2 requestedPosition;
+            if (environmentState.confirmedChestOpenPositions.TryGetValue(id, out requestedPosition))
+            {
+                localId = ResolveChestIdAlias(id);
+                position = requestedPosition;
+            }
+            Chest chest = FindTruthChest(localId) ?? FindChestCarrySource(localId, position);
             if (chest == null) return false;
             try
             {
@@ -1572,7 +1603,8 @@ namespace EtgMultiplayer
         private bool TryReplayBrokenChest(int id, Vector2 position)
         {
             int resolved = ResolveChestIdAlias(id);
-            Chest chest = FindTruthChest(resolved) ?? FindChestCarrySource(resolved, position);
+            Chest chest = environmentState.environmentStates[id].fuseChest
+                ?? FindTruthChest(resolved) ?? FindChestCarrySource(resolved, position);
             if (chest == null) return false;
             if (CurrentChestEnd(chest, id) == ChestEnd.Retired) return true;
             return TrackChestEnd(chest, ChestEnd.Broken, null, !chest.IsBroken);
@@ -1582,9 +1614,19 @@ namespace EtgMultiplayer
         {
             if (IsChestCarrySourceTerminal(id) || environmentState.completedMimicChestSources.Contains(id)) return true;
             int resolvedId = ResolveChestIdAlias(id);
+            // The host can accept a unique neighbor. Match the original local request
+            // with the same strict position check used for unaliased chests.
+            Vector2 requestedPosition;
+            if (resolvedId != id && environmentState.confirmedChestOpenPositions.TryGetValue(id, out requestedPosition))
+                position = requestedPosition;
+            EnvironmentState chestState;
+            environmentState.environmentStates.TryGetValue(id, out chestState);
+            if (chestState == null && resolvedId > 0 && resolvedId != id)
+                environmentState.environmentStates.TryGetValue(resolvedId, out chestState);
             // A late replay cannot adopt the next nearby unopened chest once
             // the original has been transformed or carried away.
-            Chest chest = FindTruthChest(resolvedId) ?? FindChestCarrySource(resolvedId, position);
+            Chest litChest = resolvedId == id && chestState != null ? chestState.fuseChest : null;
+            Chest chest = litChest ?? FindTruthChest(resolvedId) ?? FindChestCarrySource(resolvedId, position);
             if (chest == null) return false;
             ChestEnd strongest = CurrentChestEnd(chest, id);
             if (strongest == ChestEnd.Retired) return true;
@@ -1595,10 +1637,6 @@ namespace EtgMultiplayer
                     return true;
                 return TrackChestEnd(chest, ChestEnd.Broken, null, false);
             }
-            EnvironmentState chestState;
-            environmentState.environmentStates.TryGetValue(id, out chestState);
-            if (chestState == null && resolvedId > 0 && resolvedId != id)
-                environmentState.environmentStates.TryGetValue(resolvedId, out chestState);
             bool isCoopChest = chestState != null && chestState.coopChest;
             if (ChangeCoopChest(chest, isCoopChest).routine != null) return false;
             try

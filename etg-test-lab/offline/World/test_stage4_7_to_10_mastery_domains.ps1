@@ -64,7 +64,7 @@ $members = @(
     }
     foreach ($name in 'HostYellowChamberWave','LiveRoomClearEnemies','YellowChamberReinforcementPostfix') { Member $rooms $name }
     foreach ($name in 'EnvironmentPacketSize','EnvironmentFlipDirectionOffset','EnvironmentTrapRequest','EnvironmentTrap','EnvironmentRequestTotalTimeout',
-        'EnvironmentAckApplied','EnvironmentAckUnknown','EnvironmentAckBusy','EnvironmentLedgerRetryable','MsgEnvironmentAck','MsgEnvironmentState','EnvironmentChest',
+        'EnvironmentAckApplied','EnvironmentAckUnknown','EnvironmentAckBusy','EnvironmentLedgerRetryable','MsgEnvironmentAck','MsgEnvironmentState','EnvironmentChest','EnvironmentDamaged',
         'TrapIndexRefreshSeconds','HostEnvironmentRequestsPerFrame','PendingHostRequestCapacity','PendingHostRequestPerConnection','EnvironmentReplaysPerFrame') {
         [regex]::Match($environment, "(?:private|internal) const \w+ $name = [^;]+;").Value
     }
@@ -79,7 +79,7 @@ $members = @(
     {
         int id = BitConverter.ToInt32(packet, 8);
         uint txn = BitConverter.ToUInt32(packet, 12);
-        byte kind = packet[25];
+        byte status = packet[24], kind = packet[25];
         bool fireplace = false, kickable = false, torch = false, demonFace = false, truthChest = false,
             blockner = false, bigShotgun = false, crest = false, ratTrapdoor = false, hanging = false;
         object torchValue = null, water = null;
@@ -91,11 +91,12 @@ $members = @(
     Member $status SendSniperWolfOnEngagement
     Member $status ApplyClientCharmStatusTrapPrefix
     foreach($name in 'FindSleepingEnvTarget','FindSleepingHangingPostfix','FindSleepingGungeonEggPostfix') { Member $sleep $name }
-    foreach($name in 'MirrorProjectileCollisionPrefix','ClientChestFuseTimeoutPrefix') { Member $envSource $name }
-    foreach($name in 'HostChestMimicPrefirePrefix','HostChestMimicPrefirePostfix') { Member $chests $name }
+    foreach($name in 'MirrorProjectileCollisionPrefix','ClientChestFuseTimeoutPrefix','ApplyChestFuseExtinguishTrapPrefix') { Member $envSource $name }
+    foreach($name in 'HostChestMimicPrefirePrefix','HostChestMimicPrefirePostfix','FindChestByTrapIdOrPosition',
+        'ApplyChestStateTrapPrefix','TryReplayChestStateTrapPrefix') { Member $chests $name }
     foreach($name in 'CountRemotePeersHoldingAnyPickupId','ResetRemoteGlobalStatPassivesOnHost','ReconcileRemoteGlobalStatPassivesOnHost') { Member $remote $name }
 ) -join [Environment]::NewLine
-$trapHosts = @($envSource; Source RoomDamageControlSummons; Source HitCallbacksRoomItems; Source EnvActionSendSynergies; $status) -join "`n"
+$trapHosts = @($envSource; $chests; Source RoomDamageControlSummons; Source HitCallbacksRoomItems; Source EnvActionSendSynergies; $status) -join "`n"
 $actions = [ordered]@{
     FireplaceExtinguish=0xFE; ChestFuseExtinguish=0xFD; MagazineRack=0xF7; BombCompanionApp=0xF6
     IronCoin=0xF5; YellowChamber=0xF4; TableTechStun=0xF3; ChaffGrenade=0xF0; BracketKey=0xEF
@@ -151,8 +152,19 @@ $($guards -join "`n")
     sealed class Projectile {public static float BaseEnemyBulletSpeedMultiplier=1.2f;}
     sealed class Body {public Projectile projectile;}
     sealed class CollisionData { public Body OtherRigidbody; }
-    sealed class Chest {
-        public int id;
+    static class StaticReferenceManager { public static readonly List<Chest> AllChests = new List<Chest>(); }
+    static readonly System.Reflection.FieldInfo ChestExtantFuseField = typeof(Chest).GetField("extantFuse");
+    static bool IsFinite(float value){return !float.IsNaN(value) && !float.IsInfinity(value);}
+    sealed class Chest : Component {
+        public enum SpecialChestIdentifier { NORMAL, SECRET_RAINBOW }
+        public SpecialChestIdentifier ChestIdentifier;
+        public bool IsLocked, IsLockBroken, IsSealed, revealed;
+        public void ForceUnlock(){IsLocked=false;}
+        public void BreakLock(){IsLocked=false;IsLockBroken=true;IsSealed=true;}
+        public void RevealSecretRainbow(){revealed=true;}
+        public bool IsOpen, IsBroken;
+        public object extantFuse = new object();
+        public void ForceKillFuse(){extantFuse=null;}
         public bool IsMimic, IsMirrorChest, pickedUp, personal;
         public int GetInstanceID(){return id;}
     }
@@ -163,7 +175,10 @@ $($guards -join "`n")
     static EtgMultiplayerPlugin Instance;
     const int MaxPeers=3;
     bool hosting=true,sessionStarted=true,IsClient;
-    sealed partial class EnvironmentState { public bool replayingChestFuse; }
+    sealed partial class EnvironmentState {
+        public bool replayingChestFuse;
+        public readonly Dictionary<int, int> chestIdAliases = new Dictionary<int, int>();
+    }
     sealed class ProjectilesState { public readonly Dictionary<Projectile,int> remoteProjectileIds=new Dictionary<Projectile,int>(); }
     readonly EnvironmentState environmentState=new EnvironmentState();
     readonly ProjectilesState projectilesState=new ProjectilesState();
@@ -177,7 +192,7 @@ $($guards -join "`n")
     readonly EnemyBulletSpeedItem cachedEnemyBulletSpeedPrefab=new EnemyBulletSpeedItem();
     float appliedRemoteGundromedaFactor=1f,appliedRemoteEnemyBulletSpeedFactor=1f;
     static T[] HiddenFloorCandidates<T>() where T:Component{scans++;return (T[])candidates;}
-    static int EnvironmentId(byte kind,Component c){return c.id;}
+    static int EnvironmentId(byte kind,Component c){return c is Chest && ((Chest)c).personal ? 0 : c.id;}
     static object ResolveHiddenFloorRoom(Component c,Dungeon d){return d.data;}
     void WakeHiddenFloorRoom(object room,Transform t){wakes++;}
     static bool IsNpcPersonalReward(Chest chest){return chest.personal;}
@@ -191,6 +206,9 @@ $members
     public static void ValidateStage4710(){
         CheckRoomCharms();
         CheckRoomCharmQueue();
+        CheckChestFuseRequests();
+        CheckChestStateTraps();
+        scans = 0;
 $($guardChecks -join "`n")
         var plugin=Instance=new EtgMultiplayerPlugin();
         var first=new HangingObjectController{id=7};

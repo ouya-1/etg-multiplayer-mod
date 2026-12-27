@@ -80,6 +80,7 @@ class EtgMultiplayerPlugin
     }
     class MinorBreakable : Component { public bool goopsOnBreak, canSpawnFairy, IsBroken; public void Break() {} }
     class BreakableObject : Component { public void Break() {} }
+    class Decoy : Component {}
     internal class Chest : Component { public string overrideOpenAnimName; public object routine; }
     internal class FlippableCover {}
     internal class DraGunRoomPlaceable {}
@@ -102,7 +103,7 @@ class EtgMultiplayerPlugin
     const byte ProtocolRevision = 255, MaxPeers = 4, BossRewardChestPacketSize = 50, EnvironmentSourceState = 1;
     const byte EnvironmentSellPit = 20, EnvironmentDragunBridge = 21, EnvironmentChestCarried = 22,
         EnvironmentTruthChestUnsealed = 23, EnvironmentChestFuseLit = 24, EnvironmentChestFuseExploded = 25,
-        EnvironmentChestMimicTransformed = 26;
+        EnvironmentChestMimicTransformed = 26, EnvironmentChestFuseKilled = 27;
     static EtgMultiplayerPlugin Instance;
     bool IsClient, sessionStarted = true, verboseLogs, replayingCoopChestBreak, held;
     uint terminalAudience;
@@ -116,6 +117,9 @@ class EtgMultiplayerPlugin
     static bool IsFinite(float x) { return !float.IsNaN(x) && !float.IsInfinity(x); }
     static int EnvironmentId(byte kind, Component c) { return c.id; }
     bool IsExcludedMajorBreakable(Component c) { return false; }
+    bool IsAuthoritativeDecoyMajor(Component c) { return false; }
+    void PublishHostDecoyBreak(Decoy decoy) { throw new NotSupportedException(); }
+    void CompleteHostDecoyBreak(Decoy decoy) { throw new NotSupportedException(); }
     bool IsExcludedMajorEnvironmentView(Component c) { return false; }
     bool IsNpcPersonalReward(Component c) { return false; }
     bool IsChestCarrySourceTerminal(int id) { return false; }

@@ -958,6 +958,11 @@ namespace EtgMultiplayer
                     old.flamePipeEndsAt = Math.Min(old.flamePipeEndsAt.Value, flamePipeEndsAt.Value);
             }
             float fuseEndsAt = 0f;
+            // End the fuse on the replica that started it, even across a recovery hold.
+            Chest litChest = old != null && kind == EnvironmentChest
+                && (status == EnvironmentChestFuseKilled || status == EnvironmentChestFuseExploded
+                    || status == EnvironmentBroken || status == EnvironmentOpened)
+                ? old.fuseChest : null;
             if (kind == EnvironmentChest && status == EnvironmentChestFuseLit)
             {
                 float remaining = packet[32] == 1 ? BitConverter.ToSingle(packet, 36) : ChestFuseDuration;
@@ -978,15 +983,14 @@ namespace EtgMultiplayer
                     || (kind == EnvironmentPedestal && status == EnvironmentBroken)
                     || kind == EnvironmentChest && (hasBirth || status == EnvironmentOpened
                         || status == EnvironmentChestCarried || (packet[27] & 4) != 0
-                        || status == EnvironmentBroken || status == EnvironmentChestFuseExploded
+                        || status == EnvironmentBroken || IsChestFuseStatus(status)
                         || status == EnvironmentChestMimicTransformed);
                 if (!affected) return;
                 if (old != null && (old.kind != kind || unchecked((int)(revision - old.revision)) <= 0)) return;
                 if (old != null) EnvironmentReplayEpisodeClear(id);
-                DeferEnvironmentReplay(id, packet);
                 environmentState.environmentStates[id] = new EnvironmentState {
                     id = id, kind = kind, revision = revision, position = position,
-                    hitPoints = hitPoints, fuseEndsAt = fuseEndsAt,
+                    hitPoints = hitPoints, fuseEndsAt = fuseEndsAt, fuseChest = litChest,
                     destroyed = status == EnvironmentBroken
                         || (kind == EnvironmentChest && (status == EnvironmentChestFuseExploded || status == EnvironmentChestMimicTransformed)),
                     lastStatus = status,
@@ -999,6 +1003,7 @@ namespace EtgMultiplayer
                     chestCarrySlot = packet[EnvironmentFlipDirectionOffset],
                     chestCarryToken = status == EnvironmentChestCarried ? BitConverter.ToUInt32(packet, 32) : 0u
                 };
+                DeferEnvironmentReplay(id, packet);
                 return;
             }
             if (environmentState.environmentStates.TryGetValue(id, out old))
@@ -1055,7 +1060,8 @@ namespace EtgMultiplayer
                         + " revision=" + revision + " pos=" + position);
             }
             EnvironmentState state = new EnvironmentState { id = id, kind = kind, revision = revision,
-                position = position, hitPoints = hitPoints, fuseEndsAt = fuseEndsAt, flamePipeEndsAt = flamePipeEndsAt,
+                position = position, hitPoints = hitPoints, fuseEndsAt = fuseEndsAt, fuseChest = litChest,
+                flamePipeEndsAt = flamePipeEndsAt,
                 destroyed = status == EnvironmentBroken
                     || (kind == EnvironmentChest && (status == EnvironmentChestFuseExploded || status == EnvironmentChestMimicTransformed)),
                 lastStatus = status,
@@ -1091,7 +1097,9 @@ namespace EtgMultiplayer
                 return;
             }
             // Alive synchronizes HP, not unacknowledged damage transactions.
-            if (status != EnvironmentAlive)
+            // Ignition and extinguishing do not answer a pending chest open.
+            bool fuseUpdate = kind == EnvironmentChest && IsChestFuseStatus(status) && status != EnvironmentChestFuseExploded;
+            if (status != EnvironmentAlive && !fuseUpdate)
                 ClearPendingEnvironmentRequestsForObject(id, status == EnvironmentTruthChestUnsealed ? status : (byte)0,
                     kind == EnvironmentTrap && status == EnvironmentTriggered ? packet[EnvironmentFlipDirectionOffset] : (byte)0);
             if (status == EnvironmentAlive && kind != EnvironmentMajor) return;
@@ -1189,7 +1197,16 @@ namespace EtgMultiplayer
                     return bridge != null && ApplyClientInvisibleBridge(bridge, id, bridgeGen);
                 }
                 float lookupRefreshAt = trapIndexRefreshAt;
+                float? flamePipeEndsAt = environmentState.environmentStates[id].flamePipeEndsAt;
+                if (flamePipeEndsAt.HasValue)
+                    return TryBurstFlamePipe(FindFlamePipe(id, position, lookupRefreshAt),
+                        flamePipeEndsAt.Value - BraveTime.ScaledTimeSinceStartup);
                 BasicTrapController trap = FindTrap(id, position);
+                uint moduleShotHash = BitConverter.ToUInt32(packet, 36);
+                // Only non-timer projectile traps publish a shot fingerprint on an ordinary trigger.
+                if (packet[EnvironmentFlipDirectionOffset] == 0 && moduleShotHash != 0
+                    && (!(trap is ProjectileTrapController) || trap.triggerMethod == BasicTrapController.TriggerMethod.Timer))
+                    return false;
                 if (trap != null)
                 {
                     if (DiscardExpiredTrapReplay(id)) return false;
@@ -1201,7 +1218,7 @@ namespace EtgMultiplayer
                     {
                         environmentState.replayQueue.BeginTrapReplay();
                         replayingModuleTrap = trap as ProjectileTrapController;
-                        replayingModuleHash = BitConverter.ToUInt32(packet, 36);
+                        replayingModuleHash = moduleShotHash;
                         if (action == 2 && ChallengeTrapSetState != null && ChallengeTrapPhase != null)
                             ChallengeTrapSetState.Invoke(trap, new object[] { Enum.ToObject(ChallengeTrapPhase.FieldType, 0) });
                         trap.Trigger();
@@ -1242,6 +1259,8 @@ namespace EtgMultiplayer
                 {
                     BrazierController brazier = FindBrazier(id, position, lookupRefreshAt);
                     if (brazier == null) return false;
+                    // A local roll can break the brazier before the host's earlier flip is replayed.
+                    if (!brazierBreak && brazier.specRigidbody != null && !brazier.specRigidbody.enabled) return true;
                     try
                     {
                         environmentState.replayQueue.BeginTrapReplay();
@@ -1256,9 +1275,9 @@ namespace EtgMultiplayer
                     try { environmentState.replayQueue.BeginTrapReplay(); return TryStartCrushDoor(crushDoor); }
                     finally { environmentState.replayQueue.EndTrapReplay(); }
                 }
-                ForgeFlamePipeController flamePipe = FindFlamePipe(id, position, lookupRefreshAt);
-                if (flamePipe != null)
-                    return TryBurstFlamePipe(flamePipe, environmentState.environmentStates[id].flamePipeEndsAt - BraveTime.ScaledTimeSinceStartup);
+                // Older senders omitted the duration. Only an exact ID distinguishes their pipe from an ordinary trap.
+                ForgeFlamePipeController legacyPipe = cachedFlamePipes.FindExact(id, position, true);
+                if (legacyPipe != null) return TryBurstFlamePipe(legacyPipe);
                 AlarmMushroom alarm = FindAlarmMushroom(id, position, lookupRefreshAt);
                 if (alarm != null) return TryReplayAlarmMushroomVisuals(alarm);
                 SimpleSecretRoomTrigger secretSwitch = FindSimpleSecretSwitch(id, position);
