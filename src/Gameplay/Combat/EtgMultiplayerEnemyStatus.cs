@@ -1410,18 +1410,24 @@ namespace EtgMultiplayer
         // 不会留下错误的颜色。
         private void DeferEnemyStatus(int id, byte flags, Color tint, byte flashSeq, int flashCollider, byte eliteKind)
         {
+            float now = Time.unscaledTime;
+            // 收包先于定时清理，满表时先释放已到期的槽位。
+            if (enemyStatusPending.Count >= EnemyStatusPendingMax && !enemyStatusPending.ContainsKey(id))
+            {
+                ExpirePendingEnemyStatus(now);
+                if (enemyStatusPending.Count >= EnemyStatusPendingMax)
+                {
+                    enemyStatusState.enemyStatusDeferredExpired++;
+                    return;
+                }
+            }
             PendingEnemyStatus pending = new PendingEnemyStatus();
             pending.eliteKind = eliteKind;
             pending.flags = flags;
             pending.tint = tint;
             pending.flashSeq = flashSeq;
             pending.flashCollider = flashCollider;
-            pending.until = Time.unscaledTime + EnemyStatusPendingSeconds;
-            if (!enemyStatusPending.ContainsKey(id) && enemyStatusPending.Count >= EnemyStatusPendingMax)
-            {
-                enemyStatusState.enemyStatusDeferredExpired++;
-                return;
-            }
+            pending.until = now + EnemyStatusPendingSeconds;
             enemyStatusPending[id] = pending;
             enemyStatusState.enemyStatusDeferred++;
             // 记下"哪个实体"的状态被推迟了：归档时要能说清是哪一个（不然只剩一个计数）。
@@ -1462,9 +1468,14 @@ namespace EtgMultiplayer
             enemyStatusState.PendingTimer += dt;
             if (enemyStatusState.PendingTimer < 0.5f) return;
             enemyStatusState.PendingTimer = 0f;
+            ExpirePendingEnemyStatus(Time.unscaledTime);
+        }
+
+        private void ExpirePendingEnemyStatus(float now)
+        {
             enemyStatusState.PendingScratch.Clear();
             foreach (KeyValuePair<int, PendingEnemyStatus> kv in enemyStatusPending)
-                if (Time.unscaledTime >= kv.Value.until) enemyStatusState.PendingScratch.Add(kv.Key);
+                if (now >= kv.Value.until) enemyStatusState.PendingScratch.Add(kv.Key);
             for (int i = 0; i < enemyStatusState.PendingScratch.Count; i++)
             {
                 enemyStatusPending.Remove(enemyStatusState.PendingScratch[i]);
