@@ -1821,7 +1821,6 @@ namespace EtgMultiplayer
             ApplyModuleRevisionAck(pending, packet);
             environmentState.pendingEnvironmentRequests.Remove(txn);
             environmentState.pendingUnlockedChestOpens.Remove(pending.id);
-            if (resolvedId > 0) environmentState.pendingUnlockedChestOpens.Remove(resolvedId);
             if (status == EnvironmentAckApplied && pending.packet[25] == EnvironmentChest
                 && resolvedId > 0 && resolvedId != pending.id)
             {
