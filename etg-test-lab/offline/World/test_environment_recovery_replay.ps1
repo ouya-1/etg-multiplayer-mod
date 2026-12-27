@@ -154,6 +154,23 @@ public class EtgMultiplayerPlugin {
         var queue=environmentState;
         Check(Cycle(1,2,2.25f,1) && queue.pendingEnvironmentReplays.Count==EnvironmentIndexCapacity && queue.environmentReplaysDeferred==EnvironmentIndexCapacity
             && !queue.pendingEnvironmentReplayAttempts.ContainsKey(EnvironmentIndexCapacity+1) && queue.pendingEnvironmentReplayFirstAt[2]==1,"wrap and full replacement without eviction");
+
+        int overflow=EnvironmentIndexCapacity+2;
+        Receive(2,EnvironmentBroken,overflow);
+        Check(!queue.pendingEnvironmentReplays.ContainsKey(overflow) && queue.pendingEnvironmentReplays.Count==EnvironmentIndexCapacity
+            && receipts.Count==0 && finds==0,"overflow cannot evict or confirm a held break");
+        clientRecoveryRequired=false;
+        major=new MajorBreakable();
+        Time.unscaledTime=3; DrainEnvironmentReplays(EnvironmentIndexCapacity);
+        Check(Empty(),"recovery drain frees capacity");
+        major=new MajorBreakable();
+        Time.unscaledTime=10; Receive(2,EnvironmentBroken,overflow);
+        Time.unscaledTime=11; DrainEnvironmentReplays(1);
+        Console.WriteLine("Overflow retry: breaks={0}, receipts={1}, pending={2}",major.breaks,receipts.Count,queue.pendingEnvironmentReplays.Count);
+        Check(major.breaks==1 && receipts.Count==1 && BitConverter.ToInt32(receipts[0],8)==overflow
+            && BitConverter.ToUInt32(receipts[0],12)==2 && Empty(),"same revision must recover a break lost to saturation");
+        Receive(1,EnvironmentBroken,overflow); Receive(2,EnvironmentBroken,overflow);
+        Check(major.breaks==1 && receipts.Count==2 && Empty(),"only the matching duplicate repeats the receipt");
     }
     void Cross(bool floor) {
         Time.unscaledTime=2; Receive(1); Receive(2,EnvironmentBroken); clientRecoveryRequired=false;
