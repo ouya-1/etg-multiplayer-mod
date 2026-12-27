@@ -35,7 +35,8 @@ $duplicate = foreach ($statement in [Microsoft.CodeAnalysis.CSharp.SyntaxFactory
 }
 $members = @(
     Get-Members "${environment}SceneObjects.cs" @(
-        'PublishFlamePipeBurst', 'ResolveChestIdAlias', 'ResolveAuthoritativeChest', 'ChestOpenPostfix', 'TryReplayChestOpen'
+        'PublishFlamePipeBurst', 'ResolveChestIdAlias', 'ResolveAuthoritativeChest', 'ChestOpenPostfix', 'TryReplayChestOpen',
+        'TryReplayChestMimicTransformed'
     )
     Get-Members (Join-Path $world 'EtgMultiplayerChestPreview.cs') 'EnvironmentChestPreview'
     Get-Members ($environment + '.cs') @(
@@ -108,6 +109,7 @@ namespace UnityEngine
     {
         public float x, y;
         public Vector2(float x, float y) { this.x = x; this.y = y; }
+        public IntVector2 ToIntVector2(VectorConversions conversion) { throw new NotSupportedException(); }
         public static Vector2 zero { get { return new Vector2(0f, 0f); } }
         public RoomHandler GetAbsoluteRoom() { return RoomHandler.ForgeRoom; }
         public float sqrMagnitude { get { return x * x + y * y; } }
@@ -127,6 +129,8 @@ namespace UnityEngine
     }
     public class Object
     {
+        public int destroys;
+        public static void Destroy(Object target) { target.destroys++; }
         public string name = "ForgeProp";
         public int instanceId;
         public int GetInstanceID() { return instanceId; }
@@ -159,11 +163,28 @@ namespace Dungeonator
         public IntVector2 basePosition = new IntVector2 { x = 20, y = 30 };
         public Transform hierarchyParent = new Transform();
     }
-    public sealed class DungeonData { public List<RoomHandler> rooms = new List<RoomHandler>(); }
+    public sealed class DungeonData
+    {
+        public List<RoomHandler> rooms = new List<RoomHandler>();
+        public bool CheckInBoundsAndValid(int x, int y) { throw new NotSupportedException(); }
+        public Cell this[int x, int y] { get { throw new NotSupportedException(); } }
+    }
+    public sealed class Cell { public bool isOccupied; }
     public sealed class Dungeon { public DungeonData data = new DungeonData(); }
 }
 
-public sealed class GameManager { public static GameManager Instance = new GameManager(); public Dungeon Dungeon = new Dungeon(); }
+public sealed class GameManager
+{
+    public static GameManager Instance = new GameManager();
+    public static bool HasInstance { get { return Instance != null; } }
+    public Dungeon Dungeon = new Dungeon();
+}
+public enum VectorConversions { Floor }
+public class SpeculativeRigidbody
+{
+    public object PrimaryPixelCollider;
+    public Vector2 UnitBottomLeft, UnitTopRight;
+}
 
 public static class StaticReferenceManager
 {
@@ -188,10 +209,13 @@ public class Chest : Component
     public string overrideOpenAnimName, openAnimName = "open";
     public bool IsOpen, IsBroken, IsTruthChest, pickedUp, personal;
     public MajorBreakable majorBreakable;
-    public object gameObject = new object();
+    public UnityEngine.Object gameObject = new UnityEngine.Object();
+    public SpeculativeRigidbody specRigidbody;
+    public bool IsMimic, retired;
+    public int minimapRemovals;
     public tk2dSpriteAnimator[] SubAnimators;
     public void RevealSecretRainbow() { throw new NotSupportedException(); }
-    public void DeregisterChestOnMinimap() { }
+    public void DeregisterChestOnMinimap() { minimapRemovals++; }
     public void StartCoroutine(object action) { throw new NotSupportedException(); }
 }
 public class DraGunRoomPlaceable { }
@@ -372,6 +396,14 @@ namespace EtgMultiplayer
             }
             Chest target = ResolveAuthoritativeChest(id, pos, out resolvedId, out reason);
             if (target == null) return EnvironmentAckBusy;
+            if (target.IsMimic)
+            {
+                var state = new EnvironmentState { id = resolvedId, kind = EnvironmentChest, revision = 1,
+                    position = target.transform.position, destroyed = true };
+                environmentState.environmentStates[resolvedId] = state;
+                PublishEnvironmentState(state, EnvironmentChestMimicTransformed);
+                return EnvironmentAckApplied;
+            }
             target.IsOpen = true;
             ChestOpenPostfix(target, null);
             return EnvironmentAckApplied;
@@ -392,6 +424,11 @@ namespace EtgMultiplayer
         CoopView ChangeCoopChest(Chest chest, bool coop) { return new CoopView(); }
         bool TrackChestEnd(Chest chest, ChestEnd end, string clip, bool first)
         {
+            if (end == ChestEnd.Retired)
+            {
+                chest.retired = true;
+                return true;
+            }
             Check(end == ChestEnd.Opened && clip == "open", "replay requested ordinary chest open");
             chest.IsOpen = true;
             return true;
@@ -906,6 +943,68 @@ namespace EtgMultiplayer
             Check(passed, "only shared chests participate in host open selection and ambiguity");
         }
 
+        static void MimicOpenAlias()
+        {
+            bool passed = true;
+            foreach (string order in new string[] { "exact", "ack-first", "snapshot-first" })
+            {
+                var client = new EtgMultiplayerPlugin { IsClient = true, deferNativeReplay = true };
+                var host = new EtgMultiplayerPlugin();
+                var local = Prop<Chest>(42f);
+                var neighbor = Prop<Chest>(42.125f);
+                var remote = Prop<Chest>(order == "exact" ? 42f : 42.5f);
+                remote.IsMimic = true;
+                byte[] request = client.Request(local, EnvironmentChest, 1f);
+                int localId = BitConverter.ToInt32(request, 8);
+                var all = StaticReferenceManager.AllChests;
+                all.Add(remote);
+                byte[] ack = host.Process(request, EnvironmentAckApplied);
+                byte[] snapshot = host.broadcasts[0];
+                int id = BitConverter.ToInt32(snapshot, 8);
+                Check((id == localId) == (order == "exact") && BitConverter.ToInt32(ack, 21) == id,
+                    "host accepted the mimic at its own position");
+                all.Clear();
+                all.Add(neighbor);
+                all.Add(local);
+                if (order != "snapshot-first") client.Receive(ack);
+                client.Receive(snapshot);
+                byte[] replay = client.environmentState.pendingEnvironmentReplays[id];
+                Check(replay[24] == EnvironmentChestMimicTransformed, "mimic terminal queued");
+                var pos = new Vector2(BitConverter.ToSingle(replay, 16), BitConverter.ToSingle(replay, 20));
+                if (order == "snapshot-first")
+                {
+                    Check(!client.TryReplayChestMimicTransformed(id, pos), "no adoption before success ACK");
+                    client.Receive(ack);
+                }
+                Check(client.ResolveChestIdAlias(id) == localId, "mimic ACK resolves original request");
+                if (order == "ack-first")
+                {
+                    var rejected = new EtgMultiplayerPlugin { IsClient = true };
+                    byte[] declined = rejected.Request(local, EnvironmentChest, 1f);
+                    host.SendEnvironmentAck(host.manualPeer, EnvironmentAckTerminal, BitConverter.ToUInt32(declined, 12),
+                        localId, 0f, (byte)ChestRejectReason.Sealed, id);
+                    rejected.Receive(host.sentPackets[host.sentPackets.Count - 1]);
+                    Check(!rejected.TryReplayChestMimicTransformed(id, pos), "rejected alias cannot retire a local chest");
+                    Instance = client;
+                }
+                all.Remove(local);
+                Check(!client.TryReplayChestMimicTransformed(id, pos), "same-ID neighbor cannot replace missing shell");
+                all.Add(local);
+                var twin = Prop<Chest>(42f);
+                all.Add(twin);
+                Check(!client.TryReplayChestMimicTransformed(id, pos), "ambiguous shells stay pending");
+                all.Remove(twin);
+                bool done = client.TryReplayChestMimicTransformed(id, pos);
+                Console.WriteLine("Mimic alias: order={0}, replay={1}, local={2}, neighbor={3}",
+                    order, done, local.gameObject.destroys, neighbor.gameObject.destroys);
+                passed &= done && local.retired && client.environmentState.completedMimicChestSources.Contains(id)
+                    && client.TryReplayChestMimicTransformed(id, pos) && local.gameObject.destroys == 1
+                    && local.minimapRemovals == 1 && neighbor.gameObject.destroys == 0 && twin.gameObject.destroys == 0;
+                all.Clear();
+            }
+            Check(passed, "mimic transformation retires the requested shell exactly once");
+        }
+
         static void ChestOpenAlias()
         {
             bool bothOpened = true;
@@ -1170,6 +1269,7 @@ namespace EtgMultiplayer
             QueuedChestOpens();
             ChestOpenBeforeReplay();
             ChestOpenAlias();
+            MimicOpenAlias();
             ChestOpenPersonalNeighbors();
             MissingChestWithNeighbor();
             FlamePipeSnapshots(0f);
