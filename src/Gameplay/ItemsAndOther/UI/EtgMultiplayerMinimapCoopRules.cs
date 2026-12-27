@@ -109,5 +109,102 @@ namespace EtgMultiplayer
             return hasBossIntroMinimap
                 && (!clientBossIntroActive || !sessionStarted || isLoadingLevel || isFoyer);
         }
+
+        public const float TeammateMinimapHoverMinRadius = 0.75f;
+        public const float TeammateMinimapHoverExtentScale = 1.15f;
+
+        /// <summary>
+        /// Computes the minimap-world hit radius around a remote teammate icon from its sprite
+        /// half-extent, enforcing a comfortable minimum click/hover target.
+        /// </summary>
+        public static float ResolveTeammateHoverRadius(float maxSpriteHalfExtent)
+        {
+            if (float.IsNaN(maxSpriteHalfExtent) || float.IsInfinity(maxSpriteHalfExtent)
+                || maxSpriteHalfExtent <= 0f)
+            {
+                return TeammateMinimapHoverMinRadius;
+            }
+            float scaled = maxSpriteHalfExtent * TeammateMinimapHoverExtentScale;
+            return scaled > TeammateMinimapHoverMinRadius ? scaled : TeammateMinimapHoverMinRadius;
+        }
+
+        /// <summary>
+        /// Returns true when the local player is allowed to initiate a minimap teammate teleport.
+        /// Default policy: alive, out of combat, not in a minecart, and able to leave the current room.
+        /// </summary>
+        public static bool CanLocalPlayerInitiateTeammateTeleport(
+            bool sessionStarted,
+            bool isLoadingLevel,
+            bool isFoyer,
+            bool preventAllTeleports,
+            bool displayingConversationBar,
+            bool localDowned,
+            bool localInCombat,
+            bool localInMinecart,
+            bool localRoomValid,
+            bool localRoomPreventsLeaving,
+            bool localRoomCanTeleportFrom,
+            bool localCartActive)
+        {
+            return sessionStarted
+                && !isLoadingLevel
+                && !isFoyer
+                && !preventAllTeleports
+                && !displayingConversationBar
+                && !localDowned
+                && !localInCombat
+                && !localInMinecart
+                && localRoomValid
+                && !localRoomPreventsLeaving
+                && localRoomCanTeleportFrom
+                && !localCartActive;
+        }
+
+        /// <summary>
+        /// Returns true when a remote teammate on the minimap is a valid teleport destination.
+        /// Default policy: another slot on the same floor, visible marker, alive (not downed),
+        /// in a valid open/non-combat room that allows minimap display and normal teleport access.
+        /// </summary>
+        public static bool CanTargetTeammateForMinimapTeleport(
+            int targetSlot,
+            int localSlot,
+            bool sameFloor,
+            bool markerVisible,
+            bool targetDowned,
+            bool targetRoomValid,
+            bool targetRoomOpen,
+            bool targetRoomPreventsMinimap,
+            bool targetRoomCanTeleportFrom)
+        {
+            return targetSlot >= 0
+                && targetSlot != localSlot
+                && sameFloor
+                && markerVisible
+                && !targetDowned
+                && targetRoomValid
+                && targetRoomOpen
+                && !targetRoomPreventsMinimap
+                && targetRoomCanTeleportFrom;
+        }
+
+        /// <summary>
+        /// Picks the closest eligible teammate marker within maxDistSq (breaking exact ties by lower slot).
+        /// </summary>
+        public static bool IsBetterTeammateHoverCandidate(
+            int currentBestSlot,
+            float currentBestDistSq,
+            int candidateSlot,
+            float candidateDistSq,
+            float maxDistSq)
+        {
+            if (candidateSlot < 0 || float.IsNaN(candidateDistSq) || float.IsInfinity(candidateDistSq)
+                || float.IsNaN(maxDistSq) || maxDistSq <= 0f || candidateDistSq > maxDistSq)
+            {
+                return false;
+            }
+            if (currentBestSlot < 0) return true;
+            if (candidateDistSq < currentBestDistSq) return true;
+            return candidateDistSq == currentBestDistSq && candidateSlot < currentBestSlot;
+        }
     }
 }

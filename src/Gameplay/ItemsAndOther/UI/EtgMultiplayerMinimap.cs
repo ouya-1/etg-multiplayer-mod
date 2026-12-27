@@ -83,6 +83,7 @@ namespace EtgMultiplayer
                         typeof(EtgMultiplayerPlugin).GetMethod("MinimapLateUpdatePartyFillPrefix", hookFlags)));
                     patched++;
                 }
+                InstallMinimapTeammateTeleportHook(harmony);
                 LogBoth("Minimap coop hooks installed (" + patched + "/3 methods).");
             }
             catch (Exception e)
@@ -304,6 +305,7 @@ namespace EtgMultiplayer
                 ReleaseMinimapMarkers();
                 return;
             }
+            if (!minimap.IsFullscreen) ClearHoveredTeammateTeleport();
             minimapDisplayState.scratchMinimapLive.Clear();
             int localSlot = IsClient ? mySlot : 0;
             if (localDowned && (!IsClient || mySlot > 0))
@@ -463,6 +465,7 @@ namespace EtgMultiplayer
 
         private void ReleaseMinimapMarker(int slot)
         {
+            if (slot == hoveredTeammateTeleportSlot) ClearHoveredTeammateTeleport();
             GameObject marker;
             if (!minimapMarkers.TryGetValue(slot, out marker)) return;
             minimapMarkers.Remove(slot);
@@ -492,6 +495,7 @@ namespace EtgMultiplayer
 
         private void ReleaseMinimapMarkers()
         {
+            ClearHoveredTeammateTeleport();
             minimapDisplayState.pendingPartyRevealFrames.Clear();
             minimapDisplayState.scratchPartyExploredRooms.Clear();
             ReleaseAbandonedBossIntroMinimap();

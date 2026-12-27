@@ -253,6 +253,8 @@ namespace EtgMultiplayer {
         readonly Dictionary<int,List<int>> cartRiders = new Dictionary<int,List<int>>();
         readonly Dictionary<int,int> cartDrivers = new Dictionary<int,int>();
         void InstallMinimapCoopHooks(Harmony h) {}
+        bool TryHandleHoveredTeammateMapTeleport() { return false; }
+        bool TryExecutePendingTeammateMapTeleport(uint txn) { return false; }
         void LogBoth(string s) {
             if (!s.StartsWith("Map teleport hooks applied") && !s.StartsWith("Minimap dock drop hooks installed")) throw new Exception(s);
         }

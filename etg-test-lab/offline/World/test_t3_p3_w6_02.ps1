@@ -186,6 +186,7 @@ namespace EtgMultiplayer
         private bool sessionStarted=true,loading,gameOverRequested,settlementPending,settlementVisible,settlementFinalized,ClientRecoveryBlocked,IsClient,personalPauseActive,clientBossIntro,panelOpen;
         private int mySlot=1,myFloor=9,hostFloorCounter=7,nativeRebindTarget=-1; private MenuFixture multiplayerOptionsMenu;
         private bool IsHostOrClientLoading() { return loading; }
+        private bool IsChatInputActive() { return false; }
         private sealed class Peer { public bool hasPos=true; public int floor; public RoomHandler remoteOccupiedRoom; }
         private sealed class RemotePresentation { public bool visible=true; }
         private readonly Dictionary<int,Peer> remotePlayers=new Dictionary<int,Peer>();
@@ -201,7 +202,7 @@ namespace EtgMultiplayer
         private int scaleReads,partyReads,pingReads,phraseReads,pingSends,phraseSends,lastPhrase;
         private Vector2 sent;
         private sealed class Binding { internal KeyCode Value; }
-        private readonly Binding cfgSignalWheelKey=new Binding{Value=KeyCode.T}, cfgPingKey=new Binding{Value=KeyCode.H};
+        private readonly Binding cfgSignalWheelKey=new Binding{Value=KeyCode.T}, cfgPingKey=new Binding{Value=KeyCode.H}, cfgChatKey=new Binding{Value=KeyCode.T};
         private readonly BraveInput controller=new BraveInput();
         private bool TryGetBraveInput(PlayerController player,out BraveInput input) { input=controller;return true; }
         private bool TryGetCoopPing(int slot,out float x,out float y) { pingReads|=1<<slot;Vector2 v=pings[slot].GetValueOrDefault();x=v.x;y=v.y;return pings[slot].HasValue; }
@@ -281,7 +282,7 @@ namespace EtgMultiplayer
             Check(p.pingReads==15 && p.phraseReads==15 && GeometryUtility.builds==1,"world iterates all four seats; repaint independent of input focus");
             Check(UiTheme.Count("frame")==1 && At(UiTheme.At("frame",0).rect.center,600,325) && UiTheme.At("frame",0).color.seat==3,"world projection color and y-flip");
             Check(UiTheme.Count("chip","P3")==1 && UiTheme.Count("chip","P4")==1 && UiTheme.Count("chip","Help me")==1,"world labels and speech");
-            Check(UiTheme.Count("hint","H to ping · Hold T for phrases")==1,"world hint");
+            Check(UiTheme.Count("hint","H to ping · Hold T for phrases · T to chat · Map: click teammate to teleport")==1,"world hint");
             cam.depth=-1;p.Draw();Check(UiTheme.Count("frame")==0 && UiTheme.Count("chip","Help me")==1,"behind-camera ping only rejected");
             p=Fresh(false);Minimap.Instance=null;Input.h=true;p.Tick();Check(p.pingSends==1,"no minimap still admits world");
         }
@@ -292,7 +293,7 @@ namespace EtgMultiplayer
             p.PeerAt(1);p.pings[3]=p.sent;p.phrases[0]=2;GameManager.Options.CurrentLanguage=StringTableManager.GungeonSupportedLanguages.CHINESE;p.Draw();
             Check(UiTheme.Count("frame")==1 && At(UiTheme.At("frame",0).rect.center,600,325) && UiTheme.At("frame",0).color.seat==4,"expanded map projection round trip in window, not texture pixels");
             Check(GeometryUtility.builds==0 && GeometryUtility.tests==0 && UiTheme.Count("fill")==0 && UiTheme.Count("panel")==0,"expanded map never draws bearings/wheel");
-            Check(UiTheme.Count("chip","缺钥匙")==1 && UiTheme.Count("chip","P1")==1 && UiTheme.Count("hint","鼠标指向地图 · H 标点")==1,"Chinese speech and map hint");
+            Check(UiTheme.Count("chip","缺钥匙")==1 && UiTheme.Count("chip","P1")==1 && UiTheme.Count("hint","鼠标指向地图 · H 标点 · 点击队友头像传送")==1,"Chinese speech and map hint");
             Check(p.partyReads==0,"revealed map point short circuits party read");
             Input.mousePosition=new Vector2(140,400);p.Tick();Check(p.pingSends==1 && map.cameraRef.mapRays==1,"map dock not clickable");
             Input.mousePosition=new Vector2(600,475);var room=data.cell.parentRoom;
@@ -324,7 +325,7 @@ namespace EtgMultiplayer
             Input.h=true;pad.Tick();Check(pad.pingSends==0,"old key inactive");
             Input.ping=KeyCode.JoystickButton1;Input.wheel=KeyCode.JoystickButton0;
             GameManager.Instance.PrimaryPlayer.unadjustedAimPoint=new Vector2(9,5);pad.Tick();pad.Draw();
-            Check(pad.pingSends==1 && At(pad.sent,9,5) && UiTheme.Count("hint","JoystickButton1 to ping · Hold JoystickButton0 for phrases")==1,"controller target and hint refresh");
+            Check(pad.pingSends==1 && At(pad.sent,9,5) && UiTheme.Count("hint","JoystickButton1 to ping · Hold JoystickButton0 for phrases · T to chat · Map: click teammate to teleport")==1,"controller target and hint refresh");
             Input.h=false;
             for(int sector=0;sector<8;sector++) {
                 Input.down=Input.held=true;Input.up=false;pad.Tick();

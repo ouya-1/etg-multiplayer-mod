@@ -2794,6 +2794,34 @@ namespace EtgMultiplayer
         IncludeReviewedCompatibilityHooks(referenceRoots);
         IncludeReviewedCombatAndRewardHooks(referenceRoots);
         IncludeReviewedMechanismHooks(referenceRoots);
+        // Minimap click-teammate-to-teleport: reviewed hover postfix on MinimapUIController.SelectNearbyTeleportIcon.
+        const string minimapFile="Gameplay/ItemsAndOther/UI/EtgMultiplayerMinimap.cs";
+        const string teammateTpFile="Gameplay/ItemsAndOther/UI/EtgMultiplayerMinimapTeammateTeleport.cs";
+        referenceRoots[minimapFile]=Parse(minimapFile,ReplaceOnce(referenceRoots[minimapFile].ToFullString(),
+            "LogBoth(\"Minimap coop hooks installed (\" + patched + \"/3 methods).\");",
+            "InstallMinimapTeammateTeleportHook(harmony);\n                LogBoth(\"Minimap coop hooks installed (\" + patched + \"/3 methods).\");",
+            minimapFile+".teammateTp"));
+        referenceRoots[teammateTpFile]=Parse(teammateTpFile,@"
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Reflection;
+using Dungeonator;
+using HarmonyLib;
+using UnityEngine;
+namespace EtgMultiplayer {
+    public partial class EtgMultiplayerPlugin {
+        private void InstallMinimapTeammateTeleportHook(Harmony harmony) {
+            if (harmony == null) return;
+            MethodInfo selectIcon = AccessTools.Method(typeof(MinimapUIController), ""SelectNearbyTeleportIcon"", new Type[] { typeof(Vector2) });
+            if (selectIcon == null) return;
+            harmony.Patch(selectIcon, postfix: new HarmonyMethod(
+                typeof(EtgMultiplayerPlugin).GetMethod(""MinimapSelectTeammateTeleportPostfix"",
+                    BindingFlags.NonPublic | BindingFlags.Static)));
+        }
+        private static void MinimapSelectTeammateTeleportPostfix(MinimapUIController __instance, Vector2 __0) {}
+    }
+}");
         // #3661: bind the normal board entry with its current layout and screen types.
         const string modes="Session/EtgMultiplayerDifficultyModes.cs";
         referenceRoots[modes]=Parse(modes,ReplaceOnce(referenceRoots[modes].ToFullString(),
