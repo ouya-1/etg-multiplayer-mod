@@ -2084,7 +2084,8 @@ namespace EtgMultiplayer
         private void PrepareCoopFloorLoad(int? nextFloor)
         {
             string phase = nextFloor.HasValue ? "floor-load" : "session-reset";
-            RunCleanupStepIsolated(phase, "coopSignals", coopSignals.Clear);
+            RunCleanupStepIsolated(phase, "CloseCoopChat", CloseCoopChat);
+            RunCleanupStepIsolated(phase, "coopSignals", nextFloor.HasValue ? (Action)coopSignals.ClearFloor : (Action)coopSignals.Clear);
             ClearTransientRevivals(phase);
             RunCleanupStepIsolated(phase, "ClearHeroSacrifice", ClearHeroSacrifice);
             RunCleanupStepIsolated(phase, "ClearGunSoulReset", ClearGunSoulReset);

@@ -74,12 +74,12 @@ namespace EtgMultiplayer
 
         public static bool PersonalPauseConversationInputPrefix()
         {
-            return Instance == null || (!Instance.personalPauseActive && !Instance.panelOpen);
+            return Instance == null || (!Instance.personalPauseActive && !Instance.panelOpen && !Instance.IsChatInputActive());
         }
 
         public static bool PersonalPauseDialogueAdvancePrefix(ref bool __0, ref bool __result)
         {
-            if (Instance == null || (!Instance.personalPauseActive && !Instance.panelOpen)) return true;
+            if (Instance == null || (!Instance.personalPauseActive && !Instance.panelOpen && !Instance.IsChatInputActive())) return true;
             __0 = false;
             __result = false;
             return false;
@@ -285,7 +285,7 @@ namespace EtgMultiplayer
                 plugin.personalPauseActive = false;
                 plugin.personalPauseTailState.personalPauseClosedFrame = -1;
             }
-            if (plugin.TryConsumeNetworkPanelEscape() || plugin.panelOpen)
+            if (plugin.TryConsumeNetworkPanelEscape() || plugin.panelOpen || plugin.IsChatInputActive())
                 return false;
             return true;
         }
@@ -298,6 +298,7 @@ namespace EtgMultiplayer
                 plugin.EndPersonalBook();
             plugin.HandoffPersonalPause();
             plugin.ReleaseNetworkPanelInputLock();
+            plugin.CloseCoopChat();
             plugin.personalGunSelectSources.Clear();
             plugin.ResetMapTeleportPending();
             plugin.personalPauseTailState.personalPauseNotice = null;

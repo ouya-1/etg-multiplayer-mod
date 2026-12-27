@@ -18,6 +18,13 @@ namespace EtgMultiplayer
                 Send(p, new CoopSignal { Kind = CoopSignalKind.Phrase, PhraseId = id });
         }
 
+        internal static bool Chat(Port p, string rawText)
+        {
+            string clean = CoopSignalWire.SanitizeChatText(rawText);
+            if (string.IsNullOrEmpty(clean)) return false;
+            return Send(p, new CoopSignal { Kind = CoopSignalKind.Chat, Text = clean });
+        }
+
         internal static int Floor(Port p)
         {
             if (!p.SessionActive) return -1;
@@ -25,17 +32,18 @@ namespace EtgMultiplayer
                 : p.Hosting ? p.HostFloor : -1;
         }
 
-        private static void Send(Port p, CoopSignal signal)
+        private static bool Send(Port p, CoopSignal signal)
         {
             int floor = Floor(p);
-            if (floor <= 0 || p.Epoch == 0 || p.SessionId == Guid.Empty) return;
-            if (p.IsClient ? p.LocalBinding == 0 || !p.ClientReady : !p.HostReady) return;
+            if (floor <= 0 || p.Epoch == 0 || p.SessionId == Guid.Empty) return false;
+            if (p.IsClient ? p.LocalBinding == 0 || !p.ClientReady : !p.HostReady) return false;
             signal.Slot = p.IsClient ? p.Slot : (byte)0;
             signal.Sequence = p.State.NextSequence();
-            if (!p.State.Store(signal, floor, p.Now, true)) return;
+            if (!p.State.Store(signal, floor, p.Now, true)) return false;
             byte[] packet = CoopSignalWire.Build(signal);
             if (p.IsClient) p.SendUp(packet);
             else Relay(p, packet, p.Origin());
+            return true;
         }
 
         internal static void Downlink(Port p, byte[] packet)
