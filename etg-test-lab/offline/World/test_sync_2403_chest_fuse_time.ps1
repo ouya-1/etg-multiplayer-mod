@@ -49,6 +49,10 @@ $members = @(
     Member 'private static bool RepairChestView('
     Member 'private bool ReplayRetiredChestCarry('
     Member 'private byte[] BuildEnvironmentStatePacket('
+    Member 'private static bool IsReceiptTerminal(byte kind,'
+    Member 'private static bool IsReceiptTerminal(EnvironmentState state)'
+    Member 'private void HandleTerminalReceipt('
+    Member 'private void ConfirmEnvironmentApplied('
     Member 'private void EnvironmentReplayEpisodeClear('
 ) -join [Environment]::NewLine
 # Keep the actual size checks, state admission, recovery, revision gate and fuse dispatch.
@@ -64,6 +68,7 @@ $core=@($rootNode.DescendantNodes()|Where-Object {$_ -is [Microsoft.CodeAnalysis
 $owner=@($rootNode.DescendantNodes()|Where-Object {$_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'EtgMultiplayerEnvironmentState'})
 if($core.Count -ne 1 -or $owner.Count -ne 1){throw 'Ambiguous environment state owner'}
 $fields=@('replayQueue','completedMimicChestSources','chestTerminalViews','environmentStates','pendingEnvironmentStates','pendingEnvironmentReplays','pendingEnvironmentReplayAttempts','pendingEnvironmentReplayFirstAt','lightingClientChest','replayingChestFuse')
+$fields += 'EnvironmentReceipts','terminalPeers','terminalAudience','ObserveTerminalPeer','AllTerminalPeersApplied','RecordTerminalReceipt'
 $projection=foreach($f in $fields){$m=@($owner[0].Members|Where-Object {($_.PSObject.Properties['Identifier'] -and $_.Identifier.ValueText -ceq $f) -or ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and $_.Declaration.Variables.Identifier.ValueText -ccontains $f)});if($m.Count -ne 1){throw "Ambiguous environment state member $f"};$m[0].ToString()}
 $replays=[regex]::Match($src,'internal const int EnvironmentReplaysPerFrame = \d+;').Value
 if(!$replays){throw 'Environment replay budget missing'}
@@ -72,6 +77,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using EnvironmentWire = EtgMultiplayer.EnvironmentWire;
+using EnvironmentRefactorRules = EtgMultiplayer.EnvironmentRefactorRules;
 class EtgMultiplayerPlugin
 {
     $members
@@ -92,9 +98,19 @@ class EtgMultiplayerPlugin
     internal class EtgMultiplayerEnvironmentState {
         $($projection -join [Environment]::NewLine)
         internal int environmentSweepResetGen;
-        internal uint terminalAudience;
-        internal bool AllTerminalPeersApplied(EnvironmentState state) { return false; }
     }
+    internal class Peer {
+        public int assignedSlot = 1;
+        public uint originBinding;
+        public Guid admissionAttempt;
+        public bool recoveryRequired, hostResumeRequired;
+    }
+    $([regex]::Match($src,'private const byte EnvironmentAppliedReceipt = [^;]+;').Value)
+    bool HasManualPeer = true;
+    byte mySlot = 1;
+    int manualPeer;
+    readonly List<byte[]> receipts = new List<byte[]>();
+    void SendWorldPacket(byte[] packet, int peer) { receipts.Add(packet); }
     internal readonly EtgMultiplayerEnvironmentState environmentState = new EtgMultiplayerEnvironmentState();
 
     bool IsClient, held, verboseLogs, sessionStarted = true;
@@ -113,7 +129,6 @@ class EtgMultiplayerPlugin
 
     const int EnvironmentStatesPerTick = 8;
     bool HasCapturedKickableBreak(int id) { return false; }
-    bool IsReceiptTerminal(EnvironmentState state) { return state.destroyed || state.lastStatus == EnvironmentOpened; }
     void PollEnvironmentStates() {
         $stateSweep
     }
@@ -256,7 +271,6 @@ class EtgMultiplayerPlugin
     bool ClientRecoveryEnvironmentHeld() { return held; }
     bool EnvironmentReplayAllowed() { return !held; }
     void LogBoth(string text) {}
-    void ConfirmEnvironmentApplied(byte[] p) {}
     void ClearPendingEnvironmentRequestsForObject(int id) {}
     void ClearPendingEnvironmentReplay(int id) { environmentState.pendingEnvironmentReplays.Remove(id); }
     void DeferEnvironmentReplay(int id, byte[] p, bool readyForUpdate=false) { environmentState.pendingEnvironmentReplays[id]=p; }
@@ -264,6 +278,7 @@ class EtgMultiplayerPlugin
     void PublishEnvironmentState(EnvironmentState s,byte status,byte direction=0) {
         sent = BuildEnvironmentStatePacket(s,status,direction); s.lastStatus=status;
         s.lastPublished = Time.unscaledTime;
+        s.publishedAudience = environmentState.terminalAudience;
         published.Add(sent);
     }
 
@@ -311,6 +326,55 @@ class EtgMultiplayerPlugin
         uint next = litRevision == uint.MaxValue ? 1u : litRevision + 1;
         return state.revision == next && received.revision == next && received.lastStatus == expected
             && received.destroyed == broken && queued[24] == expected && BitConverter.ToUInt32(queued,12) == next;
+    }
+    static void CheckLostExtinguish() {
+        var host = Instance = new EtgMultiplayerPlugin();
+        var peer = new Peer();
+        host.environmentState.ObserveTerminalPeer(peer);
+        host.target.TriggerCountdownTimer();
+        byte[] lit = host.sent;
+        var client = Client(lit);
+        Check(client.receipts.Count == 0 && client.target.extantFuse != null, "ignition needs no receipt");
+
+        Instance = host;
+        Check(!host.target.timer.MoveNext(), "host extinguished after ignition");
+        byte[] killed = host.sent;
+        Check(killed[24] == EnvironmentChestFuseKilled, "host published extinguish");
+        // Drop the initial broadcast and every fast retry, then let the visual timer run out.
+        for (int i = 0; i < 3; i++) {
+            Time.unscaledTime += 1f;
+            host.PollEnvironmentStates();
+        }
+        int dropped = host.published.Count - 1;
+        BraveTime.ScaledTimeSinceStartup += 11f;
+        Time.unscaledTime += 11f;
+        Instance = client;
+        Check(!client.target.timer.MoveNext() && client.target.extantFuse != null, "expiry waits for the host");
+        host.PollEnvironmentStates();
+        int retries = host.published.Count - 1 - dropped;
+        Console.WriteLine("Lost extinguish: dropped={0}, late retries={1}, fuse active={2}",
+            dropped, retries, client.target.extantFuse != null);
+        Check(retries == 1 && host.sent[24] == EnvironmentChestFuseKilled
+            && BitConverter.ToUInt32(host.sent,12) == BitConverter.ToUInt32(killed,12), "retry lost extinguish after fast convergence");
+        client.HandleEnvironmentState(host.sent);
+        Check(client.target.extantFuse == null && client.target.fuseStops == 1 && client.receipts.Count == 1,
+            "stop once and confirm extinguish");
+        // Lose that receipt as well. A duplicate must re-acknowledge without replaying.
+        int before = host.published.Count;
+        Time.unscaledTime += 6f;
+        host.PollEnvironmentStates();
+        Check(host.published.Count == before + 1, "missing receipt keeps retry active");
+        client.HandleEnvironmentState(host.sent);
+        Check(client.target.fuseStops == 1 && client.receipts.Count == 2, "repeat receipt only");
+        host.HandleTerminalReceipt(client.receipts[1], peer);
+        Time.unscaledTime += 6f;
+        host.PollEnvironmentStates();
+        Check(host.published.Count == before + 1, "confirmed extinguish stops retries");
+        var state = host.environmentState.environmentStates[1];
+        state.revision++;
+        state.lastStatus = EnvironmentOpened;
+        host.PollEnvironmentStates();
+        Check(host.sent[24] == EnvironmentOpened, "extinguish receipt does not settle a later open");
     }
     static void Main() {
         BraveTime.ScaledTimeSinceStartup = BraveTime.DeltaTime = 0.1f;
@@ -493,6 +557,8 @@ class EtgMultiplayerPlugin
         Near(segments[0].dimensions.x,14.375f,"first segment after crossing");
         Near(segments[1].dimensions.x,0f,"spent segment after crossing without a new snapshot");
         Near(segments[2].dimensions.x,0f,"previously spent segment stays hidden");
+        DeadlyDeadlyGoopManager.allGoopPositionMap.Clear();
+        CheckLostExtinguish();
         Console.WriteLine("PASS #2403: 40/50-byte wire, late 4.2s, pause, legacy, bounds, repeat, deferred, host-only terminal.");
     }
 }
@@ -509,7 +575,8 @@ $null = New-Item -ItemType Directory -Path $dir
 try {
     [IO.File]::WriteAllText($cs, $harness, [Text.Encoding]::UTF8)
     $rules = Join-Path $PSScriptRoot '../../../src/World/EtgMultiplayerTrapAndFuseRules.cs'
-    & $csc /nologo /langversion:5 /nowarn:0649 /target:exe "/out:$exe" $cs $rules (Join-Path $PSScriptRoot '../../../src/Networking/EnvironmentWire.cs')
+    $environmentRules = Join-Path $PSScriptRoot '../../../src/World/EtgMultiplayerEnvironmentRefactorRules.cs'
+    & $csc /nologo /langversion:5 /nowarn:0649 /target:exe "/out:$exe" $cs $rules $environmentRules (Join-Path $PSScriptRoot '../../../src/Networking/EnvironmentWire.cs')
     if ($LASTEXITCODE) { throw "csc failed: $LASTEXITCODE" }
     & $exe
     if ($LASTEXITCODE) { throw "Fuse regression failed: $LASTEXITCODE" }
