@@ -827,6 +827,50 @@ namespace EtgMultiplayer
                 "duplicate without chest alias: status=" + status + " kind=" + kind + " result=" + result);
         }
 
+        static void MissingChestWithNeighbor()
+        {
+            bool passed = true;
+            foreach (byte status in new byte[] { EnvironmentChestMimicTransformed, EnvironmentChestFuseExploded,
+                EnvironmentBroken, EnvironmentOpened, EnvironmentChestFuseKilled })
+            {
+                var client = new EtgMultiplayerPlugin { IsClient = true };
+                var host = new EtgMultiplayerPlugin();
+                var original = Prop<Chest>(42f);
+                var neighbor = Prop<Chest>(43f);
+                byte[] request = client.Request(original, EnvironmentChest, 1f);
+                int id = BitConverter.ToInt32(request, 8);
+                uint txn = BitConverter.ToUInt32(request, 12);
+                Instance = host;
+                var state = new EnvironmentState { id = id, kind = EnvironmentChest, revision = 7,
+                    position = original.transform.position, destroyed = status != EnvironmentOpened && status != EnvironmentChestFuseKilled };
+                host.environmentState.environmentStates[id] = state;
+                host.PublishEnvironmentState(state, status);
+                StaticReferenceManager.AllChests.Add(neighbor);
+                byte result = host.ApplyEnvironmentRequest(request, request[5], txn, host.manualPeer);
+                byte[] ack = host.sentPackets[0];
+                byte[] reply = host.broadcasts[1];
+                Console.WriteLine("Missing chest: status={0}, ack={1}, neighbor={2}, broadcast={3}, alias={4}",
+                    status, result, neighbor.IsOpen, reply[24], host.ResolveChestIdAlias(id) != id);
+                Check(host.sentPackets.Count == 1 && host.broadcasts.Count == 2 && ack[6] == result
+                    && BitConverter.ToUInt32(ack, 8) == txn && BitConverter.ToInt32(ack, 12) == id,
+                    "one answer for the original chest transaction");
+                if (status == EnvironmentChestFuseKilled)
+                    Check(result == EnvironmentAckApplied && neighbor.IsOpen, "nonterminal fuse allows unique neighbor");
+                else
+                {
+                    passed &= result == EnvironmentAckTerminal && !neighbor.IsOpen && host.ResolveChestIdAlias(id) == id
+                        && reply[24] == status && BitConverter.ToInt32(reply, 8) == id && BitConverter.ToUInt32(reply, 12) == 7;
+                    if (!neighbor.IsOpen)
+                    {
+                        host.Process(client.Request(neighbor, EnvironmentChest, 1f), EnvironmentAckApplied);
+                        Check(neighbor.IsOpen, "neighbor opens for its own request");
+                    }
+                }
+                StaticReferenceManager.AllChests.Clear();
+            }
+            Check(passed, "late chest request repeats terminal without adopting neighbor");
+        }
+
         static void ChestOpenPersonalNeighbors()
         {
             var client = new EtgMultiplayerPlugin { IsClient = true };
@@ -1127,6 +1171,7 @@ namespace EtgMultiplayer
             ChestOpenBeforeReplay();
             ChestOpenAlias();
             ChestOpenPersonalNeighbors();
+            MissingChestWithNeighbor();
             FlamePipeSnapshots(0f);
             FlamePipeSnapshots(0.0625f);
             return "ENV_IDENTITY_STORM_PASS checks=" + checks;
