@@ -41,8 +41,10 @@ $members = @(
     Member 'public static bool ChestExplodeInSadnessPrefix('
     Member 'private void PublishChestFuseState('
     Member 'private Chest FindChestCarrySource('
+    Member 'private int ResolveChestIdAlias('
     Member 'private bool TryReplayChestFuse('
     Member 'private bool TryReplayBrokenChest('
+    Member 'private bool TryReplayChestOpen('
     Member 'internal sealed class ChestTerminalView'
     Member 'private ChestEnd ChestLedgerEnd('
     Member 'private ChestEnd CurrentChestEnd('
@@ -63,7 +65,7 @@ $reader = @(
     Slice $receive 'if (!IsClient || (packet.Length != EnvironmentPacketSize' 'if (packet[25] == RatMazeWire.EnvironmentKind)'
     Slice $receive 'int id = BitConverter.ToInt32(packet, 8);' 'if (verboseLogs)'
     Slice $receive 'EnvironmentState state = new EnvironmentState' 'if (kind == EnvironmentDragunBridge)'
-    Slice $receive 'if (kind == EnvironmentChest && IsChestFuseStatus(status))' 'if (status == EnvironmentTriggered && kind == EnvironmentTrap)'
+    Slice $receive 'if (status == EnvironmentOpened && kind == EnvironmentChest)' 'if (status == EnvironmentTriggered && kind == EnvironmentTrap)'
 ) -join [Environment]::NewLine
 $ownerPath=Join-Path $PSScriptRoot '../../../src/World/EtgMultiplayerEnvironmentState.cs'
 $rootNode=[Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText($ownerPath)).GetRoot()
@@ -72,6 +74,7 @@ $owner=@($rootNode.DescendantNodes()|Where-Object {$_ -is [Microsoft.CodeAnalysi
 if($core.Count -ne 1 -or $owner.Count -ne 1){throw 'Ambiguous environment state owner'}
 $fields=@('replayQueue','completedMimicChestSources','chestTerminalViews','environmentStates','pendingEnvironmentStates','pendingEnvironmentReplays','pendingEnvironmentReplayAttempts','pendingEnvironmentReplayFirstAt','lightingClientChest','replayingChestFuse')
 $fields += 'EnvironmentReceipts','terminalPeers','terminalAudience','ObserveTerminalPeer','AllTerminalPeersApplied','RecordTerminalReceipt'
+$fields += 'chestIdAliases','confirmedChestOpenPositions'
 $projection=foreach($f in $fields){$m=@($owner[0].Members|Where-Object {($_.PSObject.Properties['Identifier'] -and $_.Identifier.ValueText -ceq $f) -or ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and $_.Declaration.Variables.Identifier.ValueText -ccontains $f)});if($m.Count -ne 1){throw "Ambiguous environment state member $f"};$m[0].ToString()}
 $replays=[regex]::Match($src,'internal const int EnvironmentReplaysPerFrame = \d+;').Value
 if(!$replays){throw 'Environment replay budget missing'}
@@ -220,6 +223,15 @@ class EtgMultiplayerPlugin
         }
     }
     public class Chest {
+        public enum SpecialChestIdentifier { NORMAL, SECRET_RAINBOW, RAT }
+        public SpecialChestIdentifier ChestIdentifier;
+        public string overrideOpenAnimName, openAnimName = "open";
+        public bool IsTruthChest;
+        public tk2dSpriteAnimator[] SubAnimators;
+        public int minimapRemovals;
+        public void DeregisterChestOnMinimap() { minimapRemovals++; }
+        public void RevealSecretRainbow() { throw new NotSupportedException(); }
+        public void StartCoroutine(object action) { throw new NotSupportedException(); }
         public bool IsBroken, IsOpen, PreventFuse, pickedUp, m_hasBeenCheckedForFuses;
         public T GetComponent<T>() where T:class {return null;}
         public bool IsMimic,IsMirrorChest,IsLocked,activeSelf;
@@ -264,7 +276,7 @@ class EtgMultiplayerPlugin
         public void DeregisterInteractable(Chest c){}
     }
     public class tk2dSpriteAnimationClip {public object[] frames;public float fps;}
-    public class tk2dSpriteAnimator {public Chest gameObject;public bool Playing;public void Stop(){Playing=false;}public void Play(tk2dSpriteAnimationClip c){Playing=true;}public bool IsPlaying(tk2dSpriteAnimationClip c){return Playing;}}
+    public class tk2dSpriteAnimator {public Chest gameObject;public bool Playing;public void Stop(){Playing=false;}public void Play(tk2dSpriteAnimationClip c=null){Playing=true;}public bool IsPlaying(tk2dSpriteAnimationClip c){return Playing;}}
     static System.Reflection.FieldInfo ChestIsMimicField;
     static string ChestBreakAnimation(Chest c){return null;}
     static tk2dSpriteAnimationClip ChestClip(Chest c,string name){return null;}
@@ -284,7 +296,11 @@ class EtgMultiplayerPlugin
         return EtgMultiplayer.TrapAndFuseRules.ShouldApplyChestFuseTransition(broken,open,old,next);
     }
     static bool IsChestCarrySourceTerminal(int id) { return false; }
-    int ResolveChestIdAlias(int id) { return id; }
+    void ApplyTruthChestUnseal(Chest chest) { throw new NotSupportedException(); }
+    object RunChestExchange(Chest chest, bool open) { throw new NotSupportedException(); }
+    bool TryApplyCustomChestOpenVisual(int id, Chest chest, out string clip) { clip = null; return false; }
+    sealed class CoopView { public object routine; }
+    CoopView ChangeCoopChest(Chest chest, bool coop) { return new CoopView(); }
     int EnvironmentId(byte kind,Chest c) { return c == target ? 1 : ComputeEnvironmentId(kind,c.position); }
     Chest FindTruthChest(int id) { return id == 1 ? target : null; }
     bool TryReplayChestCarrySource(int id,Vector2 pos) { return true; }
@@ -457,18 +473,20 @@ class EtgMultiplayerPlugin
         }
         Check(passed,"defer ambiguous ignition and finish the lit chest");
     }
-    static void CheckLitChestBreak() {
+    static void CheckLitChestTerminal(bool open) {
         var host = Instance = new EtgMultiplayerPlugin();
         var source = new Chest();
         source.TriggerCountdownTimer();
         byte[] lit = host.sent;
         int id = BitConverter.ToInt32(lit,8);
-        source.IsBroken = true;
-        Check(!source.timer.MoveNext(),"ordinary break ends the host fuse");
+        source.IsBroken = !open;
+        source.IsOpen = open;
+        Check(!source.timer.MoveNext(),"ordinary chest terminal ends the host fuse");
         Time.unscaledTime += 1f;
         host.PollEnvironmentStates();
-        byte[] broken = host.sent;
-        Check(broken[24] == EnvironmentBroken && BitConverter.ToInt32(broken,8) == id,"ordinary chest break snapshot");
+        byte[] terminal = host.sent;
+        byte expected = open ? EnvironmentOpened : EnvironmentBroken;
+        Check(terminal[24] == expected && BitConverter.ToInt32(terminal,8) == id,"ordinary chest terminal snapshot");
 
         var all = StaticReferenceManager.AllChests;
         bool passed = true;
@@ -481,35 +499,58 @@ class EtgMultiplayerPlugin
                 Check(original.starts == 1,"unique drifted chest lit");
                 if (addNeighbor) all.Add(neighbor);
                 client.held = hold;
-                client.HandleEnvironmentState(broken);
+                client.HandleEnvironmentState(terminal);
+                if (open && !hold) passed &= original.IsOpen && !neighbor.IsOpen;
                 if (hold) {
-                    Check(client.environmentState.pendingEnvironmentReplays[id][24] == EnvironmentBroken,
-                        "hold the ordinary break for recovery");
+                    Check(client.environmentState.pendingEnvironmentReplays[id][24] == expected && original.fuseStops == 0
+                        && !original.IsOpen && !neighbor.IsOpen && !original.IsBroken && !neighbor.IsBroken,
+                        "hold the terminal for recovery");
                     client.held = false;
                 }
                 // The fixture has no animation. Retry the visual without repeating fuse side effects.
-                client.TryReplayBrokenChest(id,source.position);
-                client.TryReplayBrokenChest(id,source.position);
-                Console.WriteLine("Lit break: held={0}, neighbor={1}, broken={2}/{3}, stops={4}",
-                    hold,addNeighbor,original.IsBroken,neighbor.IsBroken,original.fuseStops);
-                passed &= original.IsBroken && original.fuseStops == 1 && !neighbor.IsBroken;
+                for (int retry = 0; retry < 2; retry++) {
+                    if (open) client.TryReplayChestOpen(id,source.position);
+                    else client.TryReplayBrokenChest(id,source.position);
+                }
+                Console.WriteLine("Lit {0}: held={1}, neighbor={2}, original={3}, other={4}, stops={5}",
+                    open ? "open" : "break",hold,addNeighbor,open ? original.IsOpen : original.IsBroken,
+                    open ? neighbor.IsOpen : neighbor.IsBroken,original.fuseStops);
+                passed &= original.IsOpen == open && original.IsBroken == !open && original.fuseStops == 1
+                    && !neighbor.IsBroken && !neighbor.IsOpen && original.minimapRemovals == (open ? 1 : 0);
                 all.Clear();
             }
         }
         var unlit = new Chest { position = new Vector2(0.125f,0) };
         all.Add(unlit);
-        var late = Client(broken);
-        late.TryReplayBrokenChest(id,source.position);
-        Check(!unlit.IsBroken,"a break without ignition still requires strict matching");
+        var late = Client(terminal);
+        if (!open) late.TryReplayBrokenChest(id,source.position);
+        Check(!unlit.IsBroken && !unlit.IsOpen,"a terminal without ignition still requires strict matching");
         unlit.position = source.position;
-        late.TryReplayBrokenChest(id,source.position);
-        Check(unlit.IsBroken,"unlit exact target remains eligible");
+        if (open) late.TryReplayChestOpen(id,source.position);
+        else late.TryReplayBrokenChest(id,source.position);
+        Check(open ? unlit.IsOpen : unlit.IsBroken,"unlit exact target remains eligible");
         all.Clear();
-        Check(passed,"ordinary break follows the ignited replica");
+        if (open) {
+            var original = new Chest { position = new Vector2(0.125f,0) };
+            var requested = new Chest { position = new Vector2(0.5f,0) };
+            all.Add(original);
+            var client = Client(lit);
+            Check(original.starts == 1,"ignition before an alias arrives");
+            all.Add(requested);
+            client.environmentState.chestIdAliases[id] = client.EnvironmentId(EnvironmentChest,requested);
+            client.HandleEnvironmentState(terminal);
+            Check(!original.IsOpen && !requested.IsOpen,"unconfirmed alias cannot use the lit replica");
+            client.environmentState.confirmedChestOpenPositions[id] = requested.position;
+            client.TryReplayChestOpen(id,source.position);
+            Check(!original.IsOpen && requested.IsOpen,"confirmed local open takes precedence over ignition");
+            all.Clear();
+        }
+        Check(passed,"ordinary chest terminal follows the ignited replica");
     }
     static void Main() {
         BraveTime.ScaledTimeSinceStartup = BraveTime.DeltaTime = 0.1f;
-        CheckLitChestBreak();
+        CheckLitChestTerminal(false);
+        CheckLitChestTerminal(true);
         CheckFuseTargets();
         bool ended = CheckFuseEnd(false, true, 1);
         ended &= CheckFuseEnd(true, true, 1);
