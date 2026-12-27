@@ -1822,13 +1822,12 @@ namespace EtgMultiplayer
             environmentState.pendingEnvironmentRequests.Remove(txn);
             environmentState.pendingUnlockedChestOpens.Remove(pending.id);
             if (resolvedId > 0) environmentState.pendingUnlockedChestOpens.Remove(resolvedId);
-            if (pending.packet[25] == EnvironmentChest && resolvedId > 0 && resolvedId != pending.id)
+            if (status == EnvironmentAckApplied && pending.packet[25] == EnvironmentChest
+                && resolvedId > 0 && resolvedId != pending.id)
             {
                 environmentState.chestIdAliases[resolvedId] = pending.id;
-                if (status == EnvironmentAckApplied)
-                    environmentState.confirmedChestOpenPositions[resolvedId] = new Vector2(
-                        BitConverter.ToSingle(pending.packet, 16), BitConverter.ToSingle(pending.packet, 20));
-                else environmentState.confirmedChestOpenPositions.Remove(resolvedId);
+                environmentState.confirmedChestOpenPositions[resolvedId] = new Vector2(
+                    BitConverter.ToSingle(pending.packet, 16), BitConverter.ToSingle(pending.packet, 20));
             }
             SettleChestKey(txn, status);
             if (pending.packet[25] == EnvironmentChest && status != EnvironmentAckApplied)
