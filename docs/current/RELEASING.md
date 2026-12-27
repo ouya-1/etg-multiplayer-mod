@@ -41,6 +41,12 @@
   4. `POST https://thunderstore.io/api/experimental/submission/submit/`：提交 `{"author_name": "ouya_1", "communities": ["enter-the-gungeon"], "community_categories": {"enter-the-gungeon": ["mods", "misc", "ai-generated"]}, "has_nsfw_content": false, "upload_uuid": "<uuid>"}`（注意分类必须写在 `community_categories` 字典内，不要用全局旧字段 `categories`）。
 - **上传后复核**：查询 `GET https://thunderstore.io/api/experimental/package/ouya_1/EtgMultiplayerMod/<Version>/`，确认 `is_active == true` 且主页 `https://thunderstore.io/c/enter-the-gungeon/p/ouya_1/EtgMultiplayerMod/` 正常。
 
+## 2026-12-27 v0.418.0正式发行
+
+- 新增**局内联机文字聊天、角色头顶气泡与跨层聊天记录流**（默认 `T` 键聊天、信号轮盘顺移 `Y` 键，支持联机按键改键与冲突检测、打字期输入锁隔离及暂停/切层/重连自动收起）。兼容代升级至 **418 / wire255**（不再与 `v0.417.x` 及更早版本互通），tag `v0.418.0` 固定 `bff364eeb35447f3e047a37a3466fc82f7cfe6cc`。[发布说明（大白话版）](RELEASE-v0.418.0.md)。
+
+- Gitea Release `id=91`（asset `234`/`235`/`236`）、GitHub Release `id=499806327`（asset `953461624`/`953461834`/`953461956`，脱敏提交 `a2360797`）、Thunderstore `ouya_1-EtgMultiplayerMod-0.418.0`（`is_active=true`；Thunderstore 包内 `CHANGELOG.md` 为 75,355 字符）三平台同步完成。
+
 ## 2026-12-27 v0.417.2正式发行
 
 - 覆盖自 `v0.417.1` 以来合入主线的全部 **近 90 项深度修复**（`#3701`–`#3885`，232 个提交）：涵盖宝箱开箱/近邻歧义/私有箱隔离/引信点燃熄灭与拟态怪变身全链路、敌人血量重建/待定表满表过期清理/死亡碎片与枪龙骨屑/双巫妖/Fuselier/杀戮石柱特效、弹丸机关/喷火管/火盆/矿车/密室开关/交互门/挤压门/隐形桥加固、建房期间全入口防误触与 Steam 建房失败提示、大厅悬停昵称与复制提示撤销，以及 UDP 端口/地址防呆与自动开房清理。兼容代保持 **417 / wire255**（与 `v0.417.0`/`v0.417.1` 底层互通，建议全员升级），tag `v0.417.2` 固定 `f6254c895903c973a9522fb74a8907142a18bf6b`。[发布说明（大白话版）](RELEASE-v0.417.2.md)。

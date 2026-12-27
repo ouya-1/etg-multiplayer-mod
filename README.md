@@ -4,13 +4,15 @@
 
 ## 最新下载
 
-[v0.417.2 正式发布 · 2026-12-27](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/tag/v0.417.2)。兼容代保持 **`417`**（与 `v0.417.0`、`v0.417.1` 底层协议互通，强烈建议全员升级至 `v0.417.2`；不与 `v0.416.0` 及更早版本互通；玩法内包字节 **`255`**；原生网络桥接保持 **ABI 5（`2026120301`）**，与 `0.388.5`～`0.417.1` 相同）。
+[v0.418.0 正式发布 · 2026-12-27](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/tag/v0.418.0)。兼容代升级为 **`418`**（**不与 `v0.417.x` 及更早版本互通**，请房主与所有队友一起升级至 `v0.418.0`；玩法内包字节 **`255`**；原生网络桥接保持 **ABI 5（`2026120301`）**，与 `0.388.5`～`0.417.2` 相同）。
 
-- **第一次安装**：下载[整包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.417.2/EtG-Multiplayer-v0.417.2-full-20261227.zip)，退出游戏后解压到含 `EtG.exe` 的目录。整包会覆盖 `doorstop_config.ini`，自定义过请先备份。
-- **已有 BepInEx**：下载[插件升级包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.417.2/EtG-Multiplayer-v0.417.2.zip)。退出游戏，把包里的 `EtgMultiplayerMod.dll` 和整个 `etgm_native/` 目录一并覆盖替换到 `BepInEx/plugins/`（从 `v0.388.4` 或更早版本升级切勿只换 DLL）。
-- **Thunderstore / r2modman**：下载[Thunderstore 标准包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.417.2/ouya_1-EtgMultiplayerMod-0.417.2.zip)（含 `256x256` 正式 Logo 与 `manifest.json`，支持插件子目录自动加载 Steam 原生桥接，已同步上架 Thunderstore）。
+- **第一次安装**：下载[整包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.418.0/EtG-Multiplayer-v0.418.0-full-20261227.zip)，退出游戏后解压到含 `EtG.exe` 的目录。整包会覆盖 `doorstop_config.ini`，自定义过请先备份。
+- **已有 BepInEx**：下载[插件升级包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.418.0/EtG-Multiplayer-v0.418.0.zip)。退出游戏，把包里的 `EtgMultiplayerMod.dll` 和整个 `etgm_native/` 目录一并覆盖替换到 `BepInEx/plugins/`（从 `v0.388.4` 或更早版本升级切勿只换 DLL）。
+- **Thunderstore / r2modman**：下载[Thunderstore 标准包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.418.0/ouya_1-EtgMultiplayerMod-0.418.0.zip)（含 `256x256` 正式 Logo 与 `manifest.json`，支持插件子目录自动加载 Steam 原生桥接，已同步上架 Thunderstore）。
 
-[本版大白话说明](docs/current/RELEASE-v0.417.2.md)逐类以大白话汇总自 `v0.417.1` 以来已合入主线的全部 **近 90 项深度修复（`#3701`–`#3885`）**：涵盖宝箱开箱防误选邻箱与私有箱、宝箱引信点燃/灭火/爆炸与拟态怪变身全链路加固、敌人血量/形态/状态/死亡碎片与枪龙骨屑/双巫妖/Fuselier/杀戮石柱同步修复、弹丸机关/喷火管/火盆/矿车/密室开关/交互门/挤压门加固、建房期间全入口防误触与 Steam 失败原因展示，以及 UDP 端口/地址防呆与自动开房稳定性提升。
+[本版大白话说明](docs/current/RELEASE-v0.418.0.md)：新增**局内联机文字聊天、角色头顶气泡与聊天记录流**——按默认 **`T`** 键即可打开聊天框（支持中英文、最多 80 字，打字期间自动锁住角色操作与快捷键、ESC/暂停/切层/重连自动收起），发送后既会在角色头顶弹出带渐隐的对话气泡，也会在屏幕角落保留跨层可回看的聊天历史；快捷信号轮盘默认键顺移至 **`Y`**，两者均可在联机按键设置中自由改键并支持冲突检测。
+
+[v0.417.2 大白话说明](docs/current/RELEASE-v0.417.2.md)逐类以大白话汇总自 `v0.417.1` 以来已合入主线的全部 **近 90 项深度修复（`#3701`–`#3885`）**：涵盖宝箱开箱防误选邻箱与私有箱、宝箱引信点燃/灭火/爆炸与拟态怪变身全链路加固、敌人血量/形态/状态/死亡碎片与枪龙骨屑/双巫妖/Fuselier/杀戮石柱同步修复、弹丸机关/喷火管/火盆/矿车/密室开关/交互门/挤压门加固、建房期间全入口防误触与 Steam 失败原因展示，以及 UDP 端口/地址防呆与自动开房稳定性提升。
 
 [v0.417.1 大白话说明](docs/current/RELEASE-v0.417.1.md)逐类以大白话汇总自 `v0.417.0` 以来已合入主线的全部 **80 余项深度修复（`#3516`–`#3700`）**：涵盖战斗与敌人同步/变身/超时清理/双巫妖星空材质、道具与武器音效/双持蓄力/空响护符/逃生绳/地面液体、全地牢机关精确目标路由（矿车/火盆/蛇笼/龙蛋/隐形桥/秘密开关/门）、小地图与死亡结算页/大厅昵称与挑战入口，以及客机防误断连/UDP 直连解析/大厅地址复制提示全场景修复。
 

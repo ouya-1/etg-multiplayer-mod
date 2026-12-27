@@ -1,5 +1,11 @@
 # 发布台账（RELEASES）
 
+## 2026-12-27 v0.418.0 正式发行
+
+- 新增**局内联机文字聊天、角色头顶气泡与跨层聊天记录流**（`EtgMultiplayerCoopChatHud.cs` + `CoopSignalKind.Chat` 变长消息）：默认 **`T`** 键开聊（信号轮盘默认键顺移至 **`Y`**，均支持联机按键改键与冲突检测），支持最多 80 字符 / 160 UTF-8 字节、0.5s 冷却、32 条跨层历史、角色头顶 5.5s 渐隐气泡，以及打字期间自动输入锁/快捷键屏蔽与暂停/切层/重连自动收起。产品 `0.418.0` / `compat=418` / `wire=255`（**不再与 `v0.417.x` 及更早版本互通**）；tag `v0.418.0` 固定 `bff364eeb35447f3e047a37a3466fc82f7cfe6cc`，[大白话发布说明](RELEASE-v0.418.0.md)。
+- 沿用 ABI 5 / `buildId=2026120301`；`Build`/`Verify` 均传 `-RequireBridgeBuildId 2026120301`。全量编译 `.\tools\build_and_run.ps1 -BuildOnly` 0 错误（`EtgMultiplayerMod.dll` = `9,019,392` B，SHA256 `84274B46EC1A7D72D74FEB9061224E1D50B3504D3AB3A605C55B9CC43523A5FF`）；Harmony 静态校验（1,619 补丁点 / 2,710 补丁对 / 19,454 成员引用，0 错 0 警告）；Core 离线门禁 11/11 全通；`Build` 470 项、本地 `Verify` 462 项、上传回读下载 `Verify` 462 项均通过。
+- Release `id=91` 上传 asset 234（`EtG-Multiplayer-v0.418.0.zip`，`3,861,168` B，SHA256 `EF49272980591D637E6AE506ADCCA8761B0990FD6C0D6EDD54E54D143BAA619E`）、asset 235（`EtG-Multiplayer-v0.418.0-full-20261227.zip`，`4,456,942` B，SHA256 `DDF5A8972752345594CCCD2A605C18E4D17FD2AFC38F2A13122554CAAA30C336`）与 asset 236（`ouya_1-EtgMultiplayerMod-0.418.0.zip`，`3,983,738` B，SHA256 `959FA48921207BAA6D3BDB266D4772E2BEAEF0C70233041988BA2F5C71C0C0DB`），下载回读复验三包 SHA256 逐字节一致且双包 `Verify` 462/462 通过，`draft=false`、`prerelease=false`；同步已发布 GitHub Release（`id=499806327`，脱敏提交 `a2360797`，三包资产 `953461624` / `953461834` / `953461956`）并通过 Thunderstore API 自动上架 `ouya_1-EtgMultiplayerMod-0.418.0`（`is_active=true`）。
+
 ## 2026-12-27 v0.417.2 正式发行
 
 - 覆盖自 `v0.417.1` 以来合入主线的全部 **近 90 项深度修复**（`#3701`–`#3885`，232 个提交）：涵盖宝箱开箱/近邻歧义/私有箱隔离/引信点燃熄灭与拟态怪变身全链路、敌人血量重建/待定表满表过期清理/死亡碎片与枪龙骨屑/双巫妖/Fuselier/杀戮石柱特效、弹丸机关/喷火管/火盆/矿车/密室开关/交互门/挤压门/隐形桥加固、建房期间全入口防误触与 Steam 建房失败提示、大厅悬停昵称与复制提示撤销，以及 UDP 端口/地址防呆与自动开房清理。产品 `0.417.2` / `compat=417` / `wire=255`（与 `v0.417.0`/`v0.417.1` 底层互通，建议全员升级；不与 `v0.416.0` 及更早版本互通）；tag `v0.417.2` 固定 `f6254c895903c973a9522fb74a8907142a18bf6b`，[大白话发布说明](RELEASE-v0.417.2.md)。
