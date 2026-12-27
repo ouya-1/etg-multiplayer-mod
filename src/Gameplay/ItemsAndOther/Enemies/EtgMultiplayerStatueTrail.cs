@@ -135,8 +135,10 @@ namespace EtgMultiplayer
             else if (replay.Count >= StatueTrailWire.MaxOwners) return null;
             int total = BitConverter.ToUInt16(packet, 6);
             Assembler assembler;
+            // 收包早于本帧清理。首片已过期时，从当前分片重新拼帧。
             if (!pending.TryGetValue(part.Enemy, out assembler)
-                || BossChildrenWire.IsNewer(part.Sequence, assembler.sequence))
+                || BossChildrenWire.IsNewer(part.Sequence, assembler.sequence)
+                || !StatueTrailWire.Fresh(assembler.startedAt, now))
             {
                 if (assembler == null && pending.Count >= StatueTrailWire.MaxOwners) return null;
                 pending[part.Enemy] = assembler = new Assembler {
