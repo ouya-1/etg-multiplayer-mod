@@ -614,13 +614,13 @@ namespace EtgMultiplayer
             if (choose || create)
             {
                 // The failure reason outlives this page. Only replace the progress line from the pending request.
-                if (host.LobbyCreateFailed)
+                string createError = host.LobbyCreateError;
+                if (!string.IsNullOrEmpty(createError))
                 {
                     dfLabel status = choose ? host.Status : host.SteamStatus;
                     string pending = choose ? host.Text("Opening Steam + LAN room...", "正在创建 Steam + 局域网房间...")
                         : host.Text("CREATING ROOM...", "正在创建房间…");
-                    if (status.Text == pending)
-                        status.Text = host.Text("Steam room creation failed. Please retry.", "Steam 房间创建失败，请重试。");
+                    if (status.Text == pending) status.Text = createError;
                 }
                 LobbyPlace(host.MidRunJoin, x, choose ? 238 : 342, half, LobbyMetrics.LobbyRow, s);
                 SetLobbyCheck(host.MidRunJoin, host.AllowsMidRunJoin ? CheckState.Checked : CheckState.Unchecked,
@@ -634,6 +634,7 @@ namespace EtgMultiplayer
             {
                 menuFieldTitle.Text = host.Text("DIRECT / RESUME", "直连与续档");
                 host.Host.IsEnabled = !host.CreatingLobby;
+                host.ContinueHost.IsEnabled = !host.CreatingLobby;
                 host.Host.Text = host.CreatingLobby ? host.Text("CREATING", "创建中...")
                     : host.Text("HOST ROOM", "创建房间");
                 host.Join.Text = host.Text("ID / ADDRESS", "房间号 / 地址加入");

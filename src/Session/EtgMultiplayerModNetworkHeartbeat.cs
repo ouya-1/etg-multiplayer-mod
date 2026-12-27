@@ -518,6 +518,7 @@ namespace EtgMultiplayer
                 return;
             }
             if (!string.IsNullOrEmpty(bindLog)) LogBoth(bindLog);
+            sessionAuthority.LeaveSessionFlags();
             listenFailed = true;
             connectionState.SetLinkWithError(LinkState.Idle, "UDP bind failed at " + basePort + " (" + lastError + ")");
             LogCritical("UDP listen failed: " + linkError);
