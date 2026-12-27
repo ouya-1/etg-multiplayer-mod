@@ -9,7 +9,7 @@ $types = 'public class AIActor {} namespace UnityEngine { public struct Color {}
 $index = New-TestInputIndex -VirtualSource ($sources + @{ Path = 'StatusTypes.cs'; Text = $types })
 $plugin = 'EtgMultiplayer.EtgMultiplayerPlugin'
 $methods = foreach ($name in 'HandleEnemyStatus','DiscardPendingEnemyUpdates','DropEnemyStatusVfx','IsEnemyTombstoned',
-                            'DeferEnemyStatus','TickPendingEnemyStatus','ApplyPendingEnemyStatus') {
+                            'DeferEnemyStatus','TickPendingEnemyStatus','ExpirePendingEnemyStatus','ApplyPendingEnemyStatus') {
     (Get-TestMember -Index $index -TypeName $plugin -Kind Method -Name $name).Source
 }
 $pendingMembers = foreach ($id in "T:$plugin.PendingEnemyStatus", "F:$plugin.enemyStatusPending",
