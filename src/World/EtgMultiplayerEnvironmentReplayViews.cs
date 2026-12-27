@@ -958,6 +958,10 @@ namespace EtgMultiplayer
                     old.flamePipeEndsAt = Math.Min(old.flamePipeEndsAt.Value, flamePipeEndsAt.Value);
             }
             float fuseEndsAt = 0f;
+            // End the fuse on the replica that started it, even across a recovery hold.
+            Chest litChest = old != null && kind == EnvironmentChest
+                && (status == EnvironmentChestFuseKilled || status == EnvironmentChestFuseExploded)
+                ? old.fuseChest : null;
             if (kind == EnvironmentChest && status == EnvironmentChestFuseLit)
             {
                 float remaining = packet[32] == 1 ? BitConverter.ToSingle(packet, 36) : ChestFuseDuration;
@@ -985,7 +989,7 @@ namespace EtgMultiplayer
                 if (old != null) EnvironmentReplayEpisodeClear(id);
                 environmentState.environmentStates[id] = new EnvironmentState {
                     id = id, kind = kind, revision = revision, position = position,
-                    hitPoints = hitPoints, fuseEndsAt = fuseEndsAt,
+                    hitPoints = hitPoints, fuseEndsAt = fuseEndsAt, fuseChest = litChest,
                     destroyed = status == EnvironmentBroken
                         || (kind == EnvironmentChest && (status == EnvironmentChestFuseExploded || status == EnvironmentChestMimicTransformed)),
                     lastStatus = status,
@@ -1055,7 +1059,8 @@ namespace EtgMultiplayer
                         + " revision=" + revision + " pos=" + position);
             }
             EnvironmentState state = new EnvironmentState { id = id, kind = kind, revision = revision,
-                position = position, hitPoints = hitPoints, fuseEndsAt = fuseEndsAt, flamePipeEndsAt = flamePipeEndsAt,
+                position = position, hitPoints = hitPoints, fuseEndsAt = fuseEndsAt, fuseChest = litChest,
+                flamePipeEndsAt = flamePipeEndsAt,
                 destroyed = status == EnvironmentBroken
                     || (kind == EnvironmentChest && (status == EnvironmentChestFuseExploded || status == EnvironmentChestMimicTransformed)),
                 lastStatus = status,
