@@ -1330,7 +1330,15 @@ namespace EtgMultiplayer
         {
             if (environmentState.completedMimicChestSources.Contains(id)) return true;
             if (IsChestCarrySourceTerminal(id)) return true;
-            Chest chest = FindTruthChest(id) ?? FindChestCarrySource(id, position);
+            // A successful remote open can transform the chest instead of opening it.
+            int localId = id;
+            Vector2 requestedPosition;
+            if (environmentState.confirmedChestOpenPositions.TryGetValue(id, out requestedPosition))
+            {
+                localId = ResolveChestIdAlias(id);
+                position = requestedPosition;
+            }
+            Chest chest = FindTruthChest(localId) ?? FindChestCarrySource(localId, position);
             if (chest == null) return false;
             try
             {
