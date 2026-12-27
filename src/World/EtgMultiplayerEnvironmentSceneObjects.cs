@@ -701,7 +701,6 @@ namespace EtgMultiplayer
             state.revision++;
             if (state.revision == 0) state.revision = 1;
             if (status == EnvironmentChestFuseExploded) state.destroyed = true;
-            else if (status == EnvironmentChestFuseKilled) state.fuseKillRepublishUntil = Time.unscaledTime + 3f;
             if (verboseLogs)
                 LogBoth("Environment publish id=" + id + " kind=" + EnvironmentChest + " fuseStatus=" + status
                     + " revision=" + state.revision);

@@ -537,7 +537,7 @@ namespace EtgMultiplayer
                 | (1UL << EnvironmentObject) | (1UL << EnvironmentColumn)
                 | (1UL << EnvironmentPedestal) | (1UL << EnvironmentChest);
             const ulong chestStatuses = (1UL << EnvironmentOpened) | (1UL << EnvironmentChestMimicTransformed)
-                | (1UL << EnvironmentChestFuseExploded);
+                | (1UL << EnvironmentChestFuseExploded) | (1UL << EnvironmentChestFuseKilled);
             return EnvironmentRefactorRules.IsReceiptTerminal(kind, status, brokenKinds, chestStatuses,
                 EnvironmentChest, EnvironmentTrap, EnvironmentBroken, EnvironmentTriggered);
         }

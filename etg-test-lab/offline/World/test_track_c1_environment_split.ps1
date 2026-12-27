@@ -144,7 +144,7 @@ foreach ($name in 'EnvironmentRequestTotalTimeout','EnvironmentRequestWait','Env
 }
 $fuse = Resolve-EtgmSrc 'EtgMultiplayerTrapAndFuseRules.cs'
 $fuseFields = $trapAdapters
-foreach ($name in 'EnvironmentChestMimicTransformed','EnvironmentChestFuseExploded') {
+foreach ($name in 'EnvironmentChestMimicTransformed','EnvironmentChestFuseExploded','EnvironmentChestFuseKilled') {
     $constants += (Field $fuseFields $name).ToString()
 }
 $oldReceipt = (Method $before 'IsReceiptTerminal' 2).ToString().Replace('IsReceiptTerminal(', 'PinnedReceiptTerminal(')
@@ -201,8 +201,9 @@ $suffix = @'
         }
         for (int kind = 0; kind < 256; kind++)
             for (int status = 0; status < 256; status++)
-                Expect(IsReceiptTerminal((byte)kind,(byte)status) == PinnedReceiptTerminal((byte)kind,(byte)status),
-                    "all wire-byte combinations match pinned policy");
+                Expect(IsReceiptTerminal((byte)kind,(byte)status) == (PinnedReceiptTerminal((byte)kind,(byte)status)
+                    || (kind == EnvironmentChest && status == EnvironmentChestFuseKilled)),
+                    "only chest extinguish adds a receipt to the pinned policy");
         EnvironmentState trap = new EnvironmentState { kind = EnvironmentTrap, lastStatus = EnvironmentTriggered };
         Expect(!IsReceiptTerminal(trap),"repeatable trap is not terminal on the host");
         trap.terminalTrigger = true;
