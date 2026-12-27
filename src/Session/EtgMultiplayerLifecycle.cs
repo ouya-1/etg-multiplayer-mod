@@ -2370,6 +2370,7 @@ namespace EtgMultiplayer
             internal string LinkProblem { get { return !owner.HasManualPeer && !owner.hosting && !owner.steamJoining ? owner.linkError : null; } }
             internal bool SteamAvailable { get { return owner.steamLobby != null && owner.steamLobby.SteamEntryAvailable; } }
             internal bool CreatingLobby { get { return owner.steamLobby != null && owner.steamLobby.Phase == SteamLobbyPhase.CreatingLobby; } }
+            internal bool LobbyCreateFailed { get { return owner.steamLobby != null && owner.steamLobby.LastReason == "lobby-create-failed"; } }
             internal bool NeedsRepair { get { return owner.steamAvailabilityReason == SteamGameBridge.InstallFailure; } }
             internal bool IsClient { get { return owner.IsClient; } }
             internal bool HasSteamLobby { get { return owner.SteamHasLobby; } }
