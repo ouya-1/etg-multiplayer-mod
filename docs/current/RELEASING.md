@@ -41,6 +41,12 @@
   4. `POST https://thunderstore.io/api/experimental/submission/submit/`：提交 `{"author_name": "ouya_1", "communities": ["enter-the-gungeon"], "community_categories": {"enter-the-gungeon": ["mods", "misc", "ai-generated"]}, "has_nsfw_content": false, "upload_uuid": "<uuid>"}`（注意分类必须写在 `community_categories` 字典内，不要用全局旧字段 `categories`）。
 - **上传后复核**：查询 `GET https://thunderstore.io/api/experimental/package/ouya_1/EtgMultiplayerMod/<Version>/`，确认 `is_active == true` 且主页 `https://thunderstore.io/c/enter-the-gungeon/p/ouya_1/EtgMultiplayerMod/` 正常。
 
+## 2026-12-28 v0.419.0正式发行
+
+- 新增**全屏小地图点击队友头像直接传送**（悬停/手柄准星白色高亮描边、就近命中、脱战免费无冷却及战斗/封锁房/矿车/倒地自动拦截）与**局内/小地图底部提示栏补全**（加入 `T` 发消息与小地图点队友头像传送提示并放宽显示宽度）。兼容代升级至 **419 / wire255**（不再与 `v0.418.0` 及更早版本互通），tag `v0.419.0` 固定 `c696acea73ef52c1fa3e8bb60d580f74bb7f343e`。[发布说明（大白话版）](RELEASE-v0.419.0.md)。
+
+- Gitea Release `id=92`（asset `237`/`238`/`239`）、GitHub Release `id=499830358`（asset `953576839`/`953576997`/`953577206`，脱敏提交 `ca2f610bb`）、Thunderstore `ouya_1-EtgMultiplayerMod-0.419.0`（`is_active=true`；Thunderstore 包内 `CHANGELOG.md` 为 76,065 字符）三平台同步完成。
+
 ## 2026-12-27 v0.418.0正式发行
 
 - 新增**局内联机文字聊天、角色头顶气泡与跨层聊天记录流**（默认 `T` 键聊天、信号轮盘顺移 `Y` 键，支持联机按键改键与冲突检测、打字期输入锁隔离及暂停/切层/重连自动收起）。兼容代升级至 **418 / wire255**（不再与 `v0.417.x` 及更早版本互通），tag `v0.418.0` 固定 `bff364eeb35447f3e047a37a3466fc82f7cfe6cc`。[发布说明（大白话版）](RELEASE-v0.418.0.md)。

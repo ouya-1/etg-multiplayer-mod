@@ -1,5 +1,11 @@
 # 发布台账（RELEASES）
 
+## 2026-12-28 v0.419.0 正式发行
+
+- 新增**全屏小地图点击队友头像直接传送**（`EtgMultiplayerMinimapTeammateTeleport.cs` + `EtgMultiplayerMinimapCoopRules.cs` + `EtgMultiplayerMapTeleport.cs` 最小接入，复用 `0xA2`/`0xA3` 房主房间权威校验与安全地面落点，脱战免费无冷却，战斗/封锁房、矿车、倒地/幽灵自动拦截）以及**局内/全屏小地图底部提示栏补全**（`EtgMultiplayerCoopCommsHud.cs` 新增 `ChatKey` 发消息与小地图点击队友头像传送提示并放宽提示栏宽度至 `680`）。产品 `0.419.0` / `compat=419` / `wire=255`（**不再与 `v0.418.0` 及更早版本互通**）；tag `v0.419.0` 固定 `c696acea73ef52c1fa3e8bb60d580f74bb7f343e`，[大白话发布说明](RELEASE-v0.419.0.md)。
+- 沿用 ABI 5 / `buildId=2026120301`；`Build`/`Verify` 均传 `-RequireBridgeBuildId 2026120301`。全量编译 `.\tools\build_and_run.ps1 -BuildOnly` 0 错误（`EtgMultiplayerMod.dll` = `9,027,072` B，SHA256 `897CD9B549AEC8699F0A8F159217B6902137A05789FA9BB8FDB9D207942ED86C`）；Harmony 静态校验（1,620 补丁点 / 2,711 补丁对 / 19,458 成员引用，0 错 0 警告）；Core 离线门禁 11/11 全通 + `test_version_badge`（66 项）+ `test_minimap_teammate_teleport` + `test_t3_p3_w6_02`（134 项）全通；`Build` 470 项、本地 `Verify` 462 项、上传回读下载 `Verify` 462 项均通过。
+- Release `id=92` 上传 asset 237（`EtG-Multiplayer-v0.419.0.zip`，`3,862,753` B，SHA256 `AB46FF2072C4B63B5700BE249923B76ED3B4F52249314395FC2F37AA33319340`）、asset 238（`EtG-Multiplayer-v0.419.0-full-20261228.zip`，`4,458,527` B，SHA256 `5F662D95A137355D11DF175F09C13AD82215FB51D8D9D3A7C95E650ECB57C304`）与 asset 239（`ouya_1-EtgMultiplayerMod-0.419.0.zip`，`4,065,018` B，SHA256 `BB65ADAF60B00F0F7382908EB4860B722F79008EE94007EAAE38F443F32F25ED`），下载回读复验三包 SHA256 逐字节一致且双包 `Verify` 462/462 通过，`draft=false`、`prerelease=false`；同步已发布 GitHub Release（`id=499830358`，脱敏提交 `ca2f610bb`，三包资产 `953576839` / `953576997` / `953577206`）并通过 Thunderstore API 自动上架 `ouya_1-EtgMultiplayerMod-0.419.0`（`is_active=true`）。
+
 ## 2026-12-27 v0.418.0 正式发行
 
 - 新增**局内联机文字聊天、角色头顶气泡与跨层聊天记录流**（`EtgMultiplayerCoopChatHud.cs` + `CoopSignalKind.Chat` 变长消息）：默认 **`T`** 键开聊（信号轮盘默认键顺移至 **`Y`**，均支持联机按键改键与冲突检测），支持最多 80 字符 / 160 UTF-8 字节、0.5s 冷却、32 条跨层历史、角色头顶 5.5s 渐隐气泡，以及打字期间自动输入锁/快捷键屏蔽与暂停/切层/重连自动收起。产品 `0.418.0` / `compat=418` / `wire=255`（**不再与 `v0.417.x` 及更早版本互通**）；tag `v0.418.0` 固定 `bff364eeb35447f3e047a37a3466fc82f7cfe6cc`，[大白话发布说明](RELEASE-v0.418.0.md)。
