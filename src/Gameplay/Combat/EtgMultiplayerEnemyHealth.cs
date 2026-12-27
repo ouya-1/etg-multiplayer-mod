@@ -267,19 +267,24 @@ namespace EtgMultiplayer
         private static void DeferEnemyHealth(HealthState enemyHealthState, int id, byte mode, float current, float max, uint seq)
         {
             PendingEnemyHealth existing;
-            if (enemyHealthState.enemyHealthPending.TryGetValue(id, out existing)
-                && !HealthPort.IsNewer(seq, existing.seq)) return;
-            if (!enemyHealthState.enemyHealthPending.ContainsKey(id) && enemyHealthState.enemyHealthPending.Count >= EnemyHealthPendingMax)
+            bool queued = enemyHealthState.enemyHealthPending.TryGetValue(id, out existing);
+            if (queued && !HealthPort.IsNewer(seq, existing.seq)) return;
+            float now = Time.unscaledTime;
+            if (!queued && enemyHealthState.enemyHealthPending.Count >= EnemyHealthPendingMax)
             {
-                enemyHealthState.enemyHealthDeferredExpired++;
-                return;
+                ExpirePending(enemyHealthState, now);
+                if (enemyHealthState.enemyHealthPending.Count >= EnemyHealthPendingMax)
+                {
+                    enemyHealthState.enemyHealthDeferredExpired++;
+                    return;
+                }
             }
             PendingEnemyHealth pending = new PendingEnemyHealth();
             pending.current = current;
             pending.max = max;
             pending.seq = seq;
             pending.mode = mode;
-            pending.until = Time.unscaledTime + EnemyHealthPendingSeconds;
+            pending.until = now + EnemyHealthPendingSeconds;
             enemyHealthState.enemyHealthPending[id] = pending;
             enemyHealthState.enemyHealthDeferred++;
         }
@@ -311,15 +316,18 @@ namespace EtgMultiplayer
             if (enemyHealthState.enemyHealthPendingTimer < 0.5f) return;
             enemyHealthState.enemyHealthPendingTimer = 0f;
             if (enemyHealthState.enemyHealthPending.Count > 0)
+                ExpirePending(enemyHealthState, Time.unscaledTime);
+        }
+
+        private static void ExpirePending(HealthState enemyHealthState, float now)
+        {
+            enemyHealthState.enemyHealthPendingScratch.Clear();
+            foreach (KeyValuePair<int, PendingEnemyHealth> kv in enemyHealthState.enemyHealthPending)
+                if (now >= kv.Value.until) enemyHealthState.enemyHealthPendingScratch.Add(kv.Key);
+            for (int i = 0; i < enemyHealthState.enemyHealthPendingScratch.Count; i++)
             {
-                enemyHealthState.enemyHealthPendingScratch.Clear();
-                foreach (KeyValuePair<int, PendingEnemyHealth> kv in enemyHealthState.enemyHealthPending)
-                    if (Time.unscaledTime >= kv.Value.until) enemyHealthState.enemyHealthPendingScratch.Add(kv.Key);
-                for (int i = 0; i < enemyHealthState.enemyHealthPendingScratch.Count; i++)
-                {
-                    enemyHealthState.enemyHealthPending.Remove(enemyHealthState.enemyHealthPendingScratch[i]);
-                    enemyHealthState.enemyHealthDeferredExpired++;
-                }
+                enemyHealthState.enemyHealthPending.Remove(enemyHealthState.enemyHealthPendingScratch[i]);
+                enemyHealthState.enemyHealthDeferredExpired++;
             }
         }
 
