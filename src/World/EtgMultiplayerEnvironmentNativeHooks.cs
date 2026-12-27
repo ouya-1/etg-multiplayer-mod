@@ -435,23 +435,22 @@ namespace EtgMultiplayer
         {
             Chest chest = state.fuseChest;
             bool extinguishRequested = false;
-            float length = 0f;
-            foreach (tk2dTiledSprite segment in fuse.fuseSegmentsInOrderOfAppearance)
-                length += segment.dimensions.x;
+            // Cache the full prefab length before a late first frame hides spent segments.
+            fuse.CalcLength();
             while (state.ledger != null && chest != null && !chest.IsBroken && !chest.IsOpen
                 && !chest.PreventFuse && fuse != null && chest.extantFuse == fuse)
             {
                 float remaining = state.fuseEndsAt - BraveTime.ScaledTimeSinceStartup;
                 float progress = Mathf.Clamp01(1f - remaining / ChestFuseDuration);
-                Vector2? spark = fuse.SetFuseCompletion(progress);
-                // A normal frame can cross a segment boundary just like a snapshot seek.
-                float left = (1f - progress) * length;
+                // Native playback returns the last segment it resizes, so clear the tail first.
+                float left = (1f - progress) * fuse.totalLength;
                 foreach (tk2dTiledSprite segment in fuse.fuseSegmentsInOrderOfAppearance)
                 {
                     float width = segment.dimensions.x;
                     if (left <= 0f && width > 0f) segment.dimensions = segment.dimensions.WithX(0f);
                     left -= width;
                 }
+                Vector2? spark = fuse.SetFuseCompletion(progress);
                 if (remaining <= 0f) yield break;
                 if (!extinguishRequested && spark.HasValue)
                 {
