@@ -141,19 +141,33 @@ class EtgMultiplayerPlugin
     }
     public class tk2dTiledSprite {
         public Vector2 dimensions;
-        public tk2dTiledSprite(float width) { dimensions = new Vector2(width,1); }
+        public Vector2? spark;
+        public tk2dTiledSprite(float width, float sparkX) {
+            dimensions = new Vector2(width,1);
+            spark = new Vector2(sparkX,0.6f);
+        }
     }
     public class ChestFuseController {
         public float progress;
         public tk2dTiledSprite[] fuseSegmentsInOrderOfAppearance = {
-            new tk2dTiledSprite(15), new tk2dTiledSprite(50), new tk2dTiledSprite(35) };
-        public Vector2? spark;
+            new tk2dTiledSprite(15,-0.35f), new tk2dTiledSprite(50,-0.1f), new tk2dTiledSprite(35,0.1f) };
+        public float totalLength = -1f;
+        public void CalcLength() {
+            totalLength = 0f;
+            foreach (var s in fuseSegmentsInOrderOfAppearance) totalLength += s.dimensions.x;
+        }
         public Vector2? SetFuseCompletion(float t) {
             progress = t;
-            float left = (1f-t)*100f;
+            if (totalLength < 0f) CalcLength();
+            float left = (1f-t)*totalLength;
+            // Native playback returns the spark of the last segment it resized.
+            Vector2? spark = null;
             foreach (var s in fuseSegmentsInOrderOfAppearance) {
                 if (left > s.dimensions.x) left -= s.dimensions.x;
-                else s.dimensions = s.dimensions.WithX(left);
+                else {
+                    s.dimensions = s.dimensions.WithX(left);
+                    spark = s.spark;
+                }
             }
             return spark;
         }
@@ -297,6 +311,7 @@ class EtgMultiplayerPlugin
         var chest=c.target;
         var fuse=chest.extantFuse;
         Near(fuse.progress,0.58f,"late first frame");
+        Near(fuse.fuseSegmentsInOrderOfAppearance[1].dimensions.x,27f,"late seek uses the full fuse length");
         Near(fuse.fuseSegmentsInOrderOfAppearance[2].dimensions.x,0,"skipped segment");
         c.HandleEnvironmentState(late);
         BraveTime.ScaledTimeSinceStartup+=0.5f;
@@ -376,15 +391,31 @@ class EtgMultiplayerPlugin
         c.TryReplayChestFuse(1,new Vector2(),queued[24]);
         Check(c.target.IsBroken && c.target.explosions == 1,"release host explosion once");
 
-        c=Client(late);
         var goop = new DeadlyDeadlyGoopManager();
-        DeadlyDeadlyGoopManager.allGoopPositionMap.Add(new IntVector2(-1,2),goop);
+        var cells = DeadlyDeadlyGoopManager.allGoopPositionMap;
+        cells.Add(new IntVector2(0,2),goop);
+        Check(Client(legacy).extinguishRequests == 1,"wet tail while still burning");
+        int wetTail = Client(late).extinguishRequests;
+        cells.Clear();
+        cells.Add(new IntVector2(-1,2),goop);
+        int wetMiddle = Client(late).extinguishRequests;
+        cells.Clear();
+        cells.Add(new IntVector2(-2,2),goop);
+        int wetFirst = Client(Sample(late,1)).extinguishRequests;
+        cells.Clear();
+        Console.WriteLine("Late spark requests: tail={0}, middle={1}, first={2}",wetTail,wetMiddle,wetFirst);
+        Check(wetTail == 0 && wetMiddle == 1 && wetFirst == 1,"check the live spark on the first replay frame");
+
+        c=Client(late);
+        var activeSegment = c.target.extantFuse.fuseSegmentsInOrderOfAppearance[1];
+        activeSegment.spark = null;
+        cells.Add(new IntVector2(-1,2),goop);
         c.target.timer.MoveNext();
         Check(c.extinguishRequests == 0,"no spark");
-        c.target.extantFuse.spark = new Vector2(0.1f,0.6f);
+        activeSegment.spark = new Vector2(0.1f,0.6f);
         c.target.timer.MoveNext();
         Check(c.extinguishRequests == 0,"nonflammable goop one cell away");
-        c.target.extantFuse.spark = new Vector2(-0.1f,0.6f);
+        activeSegment.spark = new Vector2(-0.1f,0.6f);
         goop.goopDefinition.CanBeIgnited = true;
         c.target.timer.MoveNext();
         Check(c.extinguishRequests == 0,"flammable goop");
@@ -397,7 +428,7 @@ class EtgMultiplayerPlugin
         Check(c.extinguishRequests == 1 && c.target.extantFuse != null && c.target.explosions == 0,"one request, await host");
         c.HandleEnvironmentState(killed);
         Check(!c.target.timer.MoveNext() && c.target.extantFuse == null && c.extinguishRequests == 1,"host confirms extinguish");
-        DeadlyDeadlyGoopManager.allGoopPositionMap.Clear();
+        cells.Clear();
         c = Instance = new EtgMultiplayerPlugin { IsClient=true };
         c.target.TriggerCountdownTimer();
         Check(!c.target.timer.MoveNext() && c.extinguishRequests == 1,"native extinguish observer remains active");
