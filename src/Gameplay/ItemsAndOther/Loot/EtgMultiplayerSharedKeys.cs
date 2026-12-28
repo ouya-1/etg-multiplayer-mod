@@ -578,6 +578,7 @@ namespace EtgMultiplayer
                 || Time.unscaledTime - remote.lastPacketTime > 1.5f || !PickupObjectDatabase.HasInstance
                 || !playerVitals.TryGetValue(slot, out vitals) || (vitals.flags & 1) != 0
                 || Time.unscaledTime - vitals.lastPacket > 3f || string.IsNullOrEmpty(vitals.equipText)) return false;
+            Gun heldGun = remote.remoteGunId >= 0 ? PickupObjectDatabase.GetById(remote.remoteGunId) as Gun : null;
             foreach (string part in vitals.equipText.Split(','))
             {
                 int id;
@@ -585,7 +586,9 @@ namespace EtgMultiplayer
                 PickupObject item = PickupObjectDatabase.GetById(id);
                 if (item is SkeletonKeyItem) return true;
                 Gun gun = item as Gun;
-                if (gun != null && remote.remoteGunId == id && gun.gunName == "AKey-47") return true;
+                if (gun != null && gun.gunName == "AKey-47"
+                    && (remote.remoteGunId == id || (heldGun != null && heldGun.gunName == "AKey-47")))
+                    return true;
             }
             return false;
         }

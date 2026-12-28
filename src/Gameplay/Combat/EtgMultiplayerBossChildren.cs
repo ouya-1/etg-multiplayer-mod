@@ -133,6 +133,7 @@ namespace EtgMultiplayer
                 // 这两具不靠 0xAD 就没有任何驱动源——实测两具全程无剪辑、`AutoAim=0`。
                 || actor.GetComponent<MetalGearRatController>() != null
                 || actor.GetComponent<HighPriestIntroDoer>() != null
+                || actor.GetComponent<GunonIntroDoer>() != null
                 || actor.GetComponent<TankTreaderController>() != null
                 || actor.GetComponent<BossStatueController>() != null);
         }
@@ -302,6 +303,16 @@ namespace EtgMultiplayer
                     && mech.Radome.AIAnimator.sprite != null) mechParts.Add(mech.Radome.AIAnimator.sprite);
                 return mechParts;
             }
+            if (actor.GetComponent<GunonIntroDoer>() != null)
+            {
+                // Gunon's ChildAnimator ("vfx") starts on the red cloak sprite (spriteId 116)
+                // and transitions to "blank" after the uncloak intro. Mirror only that child.
+                List<tk2dBaseSprite> gunonParts = new List<tk2dBaseSprite>();
+                if (actor.aiAnimator != null && actor.aiAnimator.ChildAnimator != null
+                    && actor.aiAnimator.ChildAnimator.sprite != null)
+                    gunonParts.Add(actor.aiAnimator.ChildAnimator.sprite);
+                return gunonParts;
+            }
             List<tk2dBaseSprite> sources = new List<tk2dBaseSprite>(
                 actor.GetComponentsInChildren<tk2dBaseSprite>(true));
             BossStatueController statue = actor.GetComponent<BossStatueController>();
@@ -358,6 +369,9 @@ namespace EtgMultiplayer
                 if (mech.Radome != null && mech.Radome.AIAnimator != null
                     && source == mech.Radome.AIAnimator.sprite) return "$etgm-metal-gear-rat/radome/";
             }
+            if (actor.GetComponent<GunonIntroDoer>() != null && actor.aiAnimator != null
+                && actor.aiAnimator.ChildAnimator != null && source == actor.aiAnimator.ChildAnimator.sprite)
+                return "$etgm-gunon/cloak/";
             BossStatueController statue = actor.GetComponent<BossStatueController>();
             if (statue != null)
             {

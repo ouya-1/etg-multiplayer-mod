@@ -433,8 +433,8 @@ namespace EtgMultiplayer
                     jitter = (hostPeer.rttMs * 0.001f) * 0.25f;
             }
             float delay = 1.5f * jitter;
-            if (delay < 0.018f) delay = 0.018f;
-            if (delay > 0.040f) delay = 0.040f;
+            if (delay < 0.008f) delay = 0.008f;
+            if (delay > 0.018f) delay = 0.018f;
             return delay;
         }
 
@@ -1494,6 +1494,7 @@ namespace EtgMultiplayer
                 ProjectileReflectionMessageKind.Request, request, new ProjectileReflectionParticipant(),
                 0u, 0u, TxnState.Unknown, invocation, null);
             if (message == null || !QueueProjectileReflectionMessage(peer.handle, message)) return false;
+            FlushReflectionTransportBatch(peer.handle, 4);
             if (pending.deferred != null) pending.deferred.waiting = true;
             pending.nextRequest = sequence;
             nativeReflectionMetrics.clientReflectionNextTransaction = transaction;
@@ -2111,6 +2112,7 @@ namespace EtgMultiplayer
                 applied.Invocation, adopted.state);
             if (result == null || !QueueProjectileReflectionMessage(peer.handle, result)) return false;
             nativeReflectionMetrics.hostReflectionResultsSent++;
+            FlushReflectionTransportBatch(peer.handle, 4);
             return true;
         }
 
@@ -2783,10 +2785,10 @@ namespace EtgMultiplayer
                     && nativeReflectionCaller.deferred.method.DeclaringType == typeof(Gun)
                     && nativeReflectionCaller.deferred.method.Name == "HandleHeroSwordSlash"
                     && nativeReflectionCaller.deferred.arguments != null
-                    && nativeReflectionCaller.deferred.arguments.Length > 3
-                    && nativeReflectionCaller.deferred.arguments[3] is int)
+                    && nativeReflectionCaller.deferred.arguments.Length > 2
+                    && nativeReflectionCaller.deferred.arguments[2] is int)
                 {
-                    currentSlashId = (int)nativeReflectionCaller.deferred.arguments[3];
+                    currentSlashId = (int)nativeReflectionCaller.deferred.arguments[2];
                 }
                 if (clientId != 0u) projectilesState.remoteProjectiles.TryGetValue(clientId, out predState);
                 bool duplicatePredictedSlash = predState != null && predState.reflectionPrediction.Active

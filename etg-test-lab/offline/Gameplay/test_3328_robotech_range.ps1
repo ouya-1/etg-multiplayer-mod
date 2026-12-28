@@ -32,6 +32,7 @@ $cs = @(
         public Curve AccelerationCurve { get; set; }
     }
     class BeamController {}
+    class SpawnProjModifier { public bool spawnProjecitlesOnDieInAir = false; }
     class Projectile {
         public ProjectileData baseData = new ProjectileData();
         public bool SkipDistanceElapsedCheck, ManualControl, IsBulletScript;

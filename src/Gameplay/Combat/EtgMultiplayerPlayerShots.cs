@@ -292,6 +292,15 @@ namespace EtgMultiplayer
                 if (playerShotRangeOverrides.Remove(p)) p.SkipDistanceElapsedCheck = false;
                 return false;
             }
+            SpawnProjModifier dieInAirSpawner = finiteRange ? p.GetComponent<SpawnProjModifier>() : null;
+            if (dieInAirSpawner != null && dieInAirSpawner.spawnProjecitlesOnDieInAir)
+            {
+                // Projectiles like BSG (range=10, spawnProjectilesOnCollision=false,
+                // spawnProjecitlesOnDieInAir=true) rely on range-expiry DieInAir() to spawn
+                // their secondary full-screen blast; uncapping range skips DieInAir() on wall hit.
+                if (p.SkipDistanceElapsedCheck && playerShotRangeOverrides.Contains(p)) RestoreProjectileRange(p);
+                return false;
+            }
             if (finiteRange
                 && (data.range <= ShortPlayerShotRange || (data.UsesCustomAccelerationCurve
                     ? data.AccelerationCurve != null && data.AccelerationCurve.Evaluate(1f) == 0f

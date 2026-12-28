@@ -133,6 +133,7 @@ public class SpeculativeRigidbody {
     $head = $head.Replace('return beam && typeof(T)', 'foreach(var component in fixtureComponents) if(component is T) return component as T; return beam && typeof(T)')
     $head = $head.Replace('public class Projectile : Component',@'
 public class RobotechProjectile : Projectile {}
+public class SpawnProjModifier : Component { public bool spawnProjecitlesOnDieInAir = false; }
 public class ProjectileData {
     public float range,damping;
     public bool UsesCustomAccelerationCurve;
