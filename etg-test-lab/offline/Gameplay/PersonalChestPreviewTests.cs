@@ -184,7 +184,7 @@ namespace EtgMultiplayer
             pool.candidates = new int[] { 807 };
             Check(server.PreviewChestItem(new Chest(), chest.id, 1) == 912, "second chest in same cell inherited the previous roll");
             viewer.Look(new Chest(), owner);
-            server.peers[1].netPos = new Vector2(30, 0);
+            server.remotePlayers[1].netPos = new Vector2(30, 0);
             server.ReceivePreview(viewer.request, server.peers[1]);
             viewer.ReceivePreviewAck(server.response);
             Check(viewer.clientChestPreview == null && viewer.environmentState.pendingEnvironmentRequests.Count == 0,

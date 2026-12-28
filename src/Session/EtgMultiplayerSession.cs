@@ -751,6 +751,9 @@ namespace EtgMultiplayer
             ResetRemoteRoomState(player);
             player.velocity = Vector2.zero;
             player.prevNetPos = player.netPos = player.lastPos = Vector3.zero;
+            player.preTeleportPos = Vector3.zero;
+            player.preTeleportAt = -99f;
+            player.preTeleportFloor = 0;
             player.lastPacketTime = player.lastPoseRenderTime = player.poseUpdatedAt = -99f;
             player.hasPoseSourceTick = false;
             if (hadPos)
@@ -1000,6 +1003,14 @@ namespace EtgMultiplayer
                 player.history.Add(position.x, position.y, renderTime, poseSeq);
                 if (hasSourceTick && player.playoutHistory.Count > 0)
                     FeedPlayout(player, data, position, poseSeq, sourceTick, arrivalTime, true);
+                int revFloor = BitConverter.ToUInt16(data, 22);
+                if (player.hasPos && player.floor == revFloor
+                    && ((Vector2)(position - player.netPos)).sqrMagnitude >= 64f)
+                {
+                    player.preTeleportPos = player.netPos;
+                    player.preTeleportAt = Time.unscaledTime;
+                    player.preTeleportFloor = player.floor;
+                }
                 player.prevNetPos = player.hasPos ? player.netPos : position;
                 player.netPos = player.lastPos = position;
                 player.flipX = (data[6] & FlagFlipX) != 0;
@@ -1025,6 +1036,13 @@ namespace EtgMultiplayer
             }
             float interval = renderTime - player.lastPoseRenderTime;
             Vector2 delta = (Vector2)(position - player.netPos);
+            int incomingFloor = BitConverter.ToUInt16(data, 22);
+            if (player.hasPos && player.floor == incomingFloor && delta.sqrMagnitude >= 64f)
+            {
+                player.preTeleportPos = player.netPos;
+                player.preTeleportAt = Time.unscaledTime;
+                player.preTeleportFloor = player.floor;
+            }
             player.velocity = player.hasPos && interval > 0.005f && interval < 0.5f && delta.sqrMagnitude < 16f
                 ? Vector2.ClampMagnitude(delta / interval, 25f) : Vector2.zero;
             player.prevNetPos = player.hasPos ? player.netPos : position;

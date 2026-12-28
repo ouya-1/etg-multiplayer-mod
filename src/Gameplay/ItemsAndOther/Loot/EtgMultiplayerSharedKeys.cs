@@ -757,7 +757,8 @@ namespace EtgMultiplayer
                         && Time.unscaledTime - vitals.lastPacket <= 3f && !string.IsNullOrEmpty(vitals.equipText)
                         && Array.IndexOf(vitals.equipText.Split(','), "250") >= 0;
                 }
-                if ((requester - shelf.saved.position).sqrMagnitude > 36f) return false;
+                if ((requester - shelf.saved.position).sqrMagnitude > 36f
+                    && (flynt || !IsRecentShopKeyBuyer(slot, requester, runtime.shop, shelf.saved.position))) return false;
                 if (slot != 0)
                 {
                     // Clients roll independent per-player shop stock; verify real shop, shelf proximity,
