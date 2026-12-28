@@ -160,6 +160,9 @@ namespace EtgMultiplayer
             // position to the newest one over one send interval
             public Vector3 prevNetPos;
             public Vector3 netPos;
+            public Vector3 preTeleportPos;
+            public float preTeleportAt = -99f;
+            public int preTeleportFloor;
             public Vector2 smoothVel;
             public float lastPacketTime = -99f; // arrival freshness, never source render time
             public float lastPoseRenderTime = -99f;

@@ -44,6 +44,11 @@ namespace EtgMultiplayer
         bool npcShopRebuilding;
         static int EnvironmentId(int kind, BaseShopController shop) { return shop.id; }
         bool HostVerifiedInfiniteKey(int slot) { return false; }
+        bool recentShopKeyBuyer;
+        bool IsRecentShopKeyBuyer(int slot, Vector2 requester, BaseShopController shop, Vector2 shelfPosition)
+        {
+            return slot > 0 && recentShopKeyBuyer;
+        }
         bool ClientShopCreditReady() { return IsClient && myFloor == sharedKeyFloor; }
         bool IncomeApplicationReady() { return !ClientRecoveryBlocked; }
         static string MenuText(string english, string chinese) { return english; }
@@ -141,6 +146,26 @@ namespace EtgMultiplayer
 
         static void TestGrappleKeyShop()
         {
+            {
+                // Client buys an ordinary coin key and teleports away before Host verifies:
+                // distant non-recent buyer is rejected, while recent pre-teleport/same-room buyer is credited.
+                var tpClient = new EtgMultiplayerPlugin { IsClient = true };
+                var tpHost = new EtgMultiplayerPlugin { hosting = true, holderPosition = new Vector2(40, 0) };
+                tpHost.sharedKeyLedger.ResetForNewRun(wireSessionId, 0);
+                tpHost.peers[tpHost.manualPeer] = new Peer { participantId = tpClient.participantId };
+                tpHost.Stock();
+                var tpView = tpClient.Stock();
+                Check(tpClient.ShopAction(tpView, false, true, true), "client coin key purchase queued");
+                Check(tpHost.HandleShop(tpClient.claim) == null && tpHost.sharedKeyLedger.SharedKeyCount == 0,
+                    "distant buyer without recent shop presence must not credit");
+                tpHost.recentShopKeyBuyer = true;
+                byte[] ack = tpHost.HandleShop(tpClient.claim);
+                Check(ack != null && tpHost.sharedKeyLedger.SharedKeyCount == 1,
+                    "recent pre-teleport shop buyer must credit");
+                tpClient.Confirm(ack);
+                Check(tpClient.sharedKeyBalance == 1 && tpClient.sharedKeyOrders.Count == 0,
+                    "client settled coin key credit after teleport");
+            }
             Check(FlyntReplay(false, false) == 1, "one native interaction for a paid Flynt replay");
             int stealthCalls = FlyntReplay(true, false);
             int distractedCalls = FlyntReplay(false, true);

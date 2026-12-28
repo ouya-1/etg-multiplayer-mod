@@ -278,12 +278,13 @@ $members
         const uint Magic=0x4D475445;
         const float PeerTimeout=10;
         internal class Peer { public Guid participantId; public int assignedSlot,handle; public float lastRx;
-            public uint originBinding=42; public bool hasPos=true; public Vector2 netPos=Vector2.zero; }
-        Dictionary<int,Peer> peers = new Dictionary<int,Peer>(), participants = new Dictionary<int,Peer>();
+            public uint originBinding=42; public bool hasPos; public Vector2 netPos=Vector2.zero; }
+        Dictionary<int,Peer> peers = new Dictionary<int,Peer>(), remotePlayers = new Dictionary<int,Peer>(), participants = new Dictionary<int,Peer>();
         void JoinThrough(int slot) {
             while (lastSlot<slot) {
                 int seat=++lastSlot;
                 peers.Add(seat, new Peer { assignedSlot=seat, participantId=ParticipantForSlot(seat), handle=100+seat });
+                remotePlayers.Add(seat, new Peer { assignedSlot=seat, participantId=ParticipantForSlot(seat), handle=100+seat, hasPos=true });
             }
         }
         internal struct CurrencyClaimPort {

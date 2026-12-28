@@ -503,6 +503,26 @@ namespace EtgMultiplayer
             return true;
         }
 
+        private bool IsRecentShopKeyBuyer(int slot, Vector2 requester, BaseShopController shop, Vector2 shelfPosition)
+        {
+            if (slot <= 0) return false;
+            RoomHandler shopRoom = shop == null ? null : (RoomHandler)NpcShopRoom.GetValue(shop);
+            if (shopRoom != null && requester.GetAbsoluteRoom() == shopRoom) return true;
+            Peer remote;
+            if (remotePlayers.TryGetValue(slot, out remote) && remote != null
+                && remote.preTeleportFloor == hostFloorCounter
+                && Time.unscaledTime - remote.preTeleportAt <= 8f)
+            {
+                Vector2 previous = remote.preTeleportPos;
+                PlayerVitals vitals;
+                if (playerVitals.TryGetValue(slot, out vitals)) previous += vitals.hitboxOffset;
+                if ((previous - shelfPosition).sqrMagnitude <= 36f
+                    || (shopRoom != null && previous.GetAbsoluteRoom() == shopRoom))
+                    return true;
+            }
+            return false;
+        }
+
         private bool TryCoopAnchor(int slot, out Vector2 position)
         {
             position = Vector2.zero;

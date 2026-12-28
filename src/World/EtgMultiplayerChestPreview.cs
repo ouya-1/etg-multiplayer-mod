@@ -69,8 +69,10 @@ namespace EtgMultiplayer
 
             int wireId = -1;
             Chest chest = FindChestCarrySource(id, position);
+            Peer remote;
             if (chest != null && !chest.IsOpen && !chest.IsBroken && !chest.IsSealed && !IsChestCarrySourceTerminal(id)
-                && peer.hasPos && ((Vector2)peer.netPos - (Vector2)chest.transform.position).sqrMagnitude <= 64f
+                && remotePlayers.TryGetValue(peer.assignedSlot, out remote) && remote != null && remote.hasPos
+                && ((Vector2)remote.netPos - (Vector2)chest.transform.position).sqrMagnitude <= 64f
                 && UsesPersonalChestLoot(chest))
                 wireId = PreviewChestItem(chest, id, peer.assignedSlot);
 

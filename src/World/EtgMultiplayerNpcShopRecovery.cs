@@ -254,23 +254,42 @@ namespace EtgMultiplayer
             ReadNpcShopItem(slot);
         }
 
+        private static List<Transform> CollectShopAnchors(BaseShopController shop)
+        {
+            List<Transform> anchors = new List<Transform>();
+            if (shop.spawnPositions != null) anchors.AddRange(shop.spawnPositions);
+            if (shop.spawnPositionsGroup2 != null) anchors.AddRange(shop.spawnPositionsGroup2);
+            if (shop.baseShopType == BaseShopController.AdditionalShopType.NONE
+                || shop.baseShopType == BaseShopController.AdditionalShopType.BLACKSMITH)
+            {
+                RoomHandler room = (RoomHandler)NpcShopRoom.GetValue(shop);
+                List<ShopSubsidiaryZone> zones = new List<ShopSubsidiaryZone>();
+                foreach (ShopSubsidiaryZone zone in Resources.FindObjectsOfTypeAll<ShopSubsidiaryZone>())
+                    if (zone != null && zone.gameObject.scene == shop.gameObject.scene
+                        && zone.transform.position.GetAbsoluteRoom() == room) zones.Add(zone);
+                zones.Sort((a, b) =>
+                {
+                    int cmp = Mathf.RoundToInt(a.transform.position.x * 16f)
+                        .CompareTo(Mathf.RoundToInt(b.transform.position.x * 16f));
+                    if (cmp != 0) return cmp;
+                    return Mathf.RoundToInt(a.transform.position.y * 16f)
+                        .CompareTo(Mathf.RoundToInt(b.transform.position.y * 16f));
+                });
+                foreach (ShopSubsidiaryZone zone in zones)
+                    if (zone.spawnPositions != null) anchors.AddRange(zone.spawnPositions);
+            }
+            return anchors;
+        }
+
         public static void NpcShopSetupFinished(BaseShopController __instance)
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || plugin.npcShopRebuilding) return;
             NpcShopRuntime runtime = plugin.BindNpcShop(__instance);
             if (runtime == null) return;
-            List<Transform> anchors = new List<Transform>(__instance.spawnPositions);
-            anchors.AddRange(__instance.spawnPositionsGroup2);
-            if (__instance.baseShopType == BaseShopController.AdditionalShopType.NONE
-                || __instance.baseShopType == BaseShopController.AdditionalShopType.BLACKSMITH)
-            {
-                RoomHandler room = (RoomHandler)NpcShopRoom.GetValue(__instance);
-                foreach (ShopSubsidiaryZone zone in Resources.FindObjectsOfTypeAll<ShopSubsidiaryZone>())
-                    if (zone.gameObject.scene == __instance.gameObject.scene
-                        && zone.transform.position.GetAbsoluteRoom() == room) anchors.AddRange(zone.spawnPositions);
-            }
+            List<Transform> anchors = CollectShopAnchors(__instance);
             List<ShopItemController> items = (List<ShopItemController>)NpcShopItems.GetValue(__instance);
+            List<NpcShopSlotRuntime> ordered = new List<NpcShopSlotRuntime>(anchors.Count);
             foreach (Transform anchor in anchors)
             {
                 NpcShopSlotRuntime slot = runtime.slots.Find(value => value.anchor == anchor);
@@ -278,11 +297,15 @@ namespace EtgMultiplayer
                 {
                     slot = new NpcShopSlotRuntime { anchor = anchor,
                         saved = new NpcShopSlot { position = anchor.position } };
-                    runtime.slots.Add(slot);
                 }
                 slot.saved.index = ReferenceEquals(slot.item, null) ? -1 : items.IndexOf(slot.item);
                 ReadNpcShopItem(slot);
+                if (!ordered.Contains(slot)) ordered.Add(slot);
             }
+            foreach (NpcShopSlotRuntime extra in runtime.slots)
+                if (!ordered.Contains(extra)) ordered.Add(extra);
+            runtime.slots.Clear();
+            runtime.slots.AddRange(ordered);
         }
 
         private static readonly FieldInfo BraveRandomGenField =
