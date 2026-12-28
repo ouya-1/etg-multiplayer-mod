@@ -168,6 +168,7 @@ namespace EtgMultiplayer
         public class ProjectileData { public float range, damping; public bool UsesCustomAccelerationCurve; public Curve AccelerationCurve; }
         class RobotechProjectile : Projectile { }
         class BeamController { }
+        class SpawnProjModifier { public bool spawnProjecitlesOnDieInAir = false; }
         public class Projectile
         {
             public enum ProjectileDestroyMode { Destroy }
