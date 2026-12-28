@@ -41,6 +41,12 @@
   4. `POST https://thunderstore.io/api/experimental/submission/submit/`：提交 `{"author_name": "ouya_1", "communities": ["enter-the-gungeon"], "community_categories": {"enter-the-gungeon": ["mods", "misc", "ai-generated"]}, "has_nsfw_content": false, "upload_uuid": "<uuid>"}`（注意分类必须写在 `community_categories` 字典内，不要用全局旧字段 `categories`）。
 - **上传后复核**：查询 `GET https://thunderstore.io/api/experimental/package/ouya_1/EtgMultiplayerMod/<Version>/`，确认 `is_active == true` 且主页 `https://thunderstore.io/c/enter-the-gungeon/p/ouya_1/EtgMultiplayerMod/` 正常。
 
+## 2026-12-28 v0.419.2正式发行
+
+- 精准修复 4 项联机实机问题（提交 `e19fdedae`）：保留 `SpawnProjModifier.spawnProjecitlesOnDieInAir` 有限射程修复 BSG 全屏爆炸、房主无限钥匙核验放行协同变身态 AKEY-47（ID 726）、修正 `HandleHeroSwordSlash` 挥砍编号并即时发包且将 Tier-0 弹反呈现延迟降至 8～18ms，以及通过 `BossChildren` 同步镜像 `GunonIntroDoer` 红斗篷图层。兼容代保持 **419 / wire255**（与 `v0.419.0`/`v0.419.1` 底层互通，建议全员升级），tag `v0.419.2` 固定 `7a16448b4df19b10d073d1ce4510bbd5268a07ee`。[发布说明（大白话版）](RELEASE-v0.419.2.md)。
+
+- Gitea Release `id=106`（asset `265`/`266`/`267`）、GitHub Release `id=500970055`（asset `958866919`/`958867113`/`958867894`，脱敏提交 `5d85e958d`）、Thunderstore `ouya_1-EtgMultiplayerMod-0.419.2`（`is_active=true`；Thunderstore 包内 `CHANGELOG.md` 为 75,073 字符）三平台同步完成。
+
 ## 2026-12-28 v0.419.1正式发行
 
 - 精准修复 3 项联机实机问题（提交 `1f8023286`）：客机宝箱透视预览核对实时远端位置避免误拒、客机普通商店买完钥匙立刻传送时结合 8 秒内传送前商店位置放行共享钥匙入账，以及普通商店/铁匠铺附属货架按固定坐标顺序收集。兼容代保持 **419 / wire255**（与 `v0.419.0` 底层互通，建议全员升级），tag `v0.419.1` 固定 `3c4340ec47a98b6e053f306f27a50a1effa0df90`。[发布说明（大白话版）](RELEASE-v0.419.1.md)。

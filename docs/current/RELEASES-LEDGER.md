@@ -1,5 +1,11 @@
 # 发布台账（RELEASES）
 
+## 2026-12-28 v0.419.2 正式发行
+
+- 精准修复 4 项联机实机问题（提交 `e19fdedae`）：保留 `SpawnProjModifier.spawnProjecitlesOnDieInAir` 有限射程恢复 BSG 空中引爆全屏冲击波、`HostVerifiedInfiniteKey` 兼容协同变身态 AKEY-47（ID 726）、修正 `HandleHeroSwordSlash` 参数索引并即时刷新弹反收发批次且将 Tier-0 弹反呈现延迟降至 8～18ms，以及通过 `BossChildren` 同步镜像 `GunonIntroDoer` 斗篷图层修复客机红斗篷残留。产品 `0.419.2` / `compat=419` / `wire=255`（与 `v0.419.0`/`v0.419.1` 底层互通，建议全员升级；不与 `v0.418.0` 及更早版本互通）；tag `v0.419.2` 固定 `7a16448b4df19b10d073d1ce4510bbd5268a07ee`，[大白话发布说明](RELEASE-v0.419.2.md)。
+- 沿用 ABI 5 / `buildId=2026120301`；`Build`/`Verify` 均传 `-RequireBridgeBuildId 2026120301`。全量编译 `.\tools\build_and_run.ps1 -BuildOnly` 0 错误（`EtgMultiplayerMod.dll` = `9,029,120` B，SHA256 `EF833611FE6A8B578DB2976CFF0AFF954B766A1E27697821B0BDECADB604BC37`）；Harmony 静态校验（1,620 补丁点 / 2,711 补丁对 / 19,469 成员引用，0 错 0 警告）；Core 离线门禁 11/11 全通 + `test_3328_robotech_range` / `test_r2_weapons_shots_sync_stress` / `test_r33_b_challengefriendlyf` 全通；`Build` 470 项、本地 `Verify` 462 项、上传回读下载 `Verify` 462 项均通过。
+- Release `id=106` 上传 asset 265（`EtG-Multiplayer-v0.419.2.zip`，`3,864,082` B，SHA256 `81DDDCC6B040F3861AE73746D3C7F26AECC2FF22AFED9011A77B706229474B55`）、asset 266（`EtG-Multiplayer-v0.419.2-full-20261228.zip`，`4,459,856` B，SHA256 `D3AFD5B6E8E9FE98A0B2C89267AF16656B6E6C3D78BE2EE929407B9C76A43055`）与 asset 267（`ouya_1-EtgMultiplayerMod-0.419.2.zip`，`3,986,832` B，SHA256 `D0D28620860E555EAB62C97222D70F37344BA5C46141CEEDAEA2293FAC55DAD4`），下载回读复验三包 SHA256 逐字节一致且双包 `Verify` 462/462 通过，`draft=false`、`prerelease=false`；同步已发布 GitHub Release（`id=500970055`，脱敏提交 `5d85e958d`，三包资产 `958866919` / `958867113` / `958867894`）并通过 Thunderstore API 自动上架 `ouya_1-EtgMultiplayerMod-0.419.2`（`is_active=true`）。
+
 ## 2026-12-28 v0.419.1 正式发行
 
 - 精准修复 3 项联机实机问题（提交 `1f8023286`）：客机宝箱透视预览改为从 `remotePlayers` 查实时坐标不再误拒、客机在普通商店买完钥匙立刻传送时房主记录并核验 8 秒内传送前商店位置确保共享钥匙稳定入账（同时继续拦截远程异常买钥匙），以及普通商店/铁匠铺附属货架区域按固定地图坐标排序统一货架编号。产品 `0.419.1` / `compat=419` / `wire=255`（与 `v0.419.0` 底层互通，建议全员升级；不与 `v0.418.0` 及更早版本互通）；tag `v0.419.1` 固定 `3c4340ec47a98b6e053f306f27a50a1effa0df90`，[大白话发布说明](RELEASE-v0.419.1.md)。
