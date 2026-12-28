@@ -1,5 +1,11 @@
 # 发布台账（RELEASES）
 
+## 2026-12-28 v0.419.1 正式发行
+
+- 精准修复 3 项联机实机问题（提交 `1f8023286`）：客机宝箱透视预览改为从 `remotePlayers` 查实时坐标不再误拒、客机在普通商店买完钥匙立刻传送时房主记录并核验 8 秒内传送前商店位置确保共享钥匙稳定入账（同时继续拦截远程异常买钥匙），以及普通商店/铁匠铺附属货架区域按固定地图坐标排序统一货架编号。产品 `0.419.1` / `compat=419` / `wire=255`（与 `v0.419.0` 底层互通，建议全员升级；不与 `v0.418.0` 及更早版本互通）；tag `v0.419.1` 固定 `3c4340ec47a98b6e053f306f27a50a1effa0df90`，[大白话发布说明](RELEASE-v0.419.1.md)。
+- 沿用 ABI 5 / `buildId=2026120301`；`Build`/`Verify` 均传 `-RequireBridgeBuildId 2026120301`。全量编译 `.\tools\build_and_run.ps1 -BuildOnly` 0 错误（`EtgMultiplayerMod.dll` = `9,028,608` B，SHA256 `D1B6F318A28AFBFC88EDB017126E888FB03CF073C6211F822073AAE388C196CE`）；Harmony 静态校验（1,620 补丁点 / 2,711 补丁对 / 19,469 成员引用，0 错 0 警告）；Core 离线门禁 11/11 全通 + `test_plan_2362_rat_chest_per_beneficiary` 通过；`Build` 470 项、本地 `Verify` 462 项、上传回读下载 `Verify` 462 项均通过。
+- Release `id=104` 上传 asset 261（`EtG-Multiplayer-v0.419.1.zip`，`3,864,052` B，SHA256 `6A097CD5B5BAE1B9F35608EA37F74CF808D2DBF00D1BFC980582F1A855411E95`）、asset 262（`EtG-Multiplayer-v0.419.1-full-20261228.zip`，`4,459,826` B，SHA256 `04DC61B1EFA7BF26C15B136A2ED3586ECA04CBBC2B45C7987CC368E880078AD8`）与 asset 263（`ouya_1-EtgMultiplayerMod-0.419.1.zip`，`3,985,886` B，SHA256 `060320FFD92441BF19F26D8DF082B151D5EBA3AE4D7FEAAD6743BA96E893505B`），下载回读复验三包 SHA256 逐字节一致且双包 `Verify` 462/462 通过，`draft=false`、`prerelease=false`；同步已发布 GitHub Release（`id=500420362`，脱敏提交 `2346f180a`，三包资产 `956545949` / `956546100` / `956546234`）并通过 Thunderstore API 自动上架 `ouya_1-EtgMultiplayerMod-0.419.1`（`is_active=true`）。
+
 ## 2026-12-28 v0.419.0 正式发行
 
 - 新增**全屏小地图点击队友头像直接传送**（`EtgMultiplayerMinimapTeammateTeleport.cs` + `EtgMultiplayerMinimapCoopRules.cs` + `EtgMultiplayerMapTeleport.cs` 最小接入，复用 `0xA2`/`0xA3` 房主房间权威校验与安全地面落点，脱战免费无冷却，战斗/封锁房、矿车、倒地/幽灵自动拦截）以及**局内/全屏小地图底部提示栏补全**（`EtgMultiplayerCoopCommsHud.cs` 新增 `ChatKey` 发消息与小地图点击队友头像传送提示并放宽提示栏宽度至 `680`）。产品 `0.419.0` / `compat=419` / `wire=255`（**不再与 `v0.418.0` 及更早版本互通**）；tag `v0.419.0` 固定 `c696acea73ef52c1fa3e8bb60d580f74bb7f343e`，[大白话发布说明](RELEASE-v0.419.0.md)。

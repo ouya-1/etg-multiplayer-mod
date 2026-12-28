@@ -41,6 +41,12 @@
   4. `POST https://thunderstore.io/api/experimental/submission/submit/`：提交 `{"author_name": "ouya_1", "communities": ["enter-the-gungeon"], "community_categories": {"enter-the-gungeon": ["mods", "misc", "ai-generated"]}, "has_nsfw_content": false, "upload_uuid": "<uuid>"}`（注意分类必须写在 `community_categories` 字典内，不要用全局旧字段 `categories`）。
 - **上传后复核**：查询 `GET https://thunderstore.io/api/experimental/package/ouya_1/EtgMultiplayerMod/<Version>/`，确认 `is_active == true` 且主页 `https://thunderstore.io/c/enter-the-gungeon/p/ouya_1/EtgMultiplayerMod/` 正常。
 
+## 2026-12-28 v0.419.1正式发行
+
+- 精准修复 3 项联机实机问题（提交 `1f8023286`）：客机宝箱透视预览核对实时远端位置避免误拒、客机普通商店买完钥匙立刻传送时结合 8 秒内传送前商店位置放行共享钥匙入账，以及普通商店/铁匠铺附属货架按固定坐标顺序收集。兼容代保持 **419 / wire255**（与 `v0.419.0` 底层互通，建议全员升级），tag `v0.419.1` 固定 `3c4340ec47a98b6e053f306f27a50a1effa0df90`。[发布说明（大白话版）](RELEASE-v0.419.1.md)。
+
+- Gitea Release `id=104`（asset `261`/`262`/`263`）、GitHub Release `id=500420362`（asset `956545949`/`956546100`/`956546234`，脱敏提交 `2346f180a`）、Thunderstore `ouya_1-EtgMultiplayerMod-0.419.1`（`is_active=true`；Thunderstore 包内 `CHANGELOG.md` 为 73,831 字符）三平台同步完成。
+
 ## 2026-12-28 v0.419.0正式发行
 
 - 新增**全屏小地图点击队友头像直接传送**（悬停/手柄准星白色高亮描边、就近命中、脱战免费无冷却及战斗/封锁房/矿车/倒地自动拦截）与**局内/小地图底部提示栏补全**（加入 `T` 发消息与小地图点队友头像传送提示并放宽显示宽度）。兼容代升级至 **419 / wire255**（不再与 `v0.418.0` 及更早版本互通），tag `v0.419.0` 固定 `c696acea73ef52c1fa3e8bb60d580f74bb7f343e`。[发布说明（大白话版）](RELEASE-v0.419.0.md)。

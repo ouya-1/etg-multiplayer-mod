@@ -4,13 +4,15 @@
 
 ## 最新下载
 
-[v0.419.0 正式发布 · 2026-12-28](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/tag/v0.419.0)。兼容代升级为 **`419`**（**不与 `v0.418.0` 及更早版本互通**，请房主与所有队友一起升级至 `v0.419.0`；玩法内包字节 **`255`**；原生网络桥接保持 **ABI 5（`2026120301`）**，与 `0.388.5`～`0.418.0` 相同）。
+[v0.419.1 正式发布 · 2026-12-28](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/tag/v0.419.1)。兼容代保持 **`419`**（与 `v0.419.0` 底层协议互通，建议房主与队友一起升级至 `v0.419.1`；不与 `v0.418.0` 及更早版本互通；玩法内包字节 **`255`**；原生网络桥接保持 **ABI 5（`2026120301`）**，与 `0.388.5`～`0.419.0` 相同）。
 
-- **第一次安装**：下载[整包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.419.0/EtG-Multiplayer-v0.419.0-full-20261228.zip)，退出游戏后解压到含 `EtG.exe` 的目录。整包会覆盖 `doorstop_config.ini`，自定义过请先备份。
-- **已有 BepInEx**：下载[插件升级包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.419.0/EtG-Multiplayer-v0.419.0.zip)。退出游戏，把包里的 `EtgMultiplayerMod.dll` 和整个 `etgm_native/` 目录一并覆盖替换到 `BepInEx/plugins/`（从 `v0.388.4` 或更早版本升级切勿只换 DLL）。
-- **Thunderstore / r2modman**：下载[Thunderstore 标准包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.419.0/ouya_1-EtgMultiplayerMod-0.419.0.zip)（含 `256x256` 正式 Logo 与 `manifest.json`，支持插件子目录自动加载 Steam 原生桥接，已同步上架 Thunderstore）。
+- **第一次安装**：下载[整包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.419.1/EtG-Multiplayer-v0.419.1-full-20261228.zip)，退出游戏后解压到含 `EtG.exe` 的目录。整包会覆盖 `doorstop_config.ini`，自定义过请先备份。
+- **已有 BepInEx**：下载[插件升级包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.419.1/EtG-Multiplayer-v0.419.1.zip)。退出游戏，把包里的 `EtgMultiplayerMod.dll` 和整个 `etgm_native/` 目录一并覆盖替换到 `BepInEx/plugins/`（从 `v0.388.4` 或更早版本升级切勿只换 DLL）。
+- **Thunderstore / r2modman**：下载[Thunderstore 标准包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.419.1/ouya_1-EtgMultiplayerMod-0.419.1.zip)（含 `256x256` 正式 Logo 与 `manifest.json`，支持插件子目录自动加载 Steam 原生桥接，已同步上架 Thunderstore）。
 
-[本版大白话说明](docs/current/RELEASE-v0.419.0.md)：新增**全屏小地图点击队友头像直接传送**与**局内/小地图底部提示栏补全**——脱战状态下打开全屏小地图，悬停或准星对准队友头像出现白色高亮描边后点击即可传到队友身旁安全地面（战斗/封锁房、矿车内、双方倒地/幽灵态自动拦截，与附近传送点按距离最近优先选中）；同时局内底部提示栏新增 `T 发消息` 与小地图点队友头像传送提示（支持中英文与改键自动同步）。
+[本版大白话说明](docs/current/RELEASE-v0.419.1.md)：精准修复 3 项联机实机问题——客机携带宝箱透视协同随从靠近宝箱时房主改查实时位置不再误拒预览、客机在商店买完钥匙立刻传送时房主回溯 8 秒内传送前商店位置确保共享钥匙稳定入账，以及普通商店与铁匠铺附属货架按固定地图坐标排序防止房主客机编号错位。
+
+[v0.419.0 大白话说明](docs/current/RELEASE-v0.419.0.md)：新增**全屏小地图点击队友头像直接传送**与**局内/小地图底部提示栏补全**——脱战状态下打开全屏小地图，悬停或准星对准队友头像出现白色高亮描边后点击即可传到队友身旁安全地面（战斗/封锁房、矿车内、双方倒地/幽灵态自动拦截，与附近传送点按距离最近优先选中）；同时局内底部提示栏新增 `T 发消息` 与小地图点队友头像传送提示（支持中英文与改键自动同步）。
 
 [v0.418.0 大白话说明](docs/current/RELEASE-v0.418.0.md)：新增**局内联机文字聊天、角色头顶气泡与聊天记录流**——按默认 **`T`** 键即可打开聊天框（支持中英文、最多 80 字，打字期间自动锁住角色操作与快捷键、ESC/暂停/切层/重连自动收起），发送后既会在角色头顶弹出带渐隐的对话气泡，也会在屏幕角落保留跨层可回看的聊天历史；快捷信号轮盘默认键顺移至 **`Y`**，两者均可在联机按键设置中自由改键并支持冲突检测。
 
