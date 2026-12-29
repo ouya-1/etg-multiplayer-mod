@@ -4,13 +4,13 @@
 
 ## 最新下载
 
-[v0.419.2 正式发布 · 2026-12-28](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/tag/v0.419.2)。兼容代保持 **`419`**（与 `v0.419.0`、`v0.419.1` 底层协议互通，建议房主与队友一起升级至 `v0.419.2`；不与 `v0.418.0` 及更早版本互通；玩法内包字节 **`255`**；原生网络桥接保持 **ABI 5（`2026120301`）**，与 `0.388.5`～`0.419.1` 相同）。
+[v0.419.3 正式发布 · 2026-12-29](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/tag/v0.419.3)。兼容代保持 **`419`**（与 `v0.419.0`～`v0.419.2` 底层协议互通，建议房主与队友一起升级至 `v0.419.3`；不与 `v0.418.0` 及更早版本互通；玩法内包字节 **`255`**；原生网络桥接保持 **ABI 5（`2026120301`）**，与 `0.388.5`～`0.419.2` 相同）。
 
-- **第一次安装**：下载[整包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.419.2/EtG-Multiplayer-v0.419.2-full-20261228.zip)，退出游戏后解压到含 `EtG.exe` 的目录。整包会覆盖 `doorstop_config.ini`，自定义过请先备份。
-- **已有 BepInEx**：下载[插件升级包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.419.2/EtG-Multiplayer-v0.419.2.zip)。退出游戏，把包里的 `EtgMultiplayerMod.dll` 和整个 `etgm_native/` 目录一并覆盖替换到 `BepInEx/plugins/`（从 `v0.388.4` 或更早版本升级切勿只换 DLL）。
-- **Thunderstore / r2modman**：下载[Thunderstore 标准包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.419.2/ouya_1-EtgMultiplayerMod-0.419.2.zip)（含 `256x256` 正式 Logo 与 `manifest.json`，支持插件子目录自动加载 Steam 原生桥接，已同步上架 Thunderstore）。
+- **第一次安装**：下载[整包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.419.3/EtG-Multiplayer-v0.419.3-full-20261229.zip)，退出游戏后解压到含 `EtG.exe` 的目录。整包会覆盖 `doorstop_config.ini`，自定义过请先备份。
+- **已有 BepInEx**：下载[插件升级包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.419.3/EtG-Multiplayer-v0.419.3.zip)。退出游戏，把包里的 `EtgMultiplayerMod.dll` 和整个 `etgm_native/` 目录一并覆盖替换到 `BepInEx/plugins/`（从 `v0.388.4` 或更早版本升级切勿只换 DLL）。
+- **Thunderstore / r2modman**：下载[Thunderstore 标准包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.419.3/ouya_1-EtgMultiplayerMod-0.419.3.zip)（含 `256x256` 正式 Logo 与 `manifest.json`，已优化 `coop` / `co-op` 搜索关键词，支持插件子目录自动加载 Steam 原生桥接，已同步上架 Thunderstore）。
 
-[本版大白话说明](docs/current/RELEASE-v0.419.2.md)：精准修复 4 项联机实机问题——保留 BSG 等空中引爆类武器的原版有限射程恢复全屏清场冲击波、房主同时认出 AKEY-47 普通与协同变身形态避免免费开锁漏判、修正挥剑弹反去重编号并即时发包压缩画面延迟至 8～18ms 让阿古尼姆弹反更跟手，以及同步镜像子弹过去关 Boss 的红斗篷图层防止客机开场脱斗篷后残留。
+[本版大白话说明](docs/current/RELEASE-v0.419.3.md)：精准修复 3 项联机实机问题并优化 Thunderstore 搜索体验——修复队友手持 JK-47 换弹时房主未触发恐惧效果且避免多玩家同房互相顶掉逃跑状态、同步楼层生成时的神龛/房间/流程历史计数确保房主与客机楼层神龛一致，以及修正客机在阿古尼姆弹反时的本地角色身份识别；同时在 Thunderstore 包简介与说明中补充 `coop (co-op)` 关键词方便直接搜到本 Mod。
 
 [v0.419.1 大白话说明](docs/current/RELEASE-v0.419.1.md)：精准修复 3 项联机实机问题——客机携带宝箱透视协同随从靠近宝箱时房主改查实时位置不再误拒预览、客机在商店买完钥匙立刻传送时房主回溯 8 秒内传送前商店位置确保共享钥匙稳定入账，以及普通商店与铁匠铺附属货架按固定地图坐标排序防止房主客机编号错位。
 

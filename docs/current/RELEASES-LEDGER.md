@@ -1,5 +1,11 @@
 # 发布台账（RELEASES）
 
+## 2026-12-29 v0.419.3 正式发行
+
+- 精准修复 3 项联机实机问题（提交 `bbedd54ff`）：`ShadowScareEnemiesUpdatePrefix` 在房主端按同步换弹态（`remoteGunState & 2` / `PhaseReload`）驱动远程影子玩家的 JK-47 换弹恐惧且仅清理自身 `FleeData` 防止顶掉他人状态、`GenerationAuthority` / `LayoutBarrier` 同步 `QueryEncounterableDifferentiator`（`ED:`）/`QueryRoomDifferentiator`（`RD:`）/`QueryFlowDifferentiator`（`FD:`）确保房主客机楼层神龛与房间一致，以及 `TryLocalReflectionParticipant` 修正客机在阿古尼姆弹反请求/确认中的本地角色身份；同时优化 Thunderstore `manifest.json` 与 `README.md` 补充 `coop (co-op)` 搜索词。产品 `0.419.3` / `compat=419` / `wire=255`（与 `v0.419.0`～`v0.419.2` 底层互通，建议全员升级；不与 `v0.418.0` 及更早版本互通）；tag `v0.419.3` 固定 `0742f8af063c3d0bd18fedf9a04015747a3513b4`，[大白话发布说明](RELEASE-v0.419.3.md)。
+- 沿用 ABI 5 / `buildId=2026120301`；`Build`/`Verify` 均传 `-RequireBridgeBuildId 2026120301`。全量编译 `.\tools\build_and_run.ps1 -BuildOnly` 0 错误（`EtgMultiplayerMod.dll` = `9,032,704` B，SHA256 `EC03750F557E71753D585B2AEEE0DDCF9601158CDC12DA68015D523D2BF23EFF`）；Harmony 静态校验（1,621 补丁点 / 2,718 补丁对 / 19,477 成员引用，0 错 0 警告）；Core 离线门禁 11/11 全通（含同步更新 `test_stage1_6_harmony_patch_inventory.ps1` 审核清单）+ `test_reallog_20261228_1_fixes.ps1` 通过；`Build` 470 项、本地 `Verify` 462 项、上传回读下载 `Verify` 462 项均通过。
+- Release `id=117` 上传 `EtG-Multiplayer-v0.419.3.zip`（`3,865,655` B，SHA256 `A8A8F8003E634B397D786AE879B70BD8E749D910E0ADC8695CF2700AF6CC543E`）、`EtG-Multiplayer-v0.419.3-full-20261229.zip`（`4,461,429` B，SHA256 `A155A3330F5ED1D2594F62D14A5B5C54C4B5703C385DBC9A975F25E865A7CBB3`）与 `ouya_1-EtgMultiplayerMod-0.419.3.zip`（`3,986,874` B，SHA256 `554B32551ABB0263DC1F965B9AE3EB4170CE10CA8FE0E53A18E6BEAF1401FAE7`），下载回读复验三包 SHA256 逐字节一致且双包 `Verify` 462/462 通过，`draft=false`、`prerelease=false`；同步已发布 GitHub Release（`id=502280896`，脱敏提交 `182e32e13`，三包已上传）并通过 Thunderstore API 自动上架 `ouya_1-EtgMultiplayerMod-0.419.3`（`is_active=true`）。
+
 ## 2026-12-28 v0.419.2 正式发行
 
 - 精准修复 4 项联机实机问题（提交 `e19fdedae`）：保留 `SpawnProjModifier.spawnProjecitlesOnDieInAir` 有限射程恢复 BSG 空中引爆全屏冲击波、`HostVerifiedInfiniteKey` 兼容协同变身态 AKEY-47（ID 726）、修正 `HandleHeroSwordSlash` 参数索引并即时刷新弹反收发批次且将 Tier-0 弹反呈现延迟降至 8～18ms，以及通过 `BossChildren` 同步镜像 `GunonIntroDoer` 斗篷图层修复客机红斗篷残留。产品 `0.419.2` / `compat=419` / `wire=255`（与 `v0.419.0`/`v0.419.1` 底层互通，建议全员升级；不与 `v0.418.0` 及更早版本互通）；tag `v0.419.2` 固定 `7a16448b4df19b10d073d1ce4510bbd5268a07ee`，[大白话发布说明](RELEASE-v0.419.2.md)。

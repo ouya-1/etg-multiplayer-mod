@@ -41,6 +41,12 @@
   4. `POST https://thunderstore.io/api/experimental/submission/submit/`：提交 `{"author_name": "ouya_1", "communities": ["enter-the-gungeon"], "community_categories": {"enter-the-gungeon": ["mods", "misc", "ai-generated"]}, "has_nsfw_content": false, "upload_uuid": "<uuid>"}`（注意分类必须写在 `community_categories` 字典内，不要用全局旧字段 `categories`）。
 - **上传后复核**：查询 `GET https://thunderstore.io/api/experimental/package/ouya_1/EtgMultiplayerMod/<Version>/`，确认 `is_active == true` 且主页 `https://thunderstore.io/c/enter-the-gungeon/p/ouya_1/EtgMultiplayerMod/` 正常。
 
+## 2026-12-29 v0.419.3正式发行
+
+- 精准修复 3 项联机实机问题（提交 `bbedd54ff`）：补齐 `ScareEnemiesModifier.Update` 钩子让远程影子玩家持 JK-47 换弹时房主按同步换弹态触发恐惧且不顶掉其他玩家的逃跑状态、在 `GenerationAuthority` / `LayoutBarrier` 同步 `QueryEncounterableDifferentiator` / `QueryRoomDifferentiator` / `QueryFlowDifferentiator` 保证房主客机楼层神龛与房间一致，以及新增 `TryLocalReflectionParticipant` 修正客机阿古尼姆挥剑弹反时的本地身份；同时在 Thunderstore 元数据与说明补充 `coop (co-op)` 搜索词。兼容代保持 **419 / wire255**（与 `v0.419.0`～`v0.419.2` 底层互通，建议全员升级），tag `v0.419.3` 固定 `0742f8af063c3d0bd18fedf9a04015747a3513b4`。[发布说明（大白话版）](RELEASE-v0.419.3.md)。
+
+- Gitea Release `id=117`、GitHub Release `id=502280896`（脱敏提交 `182e32e13`）、Thunderstore `ouya_1-EtgMultiplayerMod-0.419.3`（`is_active=true`；Thunderstore 包内 `CHANGELOG.md` 为 72,156 字符）三平台同步完成。
+
 ## 2026-12-28 v0.419.2正式发行
 
 - 精准修复 4 项联机实机问题（提交 `e19fdedae`）：保留 `SpawnProjModifier.spawnProjecitlesOnDieInAir` 有限射程修复 BSG 全屏爆炸、房主无限钥匙核验放行协同变身态 AKEY-47（ID 726）、修正 `HandleHeroSwordSlash` 挥砍编号并即时发包且将 Tier-0 弹反呈现延迟降至 8～18ms，以及通过 `BossChildren` 同步镜像 `GunonIntroDoer` 红斗篷图层。兼容代保持 **419 / wire255**（与 `v0.419.0`/`v0.419.1` 底层互通，建议全员升级），tag `v0.419.2` 固定 `7a16448b4df19b10d073d1ce4510bbd5268a07ee`。[发布说明（大白话版）](RELEASE-v0.419.2.md)。
