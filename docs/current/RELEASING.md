@@ -41,6 +41,12 @@
   4. `POST https://thunderstore.io/api/experimental/submission/submit/`：提交 `{"author_name": "ouya_1", "communities": ["enter-the-gungeon"], "community_categories": {"enter-the-gungeon": ["mods", "misc", "ai-generated"]}, "has_nsfw_content": false, "upload_uuid": "<uuid>"}`（注意分类必须写在 `community_categories` 字典内，不要用全局旧字段 `categories`）。
 - **上传后复核**：查询 `GET https://thunderstore.io/api/experimental/package/ouya_1/EtgMultiplayerMod/<Version>/`，确认 `is_active == true` 且主页 `https://thunderstore.io/c/enter-the-gungeon/p/ouya_1/EtgMultiplayerMod/` 正常。
 
+## 2026-12-29 v0.419.4正式发行
+
+- 精准修复 4 项联机实机问题（提交 `060886ad0` + `19aeea00b`）：在独立掉落与宝箱透视中为 D 级棕箱开出的 `FinishedGun` 覆写品质为 D 级避免向客机泄露 S 级池、新增 `HostDecoyAttractEnemiesPostfix` 将锁定远程队友的敌人仇恨拉向诱饵、在 `GunGoopIntent` 中补齐带冰冻协同的光束液体结冰同步，以及保留客机地雷视觉模型并按引爆/超时/换层自动清理（另补少量掉落与阿古尼姆弹反诊断日志）。兼容代保持 **419 / wire255**（与 `v0.419.0`～`v0.419.3` 底层互通，建议全员升级），tag `v0.419.4` 固定 `469a54eb14aeb6190845415952dcdc3ac20f4c24`。[发布说明（大白话版）](RELEASE-v0.419.4.md)。
+
+- Gitea Release `id=118`、GitHub Release `id=502549898`（脱敏提交 `0c3f14158`）、Thunderstore `ouya_1-EtgMultiplayerMod-0.419.4`（`is_active=true`；Thunderstore 包内 `CHANGELOG.md` 为 73,472 字符）三平台同步完成。
+
 ## 2026-12-29 v0.419.3正式发行
 
 - 精准修复 3 项联机实机问题（提交 `bbedd54ff`）：补齐 `ScareEnemiesModifier.Update` 钩子让远程影子玩家持 JK-47 换弹时房主按同步换弹态触发恐惧且不顶掉其他玩家的逃跑状态、在 `GenerationAuthority` / `LayoutBarrier` 同步 `QueryEncounterableDifferentiator` / `QueryRoomDifferentiator` / `QueryFlowDifferentiator` 保证房主客机楼层神龛与房间一致，以及新增 `TryLocalReflectionParticipant` 修正客机阿古尼姆挥剑弹反时的本地身份；同时在 Thunderstore 元数据与说明补充 `coop (co-op)` 搜索词。兼容代保持 **419 / wire255**（与 `v0.419.0`～`v0.419.2` 底层互通，建议全员升级），tag `v0.419.3` 固定 `0742f8af063c3d0bd18fedf9a04015747a3513b4`。[发布说明（大白话版）](RELEASE-v0.419.3.md)。
