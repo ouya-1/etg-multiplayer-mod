@@ -121,6 +121,12 @@ namespace EtgMultiplayer
                     if (!mod.SynergyViable || !owner.HasActiveBonusSynergy(mod.RequiredSynergy)) return;
                     synergy = (ushort)mod.RequiredSynergy;
                 }
+                else if (phase == W.GunBeam && mod.projectile != null && (mod.projectile.damageTypes & CoreDamageTypes.Ice) != 0)
+                {
+                    ModifyBeamSynergyProcessor beamSyn = mod.GetComponent<ModifyBeamSynergyProcessor>();
+                    if (beamSyn != null && beamSyn.AddsFreezeEffect && owner.HasActiveBonusSynergy(beamSyn.SynergyToCheck))
+                        synergy = (ushort)beamSyn.SynergyToCheck;
+                }
                 for (; module < 16; module++)
                 {
                     GoopModifier source = GunGoopTemplate(gun, module);
@@ -158,8 +164,16 @@ namespace EtgMultiplayer
             if (gun == null) return;
             GoopModifier mod = GunGoopTemplate(gun, d[22]);
             bool ignite = phase == W.GunIgnite;
+            ushort sentSynergy = W.ReadUInt16(d, 23);
+            ModifyBeamSynergyProcessor beamSyn = phase == W.GunBeam && mod != null && !mod.IsSynergyContingent
+                ? mod.GetComponent<ModifyBeamSynergyProcessor>() : null;
+            bool freezeBeamGoop = beamSyn != null && beamSyn.AddsFreezeEffect
+                && sentSynergy == (ushort)beamSyn.SynergyToCheck && sentSynergy != 0;
+            bool synergyAllowed = mod != null && (mod.IsSynergyContingent
+                ? sentSynergy == (ushort)mod.RequiredSynergy
+                : (sentSynergy == 0 || freezeBeamGoop));
             if (mod == null || mod.goopDefinition == null
-                || W.ReadUInt16(d,23) != (mod.IsSynergyContingent ? (ushort)mod.RequiredSynergy : 0)
+                || !synergyAllowed
                 || (ignite && (id != 196 || d[22] != 0))
                 || (phase == W.GunCollision && !mod.SpawnGoopOnCollision)
                 || ((phase == W.GunLine || phase == W.GunBeam) && (!mod.SpawnGoopInFlight
@@ -197,6 +211,9 @@ namespace EtgMultiplayer
                     if (id == 608)
                         for (int j = 1; j < gunGoopIntent.gunGoopPoints.Count; j++)
                             DeadlyDeadlyGoopManager.ElectrifyGoopsLine(gunGoopIntent.gunGoopPoints[j-1], gunGoopIntent.gunGoopPoints[j], 1f);
+                    if (freezeBeamGoop && mod.goopDefinition != null && mod.goopDefinition.CanBeFrozen)
+                        for (int j = 1; j < gunGoopIntent.gunGoopPoints.Count; j++)
+                            DeadlyDeadlyGoopManager.FreezeGoopsLine(gunGoopIntent.gunGoopPoints[j-1], gunGoopIntent.gunGoopPoints[j], 1f);
                 }
             });
         }

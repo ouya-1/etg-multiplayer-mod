@@ -217,6 +217,12 @@ namespace EtgMultiplayer
                     postfix: new HarmonyMethod(hooks, "HostDecoyOnBreakPostfix"),
                     transpiler: new HarmonyMethod(hooks, "DecoySynergyTranspiler"));
             }
+            MethodInfo decoyAttract = AccessTools.Method(typeof(Decoy), "AttractEnemies",
+                new Type[] { typeof(RoomHandler) });
+            if (decoyAttract != null)
+            {
+                harmony.Patch(decoyAttract, postfix: new HarmonyMethod(hooks, "HostDecoyAttractEnemiesPostfix"));
+            }
             MethodInfo decoyOnDestroy = AccessTools.Method(typeof(Decoy), "OnDestroy", Type.EmptyTypes);
             if (decoyOnDestroy != null)
             {
