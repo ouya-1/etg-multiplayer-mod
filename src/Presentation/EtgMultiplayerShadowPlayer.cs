@@ -466,6 +466,77 @@ namespace EtgMultiplayer
             }
         }
 
+        private static readonly FieldInfo scareEnemiesGunField =
+            AccessTools.Field(typeof(ScareEnemiesModifier), "m_gun");
+        private static List<AIActor> scareEnemiesScratch = new List<AIActor>();
+
+        private bool TryFindShadowPeerForActor(PlayerController owner, out Peer peer)
+        {
+            peer = null;
+            if (owner == null) return false;
+            foreach (KeyValuePair<int, ShadowPeerRig> pair in shadowPeers)
+            {
+                if (pair.Value == null || !ReferenceEquals(pair.Value.pc, owner)) continue;
+                peer = FindPeerBySlot(pair.Key);
+                return peer != null;
+            }
+            return false;
+        }
+
+        // JK-47 (and other ScareEnemiesModifier guns): drive remote shadow players' reload fear on Host
+        // from their synced reload state (remoteGunState bit 2 / PhaseReload), avoid clobbering another
+        // player's FleePlayerData in the same room, and suppress local no-op runs on Client.
+        public static bool ShadowScareEnemiesUpdatePrefix(ScareEnemiesModifier __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted) return true;
+            if (plugin.IsClient) return false;
+            if (__instance == null || __instance.FleeData == null) return false;
+            Gun gun = scareEnemiesGunField != null ? scareEnemiesGunField.GetValue(__instance) as Gun : null;
+            if (gun == null) gun = __instance.GetComponent<Gun>();
+            if (!gun || !gun.CurrentOwner || !gun.CurrentOwner.healthHaver || !(gun.CurrentOwner is PlayerController))
+                return false;
+            PlayerController owner = (PlayerController)gun.CurrentOwner;
+            if (owner.CurrentGun != gun || owner.CurrentRoom == null) return false;
+
+            bool isReloading;
+            if (IsShadowPlayer(owner))
+            {
+                Peer peer;
+                isReloading = plugin.TryFindShadowPeerForActor(owner, out peer)
+                    && ((peer.remoteGunState & 2) != 0 || peer.remotePhase == PhaseReload);
+            }
+            else
+            {
+                isReloading = gun.IsReloading;
+            }
+
+            bool active = !__instance.OnlyFearDuringReload || isReloading;
+            __instance.FleeData.Player = owner;
+            scareEnemiesScratch.Clear();
+            owner.CurrentRoom.GetActiveEnemies(RoomHandler.ActiveEnemyType.All, ref scareEnemiesScratch);
+            if (scareEnemiesScratch == null || scareEnemiesScratch.Count == 0) return false;
+
+            float currentAngle = gun.CurrentAngle;
+            Vector2 centerPosition = owner.CenterPosition;
+            for (int i = 0; i < scareEnemiesScratch.Count; i++)
+            {
+                AIActor actor = scareEnemiesScratch[i];
+                if (actor && actor.healthHaver && actor.IsNormalEnemy && actor.IsWorthShootingAt
+                    && !actor.healthHaver.IsBoss && !actor.healthHaver.IsDead && actor.behaviorSpeculator)
+                {
+                    bool inCone = BraveMathCollege.AbsAngleBetween(currentAngle,
+                        BraveMathCollege.Atan2Degrees(actor.CenterPosition - centerPosition)) < __instance.ConeAngle;
+                    if (active && inCone)
+                        actor.behaviorSpeculator.FleePlayerData = __instance.FleeData;
+                    else if (ReferenceEquals(actor.behaviorSpeculator.FleePlayerData, __instance.FleeData))
+                        actor.behaviorSpeculator.FleePlayerData = null;
+                }
+            }
+            scareEnemiesScratch.Clear();
+            return false;
+        }
+
         internal static bool IsShadowPlayer(GameActor actor)
         {
             PlayerController pc = actor as PlayerController;
@@ -725,6 +796,14 @@ namespace EtgMultiplayer
             if (chainUpdateLink != null && chainSuppressPrefix != null)
             {
                 harmony.Patch(chainUpdateLink, prefix: new HarmonyMethod(chainSuppressPrefix));
+                count++;
+            }
+
+            MethodInfo scareUpdate = AccessTools.Method(typeof(ScareEnemiesModifier), "Update");
+            MethodInfo scarePrefix = typeof(EtgMultiplayerPlugin).GetMethod("ShadowScareEnemiesUpdatePrefix");
+            if (scareUpdate != null && scarePrefix != null)
+            {
+                harmony.Patch(scareUpdate, prefix: new HarmonyMethod(scarePrefix));
                 count++;
             }
 

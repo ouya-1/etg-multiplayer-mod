@@ -886,6 +886,24 @@ namespace EtgMultiplayer
             return ReflectionHash(hash, value.GetHashCode());
         }
 
+        private bool TryLocalReflectionParticipant(out ProjectileReflectionParticipant local)
+        {
+            if (IsClient)
+            {
+                ReflectionTransportPeer peer;
+                if (reflectionTransportPeers.TryGetValue(manualPeer, out peer)
+                    && ReflectionTransportPeerCurrent(peer) && peer.ready
+                    && peer.delivery != null && peer.delivery.Route != null
+                    && peer.delivery.Route.Local.IsValid)
+                {
+                    local = peer.delivery.Route.Local;
+                    return true;
+                }
+            }
+            local = new ProjectileReflectionParticipant(mySlot, EnsureLocalIncarnation(), LocalOriginBinding());
+            return local.IsValid;
+        }
+
         private bool TryDescribeReflectionActor(GameActor actor, out ProjectileReflectionActor identity)
         {
             identity = new ProjectileReflectionActor();
@@ -894,8 +912,9 @@ namespace EtgMultiplayer
             PlayerController player = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
             if (player != null && ReferenceEquals(actor, player))
             {
-                identity = new ProjectileReflectionActor(ProjectileReflectionActorKind.Player, 0,
-                    new ProjectileReflectionParticipant(mySlot, EnsureLocalIncarnation(), LocalOriginBinding()));
+                ProjectileReflectionParticipant local;
+                if (!TryLocalReflectionParticipant(out local)) return false;
+                identity = new ProjectileReflectionActor(ProjectileReflectionActorKind.Player, 0, local);
                 return identity.IsValid;
             }
             if (!IsClient && actor is PlayerController)
@@ -955,9 +974,8 @@ namespace EtgMultiplayer
             {
                 PlayerController player = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
                 if (player == null || !identity.Player.IsValid) return false;
-                ProjectileReflectionParticipant local =
-                    new ProjectileReflectionParticipant(mySlot, EnsureLocalIncarnation(), LocalOriginBinding());
-                if (identity.Player.Equals(local))
+                ProjectileReflectionParticipant local;
+                if (TryLocalReflectionParticipant(out local) && identity.Player.Equals(local))
                 {
                     actor = player;
                     return true;

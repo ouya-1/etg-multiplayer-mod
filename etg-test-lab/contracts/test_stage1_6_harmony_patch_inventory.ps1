@@ -1597,8 +1597,8 @@ public static partial class Stage16PatchInventory
         case "InstallMeduziAnimationHooks:1":add(pres+"15:InstallMeduziPresentationHooks/4:InstallMeduziAnimationHooks#1",new[]{typ+"UnityEngine.AnimationClip)"});break;
         case "InstallPlayerMeshHooks:4": case "InstallPlayerMeshHooks:5": case "InstallPlayerMeshHooks:6":{int n=Int32.Parse(site.Split(':')[1]);add(combat+"6:InstallPlayerMeshHooks#"+n,new[]{nf+"i<beamTypes.Count",u+"DeclaredMethod(index CollectConcreteBeamControllerTypes()[open iteration i<beamTypes.Count],"+new[]{"Start","DestroyBeam","OnDestroy"}[n-4]+",)"});break;}
         case "InstallShadowPlayerHooks:11":add(life+"41:InstallShadowPlayerHooks#11",new[]{nf+"c<beamControllers.Count"}.Concat(new[]{"FrameUpdate","HandleBeamFrame","LateUpdatePosition","Update"}.Select(n=>u+"DeclaredMethod(index CollectConcreteBeamControllerTypes()[open iteration c<beamControllers.Count],"+n+",)")).ToArray());break;
-        case "InstallShadowPlayerHooks:15":case "InstallShadowPlayerHooks:16":add(life+"41:InstallShadowPlayerHooks#"+site.Split(':')[1],new[]{nf+"i<kbMethods.Length",u+"index typeof(KnockbackDoer).GetMethods("+declared+")[open iteration i<kbMethods.Length]"});break;
-        case "InstallShadowPlayerHooks:33":add(life+"41:InstallShadowPlayerHooks#33",new[]{nf+"i<pcMethods.Length",u+"index typeof(PlayerController).GetMethods(BindingFlags.Public|BindingFlags.Instance|BindingFlags.DeclaredOnly)[open iteration i<pcMethods.Length]"});break;
+        case "InstallShadowPlayerHooks:16":case "InstallShadowPlayerHooks:17":add(life+"41:InstallShadowPlayerHooks#"+site.Split(':')[1],new[]{nf+"i<kbMethods.Length",u+"index typeof(KnockbackDoer).GetMethods("+declared+")[open iteration i<kbMethods.Length]"});break;
+        case "InstallShadowPlayerHooks:34":add(life+"41:InstallShadowPlayerHooks#34",new[]{nf+"i<pcMethods.Length",u+"index typeof(PlayerController).GetMethods(BindingFlags.Public|BindingFlags.Instance|BindingFlags.DeclaredOnly)[open iteration i<pcMethods.Length]"});break;
         case "InstallNetworkChallengeRoomHooks:9":case "InstallNetworkChallengeRoomHooks:10":case "InstallNetworkChallengeRoomHooks:11":case "InstallNetworkChallengeRoomHooks:12":{
             int n=Int32.Parse(site.Split(':')[1]);var expr=(n<11?"type":"controller")+".GetMethods("+declared+")";var it="open iteration "+expr;add(room+"1:InstallNetworkRoomHooks/2:InstallNetworkChallengeRoomHooks#"+n,new[]{nf+expr,u+(n%2==0?"EnumeratorMoveNext("+it+")":it)});break;}
         case "InstallEnvironmentHooks:13":add(room+"15:InstallEnvironmentHooks#22",new[]{u+"Method(PitTrapController,BeginState,[external field type BasicTrapController::m_state])"});break;
@@ -1711,19 +1711,19 @@ public static partial class Stage16PatchInventory
             Evidence("InstallShadowPlayerHooks:11")),
         // EtgMultiplayerShadowPlayer.cs:527
         AuditRow("Presentation/EtgMultiplayerShadowPlayer.cs",
-            "EtgMultiplayer.EtgMultiplayerPlugin::private void InstallShadowPlayerHooks ( Harmony harmony )", 15,
+            "EtgMultiplayer.EtgMultiplayerPlugin::private void InstallShadowPlayerHooks ( Harmony harmony )", 16,
             "harmony . Patch ( kbMethods [ i ] , prefix : new HarmonyMethod ( typeof ( EtgMultiplayerPlugin ) . GetMethod ( \"ShadowSourcedKnockbackPrefix\" ) ) )",
-            Evidence("InstallShadowPlayerHooks:15")),
+            Evidence("InstallShadowPlayerHooks:16")),
         // EtgMultiplayerShadowPlayer.cs:533
         AuditRow("Presentation/EtgMultiplayerShadowPlayer.cs",
-            "EtgMultiplayer.EtgMultiplayerPlugin::private void InstallShadowPlayerHooks ( Harmony harmony )", 16,
+            "EtgMultiplayer.EtgMultiplayerPlugin::private void InstallShadowPlayerHooks ( Harmony harmony )", 17,
             "harmony . Patch ( kbMethods [ i ] , prefix : new HarmonyMethod ( voidPrefix ) )",
-            Evidence("InstallShadowPlayerHooks:16")),
+            Evidence("InstallShadowPlayerHooks:17")),
         // EtgMultiplayerShadowPlayer.cs:634
         AuditRow("Presentation/EtgMultiplayerShadowPlayer.cs",
-            "EtgMultiplayer.EtgMultiplayerPlugin::private void InstallShadowPlayerHooks ( Harmony harmony )", 33,
+            "EtgMultiplayer.EtgMultiplayerPlugin::private void InstallShadowPlayerHooks ( Harmony harmony )", 34,
             "harmony . Patch ( pcMethods [ i ] , prefix : new HarmonyMethod ( vibPrefix ) )",
-            Evidence("InstallShadowPlayerHooks:33")),
+            Evidence("InstallShadowPlayerHooks:34")),
         // EtgMultiplayerChallengeRooms.cs:151
         AuditRow("World/EtgMultiplayerChallengeRooms.cs",
             "EtgMultiplayer.EtgMultiplayerPlugin::private void InstallNetworkChallengeRoomHooks ( Harmony harmony )", 9,
@@ -2874,6 +2874,62 @@ namespace EtgMultiplayer
         referenceRoots[generation]=Parse(generation,ReplaceOnce(chestHooks,"private void InstallGenerationAuthorityHooks(Harmony harmony)",
             @"private static IEnumerable<CodeInstruction> GenerationChestTranspiler(IEnumerable<CodeInstruction> instructions) { return instructions; }
         private void InstallGenerationAuthorityHooks(Harmony harmony)", generation+".chest-signature"));
+        // v0.419.3: reviewed hooks for JK-47 shadow reload fear and floor shrine differentiator sync.
+        const string shadowFile="Presentation/EtgMultiplayerShadowPlayer.cs";
+        referenceRoots[shadowFile]=Parse(shadowFile,ReplaceOnce(
+            ReplaceOnce(referenceRoots[shadowFile].ToFullString(),
+                "internal static bool IsShadowPlayer(GameActor actor)",
+                "public static bool ShadowScareEnemiesUpdatePrefix(ScareEnemiesModifier __instance) { return false; }\n        internal static bool IsShadowPlayer(GameActor actor)",
+                shadowFile+".scareHandler"),
+            @"MethodInfo contKb = AccessTools.Method(typeof(KnockbackDoer), ""ApplyContinuousKnockback"",",
+            @"MethodInfo scareUpdate = AccessTools.Method(typeof(ScareEnemiesModifier), ""Update"");
+            MethodInfo scarePrefix = typeof(EtgMultiplayerPlugin).GetMethod(""ShadowScareEnemiesUpdatePrefix"");
+            if (scareUpdate != null && scarePrefix != null)
+            {
+                harmony.Patch(scareUpdate, prefix: new HarmonyMethod(scarePrefix));
+                count++;
+            }
+            MethodInfo contKb = AccessTools.Method(typeof(KnockbackDoer), ""ApplyContinuousKnockback"",",
+            shadowFile+".scareInstall"));
+        const string genAuthFile="Gameplay/ItemsAndOther/Traversal/EtgMultiplayerGenerationAuthority.cs";
+        referenceRoots[genAuthFile]=Parse(genAuthFile,ReplaceOnce(
+            ReplaceOnce(
+                ReplaceOnce(referenceRoots[genAuthFile].ToFullString(),
+                    "private static bool TryParseGenAuthNum(string text, out float value)",
+                    "public static bool GenAuthOverrideEncounterDiff(string encounterGuid, bool ignoreDifferentiator, ref int __result) { return false; }\n        public static bool GenAuthOverrideRoomDiff(PrototypeDungeonRoom prototype, ref int __result) { return false; }\n        public static bool GenAuthOverrideFlowDiff(string flowName, ref int __result) { return false; }\n        private static bool TryParseGenAuthNum(string text, out float value)",
+                    genAuthFile+".diffHandlers"),
+                @"PatchGenAuth(harmony, AccessTools.Method(stats, ""QueryEncounterable"", new Type[] { typeof(EncounterTrackable) }), self, ""GenAuthOverrideEncounterTrackable"");",
+                @"PatchGenAuth(harmony, AccessTools.Method(stats, ""QueryEncounterable"", new Type[] { typeof(EncounterTrackable) }), self, ""GenAuthOverrideEncounterTrackable"");
+            PatchGenAuth(harmony, AccessTools.Method(stats, ""QueryEncounterableDifferentiator"", new Type[] { typeof(string), typeof(bool) }), self, ""GenAuthOverrideEncounterDiff"");",
+                genAuthFile+".encDiff"),
+            @"PatchGenAuth(harmony, AccessTools.Method(stats, ""QueryRoomEncountered"", new Type[] { typeof(PrototypeDungeonRoom) }), self, ""GenAuthOverrideRoomProto"");",
+            @"PatchGenAuth(harmony, AccessTools.Method(stats, ""QueryRoomEncountered"", new Type[] { typeof(PrototypeDungeonRoom) }), self, ""GenAuthOverrideRoomProto"");
+            PatchGenAuth(harmony, AccessTools.Method(stats, ""QueryRoomDifferentiator"", new Type[] { typeof(PrototypeDungeonRoom) }), self, ""GenAuthOverrideRoomDiff"");
+            PatchGenAuth(harmony, AccessTools.Method(stats, ""QueryFlowDifferentiator"", new Type[] { typeof(string) }), self, ""GenAuthOverrideFlowDiff"");",
+            genAuthFile+".roomFlowDiff"));
+        const string layoutBarrierFile="Gameplay/ItemsAndOther/Traversal/EtgMultiplayerLayoutBarrier.cs";
+        referenceRoots[layoutBarrierFile]=Parse(layoutBarrierFile,ReplaceOnce(
+            ReplaceOnce(
+                ReplaceOnce(
+                    ReplaceOnce(referenceRoots[layoutBarrierFile].ToFullString(),
+                        @"PatchDiag(harmony, AccessTools.Method(stats, ""QueryEncounterable"", new Type[] { typeof(EncounterTrackable) }), self, ""GenDiagEncounterTrackable"");",
+                        @"PatchDiag(harmony, AccessTools.Method(stats, ""QueryEncounterable"", new Type[] { typeof(EncounterTrackable) }), self, ""GenDiagEncounterTrackable"");
+            PatchDiag(harmony, AccessTools.Method(stats, ""QueryEncounterableDifferentiator"", new Type[] { typeof(string), typeof(bool) }), self, ""GenDiagEncounterDiff"");",
+                        layoutBarrierFile+".encDiff"),
+                    @"PatchDiag(harmony, AccessTools.Method(stats, ""QueryRoomEncountered"", new Type[] { typeof(PrototypeDungeonRoom) }), self, ""GenDiagRoomProto"");",
+                    @"PatchDiag(harmony, AccessTools.Method(stats, ""QueryRoomEncountered"", new Type[] { typeof(PrototypeDungeonRoom) }), self, ""GenDiagRoomProto"");
+            PatchDiag(harmony, AccessTools.Method(stats, ""QueryRoomDifferentiator"", new Type[] { typeof(PrototypeDungeonRoom) }), self, ""GenDiagRoomDiff"");
+            PatchDiag(harmony, AccessTools.Method(stats, ""QueryFlowDifferentiator"", new Type[] { typeof(string) }), self, ""GenDiagFlowDiff"");",
+                    layoutBarrierFile+".roomFlowDiff"),
+                @"public static void GenDiagEncounterTrackable(EncounterTrackable et, int __result) { if (genDiagOpen && unlockCheckReadDepth == 0) GenDiagRecord(""E:"" + (et == null ? ""null"" : et.EncounterGuid), __result.ToString()); }",
+                @"public static void GenDiagEncounterTrackable(EncounterTrackable et, int __result) { if (genDiagOpen && unlockCheckReadDepth == 0) GenDiagRecord(""E:"" + (et == null ? ""null"" : et.EncounterGuid), __result.ToString()); }
+        public static void GenDiagEncounterDiff(string encounterGuid, bool ignoreDifferentiator, int __result) {}",
+                layoutBarrierFile+".encDiffHandler"),
+            @"public static void GenDiagRoomProto(PrototypeDungeonRoom prototype, int __result) { if (genDiagOpen && unlockCheckReadDepth == 0) GenDiagRecord(""R:"" + (prototype == null ? ""null"" : prototype.GUID), __result.ToString()); }",
+            @"public static void GenDiagRoomProto(PrototypeDungeonRoom prototype, int __result) { if (genDiagOpen && unlockCheckReadDepth == 0) GenDiagRecord(""R:"" + (prototype == null ? ""null"" : prototype.GUID), __result.ToString()); }
+        public static void GenDiagRoomDiff(PrototypeDungeonRoom prototype, int __result) {}
+        public static void GenDiagFlowDiff(string flowName, int __result) {}",
+            layoutBarrierFile+".roomFlowDiffHandler"));
         // #3513: predict the viewing player's first reward before the native draw.
         const string worldLoot="World/EtgMultiplayerWorldLoot.cs";
         const string rainbowPrefix=@"prefix: new HarmonyMethod(hooks, ""RainbowLootProcessingPrefix""));";
