@@ -225,8 +225,11 @@ namespace EtgMultiplayer
             PatchDiag(harmony, AccessTools.Method(stats, "QueryEncounterable", new Type[] { typeof(string) }), self, "GenDiagEncounterGuid");
             PatchDiag(harmony, AccessTools.Method(stats, "QueryEncounterable", new Type[] { typeof(EncounterDatabaseEntry) }), self, "GenDiagEncounterEntry");
             PatchDiag(harmony, AccessTools.Method(stats, "QueryEncounterable", new Type[] { typeof(EncounterTrackable) }), self, "GenDiagEncounterTrackable");
+            PatchDiag(harmony, AccessTools.Method(stats, "QueryEncounterableDifferentiator", new Type[] { typeof(string), typeof(bool) }), self, "GenDiagEncounterDiff");
             PatchDiag(harmony, AccessTools.Method(stats, "QueryRoomEncountered", new Type[] { typeof(string) }), self, "GenDiagRoomGuid");
             PatchDiag(harmony, AccessTools.Method(stats, "QueryRoomEncountered", new Type[] { typeof(PrototypeDungeonRoom) }), self, "GenDiagRoomProto");
+            PatchDiag(harmony, AccessTools.Method(stats, "QueryRoomDifferentiator", new Type[] { typeof(PrototypeDungeonRoom) }), self, "GenDiagRoomDiff");
+            PatchDiag(harmony, AccessTools.Method(stats, "QueryFlowDifferentiator", new Type[] { typeof(string) }), self, "GenDiagFlowDiff");
             PatchDiag(harmony, AccessTools.Method(stats, "GetNumberPastsBeaten", Type.EmptyTypes), self, "GenDiagPasts");
             PatchDiag(harmony, AccessTools.Method(stats, "EncounterFlow", new Type[] { typeof(string) }), self, "GenDiagFlowPrefix", true);
             PatchDiag(harmony, AccessTools.Method(typeof(DungeonPrerequisite), "CheckConditionsFulfilled", Type.EmptyTypes), self, "GenDiagPrereq");
@@ -247,8 +250,11 @@ namespace EtgMultiplayer
         public static void GenDiagEncounterGuid(string encounterGuid, int __result) { if (genDiagOpen && unlockCheckReadDepth == 0) GenDiagRecord("E:" + encounterGuid, __result.ToString()); }
         public static void GenDiagEncounterEntry(EncounterDatabaseEntry et, int __result) { if (genDiagOpen && unlockCheckReadDepth == 0) GenDiagRecord("E:" + (et == null ? "null" : et.myGuid), __result.ToString()); }
         public static void GenDiagEncounterTrackable(EncounterTrackable et, int __result) { if (genDiagOpen && unlockCheckReadDepth == 0) GenDiagRecord("E:" + (et == null ? "null" : et.EncounterGuid), __result.ToString()); }
+        public static void GenDiagEncounterDiff(string encounterGuid, bool ignoreDifferentiator, int __result) { if (genDiagOpen && unlockCheckReadDepth == 0) GenDiagRecord(GenAuthorityKeyEncounterDiff(encounterGuid, ignoreDifferentiator), __result.ToString(CultureInfo.InvariantCulture)); }
         public static void GenDiagRoomGuid(string GUID, int __result) { if (genDiagOpen && unlockCheckReadDepth == 0) GenDiagRecord("R:" + GUID, __result.ToString()); }
         public static void GenDiagRoomProto(PrototypeDungeonRoom prototype, int __result) { if (genDiagOpen && unlockCheckReadDepth == 0) GenDiagRecord("R:" + (prototype == null ? "null" : prototype.GUID), __result.ToString()); }
+        public static void GenDiagRoomDiff(PrototypeDungeonRoom prototype, int __result) { if (genDiagOpen && unlockCheckReadDepth == 0) GenDiagRecord(GenAuthorityKeyRoomDiff(prototype == null ? null : prototype.GUID), __result.ToString(CultureInfo.InvariantCulture)); }
+        public static void GenDiagFlowDiff(string flowName, int __result) { if (genDiagOpen && unlockCheckReadDepth == 0) GenDiagRecord(GenAuthorityKeyFlowDiff(flowName), __result.ToString(CultureInfo.InvariantCulture)); }
         public static void GenDiagPasts(int __result) { if (genDiagOpen && unlockCheckReadDepth == 0) GenDiagRecord("PB", __result.ToString()); }
         public static void GenDiagFlowPrefix(string flowName)
         {

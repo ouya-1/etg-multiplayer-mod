@@ -494,7 +494,13 @@ namespace EtgMultiplayer
         private static string GenAuthorityKeyStat(TrackedStats stat) { return "S:" + stat; }
         private static string GenAuthorityKeyMax(TrackedMaximums stat) { return "M:" + stat; }
         private static string GenAuthorityKeyEncounter(string guid) { return "E:" + guid; }
+        private static string GenAuthorityKeyEncounterDiff(string guid, bool ignoreDifferentiator)
+        {
+            return "ED:" + (guid ?? "null") + ":" + (ignoreDifferentiator ? "1" : "0");
+        }
         private static string GenAuthorityKeyRoom(string guid) { return "R:" + guid; }
+        private static string GenAuthorityKeyRoomDiff(string guid) { return "RD:" + (guid ?? "null"); }
+        private static string GenAuthorityKeyFlowDiff(string flowName) { return "FD:" + (flowName ?? "null"); }
 
         public static bool GenAuthOverrideClover(Type __0, ref bool __result)
         {
@@ -614,6 +620,39 @@ namespace EtgMultiplayer
             return false;
         }
 
+        public static bool GenAuthOverrideEncounterDiff(string encounterGuid, bool ignoreDifferentiator, ref int __result)
+        {
+            EtgMultiplayerPlugin p;
+            if (!GenAuthorityCanOverrideNow(out p)) return true;
+            string v;
+            if (!p.GenAuthorityTryOverride(GenAuthorityKeyEncounterDiff(encounterGuid, ignoreDifferentiator), out v)) return true;
+            int parsed;
+            __result = int.TryParse(v, NumberStyles.Integer, CultureInfo.InvariantCulture, out parsed) ? parsed : 0;
+            return false;
+        }
+
+        public static bool GenAuthOverrideRoomDiff(PrototypeDungeonRoom prototype, ref int __result)
+        {
+            EtgMultiplayerPlugin p;
+            if (!GenAuthorityCanOverrideNow(out p)) return true;
+            string v;
+            if (!p.GenAuthorityTryOverride(GenAuthorityKeyRoomDiff(prototype == null ? null : prototype.GUID), out v)) return true;
+            int parsed;
+            __result = int.TryParse(v, NumberStyles.Integer, CultureInfo.InvariantCulture, out parsed) ? parsed : 0;
+            return false;
+        }
+
+        public static bool GenAuthOverrideFlowDiff(string flowName, ref int __result)
+        {
+            EtgMultiplayerPlugin p;
+            if (!GenAuthorityCanOverrideNow(out p)) return true;
+            string v;
+            if (!p.GenAuthorityTryOverride(GenAuthorityKeyFlowDiff(flowName), out v)) return true;
+            int parsed;
+            __result = int.TryParse(v, NumberStyles.Integer, CultureInfo.InvariantCulture, out parsed) ? parsed : 0;
+            return false;
+        }
+
         private static bool TryParseGenAuthNum(string text, out float value)
         {
             return float.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out value);
@@ -672,8 +711,11 @@ namespace EtgMultiplayer
             PatchGenAuth(harmony, AccessTools.Method(stats, "QueryEncounterable", new Type[] { typeof(string) }), self, "GenAuthOverrideEncounterGuid");
             PatchGenAuth(harmony, AccessTools.Method(stats, "QueryEncounterable", new Type[] { typeof(EncounterDatabaseEntry) }), self, "GenAuthOverrideEncounterEntry");
             PatchGenAuth(harmony, AccessTools.Method(stats, "QueryEncounterable", new Type[] { typeof(EncounterTrackable) }), self, "GenAuthOverrideEncounterTrackable");
+            PatchGenAuth(harmony, AccessTools.Method(stats, "QueryEncounterableDifferentiator", new Type[] { typeof(string), typeof(bool) }), self, "GenAuthOverrideEncounterDiff");
             PatchGenAuth(harmony, AccessTools.Method(stats, "QueryRoomEncountered", new Type[] { typeof(string) }), self, "GenAuthOverrideRoomGuid");
             PatchGenAuth(harmony, AccessTools.Method(stats, "QueryRoomEncountered", new Type[] { typeof(PrototypeDungeonRoom) }), self, "GenAuthOverrideRoomProto");
+            PatchGenAuth(harmony, AccessTools.Method(stats, "QueryRoomDifferentiator", new Type[] { typeof(PrototypeDungeonRoom) }), self, "GenAuthOverrideRoomDiff");
+            PatchGenAuth(harmony, AccessTools.Method(stats, "QueryFlowDifferentiator", new Type[] { typeof(string) }), self, "GenAuthOverrideFlowDiff");
             harmony.Patch(AccessTools.Method(typeof(RewardManager), "GenerationSpawnRewardChestAt"),
                 transpiler: new HarmonyMethod(self, "GenerationChestTranspiler"));
         }
