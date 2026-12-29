@@ -48,6 +48,7 @@ namespace EtgMultiplayer
             public Chest ratChestSource;
             public Dictionary<Guid, PickupState> ratRewards;
             public Dictionary<Guid, float> ratRollRetryAt;
+            public int rewardQualityOverride = -1;
             public bool creatingCopy;
             public readonly HashSet<Guid> materializedOwners = new HashSet<Guid>();
         }
@@ -68,7 +69,8 @@ namespace EtgMultiplayer
             return ResolvePersonalRewardState(original, slot, token, recordSeen: true);
         }
 
-        private PickupState ResolvePersonalRewardState(PickupState original, int slot, string token, bool recordSeen)
+        private PickupState ResolvePersonalRewardState(PickupState original, int slot, string token, bool recordSeen,
+            int qualityOverride = -1)
         {
             if (original == null || slot <= 0 || slot > MaxPeers) return original;
             // World consumables (hearts, keys, ammo, currency) are exact-copy
@@ -94,7 +96,7 @@ namespace EtgMultiplayer
             int pickupId;
             if (!rolled.TryGetValue(slot, out pickupId))
             {
-                pickupId = RollRewardPickupId(original, slot, token, rolled);
+                pickupId = RollRewardPickupId(original, slot, token, rolled, qualityOverride);
                 rolled[slot] = pickupId;
             }
             // An unopened chest reserves its own roll, but isn't yet part of the player's loot history.
@@ -139,11 +141,13 @@ namespace EtgMultiplayer
             return false;
         }
 
-        private int RollRewardPickupId(PickupState original, int slot, string token, Dictionary<int, int> rolled)
+        private int RollRewardPickupId(PickupState original, int slot, string token, Dictionary<int, int> rolled,
+            int qualityOverride = -1)
         {
             PickupObject source = PickupObjectDatabase.GetById(original.pickupId);
             if (source == null || !PickupObjectDatabase.HasInstance) return original.pickupId;
-            PickupObject.ItemQuality baseQuality = source.quality;
+            PickupObject.ItemQuality baseQuality = qualityOverride >= 0
+                ? (PickupObject.ItemQuality)qualityOverride : source.quality;
             if (baseQuality == PickupObject.ItemQuality.SPECIAL
                 || baseQuality == PickupObject.ItemQuality.EXCLUDED) return original.pickupId;
             int qualityValue = Mathf.Clamp((int)baseQuality, (int)PickupObject.ItemQuality.COMMON,
@@ -177,6 +181,7 @@ namespace EtgMultiplayer
                         || candidate.PickupObjectId > ushort.MaxValue) continue;
                     if (candidate.contentSource == ContentSource.EXCLUDED
                         || candidate is ContentTeaserGun || candidate is ContentTeaserItem) continue;
+                    PickupObject.ItemQuality candidateQuality = candidate.quality;
                     if (candidate.PickupObjectId == GlobalItemIds.UnfinishedGun
                         && GameStatsManager.HasInstance && GameStatsManager.Instance != null
                         && GameStatsManager.Instance.GetFlag(GungeonFlags.ITEMSPECIFIC_AMMONOMICON_COMPLETE))
@@ -187,9 +192,9 @@ namespace EtgMultiplayer
                     }
                     if (EquipmentKind(candidate) != original.kind) continue;
                     if (candidate is SpiceItem) continue;
-                    if (candidate.quality == PickupObject.ItemQuality.EXCLUDED
-                        || candidate.quality == PickupObject.ItemQuality.SPECIAL) continue;
-                    if ((int)candidate.quality != activeQuality) continue;
+                    if (candidateQuality == PickupObject.ItemQuality.EXCLUDED
+                        || candidateQuality == PickupObject.ItemQuality.SPECIAL) continue;
+                    if ((int)candidateQuality != activeQuality) continue;
                     EncounterTrackable trackable = candidate.GetComponent<EncounterTrackable>();
                     if (trackable != null && !trackable.PrerequisitesMet()) continue;
                     bool prerequisitesMet = true;
@@ -1853,15 +1858,31 @@ namespace EtgMultiplayer
         private readonly Dictionary<Chest, PersonalLootTemplate> previewedChests = new Dictionary<Chest, PersonalLootTemplate>();
         private readonly Dictionary<PickupObject, PersonalLootTemplate> chestDrops = new Dictionary<PickupObject, PersonalLootTemplate>();
 
+        private static int ChestFinishedGunQualityOverride(Chest chest, int pickupId)
+        {
+            if (chest == null || pickupId != GlobalItemIds.FinishedGun
+                || chest.IsRainbowChest || chest.IsGlitched || chest.lootTable == null)
+                return -1;
+            LootData table = chest.lootTable;
+            if (table.D_Chance > 0f && table.C_Chance == 0f && table.B_Chance == 0f
+                && table.A_Chance == 0f && table.S_Chance == 0f)
+                return (int)PickupObject.ItemQuality.D;
+            return -1;
+        }
+
         private void TrackPersonalChestDrop(Chest chest, List<DebrisObject> spawned)
         {
             if (chest == null || spawned == null) return;
             int pieceId;
             PersonalLootTemplate preview = null;
-            if (!pendingRatChests.TryGetValue(chest, out pieceId))
+            bool isRat = pendingRatChests.TryGetValue(chest, out pieceId);
+            if (!isRat)
             {
-                if (!previewedChests.TryGetValue(chest, out preview) || chest.IsBroken) return;
-                pieceId = preview.state.pickupId;
+                if (chest.IsBroken) return;
+                if (previewedChests.TryGetValue(chest, out preview))
+                    pieceId = preview.state.pickupId;
+                else
+                    pieceId = GlobalItemIds.FinishedGun;
             }
             foreach (DebrisObject debris in spawned)
             {
@@ -1869,8 +1890,17 @@ namespace EtgMultiplayer
                 if (pickup == null || pickup.PickupObjectId != pieceId) continue;
                 if (preview != null)
                 {
+                    if (preview.rewardQualityOverride < 0)
+                        preview.rewardQualityOverride = ChestFinishedGunQualityOverride(chest, pickup.PickupObjectId);
                     previewedChests.Remove(chest);
                     chestDrops[pickup] = preview;
+                    return;
+                }
+                if (!isRat)
+                {
+                    int qualityOverride = ChestFinishedGunQualityOverride(chest, pickup.PickupObjectId);
+                    if (qualityOverride < 0) return;
+                    chestDrops[pickup] = new PersonalLootTemplate { rewardQualityOverride = qualityOverride };
                     return;
                 }
                 pendingRatChests.Remove(chest);
@@ -1990,7 +2020,7 @@ namespace EtgMultiplayer
             {
                 // Keep the ordinary world sequence for later drops, even for a reserved chest.
                 if (template.token != null) token = template.token;
-                else if (rainbowGroup == null)
+                else if (rainbowGroup == null && template.rewardQualityOverride < 0)
                 {
                     template.ratRewards = new Dictionary<Guid, PickupState>();
                     template.ratRollRetryAt = new Dictionary<Guid, float>();
@@ -2091,7 +2121,11 @@ namespace EtgMultiplayer
                     template.pedestalPlacementRetryAt = Time.unscaledTime + 1f;
                     return;
                 }
-                PickupState personal = slot == 0 ? state : RollPersonalRewardState(state, slot, template.token);
+                PickupState personal = slot == 0 ? state
+                    : (template.rewardQualityOverride >= 0
+                        ? ResolvePersonalRewardState(state, slot, template.token, recordSeen: true,
+                            qualityOverride: template.rewardQualityOverride)
+                        : RollPersonalRewardState(state, slot, template.token));
                 personal = personal.CopyForAcquisition();
                 NetPickup copy = CreatePedestalPickup(pickupGrantAndIdentity.TakePickupNetId(), personal, position, owner,
                     template.pedestalVariant, slot == 0 ? template.pedestal : null);
@@ -2109,7 +2143,11 @@ namespace EtgMultiplayer
             else
             {
                 PickupState personal = ratReward ?? (template.rainbowGroup != null
-                    ? state : RollPersonalRewardState(state, slot, template.token));
+                    ? state
+                    : (template.rewardQualityOverride >= 0
+                        ? ResolvePersonalRewardState(state, slot, template.token, recordSeen: true,
+                            qualityOverride: template.rewardQualityOverride)
+                        : RollPersonalRewardState(state, slot, template.token)));
                 personal = personal.CopyForAcquisition();
                 int id = pickupGrantAndIdentity.TakePickupNetId();
                 // Native creation can re-enter pickup hooks or throw. Keep the original

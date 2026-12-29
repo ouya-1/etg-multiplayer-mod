@@ -46,7 +46,7 @@ namespace EtgMultiplayer
         class SpiceItem : PickupObject {}
         partial class PickupObject
         {
-            public enum ItemQuality { COMMON, C, B, A, S, SPECIAL, EXCLUDED }
+            public enum ItemQuality { COMMON, D, C, B, A, S, SPECIAL, EXCLUDED }
             public ItemQuality quality = ItemQuality.B;
             public ContentSource contentSource;
             public T GetComponent<T>() where T : class { return null; }

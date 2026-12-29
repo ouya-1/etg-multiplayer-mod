@@ -109,10 +109,12 @@ namespace EtgMultiplayer
                 if (state == null) return -1;
                 // The same half-cell can receive another chest later on this floor.
                 preview = new PersonalLootTemplate { state = state,
-                    token = "chest:" + hostFloorCounter + ":" + id + ":" + chest.GetInstanceID() };
+                    token = "chest:" + hostFloorCounter + ":" + id + ":" + chest.GetInstanceID(),
+                    rewardQualityOverride = ChestFinishedGunQualityOverride(chest, state.pickupId) };
                 previewedChests.Add(chest, preview);
             }
-            PickupState personal = ResolvePersonalRewardState(preview.state, slot, preview.token, recordSeen: false);
+            PickupState personal = ResolvePersonalRewardState(preview.state, slot, preview.token,
+                recordSeen: false, qualityOverride: preview.rewardQualityOverride);
             return pickupWireMap.ToWirePickupId(personal.pickupId);
         }
 
