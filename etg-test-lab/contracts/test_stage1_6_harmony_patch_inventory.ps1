@@ -2930,6 +2930,26 @@ namespace EtgMultiplayer
         public static void GenDiagRoomDiff(PrototypeDungeonRoom prototype, int __result) {}
         public static void GenDiagFlowDiff(string flowName, int __result) {}",
             layoutBarrierFile+".roomFlowDiffHandler"));
+        // v0.419.4: reviewed postfix on Decoy.AttractEnemies to redirect remote-targeted enemies.
+        const string decoySyncFile="Gameplay/ItemsAndOther/Items/EtgMultiplayerDecoySync.cs";
+        referenceRoots[decoySyncFile]=Parse(decoySyncFile,
+            "using Dungeonator;\n" + referenceRoots[decoySyncFile].ToFullString() + @"
+namespace EtgMultiplayer {
+    public partial class EtgMultiplayerPlugin {
+        private static void HostDecoyAttractEnemiesPostfix(Decoy __instance, RoomHandler __0) {}
+    }
+}");
+        const string masteryActiveFile="Gameplay/ItemsAndOther/Quest/EtgMultiplayerMasteryActiveItemHooks.cs";
+        referenceRoots[masteryActiveFile]=Parse(masteryActiveFile,ReplaceOnce(
+            referenceRoots[masteryActiveFile].ToFullString(),
+            @"MethodInfo decoyOnDestroy = AccessTools.Method(typeof(Decoy), ""OnDestroy"", Type.EmptyTypes);",
+            @"MethodInfo decoyAttract = AccessTools.Method(typeof(Decoy), ""AttractEnemies"", new Type[] { typeof(RoomHandler) });
+            if (decoyAttract != null)
+            {
+                harmony.Patch(decoyAttract, postfix: new HarmonyMethod(hooks, ""HostDecoyAttractEnemiesPostfix""));
+            }
+            MethodInfo decoyOnDestroy = AccessTools.Method(typeof(Decoy), ""OnDestroy"", Type.EmptyTypes);",
+            masteryActiveFile+".decoyAttract"));
         // #3513: predict the viewing player's first reward before the native draw.
         const string worldLoot="World/EtgMultiplayerWorldLoot.cs";
         const string rainbowPrefix=@"prefix: new HarmonyMethod(hooks, ""RainbowLootProcessingPrefix""));";

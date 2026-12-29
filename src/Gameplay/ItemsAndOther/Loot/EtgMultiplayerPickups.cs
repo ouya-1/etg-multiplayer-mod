@@ -2219,7 +2219,14 @@ namespace EtgMultiplayer
                     NetPickup entry = scratchPickupSnapshot[index];
                     if (entry.pedestalVariant == 0)
                     {
-                        if (entry.pickup == null) { CommitHostPickup(entry, 255); continue; }
+                        if (entry.pickup == null)
+                        {
+                            LogBoth("Pickup retired (host object gone) net=" + entry.netId
+                                + " item=" + entry.pickupObjectId + " owner=" + entry.owner
+                                + " floor=" + hostFloorCounter);
+                            CommitHostPickup(entry, 255);
+                            continue;
+                        }
                         if (!entry.pendingGroundAlignment) entry.position = entry.pickup.transform.position;
                     }
                     PublishPickupDefinition(entry);

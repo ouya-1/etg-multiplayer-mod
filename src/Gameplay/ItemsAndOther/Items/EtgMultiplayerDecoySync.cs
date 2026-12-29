@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Reflection;
 using System.Reflection.Emit;
+using Dungeonator;
 using HarmonyLib;
 using UnityEngine;
 
@@ -568,6 +569,23 @@ namespace EtgMultiplayer
                 }
             }
             UnityEngine.Object.Destroy(proxy);
+        }
+
+        private static void HostDecoyAttractEnemiesPostfix(Decoy __instance, RoomHandler __0)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || plugin.IsClient || !plugin.hosting || !plugin.sessionStarted) return;
+            if (__instance == null || __instance.specRigidbody == null || __0 == null) return;
+            List<AIActor> activeEnemies = __0.GetActiveEnemies(RoomHandler.ActiveEnemyType.All);
+            if (activeEnemies == null) return;
+            for (int i = 0; i < activeEnemies.Count; i++)
+            {
+                AIActor enemy = activeEnemies[i];
+                if (enemy != null && enemy.OverrideTarget != null && plugin.IsRemoteTargetBody(enemy.OverrideTarget))
+                {
+                    enemy.OverrideTarget = __instance.specRigidbody;
+                }
+            }
         }
 
         private void ClearDecoyEntities()

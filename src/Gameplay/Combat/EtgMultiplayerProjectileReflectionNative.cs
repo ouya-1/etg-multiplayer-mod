@@ -569,6 +569,8 @@ namespace EtgMultiplayer
             {
                 // Presentation is speculative. Keep the request, endpoint, replay
                 // context and feedback mask until the handoff itself terminates.
+                if (state.reflectionPrediction.IsTier0)
+                    LogBoth("Client reflection prediction timed out for id=" + state.id + " phase=" + state.reflectionPrediction.Phase);
                 state.reflectionPrediction.Phase = ClientReflectionPredictionPhase.Idle;
                 ApplyProjectilePlayerCollision(state, projectile);
                 return false;
@@ -1205,6 +1207,8 @@ namespace EtgMultiplayer
         {
             // Never let a late completion quarantine a pooled replacement.
             if (!HostReflectionObjectCurrent(entry)) return;
+            if (ProjectileReflectionAgunimNative.IsReflectable(entry.projectile))
+                LogBoth("Agunim reflection quarantined id=" + entry.id + " phase=" + entry.authority.Phase);
             if (FindNativeReflectionQuarantine(entry.projectile) == null)
                 nativeReflectionQuarantines.Add(new NativeReflectionQuarantine {
                     projectile = new WeakReference(entry.projectile),
@@ -1983,7 +1987,10 @@ namespace EtgMultiplayer
                 ApplyReflectionObservation(projectile, observation);
                 projectile.UpdateCollisionMask();
                 if (projectile.specRigidbody != null) projectile.specRigidbody.Reinitialize();
-                return ProjectileReflectionAgunimNative.TryRestoreStopped(projectile, agunim);
+                bool restored = ProjectileReflectionAgunimNative.TryRestoreStopped(projectile, agunim);
+                if (!restored && ProjectileReflectionAgunimNative.IsReflectable(projectile))
+                    LogBoth("RestoreGrantedClientReflection failed TryRestoreStopped for id=" + pending.id);
+                return restored;
             }
             finally
             {

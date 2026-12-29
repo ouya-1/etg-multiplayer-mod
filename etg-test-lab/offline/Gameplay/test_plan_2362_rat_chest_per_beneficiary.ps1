@@ -48,7 +48,7 @@ $members = @(
     Member $dedup 'CollectLocalPlayerOwnedIds'
     Member $dedup 'CollectPersonalSlotOwnedIds'
     Extract $world '        private const int PersonalLootTemplateCapacity = 256;'
-    foreach ($name in 'PersonalLootTemplate','TrackPersonalChestDrop','RatChestRewardForOwner',
+    foreach ($name in 'PersonalLootTemplate','ChestFinishedGunQualityOverride','TrackPersonalChestDrop','RatChestRewardForOwner',
         'RegisterPersonalWorldLoot','HasPendingRatReward','TryRememberPersonalLootTemplate',
         'IsPendingPersonalLoot','MaterializePersonalLoot','BackfillPersonalLootForLateJoins',
         'RollPersonalRewardState','ResolvePersonalRewardState') { Member $world $name }
@@ -127,6 +127,7 @@ $members
         partial class GenericLootTable { public int id; }
         class LootData {
             public GenericLootTable lootTable; public int rolls; public bool throwOnRoll;
+            public float D_Chance, C_Chance, B_Chance, A_Chance, S_Chance;
             public GameObject GetItemForPlayer(PlayerController p, GenericLootTable table,
                 List<GameObject> exclude, int shift, bool noGuns, int? quality, Random generator) {
                 rolls++;

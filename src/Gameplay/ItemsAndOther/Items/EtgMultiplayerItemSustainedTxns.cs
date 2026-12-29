@@ -363,12 +363,32 @@ namespace EtgMultiplayer
             return false;
         }
 
+        private System.Collections.IEnumerator ExpireClientVisualMineRoutine(GameObject spawned, int floorAtSpawn, float timeout)
+        {
+            float elapsed = 0f;
+            while (elapsed < timeout && spawned != null)
+            {
+                if (!IsClient || !sessionStarted || myFloor != floorAtSpawn) break;
+                elapsed += Time.unscaledDeltaTime;
+                yield return null;
+            }
+            if (spawned != null) UnityEngine.Object.Destroy(spawned);
+        }
+
         private System.Collections.IEnumerator SendClientMineWhenLandedRoutine(GameObject spawned, int pickupId)
         {
             yield return new WaitForSeconds(0.25f);
             if (spawned == null) yield break;
             if (IsClient && sessionStarted)
+            {
                 SendCustomEnvironmentTrapRequest(pickupId, spawned.transform.position.XY(), ProximityMineSpawnTrapAction);
+                ProximityMine mine = spawned.GetComponent<ProximityMine>();
+                float timeout = mine != null && mine.explosionStyle == ProximityMine.ExplosiveStyle.TIMED
+                    ? Mathf.Max(0.5f, (mine.usesCustomExplosionDelay ? mine.customExplosionDelay : mine.explosionDelay) + 0.5f)
+                    : 45f;
+                StartCoroutine(ExpireClientVisualMineRoutine(spawned, myFloor, timeout));
+                yield break;
+            }
             UnityEngine.Object.Destroy(spawned);
         }
 
@@ -405,7 +425,11 @@ namespace EtgMultiplayer
                     {
                         plugin.SendCustomEnvironmentTrapRequest(
                             __instance.PickupObjectId, spawned.transform.position.XY(), ProximityMineSpawnTrapAction);
-                        UnityEngine.Object.Destroy(spawned);
+                        ProximityMine mine = spawned.GetComponent<ProximityMine>();
+                        float timeout = mine != null && mine.explosionStyle == ProximityMine.ExplosiveStyle.TIMED
+                            ? Mathf.Max(0.5f, (mine.usesCustomExplosionDelay ? mine.customExplosionDelay : mine.explosionDelay) + 0.5f)
+                            : 45f;
+                        plugin.StartCoroutine(plugin.ExpireClientVisualMineRoutine(spawned, plugin.myFloor, timeout));
                     }
                 }
             }
