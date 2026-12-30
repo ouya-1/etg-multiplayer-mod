@@ -2950,6 +2950,43 @@ namespace EtgMultiplayer {
             }
             MethodInfo decoyOnDestroy = AccessTools.Method(typeof(Decoy), ""OnDestroy"", Type.EmptyTypes);",
             masteryActiveFile+".decoyAttract"));
+        // v0.419.6: reviewed KnifeShieldEffect client blade collision & OnPreCollision hooks, plus GunGoopIntent priorities.
+        const string knifeFile="Gameplay/ItemsAndOther/Weapons/EtgMultiplayerKnifeDamage.cs";
+        referenceRoots[knifeFile]=Parse(knifeFile,ReplaceOnce(
+            ReplaceOnce(
+                referenceRoots[knifeFile].ToFullString(),
+                @"harmony.Patch(AccessTools.Method(typeof(KnifeShieldEffect), ""Initialize""),
+                postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), ""KnifeShieldInitialized""));",
+                @"MethodInfo preCollision = AccessTools.Method(typeof(KnifeShieldEffect), ""OnPreCollision"");
+            if (preCollision != null)
+            {
+                harmony.Patch(preCollision, prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), ""KnifeShieldOnPreCollisionPrefix""));
+            }
+            harmony.Patch(AccessTools.Method(typeof(KnifeShieldEffect), ""Initialize""),
+                postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), ""KnifeShieldInitialized""));
+            harmony.Patch(AccessTools.Method(typeof(KnifeShieldEffect), ""Initialize""),
+                postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), ""KnifeShieldClientBladeCollisionPostfix""));",
+                knifeFile+".clientBladeInstall") + @"
+namespace EtgMultiplayer {
+    public partial class EtgMultiplayerPlugin {
+        private static void KnifeShieldClientBladeCollisionPostfix(PlayerController __0, SpeculativeRigidbody[] ___m_knives) {}
+        private static bool KnifeShieldOnPreCollisionPrefix(SpeculativeRigidbody __2) { return true; }
+    }
+}",
+            "using UnityEngine;", "using UnityEngine;", knifeFile+".noop"));
+        const string gunGoopFile="Gameplay/ItemsAndOther/Goop/EtgMultiplayerGunGoopIntent.cs";
+        referenceRoots[gunGoopFile]=Parse(gunGoopFile,ReplaceOnce(
+            ReplaceOnce(
+                ReplaceOnce(referenceRoots[gunGoopFile].ToFullString(),
+                    "public static void Line(Vector2 __0, Vector2 __1)",
+                    "[HarmonyPriority(Priority.First + 100)]\n            public static void Line(Vector2 __0, Vector2 __1)",
+                    gunGoopFile+".linePrio"),
+                "public static void Circle(Vector2 __0)",
+                "[HarmonyPriority(Priority.First + 100)]\n            public static void Circle(Vector2 __0)",
+                gunGoopFile+".circlePrio"),
+            "public static void Points(List<Vector2> __0)",
+            "[HarmonyPriority(Priority.First + 100)]\n            public static void Points(List<Vector2> __0)",
+            gunGoopFile+".pointsPrio"));
         // #3513: predict the viewing player's first reward before the native draw.
         const string worldLoot="World/EtgMultiplayerWorldLoot.cs";
         const string rainbowPrefix=@"prefix: new HarmonyMethod(hooks, ""RainbowLootProcessingPrefix""));";
