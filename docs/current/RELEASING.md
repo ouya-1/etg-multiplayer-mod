@@ -41,6 +41,12 @@
   4. `POST https://thunderstore.io/api/experimental/submission/submit/`：提交 `{"author_name": "ouya_1", "communities": ["enter-the-gungeon"], "community_categories": {"enter-the-gungeon": ["mods", "misc", "ai-generated"]}, "has_nsfw_content": false, "upload_uuid": "<uuid>"}`（注意分类必须写在 `community_categories` 字典内，不要用全局旧字段 `categories`）。
 - **上传后复核**：查询 `GET https://thunderstore.io/api/experimental/package/ouya_1/EtgMultiplayerMod/<Version>/`，确认 `is_active == true` 且主页 `https://thunderstore.io/c/enter-the-gungeon/p/ouya_1/EtgMultiplayerMod/` 正常。
 
+## 2026-12-30 v0.419.6正式发行
+
+- 精准修复 5 项联机实机问题（提交 `76c12bc88`）：提高客机液体捕获优先级并补齐光束末端铺液与冰冻协同同步（`EtgMultiplayerGunGoopIntent`）、Boss 静默开场结束后完整恢复本体及子部件受击碰撞与在场状态修复老鼠二阶段穿模（`EtgMultiplayerBossSilentIntro`）、为钻头挑战宝箱加入安全兜底并将子协程托管至当前地牢层防卡死（`EtgMultiplayerDrillParticipants`）、为客机飞刀护盾补齐敌方弹幕碰撞并忽略友方无害子弹（`EtgMultiplayerKnifeDamage`），以及阻止魅惑号角单独偷窃状态被误广播为全队共享偷窃（`EtgMultiplayerMasteryActiveItemHooks` / `EtgMultiplayerRoomDamageControlSummons`）。兼容代保持 **419 / wire255**（与 `v0.419.0`～`v0.419.5` 底层互通，建议全员升级），tag `v0.419.6` 固定 `942806661eaa7417e02ddb78a1377f81ef4bce20`。[发布说明（大白话版）](RELEASE-v0.419.6.md)。
+
+- Gitea Release `id=120`、GitHub Release `id=503835855`（脱敏提交 `b7e15f172`）、Thunderstore `ouya_1-EtgMultiplayerMod-0.419.6`（`is_active=true`；Thunderstore 包内 `CHANGELOG.md` 为 74,993 字符）三平台同步完成。
+
 ## 2026-12-30 v0.419.5正式发行
 
 - 新增裂隙大厅开局前文字聊天并精准修复 2 项实机战斗问题（提交 `60ca9d82f`）：复用 `CoopSignalKind.Chat` 在裂隙大厅支持房主/已连线客机打字聊天与大厅昵称/气泡显示、修复客机弹反快照捕获失败时子弹未恢复且优先采用 `remotePlayers` 实时位置，以及限定锻造厂枪龙房空气墙边界仅作用于枪龙房内玩家。兼容代保持 **419 / wire255**（与 `v0.419.0`～`v0.419.4` 底层互通，建议全员升级），tag `v0.419.5` 固定 `a4b417d99e027699b318547e300a34cc29556f55`。[发布说明（大白话版）](RELEASE-v0.419.5.md)。

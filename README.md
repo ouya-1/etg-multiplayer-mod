@@ -4,13 +4,15 @@
 
 ## 最新下载
 
-[v0.419.5 正式发布 · 2026-12-30](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/tag/v0.419.5)。兼容代保持 **`419`**（与 `v0.419.0`～`v0.419.4` 底层协议互通，建议房主与队友一起升级至 `v0.419.5`；不与 `v0.418.0` 及更早版本互通；玩法内包字节 **`255`**；原生网络桥接保持 **ABI 5（`2026120301`）**，与 `0.388.5`～`0.419.4` 相同）。
+[v0.419.6 正式发布 · 2026-12-30](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/tag/v0.419.6)。兼容代保持 **`419`**（与 `v0.419.0`～`v0.419.5` 底层协议互通，建议房主与队友一起升级至 `v0.419.6`；不与 `v0.418.0` 及更早版本互通；玩法内包字节 **`255`**；原生网络桥接保持 **ABI 5（`2026120301`）**，与 `0.388.5`～`0.419.5` 相同）。
 
-- **第一次安装**：下载[整包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.419.5/EtG-Multiplayer-v0.419.5-full-20261230.zip)，退出游戏后解压到含 `EtG.exe` 的目录。整包会覆盖 `doorstop_config.ini`，自定义过请先备份。
-- **已有 BepInEx**：下载[插件升级包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.419.5/EtG-Multiplayer-v0.419.5.zip)。退出游戏，把包里的 `EtgMultiplayerMod.dll` 和整个 `etgm_native/` 目录一并覆盖替换到 `BepInEx/plugins/`（从 `v0.388.4` 或更早版本升级切勿只换 DLL）。
-- **Thunderstore / r2modman**：下载[Thunderstore 标准包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.419.5/ouya_1-EtgMultiplayerMod-0.419.5.zip)（含 `256x256` 正式 Logo 与 `manifest.json`，已优化 `coop` / `co-op` 搜索关键词，支持插件子目录自动加载 Steam 原生桥接，已同步上架 Thunderstore）。
+- **第一次安装**：下载[整包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.419.6/EtG-Multiplayer-v0.419.6-full-20261230.zip)，退出游戏后解压到含 `EtG.exe` 的目录。整包会覆盖 `doorstop_config.ini`，自定义过请先备份。
+- **已有 BepInEx**：下载[插件升级包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.419.6/EtG-Multiplayer-v0.419.6.zip)。退出游戏，把包里的 `EtgMultiplayerMod.dll` 和整个 `etgm_native/` 目录一并覆盖替换到 `BepInEx/plugins/`（从 `v0.388.4` 或更早版本升级切勿只换 DLL）。
+- **Thunderstore / r2modman**：下载[Thunderstore 标准包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.419.6/ouya_1-EtgMultiplayerMod-0.419.6.zip)（含 `256x256` 正式 Logo 与 `manifest.json`，已优化 `coop` / `co-op` 搜索关键词，支持插件子目录自动加载 Steam 原生桥接，已同步上架 Thunderstore）。
 
-[本版大白话说明](docs/current/RELEASE-v0.419.5.md)：新增裂隙大厅（开局前）直接打字聊天（支持头顶气泡、消息流与大厅昵称显示），并精准修复 2 项实机战斗问题——修复客机弹反捕获失败时子弹被定住未恢复且改用更准确的客机实时位置，以及防止第五层锻造厂枪龙房的场地空气墙误限制房间外玩家。
+[本版大白话说明](docs/current/RELEASE-v0.419.6.md)：精准修复 5 项联机实机问题——修复客机液体/光束武器铺地与结冰偶发失效、修复老鼠二阶段（机甲鼠）跳过或结束开场演出后偶发子弹穿模打不到、修复收获日钻头（Payday Drill）切房/收尾卡死、修复客机飞刀护盾（Knife Shield）挡不住敌方子弹，以及修复魅惑号角（Charm Horn）在商店异常广播共享偷窃状态。
+
+[v0.419.5 大白话说明](docs/current/RELEASE-v0.419.5.md)：新增裂隙大厅（开局前）直接打字聊天（支持头顶气泡、消息流与大厅昵称显示），并精准修复 2 项实机战斗问题——修复客机弹反捕获失败时子弹被定住未恢复且改用更准确的客机实时位置，以及防止第五层锻造厂枪龙房的场地空气墙误限制房间外玩家。
 
 [v0.419.1 大白话说明](docs/current/RELEASE-v0.419.1.md)：精准修复 3 项联机实机问题——客机携带宝箱透视协同随从靠近宝箱时房主改查实时位置不再误拒预览、客机在商店买完钥匙立刻传送时房主回溯 8 秒内传送前商店位置确保共享钥匙稳定入账，以及普通商店与铁匠铺附属货架按固定地图坐标排序防止房主客机编号错位。
 
