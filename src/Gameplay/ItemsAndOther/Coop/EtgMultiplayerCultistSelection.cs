@@ -1013,6 +1013,7 @@ namespace EtgMultiplayer
             internal CoopSignalPort(EtgMultiplayerPlugin owner) { this.owner = owner; }
             internal CoopSignalState State { get { return owner.coopSignals; } }
             internal bool SessionActive { get { return owner.sessionStarted && !owner.localSessionLeftNatively; } }
+            internal bool LobbyChatActive { get { return owner.IsFoyerLobbyChatActive(); } }
             internal bool IsClient { get { return owner.IsClient; } }
             internal bool Connected { get { return owner.link == LinkState.Connected; } }
             internal bool Hosting { get { return owner.hosting; } }
@@ -1035,6 +1036,7 @@ namespace EtgMultiplayer
                 return owner.remotePlayers.TryGetValue(slot, out player) && owner.RemoteIdentityAdmitted(slot, binding, player);
             }
             internal void SendUp(byte[] packet) { owner.SendWorldPacket(packet, owner.manualPeer); }
+            internal void SendLobbyUp(byte[] packet) { if (owner.HasManualPeer) owner.SendTo(packet, owner.manualPeer); }
             internal void Send(byte[] packet, Peer peer) { owner.SendTo(packet, peer.handle); }
         }
 
@@ -1060,6 +1062,16 @@ namespace EtgMultiplayer
         private void HandleCoopSignalUplink(byte[] packet, Peer connection)
         {
             CoopSignalRouting.Uplink(new CoopSignalPort(this), packet, connection);
+        }
+        private void HandleLobbyCoopChatDownlink(byte[] packet)
+        {
+            CoopSignalRouting.LobbyChatDownlink(new CoopSignalPort(this), packet);
+        }
+        private void HandleLobbyCoopChatUplink(byte[] packet, PeerHandle from)
+        {
+            Peer connection;
+            if (!peers.TryGetValue(from, out connection)) return;
+            CoopSignalRouting.LobbyChatUplink(new CoopSignalPort(this), packet, connection);
         }
 
         private readonly FoyerTeamEntryStateCore teamEntry = new FoyerTeamEntryStateCore();

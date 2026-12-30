@@ -987,10 +987,15 @@ namespace EtgMultiplayer
                 ShadowPeerRig rig;
                 if (peer == null || peer.incarnationId != identity.Player.Incarnation
                     || peer.originBinding != identity.Player.ConnectionGeneration
-                    || peer.loadedFloor != hostFloorCounter || !peer.hasPos
+                    || peer.loadedFloor != hostFloorCounter
                     || !shadowPeers.TryGetValue(identity.Player.Slot, out rig) || rig == null
                     || rig.pc == null || rig.pc.specRigidbody == null) return false;
-                rig.pc.transform.position = new Vector3(peer.netPos.x, peer.netPos.y, rig.pc.transform.position.z);
+                Peer pose;
+                bool hasPose = remotePlayers.TryGetValue(identity.Player.Slot, out pose)
+                    && pose != null && pose.hasPos && pose.floor == hostFloorCounter;
+                if (!hasPose && !peer.hasPos) return false;
+                Vector3 pos = hasPose ? pose.netPos : peer.netPos;
+                rig.pc.transform.position = new Vector3(pos.x, pos.y, rig.pc.transform.position.z);
                 SyncShadowBodyPosition(rig.pc, rig.pc.transform.position);
                 actor = rig.pc;
                 return true;
@@ -2496,7 +2501,13 @@ namespace EtgMultiplayer
                 request, peer.delivery.Route.Remote, delegate {
                     SuspendNativeReflection(entry);
                     entry.stopped = CaptureNativeReflection(entry);
-                    return entry.stopped == null ? 0u : entry.stopped.hash;
+                    if (entry.stopped == null || entry.stopped.encoded == null)
+                    {
+                        entry.stopped = null;
+                        ResumeNativeReflection(entry);
+                        return 0u;
+                    }
+                    return entry.stopped.hash;
                 }, entry.pendingCaller != null, out grant)) return false;
             entry.inProgress = request;
             entry.applicationDeadline = Time.unscaledTime + RemoteProjectileExpirySeconds;

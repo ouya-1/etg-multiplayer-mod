@@ -1833,11 +1833,21 @@ namespace EtgMultiplayer
             }
         }
 
+        internal bool IsFoyerLobbyChatActive()
+        {
+            if (sessionStarted || localSessionLeftNatively || !GameManager.HasInstance) return false;
+            GameManager gm = GameManager.Instance;
+            if (!gm.IsFoyer || Foyer.DoMainMenu || gm.IsLoadingLevel || gm.PrimaryPlayer == null) return false;
+            if (hosting && !IsClient) return true;
+            return IsClient && mySlot > 0 && link == LinkState.Connected && HasManualPeer;
+        }
+
         bool CoopChatHud.IContext.CanOpenChat()
         {
-            if (!sessionStarted || localSessionLeftNatively || !GameManager.HasInstance || IsHostOrClientLoading()
+            bool lobbyChat = IsFoyerLobbyChatActive();
+            if ((!sessionStarted && !lobbyChat) || localSessionLeftNatively || !GameManager.HasInstance || IsHostOrClientLoading()
                 || gameOverRequested || settlementPending || settlementVisible || settlementFinalized
-                || ClientRecoveryBlocked || (IsClient && mySlot == 0)) return false;
+                || (!lobbyChat && ClientRecoveryBlocked) || (IsClient && mySlot == 0)) return false;
             GameManager gm = GameManager.Instance;
             if (gm.IsPaused || personalPauseActive || GameManager.IsBossIntro || clientBossIntro
                 || gm.PrimaryPlayer == null || gm.PrimaryPlayer.healthHaver == null || gm.PrimaryPlayer.healthHaver.IsDead
@@ -1850,7 +1860,8 @@ namespace EtgMultiplayer
 
         bool CoopChatHud.IContext.CanDrawFeed()
         {
-            if (!sessionStarted || localSessionLeftNatively || !GameManager.HasInstance || IsHostOrClientLoading()
+            bool lobbyChat = IsFoyerLobbyChatActive();
+            if ((!sessionStarted && !lobbyChat) || localSessionLeftNatively || !GameManager.HasInstance || IsHostOrClientLoading()
                 || gameOverRequested || settlementVisible || panelOpen) return false;
             GameManager gm = GameManager.Instance;
             if (gm.IsPaused || personalPauseActive || gm.PrimaryPlayer == null) return false;
@@ -1861,7 +1872,8 @@ namespace EtgMultiplayer
         bool CoopChatHud.IContext.TryGetBubbleCamera(out Camera camera)
         {
             camera = null;
-            if (!sessionStarted || localSessionLeftNatively || !GameManager.HasInstance || IsHostOrClientLoading()
+            bool lobbyChat = IsFoyerLobbyChatActive();
+            if ((!sessionStarted && !lobbyChat) || localSessionLeftNatively || !GameManager.HasInstance || IsHostOrClientLoading()
                 || gameOverRequested || settlementVisible || panelOpen) return false;
             GameManager gm = GameManager.Instance;
             if (gm.IsPaused || personalPauseActive || GameManager.IsBossIntro || clientBossIntro
@@ -1913,7 +1925,17 @@ namespace EtgMultiplayer
         bool CoopChatHud.IContext.IsChinese { get { return UiLanguageIsChinese(); } }
         Color CoopChatHud.IContext.SlotColor(int slot) { return SlotColor(slot); }
         string CoopChatHud.IContext.SlotLabel(int slot) { return slotLabels[slot]; }
-        string CoopChatHud.IContext.DisplayName(int slot) { return DisplayName(slot); }
+        string CoopChatHud.IContext.DisplayName(int slot)
+        {
+            string name = DisplayName(slot);
+            if (!sessionStarted && (uint)slot < slotLabels.Length && name == slotLabels[slot])
+            {
+                string lobbyName;
+                if (lobbyNames.TryGetValue(slot, out lobbyName) && !string.IsNullOrEmpty(lobbyName))
+                    return lobbyName;
+            }
+            return name;
+        }
         int CoopChatHud.IContext.HistoryCount { get { return CoopChatHistoryCount; } }
         CoopSignalState.ChatMessage CoopChatHud.IContext.GetHistory(int index) { return GetCoopChatMessage(index); }
         bool CoopChatHud.IContext.TryGetChatBubble(int slot, out string text, out float age) { return TryGetCoopChatBubble(slot, out text, out age); }
