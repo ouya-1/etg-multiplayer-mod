@@ -15,8 +15,15 @@ namespace EtgMultiplayer
         {
             harmony.Patch(AccessTools.Method(typeof(KnifeShieldEffect), "HandleCollision"),
                 transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "KnifeDamageTranspiler"));
+            MethodInfo preCollision = AccessTools.Method(typeof(KnifeShieldEffect), "OnPreCollision");
+            if (preCollision != null)
+            {
+                harmony.Patch(preCollision, prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "KnifeShieldOnPreCollisionPrefix"));
+            }
             harmony.Patch(AccessTools.Method(typeof(KnifeShieldEffect), "Initialize"),
                 postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "KnifeShieldInitialized"));
+            harmony.Patch(AccessTools.Method(typeof(KnifeShieldEffect), "Initialize"),
+                postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "KnifeShieldClientBladeCollisionPostfix"));
             harmony.Patch(AccessTools.Method(typeof(KnifeShieldEffect), "OnDestroy"),
                 postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "KnifeShieldDestroyed"));
             harmony.Patch(AccessTools.Method(typeof(KnifeShieldEffect), "DestroyKnife"),
@@ -53,6 +60,7 @@ namespace EtgMultiplayer
                 clip = animator != null ? animator.DefaultClip : null
             });
         }
+
 
         private static void KnifeShieldDestroyed(KnifeShieldEffect __instance)
         {
@@ -127,6 +135,38 @@ namespace EtgMultiplayer
             }
             else health.ApplyDamage(damage, direction, sourceName, damageTypes, damageCategory,
                 ignoreInvulnerabilityFrames, hitPixelCollider, ignoreDamageCaps);
+        }
+
+        private static void KnifeShieldClientBladeCollisionPostfix(PlayerController __0, SpeculativeRigidbody[] ___m_knives)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.IsClient || !plugin.sessionStarted || __0 == null
+                || !GameManager.HasInstance || GameManager.Instance.PrimaryPlayer != __0
+                || ___m_knives == null) return;
+            int projectileMask = CollisionMask.LayerToMask(CollisionLayer.Projectile);
+            for (int i = 0; i < ___m_knives.Length; i++)
+            {
+                SpeculativeRigidbody blade = ___m_knives[i];
+                if (blade == null || blade.PixelColliders == null) continue;
+                for (int c = 0; c < blade.PixelColliders.Count; c++)
+                {
+                    PixelCollider pc = blade.PixelColliders[c];
+                    if (pc != null) pc.CollisionLayerCollidableOverride |= projectileMask;
+                }
+            }
+        }
+
+        private static bool KnifeShieldOnPreCollisionPrefix(SpeculativeRigidbody __2)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || __2 == null) return true;
+            Projectile proj = __2.projectile;
+            if (proj != null && !proj.collidesWithPlayer)
+            {
+                PhysicsEngine.SkipCollision = true;
+                return false;
+            }
+            return true;
         }
     }
 }

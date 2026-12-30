@@ -300,6 +300,7 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin plugin = Instance;
             DrillTransitionContext context = plugin.activeDrillTransition;
             if (context == null) return Vector2.Distance(first, second);
+            if (context.Chest == null || context.Chest.specRigidbody == null) return 0f;
             float maximum = 0f;
             foreach (KeyValuePair<int, DrillParticipant> pair in context.Participants)
             {
@@ -380,8 +381,10 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin plugin = Instance;
             DrillTransitionContext context = plugin.activeDrillTransition;
             if (context == null) return owner.StartCoroutine(routine);
-            Coroutine child = owner.StartCoroutine(new DrillTransitionIterator(plugin, context, routine, false));
-            context.ChildCoroutines.Add(new KeyValuePair<MonoBehaviour, Coroutine>(owner, child));
+            MonoBehaviour host = owner is PaydayDrillItem && context.Dungeon != null
+                ? (MonoBehaviour)context.Dungeon : owner;
+            Coroutine child = host.StartCoroutine(new DrillTransitionIterator(plugin, context, routine, false));
+            context.ChildCoroutines.Add(new KeyValuePair<MonoBehaviour, Coroutine>(host, child));
             return child;
         }
     }

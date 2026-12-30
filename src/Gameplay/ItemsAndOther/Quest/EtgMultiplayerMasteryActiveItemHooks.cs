@@ -323,6 +323,33 @@ namespace EtgMultiplayer
             int id = ShopStealableTrapId(shop);
             if (id <= 0) return;
             bool stealable = shop.IsCapableOfBeingStolenFrom;
+            if (stealable)
+            {
+                System.Reflection.BindingFlags bf = System.Reflection.BindingFlags.Instance
+                    | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public;
+                System.Reflection.FieldInfo flagField = shop.GetType().GetField("m_capableOfBeingStolenFrom", bf);
+                object flag = flagField != null ? flagField.GetValue(shop) : null;
+                System.Reflection.FieldInfo overridesField = flag != null ? flag.GetType().GetField("m_overrides", bf) : null;
+                System.Collections.IList overrides = overridesField != null
+                    ? overridesField.GetValue(flag) as System.Collections.IList : null;
+                if (overrides != null && overrides.Count > 0)
+                {
+                    bool hasSharedOverride = false;
+                    for (int i = 0; i < overrides.Count; i++)
+                    {
+                        object entry = overrides[i];
+                        if (entry == null) continue;
+                        System.Reflection.FieldInfo keyField = entry.GetType().GetField("key", bf);
+                        string key = keyField != null ? keyField.GetValue(entry) as string : null;
+                        if (key != "RadialCharmItem")
+                        {
+                            hasSharedOverride = true;
+                            break;
+                        }
+                    }
+                    if (!hasSharedOverride) stealable = false;
+                }
+            }
             if (!plugin.shopStealable.TryRecordChange(id, stealable)) return;
             byte action = stealable ? ShopStealableOnTrapAction : ShopStealableOffTrapAction;
             EnvironmentState state;

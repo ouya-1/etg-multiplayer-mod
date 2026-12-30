@@ -1332,7 +1332,6 @@ namespace EtgMultiplayer
                         {
                             FakeGameActorEffectHandler fakeHandler = shop.GetComponentInChildren<FakeGameActorEffectHandler>();
                             if (fakeHandler != null) fakeHandler.ApplyEffect(prefab.CharmEffect);
-                            shop.SetCapableOfBeingStolenFrom(true, "RadialCharmItem", prefab.CharmEffect.duration);
                             if (prefab.OnTargetEffectVFX != null)
                             {
                                 SpawnManager.SpawnVFX(prefab.OnTargetEffectVFX, shop.CenterPosition, Quaternion.identity, false);
