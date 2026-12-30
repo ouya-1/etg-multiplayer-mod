@@ -1,5 +1,11 @@
 # 发布台账（RELEASES）
 
+## 2026-12-30 v0.419.5 正式发行
+
+- 新增裂隙大厅（开局前）文字聊天并精准修复 2 项实机战斗问题（提交 `60ca9d82f`）：在 `EtgMultiplayerCoopSignals` / `EtgMultiplayerSession` / `EtgMultiplayerMod` 开通裂隙大厅聊天收发、历史流、头顶气泡与大厅昵称回退显示；在 `EtgMultiplayerProjectileReflectionNative` 修复 `CaptureNativeReflection` 返回空快照时立即 `ResumeNativeReflection` 避免子弹卡死并优先读取 `remotePlayers` 实时位置；在 `EtgMultiplayerBossAssembly` 限制锻造厂枪龙房场地边界仅对身处枪龙房内的玩家生效。产品 `0.419.5` / `compat=419` / `wire=255`（与 `v0.419.0`～`v0.419.4` 底层互通，建议全员升级；不与 `v0.418.0` 及更早版本互通）；tag `v0.419.5` 固定 `a4b417d99e027699b318547e300a34cc29556f55`，[大白话发布说明](RELEASE-v0.419.5.md)。
+- 沿用 ABI 5 / `buildId=2026120301`；`Build`/`Verify` 均传 `-RequireBridgeBuildId 2026120301`。全量编译 `.\tools\build_and_run.ps1 -BuildOnly` 0 错误（`EtgMultiplayerMod.dll` = `9,037,824` B，SHA256 `9C62298A2936632375B07F1208F640F8A8504461747B1E502B10335304ABBC5C`）；Harmony 静态校验（1,622 补丁点 / 2,719 补丁对 / 19,488 成员引用，0 错 0 警告）；Core 离线门禁 11/11 全通；`Build` 470 项、本地 `Verify` 462 项、上传回读下载 `Verify` 462 项均通过。
+- Release `id=119` 上传 `EtG-Multiplayer-v0.419.5.zip`（`3,868,242` B，SHA256 `15D1D2787D4C1018394A7821B332739B48AF30EF8EAFBE13A74B6B47142AC82F`）、`EtG-Multiplayer-v0.419.5-full-20261230.zip`（`4,464,016` B，SHA256 `C13852C56DB06321BC91406D004628A1C1D39FADBEC8CB96BDFF9EADB348B58E`）与 `ouya_1-EtgMultiplayerMod-0.419.5.zip`（`3,990,074` B，SHA256 `52E427C72B4501B4DB121F84E9DEB4C54FE32DF484C5EFF11D484FAFD7735AFE`），下载回读复验三包 SHA256 逐字节一致且双包 `Verify` 462/462 通过，`draft=false`、`prerelease=false`；同步已发布 GitHub Release（`id=503683637`，脱敏提交 `99d9406ee`，三包已上传）并通过 Thunderstore API 自动上架 `ouya_1-EtgMultiplayerMod-0.419.5`（`is_active=true`）。
+
 ## 2026-12-29 v0.419.4 正式发行
 
 - 精准修复 4 项联机实机问题（提交 `060886ad0` + `19aeea00b`）：在独立掉落与宝箱透视中通过 `ChestFinishedGunQualityOverride` 阻止全图鉴 D 级棕箱的 `FinishedGun` 向客机泄露 S 级掉落池、新增 `Decoy.AttractEnemies` 后置钩子 `HostDecoyAttractEnemiesPostfix` 将锁定远程队友的敌人拉向诱饵、在 `EtgMultiplayerGunGoopIntent` 补齐带冰冻协同光束的 `FreezeGoopsLine` 结冰同步，以及保留客机地雷视觉对象并按引爆/超时/换层自动清理（同时补充掉落物退役与阿古尼姆弹反诊断日志）。产品 `0.419.4` / `compat=419` / `wire=255`（与 `v0.419.0`～`v0.419.3` 底层互通，建议全员升级；不与 `v0.418.0` 及更早版本互通）；tag `v0.419.4` 固定 `469a54eb14aeb6190845415952dcdc3ac20f4c24`，[大白话发布说明](RELEASE-v0.419.4.md)。

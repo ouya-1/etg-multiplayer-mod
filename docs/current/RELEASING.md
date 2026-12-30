@@ -41,6 +41,12 @@
   4. `POST https://thunderstore.io/api/experimental/submission/submit/`：提交 `{"author_name": "ouya_1", "communities": ["enter-the-gungeon"], "community_categories": {"enter-the-gungeon": ["mods", "misc", "ai-generated"]}, "has_nsfw_content": false, "upload_uuid": "<uuid>"}`（注意分类必须写在 `community_categories` 字典内，不要用全局旧字段 `categories`）。
 - **上传后复核**：查询 `GET https://thunderstore.io/api/experimental/package/ouya_1/EtgMultiplayerMod/<Version>/`，确认 `is_active == true` 且主页 `https://thunderstore.io/c/enter-the-gungeon/p/ouya_1/EtgMultiplayerMod/` 正常。
 
+## 2026-12-30 v0.419.5正式发行
+
+- 新增裂隙大厅开局前文字聊天并精准修复 2 项实机战斗问题（提交 `60ca9d82f`）：复用 `CoopSignalKind.Chat` 在裂隙大厅支持房主/已连线客机打字聊天与大厅昵称/气泡显示、修复客机弹反快照捕获失败时子弹未恢复且优先采用 `remotePlayers` 实时位置，以及限定锻造厂枪龙房空气墙边界仅作用于枪龙房内玩家。兼容代保持 **419 / wire255**（与 `v0.419.0`～`v0.419.4` 底层互通，建议全员升级），tag `v0.419.5` 固定 `a4b417d99e027699b318547e300a34cc29556f55`。[发布说明（大白话版）](RELEASE-v0.419.5.md)。
+
+- Gitea Release `id=119`、GitHub Release `id=503683637`（脱敏提交 `99d9406ee`）、Thunderstore `ouya_1-EtgMultiplayerMod-0.419.5`（`is_active=true`；Thunderstore 包内 `CHANGELOG.md` 为 74,612 字符）三平台同步完成。
+
 ## 2026-12-29 v0.419.4正式发行
 
 - 精准修复 4 项联机实机问题（提交 `060886ad0` + `19aeea00b`）：在独立掉落与宝箱透视中为 D 级棕箱开出的 `FinishedGun` 覆写品质为 D 级避免向客机泄露 S 级池、新增 `HostDecoyAttractEnemiesPostfix` 将锁定远程队友的敌人仇恨拉向诱饵、在 `GunGoopIntent` 中补齐带冰冻协同的光束液体结冰同步，以及保留客机地雷视觉模型并按引爆/超时/换层自动清理（另补少量掉落与阿古尼姆弹反诊断日志）。兼容代保持 **419 / wire255**（与 `v0.419.0`～`v0.419.3` 底层互通，建议全员升级），tag `v0.419.4` 固定 `469a54eb14aeb6190845415952dcdc3ac20f4c24`。[发布说明（大白话版）](RELEASE-v0.419.4.md)。
