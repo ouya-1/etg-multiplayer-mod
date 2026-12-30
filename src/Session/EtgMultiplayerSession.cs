@@ -466,6 +466,11 @@ namespace EtgMultiplayer
                 HandleFoyerShortcutSyncClient(data);
                 return;
             }
+            if (type == CoopSignalWire.Message && !sessionStarted)
+            {
+                HandleLobbyCoopChatDownlink(data);
+                return;
+            }
             if (IsPlayerPacket(type))
             {
                 ApplyRemotePlayerPacket(data, data[5], from);
@@ -651,6 +656,11 @@ namespace EtgMultiplayer
             if (type == MsgLobbyName) { AcceptLobbyName(data, from); return; }
             if (type == MsgLobbyFoyerReady) { AcceptFoyerReady(data, from); return; }
             if (type == MsgFoyerShortcutSync) { HandleFoyerShortcutSyncHost(data, from); return; }
+            if (type == CoopSignalWire.Message && !sessionStarted)
+            {
+                HandleLobbyCoopChatUplink(data, from);
+                return;
+            }
             if (type == MsgRecoveryHandshake)
             {
                 HandleRecoveryHandshake(data, from);

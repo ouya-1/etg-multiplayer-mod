@@ -22,7 +22,55 @@ namespace EtgMultiplayer
         {
             string clean = CoopSignalWire.SanitizeChatText(rawText);
             if (string.IsNullOrEmpty(clean)) return false;
+            if (!p.SessionActive && p.LobbyChatActive)
+                return SendLobbyChat(p, clean);
             return Send(p, new CoopSignal { Kind = CoopSignalKind.Chat, Text = clean });
+        }
+
+        private static bool SendLobbyChat(Port p, string clean)
+        {
+            if (p.IsClient && (p.Slot == 0 || !p.Connected)) return false;
+            if (!p.IsClient && !p.Hosting) return false;
+            CoopSignal signal = new CoopSignal
+            {
+                Kind = CoopSignalKind.Chat,
+                Slot = p.IsClient ? p.Slot : (byte)0,
+                Sequence = p.State.NextSequence(),
+                Text = clean
+            };
+            if (!p.State.Store(signal, 0, p.Now, true)) return false;
+            byte[] packet = CoopSignalWire.Build(signal);
+            if (p.IsClient) p.SendLobbyUp(packet);
+            else RelayLobbyChat(p, packet);
+            return true;
+        }
+
+        internal static void LobbyChatDownlink(Port p, byte[] packet)
+        {
+            if (p.SessionActive || !p.LobbyChatActive || !p.IsClient) return;
+            if (packet == null || !CoopSignalWire.ValidPayload(packet)
+                || (CoopSignalKind)packet[6] != CoopSignalKind.Chat) return;
+            if (packet[5] == p.Slot) return;
+            p.State.Store(CoopSignalWire.ReadValidated(packet), 0, p.Now, false);
+        }
+
+        internal static void LobbyChatUplink(Port p, byte[] packet, Peer connection)
+        {
+            if (p.SessionActive || p.IsClient || !p.Hosting || connection == null) return;
+            if (packet == null || !CoopSignalWire.ValidPayload(packet)
+                || (CoopSignalKind)packet[6] != CoopSignalKind.Chat) return;
+            if (connection.assignedSlot == 0 || connection.lastRx >= p.Timeout
+                || packet[5] != connection.assignedSlot) return;
+            if (p.State.Store(CoopSignalWire.ReadValidated(packet), 0, p.Now, true))
+                RelayLobbyChat(p, packet);
+        }
+
+        private static void RelayLobbyChat(Port p, byte[] packet)
+        {
+            foreach (Peer recipient in p.Recipients)
+                if (recipient.assignedSlot > 0 && recipient.assignedSlot != packet[5]
+                    && recipient.lastRx < p.Timeout)
+                    p.Send(packet, recipient);
         }
 
         internal static int Floor(Port p)

@@ -323,7 +323,8 @@ namespace EtgMultiplayer
                     ctrl.aiActor.ParentRoom = room;
                 PlayerController primary = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
                 int minArenaY = (room.area.basePosition.y + DraGunRoomPlaceable.HallHeight) * 16 + 8;
-                bool playerPastHall = primary != null && primary.specRigidbody != null
+                bool playerPastHall = primary != null && primary.CurrentRoom == room
+                    && primary.specRigidbody != null
                     && primary.specRigidbody.PixelColliders.Count > 0
                     && primary.specRigidbody.PixelColliders[0].MinY >= minArenaY;
                 if (playerPastHall && ctrl.aiActor != null && ctrl.aiActor.ParentRoom != null && ctrl.aiActor.ParentRoom.area != null)
@@ -337,6 +338,9 @@ namespace EtgMultiplayer
                 || __instance.aiActor.ParentRoom.area == null || __0 == null || __0.PixelColliders == null
                 || __0.PixelColliders.Count == 0)
                 return true;
+            // Never apply DraGun's arena bounds to a player outside DraGun's room.
+            PlayerController pc = __0.gameActor as PlayerController;
+            if (pc != null && pc.CurrentRoom != __instance.aiActor.ParentRoom) return false;
             int minArenaY = (__instance.aiActor.ParentRoom.area.basePosition.y + DraGunRoomPlaceable.HallHeight) * 16 + 8;
             // If the player is still in the prep hallway below the arena threshold, do not restrict movement.
             if (__0.PixelColliders[0].MinY < minArenaY) return false;
