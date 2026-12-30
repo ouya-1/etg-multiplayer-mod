@@ -375,18 +375,37 @@ namespace EtgMultiplayer
             if (spawned != null) UnityEngine.Object.Destroy(spawned);
         }
 
+        private static float ClientVisualMineTimeout(ProximityMine mine)
+        {
+            if (mine == null || mine.explosionStyle != ProximityMine.ExplosiveStyle.TIMED) return 45f;
+            float animDelay = mine.usesCustomExplosionDelay ? mine.customExplosionDelay : 0.5f;
+            return Mathf.Max(0.5f, mine.explosionDelay + animDelay + 0.5f);
+        }
+
         private System.Collections.IEnumerator SendClientMineWhenLandedRoutine(GameObject spawned, int pickupId)
         {
-            yield return new WaitForSeconds(0.25f);
+            int floorAtSpawn = myFloor;
+            DebrisObject debris = spawned != null ? spawned.GetComponent<DebrisObject>() : null;
+            float elapsed = 0f;
+            // Wait for the tossed DebrisObject to finish its arc, bounce, and ground slide
+            // so the host spawns the authoritative mine/bomb at the exact landed resting spot.
+            while (spawned != null && elapsed < 3f)
+            {
+                if (!IsClient || !sessionStarted || myFloor != floorAtSpawn)
+                {
+                    if (spawned != null) UnityEngine.Object.Destroy(spawned);
+                    yield break;
+                }
+                if (debris == null || debris.Static) break;
+                elapsed += Time.unscaledDeltaTime;
+                yield return null;
+            }
             if (spawned == null) yield break;
-            if (IsClient && sessionStarted)
+            if (IsClient && sessionStarted && myFloor == floorAtSpawn)
             {
                 SendCustomEnvironmentTrapRequest(pickupId, spawned.transform.position.XY(), ProximityMineSpawnTrapAction);
                 ProximityMine mine = spawned.GetComponent<ProximityMine>();
-                float timeout = mine != null && mine.explosionStyle == ProximityMine.ExplosiveStyle.TIMED
-                    ? Mathf.Max(0.5f, (mine.usesCustomExplosionDelay ? mine.customExplosionDelay : mine.explosionDelay) + 0.5f)
-                    : 45f;
-                StartCoroutine(ExpireClientVisualMineRoutine(spawned, myFloor, timeout));
+                StartCoroutine(ExpireClientVisualMineRoutine(spawned, floorAtSpawn, ClientVisualMineTimeout(mine)));
                 yield break;
             }
             UnityEngine.Object.Destroy(spawned);
@@ -426,10 +445,8 @@ namespace EtgMultiplayer
                         plugin.SendCustomEnvironmentTrapRequest(
                             __instance.PickupObjectId, spawned.transform.position.XY(), ProximityMineSpawnTrapAction);
                         ProximityMine mine = spawned.GetComponent<ProximityMine>();
-                        float timeout = mine != null && mine.explosionStyle == ProximityMine.ExplosiveStyle.TIMED
-                            ? Mathf.Max(0.5f, (mine.usesCustomExplosionDelay ? mine.customExplosionDelay : mine.explosionDelay) + 0.5f)
-                            : 45f;
-                        plugin.StartCoroutine(plugin.ExpireClientVisualMineRoutine(spawned, plugin.myFloor, timeout));
+                        plugin.StartCoroutine(plugin.ExpireClientVisualMineRoutine(
+                            spawned, plugin.myFloor, ClientVisualMineTimeout(mine)));
                     }
                 }
             }

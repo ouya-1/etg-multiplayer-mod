@@ -775,6 +775,18 @@ namespace EtgMultiplayer
             {
                 AlignSharedPickup(entry);
                 DetachPickupInteraction(entry.pickup);
+                if (entry.debris != null)
+                {
+                    // DebrisObject inherits ClusteredTimeInvariantMonoBehaviour and keeps ticking
+                    // via StaticReferenceManager.AllClusteredTimeInvariantBehaviours even when
+                    // SetActive(false) prevents Start() from setting m_isPickupObject = true.
+                    // Disabling the component and guarding absorption/pits stops water or wall
+                    // cells (e.g. Gorgun/Floor 2-3 boss rooms) from destroying hidden client copies.
+                    entry.debris.PreventAbsorption = true;
+                    entry.debris.PreventFallingInPits = true;
+                    entry.debris.ForceUpdateIfDisabled = false;
+                    entry.debris.enabled = false;
+                }
                 (entry.debris != null ? entry.debris.gameObject : entry.pickup.gameObject).SetActive(false);
             }
         }
