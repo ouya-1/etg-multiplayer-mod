@@ -1,5 +1,11 @@
 # 发布台账（RELEASES）
 
+## 2026-12-30 v0.419.8 正式发行
+
+- 精准修复 1 项严重战斗问题（提交 `d237aaf58`）：在 `EtgMultiplayerCombat.NetworkDamagePrefix` 中将 `sourceName` 改为 `ref string` 并新增 `SanitizeMissingSecondaryDamageSource`，在 `SecondaryPlayer` 为空时把 `secondaryplayer` / `Player ID 1` 安全改写为 `remoteplayer`；在 `EtgMultiplayerProjectileReflectionNative` 为影子玩家归属的弹反子弹直接设置 `projectile.OwnerName = "remoteplayer"`，修复 `HealthHaver.ApplyDamageDirectional` 空引用异常导致敌人与子弹卡死的问题（同步更新 `test_stage1_6_harmony_patch_inventory.ps1` 审核清单）。产品 `0.419.8` / `compat=419` / `wire=255`（与 `v0.419.0`～`v0.419.7` 底层互通，建议全员升级；不与 `v0.418.0` 及更早版本互通）；tag `v0.419.8` 固定 `6b140d9e7e7f4c016c0cd5a48044964030724b48`，[大白话发布说明](RELEASE-v0.419.8.md)。
+- 沿用 ABI 5 / `buildId=2026120301`；`Build`/`Verify` 均传 `-RequireBridgeBuildId 2026120301`。全量编译 `.	oolsuild_and_run.ps1 -BuildOnly` 0 错误（`EtgMultiplayerMod.dll` = `9,039,872` B，SHA256 `74323EF795661F113E96B5DA13A8B2F3BE0ED4D56E35ACE7A5B8E79180B2FB09`）；Harmony 静态校验（1,624 补丁点 / 2,721 补丁对 / 19,491 成员引用，0 错 0 警告）；Core 离线门禁 11/11 全通；`Build` 470 项、本地 `Verify` 462 项、上传回读下载 `Verify` 462 项均通过。
+- Release `id=124` 上传 `EtG-Multiplayer-v0.419.8.zip`（`3,870,583` B，SHA256 `B4CFED0376F498293B90DE6F3B6D22C4C90FE91F1C9464BC43CFD02FF5788C59`）、`EtG-Multiplayer-v0.419.8-full-20261230.zip`（`4,466,357` B，SHA256 `F595EB9A7EA492AC428877045EAE517106071BDB0D3046D891FB7E98B249B6AB`）与 `ouya_1-EtgMultiplayerMod-0.419.8.zip`（`3,991,847` B，SHA256 `3F2D8FA1198FAED9C2649FC72B346D62E5EF01493A6AD67B79B6F7C02F277BAC`），下载回读复验三包 SHA256 逐字节一致且双包 `Verify` 462/462 通过，`draft=false`、`prerelease=false`；同步已发布 GitHub Release（`id=504166585`，脱敏提交 `652755b08`，三包已上传）并通过 Thunderstore API 自动上架 `ouya_1-EtgMultiplayerMod-0.419.8`（`is_active=true`）。
+
 ## 2026-12-30 v0.419.7 正式发行
 
 - 精准修复 2 项联机实机问题（提交 `01038caf5`）：在 `EtgMultiplayerItemSustainedTxns` 改由 `SendClientMineWhenLandedRoutine` 等待 `DebrisObject.Static` 落地停稳（上限 3 秒、切层或断开自动销毁）后再发送地雷/炸弹落点，并新增 `ClientVisualMineTimeout` 完整计入 `explosionDelay + animDelay + 0.5f` 修复定时炸弹提前消失；在 `EtgMultiplayerPickups` 隐藏共享掉落物客机副本时设置 `PreventAbsorption = true`、`PreventFallingInPits = true`、`ForceUpdateIfDisabled = false` 并禁用 `entry.debris`，阻止水面或深坑房间（如蛇女 Boss 房）在隐藏态误销毁掉落物。产品 `0.419.7` / `compat=419` / `wire=255`（与 `v0.419.0`～`v0.419.6` 底层互通，建议全员升级；不与 `v0.418.0` 及更早版本互通）；tag `v0.419.7` 固定 `feac97d3e20d84dae1e3cf3d1265f277edf89689`，[大白话发布说明](RELEASE-v0.419.7.md)。

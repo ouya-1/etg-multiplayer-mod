@@ -4,13 +4,15 @@
 
 ## 最新下载
 
-[v0.419.7 正式发布 · 2026-12-30](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/tag/v0.419.7)。兼容代保持 **`419`**（与 `v0.419.0`～`v0.419.6` 底层协议互通，建议房主与队友一起升级至 `v0.419.7`；不与 `v0.418.0` 及更早版本互通；玩法内包字节 **`255`**；原生网络桥接保持 **ABI 5（`2026120301`）**，与 `0.388.5`～`0.419.6` 相同）。
+[v0.419.8 正式发布 · 2026-12-30](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/tag/v0.419.8)。兼容代保持 **`419`**（与 `v0.419.0`～`v0.419.7` 底层协议互通，建议房主与队友一起升级至 `v0.419.8`；不与 `v0.418.0` 及更早版本互通；玩法内包字节 **`255`**；原生网络桥接保持 **ABI 5（`2026120301`）**，与 `0.388.5`～`0.419.7` 相同）。
 
-- **第一次安装**：下载[整包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.419.7/EtG-Multiplayer-v0.419.7-full-20261230.zip)，退出游戏后解压到含 `EtG.exe` 的目录。整包会覆盖 `doorstop_config.ini`，自定义过请先备份。
-- **已有 BepInEx**：下载[插件升级包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.419.7/EtG-Multiplayer-v0.419.7.zip)。退出游戏，把包里的 `EtgMultiplayerMod.dll` 和整个 `etgm_native/` 目录一并覆盖替换到 `BepInEx/plugins/`（从 `v0.388.4` 或更早版本升级切勿只换 DLL）。
-- **Thunderstore / r2modman**：下载[Thunderstore 标准包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.419.7/ouya_1-EtgMultiplayerMod-0.419.7.zip)（含 `256x256` 正式 Logo 与 `manifest.json`，已优化 `coop` / `co-op` 搜索关键词，支持插件子目录自动加载 Steam 原生桥接，已同步上架 Thunderstore）。
+- **第一次安装**：下载[整包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.419.8/EtG-Multiplayer-v0.419.8-full-20261230.zip)，退出游戏后解压到含 `EtG.exe` 的目录。整包会覆盖 `doorstop_config.ini`，自定义过请先备份。
+- **已有 BepInEx**：下载[插件升级包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.419.8/EtG-Multiplayer-v0.419.8.zip)。退出游戏，把包里的 `EtgMultiplayerMod.dll` 和整个 `etgm_native/` 目录一并覆盖替换到 `BepInEx/plugins/`（从 `v0.388.4` 或更早版本升级切勿只换 DLL）。
+- **Thunderstore / r2modman**：下载[Thunderstore 标准包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.419.8/ouya_1-EtgMultiplayerMod-0.419.8.zip)（含 `256x256` 正式 Logo 与 `manifest.json`，已优化 `coop` / `co-op` 搜索关键词，支持插件子目录自动加载 Steam 原生桥接，已同步上架 Thunderstore）。
 
-[本版大白话说明](docs/current/RELEASE-v0.419.7.md)：精准修复 2 项联机实机问题——修复客机丢出的地雷/炸弹落点偏离与提前消失（等待弹跳落地停稳后再同步落点并补全定时炸弹显示时长），以及修复水面或深坑房间（如蛇女 Boss 房）偶发吞掉隐藏中客机掉落物的问题。
+[本版大白话说明](docs/current/RELEASE-v0.419.8.md)：精准修复 1 项严重战斗问题——修复队友弹反子弹击中敌人后偶发卡死、不掉血或子弹定在原地的问题（自动把缺失的“本地二号玩家”攻击来源改写为联机队友来源，确保伤害结算、敌人死亡与子弹销毁正常完成）。
+
+[v0.419.7 大白话说明](docs/current/RELEASE-v0.419.7.md)：精准修复 2 项联机实机问题——修复客机丢出的地雷/炸弹落点偏离与提前消失（等待弹跳落地停稳后再同步落点并补全定时炸弹显示时长），以及修复水面或深坑房间（如蛇女 Boss 房）偶发吞掉隐藏中客机掉落物的问题。
 
 [v0.419.6 大白话说明](docs/current/RELEASE-v0.419.6.md)：精准修复 5 项联机实机问题——修复客机液体/光束武器铺地与结冰偶发失效、修复老鼠二阶段（机甲鼠）跳过或结束开场演出后偶发子弹穿模打不到、修复收获日钻头（Payday Drill）切房/收尾卡死、修复客机飞刀护盾（Knife Shield）挡不住敌方子弹，以及修复魅惑号角（Charm Horn）在商店异常广播共享偷窃状态。
 
