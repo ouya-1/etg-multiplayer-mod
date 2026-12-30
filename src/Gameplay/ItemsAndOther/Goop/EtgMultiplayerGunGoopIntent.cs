@@ -47,16 +47,19 @@ namespace EtgMultiplayer
 
             public static void End(GoopModifier __state) { current = __state; }
 
+            [HarmonyPriority(Priority.First + 100)]
             public static void Line(Vector2 __0, Vector2 __1)
             {
                 Capture(W.GunLine, __0, __1, null);
             }
 
+            [HarmonyPriority(Priority.First + 100)]
             public static void Circle(Vector2 __0)
             {
                 Capture(W.GunCollision, __0, __0, null);
             }
 
+            [HarmonyPriority(Priority.First + 100)]
             public static void Points(List<Vector2> __0)
             {
                 Capture(W.GunBeam, Vector2.zero, Vector2.zero, __0);
@@ -68,7 +71,7 @@ namespace EtgMultiplayer
                 if (plugin == null || !plugin.IsClient || !plugin.sessionStarted || current == null
                     || plugin.goopState.applyingNetworkGoop || current.projectile == null) return;
                 Gun gun = current.projectile.PossibleSourceGun;
-                if (gun == null && phase == W.GunBeam)
+                if (gun == null && (phase == W.GunBeam || phase == W.GunLine))
                 {
                     BasicBeamController beam = current.GetComponent<BasicBeamController>();
                     if (beam != null) gun = beam.Gun;
@@ -121,7 +124,8 @@ namespace EtgMultiplayer
                     if (!mod.SynergyViable || !owner.HasActiveBonusSynergy(mod.RequiredSynergy)) return;
                     synergy = (ushort)mod.RequiredSynergy;
                 }
-                else if (phase == W.GunBeam && mod.projectile != null && (mod.projectile.damageTypes & CoreDamageTypes.Ice) != 0)
+                else if ((phase == W.GunBeam || (phase == W.GunLine && mod.SpawnAtBeamEnd && mod.GetComponent<BeamController>() != null))
+                    && mod.projectile != null && (mod.projectile.damageTypes & CoreDamageTypes.Ice) != 0)
                 {
                     ModifyBeamSynergyProcessor beamSyn = mod.GetComponent<ModifyBeamSynergyProcessor>();
                     if (beamSyn != null && beamSyn.AddsFreezeEffect && owner.HasActiveBonusSynergy(beamSyn.SynergyToCheck))
@@ -165,7 +169,9 @@ namespace EtgMultiplayer
             GoopModifier mod = GunGoopTemplate(gun, d[22]);
             bool ignite = phase == W.GunIgnite;
             ushort sentSynergy = W.ReadUInt16(d, 23);
-            ModifyBeamSynergyProcessor beamSyn = phase == W.GunBeam && mod != null && !mod.IsSynergyContingent
+            bool isBeamMod = mod != null && mod.GetComponent<BeamController>() != null;
+            bool beamEndLine = phase == W.GunLine && isBeamMod && mod.SpawnAtBeamEnd;
+            ModifyBeamSynergyProcessor beamSyn = (phase == W.GunBeam || beamEndLine) && mod != null && !mod.IsSynergyContingent
                 ? mod.GetComponent<ModifyBeamSynergyProcessor>() : null;
             bool freezeBeamGoop = beamSyn != null && beamSyn.AddsFreezeEffect
                 && sentSynergy == (ushort)beamSyn.SynergyToCheck && sentSynergy != 0;
@@ -176,8 +182,8 @@ namespace EtgMultiplayer
                 || !synergyAllowed
                 || (ignite && (id != 196 || d[22] != 0))
                 || (phase == W.GunCollision && !mod.SpawnGoopOnCollision)
-                || ((phase == W.GunLine || phase == W.GunBeam) && (!mod.SpawnGoopInFlight
-                    || (phase == W.GunBeam) != (mod.GetComponent<BeamController>() != null)))) return;
+                || (phase == W.GunBeam && (!mod.SpawnGoopInFlight || !isBeamMod))
+                || (phase == W.GunLine && !beamEndLine && (!mod.SpawnGoopInFlight || isBeamMod))) return;
             GunGoopWindow window = gunGoopWindows[slot];
             if (window.binding != peer.originBinding) window = new GunGoopWindow { binding = peer.originBinding };
             uint seq = W.ReadUInt32(d,16);
@@ -203,7 +209,12 @@ namespace EtgMultiplayer
             gunGoopWindows[slot] = window;
             RunWithFriendlyGoopAuthor(delegate {
                 if (ignite) DeadlyDeadlyGoopManager.IgniteGoopsLine(a, b, 2f);
-                else if (phase == W.GunLine) mod.Manager.AddGoopLine(a, b, mod.InFlightSpawnRadius);
+                else if (phase == W.GunLine)
+                {
+                    mod.Manager.AddGoopLine(a, b, beamEndLine ? mod.BeamEndRadius : mod.InFlightSpawnRadius);
+                    if (beamEndLine && freezeBeamGoop && mod.goopDefinition != null && mod.goopDefinition.CanBeFrozen)
+                        DeadlyDeadlyGoopManager.FreezeGoopsLine(a, b, 1f);
+                }
                 else if (phase == W.GunCollision) mod.Manager.TimedAddGoopCircle(a, mod.CollisionSpawnRadius);
                 else
                 {

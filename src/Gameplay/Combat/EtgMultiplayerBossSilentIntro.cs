@@ -267,8 +267,22 @@ namespace EtgMultiplayer
                         actor.State = AIActor.ActorState.Normal;
                     if (intro.InvisibleBeforeIntroAnim)
                         actor.ToggleRenderers(true);
+                    actor.IsGone = false;
                     if (actor.specRigidbody != null)
+                    {
                         actor.specRigidbody.enabled = true;
+                        actor.specRigidbody.CollideWithOthers = true;
+                    }
+                    SpeculativeRigidbody[] introBodies = intro.GetComponentsInChildren<SpeculativeRigidbody>(true);
+                    for (int bi = 0; bi < introBodies.Length; bi++)
+                    {
+                        if (introBodies[bi] != null) introBodies[bi].CollideWithOthers = true;
+                    }
+                    AIActor[] introActors = intro.GetComponentsInChildren<AIActor>(true);
+                    for (int ai = 0; ai < introActors.Length; ai++)
+                    {
+                        if (introActors[ai] != null) introActors[ai].IsGone = false;
+                    }
                     if (actor.behaviorSpeculator != null)
                         actor.behaviorSpeculator.enabled = true;
                     if (actor.healthHaver != null && !actor.healthHaver.IsDead)
