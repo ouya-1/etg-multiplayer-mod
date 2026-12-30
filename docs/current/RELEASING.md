@@ -41,6 +41,12 @@
   4. `POST https://thunderstore.io/api/experimental/submission/submit/`：提交 `{"author_name": "ouya_1", "communities": ["enter-the-gungeon"], "community_categories": {"enter-the-gungeon": ["mods", "misc", "ai-generated"]}, "has_nsfw_content": false, "upload_uuid": "<uuid>"}`（注意分类必须写在 `community_categories` 字典内，不要用全局旧字段 `categories`）。
 - **上传后复核**：查询 `GET https://thunderstore.io/api/experimental/package/ouya_1/EtgMultiplayerMod/<Version>/`，确认 `is_active == true` 且主页 `https://thunderstore.io/c/enter-the-gungeon/p/ouya_1/EtgMultiplayerMod/` 正常。
 
+## 2026-12-30 v0.419.7正式发行
+
+- 精准修复 2 项联机实机问题（提交 `01038caf5`）：在 `EtgMultiplayerItemSustainedTxns` 等待客机丢出的地雷/炸弹完整落地停稳后再向房主同步准确落点并补齐 `TIMED` 地雷本地视觉超时（切层/断开自动清理），在 `EtgMultiplayerPickups` 为隐藏中的客机掉落物副本设置 `PreventAbsorption`/`PreventFallingInPits` 并关闭 `DebrisObject` 更新防止水面或深坑房间（如蛇女 Boss 房）误销毁。兼容代保持 **419 / wire255**（与 `v0.419.0`～`v0.419.6` 底层互通，建议全员升级），tag `v0.419.7` 固定 `feac97d3e20d84dae1e3cf3d1265f277edf89689`。[发布说明（大白话版）](RELEASE-v0.419.7.md)。
+
+- Gitea Release `id=121`、GitHub Release `id=503962087`（脱敏提交 `6f86c9bd0`）、Thunderstore `ouya_1-EtgMultiplayerMod-0.419.7`（`is_active=true`；Thunderstore 包内 `CHANGELOG.md` 为 75,204 字符）三平台同步完成。
+
 ## 2026-12-30 v0.419.6正式发行
 
 - 精准修复 5 项联机实机问题（提交 `76c12bc88`）：提高客机液体捕获优先级并补齐光束末端铺液与冰冻协同同步（`EtgMultiplayerGunGoopIntent`）、Boss 静默开场结束后完整恢复本体及子部件受击碰撞与在场状态修复老鼠二阶段穿模（`EtgMultiplayerBossSilentIntro`）、为钻头挑战宝箱加入安全兜底并将子协程托管至当前地牢层防卡死（`EtgMultiplayerDrillParticipants`）、为客机飞刀护盾补齐敌方弹幕碰撞并忽略友方无害子弹（`EtgMultiplayerKnifeDamage`），以及阻止魅惑号角单独偷窃状态被误广播为全队共享偷窃（`EtgMultiplayerMasteryActiveItemHooks` / `EtgMultiplayerRoomDamageControlSummons`）。兼容代保持 **419 / wire255**（与 `v0.419.0`～`v0.419.5` 底层互通，建议全员升级），tag `v0.419.6` 固定 `942806661eaa7417e02ddb78a1377f81ef4bce20`。[发布说明（大白话版）](RELEASE-v0.419.6.md)。
