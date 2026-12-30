@@ -1231,18 +1231,43 @@ namespace EtgMultiplayer
             public static void Finalizer(SharkHitBinding __state) { currentSharkHit = __state; }
         }
 
+        private static void SanitizeMissingSecondaryDamageSource(ref string sourceName)
+        {
+            // ShadowPlayer has PlayerIDX = -1 (IsPrimaryPlayer == false), so vanilla
+            // Projectile.Owner setter stamps OwnerName = "secondaryplayer". When
+            // GameManager.Instance.SecondaryPlayer is null (online multiplayer),
+            // HealthHaver.ApplyDamageDirectional throws NRE on SecondaryPlayer.stats /
+            // SecondaryPlayer.OnDidDamage after reducing HP and before Die() and
+            // projectile destruction, freezing both enemy and projectile forever.
+            if ((sourceName == "secondaryplayer" || sourceName == "Player ID 1")
+                && (!GameManager.HasInstance || GameManager.Instance.SecondaryPlayer == null))
+            {
+                sourceName = "remoteplayer";
+            }
+        }
+
         public static bool NetworkDamagePrefix(HealthHaver __instance, float damage, Vector2 direction,
-            string sourceName, CoreDamageTypes damageTypes, DamageCategory damageCategory,
+            ref string sourceName, CoreDamageTypes damageTypes, DamageCategory damageCategory,
             bool ignoreInvulnerabilityFrames, PixelCollider hitPixelCollider, bool ignoreDamageCaps, ref object __state)
         {
-            if (Instance == null) return true;
+            if (Instance == null)
+            {
+                SanitizeMissingSecondaryDamageSource(ref sourceName);
+                return true;
+            }
             if (ShadowPlayerSuppressesDamage(__instance, sourceName)) return false;
             if (Instance.ShouldSuppressTrapDamageForRescue(__instance, sourceName, damageCategory)) return false;
-            if (Instance.BeforePlayerDamage(__instance, ref __state)) return true;
+            if (Instance.BeforePlayerDamage(__instance, ref __state))
+            {
+                SanitizeMissingSecondaryDamageSource(ref sourceName);
+                return true;
+            }
             int? nativeOwner = Instance.NativeCombatOwnerSlot();
-            return Instance.BeforeEnemyDamage(__instance, damage, direction, sourceName, damageTypes,
+            bool proceed = Instance.BeforeEnemyDamage(__instance, damage, direction, sourceName, damageTypes,
                 damageCategory, ignoreInvulnerabilityFrames, hitPixelCollider, ignoreDamageCaps,
                 0, ref __state, nativeOwner: nativeOwner, relayNativeOwner: nativeOwner == 0 && nativeCombatOwner.relayOnClient);
+            if (proceed) SanitizeMissingSecondaryDamageSource(ref sourceName);
+            return proceed;
         }
 
         public static void NetworkDamagePostfix(HealthHaver __instance, object __state)

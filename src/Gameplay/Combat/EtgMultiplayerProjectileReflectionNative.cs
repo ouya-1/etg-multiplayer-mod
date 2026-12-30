@@ -2191,6 +2191,10 @@ namespace EtgMultiplayer
             // client reported, byte for byte. This is the equality the two ends
             // are actually agreeing on.
             if (entry.applied.hash != resultHash) return false;
+            // Assigning a ShadowPlayer (PlayerIDX = -1) to projectile.Owner sets
+            // OwnerName = "secondaryplayer", which crashes HealthHaver.ApplyDamageDirectional
+            // when GameManager.Instance.SecondaryPlayer is null.
+            if (IsShadowPlayer(owner)) projectile.OwnerName = "remoteplayer";
             // An adopted reflection is a newer state than any world sample the
             // other ends already hold. Without stamping it, the published replica
             // keeps the sequence of the last local reflection -- or zero -- and

@@ -2987,6 +2987,13 @@ namespace EtgMultiplayer {
             "public static void Points(List<Vector2> __0)",
             "[HarmonyPriority(Priority.First + 100)]\n            public static void Points(List<Vector2> __0)",
             gunGoopFile+".pointsPrio"));
+        // Casey/shadow-owner reflected bullet NRE fix: NetworkDamagePrefix sanitizes ref string sourceName when SecondaryPlayer is null.
+        const string combatDamageFile="Gameplay/Combat/EtgMultiplayerCombat.cs";
+        referenceRoots[combatDamageFile]=Parse(combatDamageFile,ReplaceOnce(
+            referenceRoots[combatDamageFile].ToFullString(),
+            "public static bool NetworkDamagePrefix(HealthHaver __instance, float damage, Vector2 direction,\n            string sourceName,",
+            "public static bool NetworkDamagePrefix(HealthHaver __instance, float damage, Vector2 direction,\n            ref string sourceName,",
+            combatDamageFile+".networkDamagePrefixRefSourceName"));
         // #3513: predict the viewing player's first reward before the native draw.
         const string worldLoot="World/EtgMultiplayerWorldLoot.cs";
         const string rainbowPrefix=@"prefix: new HarmonyMethod(hooks, ""RainbowLootProcessingPrefix""));";
