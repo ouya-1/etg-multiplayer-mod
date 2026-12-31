@@ -41,6 +41,12 @@
   4. `POST https://thunderstore.io/api/experimental/submission/submit/`：提交 `{"author_name": "ouya_1", "communities": ["enter-the-gungeon"], "community_categories": {"enter-the-gungeon": ["mods", "misc", "ai-generated"]}, "has_nsfw_content": false, "upload_uuid": "<uuid>"}`（注意分类必须写在 `community_categories` 字典内，不要用全局旧字段 `categories`）。
 - **上传后复核**：查询 `GET https://thunderstore.io/api/experimental/package/ouya_1/EtgMultiplayerMod/<Version>/`，确认 `is_active == true` 且主页 `https://thunderstore.io/c/enter-the-gungeon/p/ouya_1/EtgMultiplayerMod/` 正常。
 
+## 2026-12-31 v0.420.0正式发行
+
+- 精准修复 5 项联机实机问题并升级兼容代至 **420 / wire255**（提交 `11ef1827b`）：在 `EtgMultiplayerShadowPlayer` 新增兼容模式无实体枪械时的 JK-47 换弹恐惧兜底逻辑；在 `EtgMultiplayerProjectileReflectionNative` / `EtgMultiplayerProjectileReflectionCallers` 清除新一轮房主原生弹反的旧归属并同步刷新 `Owner`/`Shooter`/碰撞掩码修复阿古尼姆多次弹反异常；在 `EtgMultiplayerGunGoopIntent` 支持 `GoopDefinitionModificationSynergyProcessor` 液体改写与可点燃协同同步；在 `EtgMultiplayerRatBossRooms` / `EtgMultiplayerRatBossRoomsWire` 新增 `FlagPhaseTwoEntered (16)` 在房主进入老鼠二阶段（或倒地）前锁定客机落坑并在进入后自动拉客机进房；在 `EtgMultiplayerDrillRooms` / `EtgMultiplayerBossRewardChest` 新增钻头中断恢复解锁逻辑并固定 Boss 奖励宝箱环境 ID。**不与 `v0.419.8` 及更早版本互通**，tag `v0.420.0` 固定 `04b92ff0d03ed5ff8508ca8f99724e5866cf5616`。[发布说明（大白话版）](RELEASE-v0.420.0.md)。
+
+- Gitea Release `id=125`、GitHub Release `id=504843495`（脱敏提交 `1f48c3d20`）、Thunderstore `ouya_1-EtgMultiplayerMod-0.420.0`（`is_active=true`；Thunderstore 包内 `CHANGELOG.md` 为 75,800 字符）三平台同步完成。
+
 ## 2026-12-30 v0.419.8正式发行
 
 - 精准修复 1 项严重战斗问题（提交 `d237aaf58`）：在 `EtgMultiplayerCombat` 与 `EtgMultiplayerProjectileReflectionNative` 为影子玩家归属的弹反命中清洗缺失的 `SecondaryPlayer` 攻击来源（`secondaryplayer` / `Player ID 1` → `remoteplayer`），避免 `HealthHaver.ApplyDamageDirectional` 在线上联机无本地二号玩家时抛空引用异常导致敌人与子弹永久卡死。兼容代保持 **419 / wire255**（与 `v0.419.0`～`v0.419.7` 底层互通，建议全员升级），tag `v0.419.8` 固定 `6b140d9e7e7f4c016c0cd5a48044964030724b48`。[发布说明（大白话版）](RELEASE-v0.419.8.md)。
