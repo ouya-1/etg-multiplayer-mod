@@ -41,6 +41,12 @@
   4. `POST https://thunderstore.io/api/experimental/submission/submit/`：提交 `{"author_name": "ouya_1", "communities": ["enter-the-gungeon"], "community_categories": {"enter-the-gungeon": ["mods", "misc", "ai-generated"]}, "has_nsfw_content": false, "upload_uuid": "<uuid>"}`（注意分类必须写在 `community_categories` 字典内，不要用全局旧字段 `categories`）。
 - **上传后复核**：查询 `GET https://thunderstore.io/api/experimental/package/ouya_1/EtgMultiplayerMod/<Version>/`，确认 `is_active == true` 且主页 `https://thunderstore.io/c/enter-the-gungeon/p/ouya_1/EtgMultiplayerMod/` 正常。
 
+## 2026-12-31 v0.421.0正式发行
+
+- 精准修复 5 项来自 `v0.420.0` 实机反馈的联机问题并升级兼容代至 **421 / wire255**（提交 `c80842fa5`）：在 `EtgMultiplayerPickups` 清除隐藏远程掉落副本的 `pendingGroundAlignment` 防止资源鼠偷取逻辑长期跳过；在 `EtgMultiplayerMasteryActiveItemHooks` / `EtgMultiplayerDecoySync` 新增 `ShopSetCapableOfBeingStolenFromPrefix` 并扩展局部键隔离防止商店偷窃权限串扰；在 `EtgMultiplayerMasteryTrapAndReplayHooks` / `EtgMultiplayerRoomDamageControlSummons` 新增 `TryReplayRadialSlowVisualTrapPrefix` 补齐客机三叉戟/范围减速圈地面特效；在 `EtgMultiplayerEnemyStatus` / `EtgMultiplayerEnemyStatusWire` 于 `EliteKindOffset` 新增 `FearVfxFlag = 0x80` 同步 JK-47 敌人恐惧特效；在 `EtgMultiplayerProjectileReflection*` 优化阿古尼姆多段弹反状态连续性。**不与 `v0.420.0` 及更早版本互通**，tag `v0.421.0` 固定 `fad9df11a7fd7b4e0b3fb2a4c72d35869fe8edee`。[发布说明（大白话版）](RELEASE-v0.421.0.md)。
+
+- Gitea Release `id=127`、GitHub Release `id=505360836`（脱敏提交 `5863a7888`）、Thunderstore `ouya_1-EtgMultiplayerMod-0.421.0`（`is_active=true`；Thunderstore 包内 `CHANGELOG.md` 为 75,592 字符）三平台同步完成。
+
 ## 2026-12-31 v0.420.0正式发行
 
 - 精准修复 5 项联机实机问题并升级兼容代至 **420 / wire255**（提交 `11ef1827b`）：在 `EtgMultiplayerShadowPlayer` 新增兼容模式无实体枪械时的 JK-47 换弹恐惧兜底逻辑；在 `EtgMultiplayerProjectileReflectionNative` / `EtgMultiplayerProjectileReflectionCallers` 清除新一轮房主原生弹反的旧归属并同步刷新 `Owner`/`Shooter`/碰撞掩码修复阿古尼姆多次弹反异常；在 `EtgMultiplayerGunGoopIntent` 支持 `GoopDefinitionModificationSynergyProcessor` 液体改写与可点燃协同同步；在 `EtgMultiplayerRatBossRooms` / `EtgMultiplayerRatBossRoomsWire` 新增 `FlagPhaseTwoEntered (16)` 在房主进入老鼠二阶段（或倒地）前锁定客机落坑并在进入后自动拉客机进房；在 `EtgMultiplayerDrillRooms` / `EtgMultiplayerBossRewardChest` 新增钻头中断恢复解锁逻辑并固定 Boss 奖励宝箱环境 ID。**不与 `v0.419.8` 及更早版本互通**，tag `v0.420.0` 固定 `04b92ff0d03ed5ff8508ca8f99724e5866cf5616`。[发布说明（大白话版）](RELEASE-v0.420.0.md)。

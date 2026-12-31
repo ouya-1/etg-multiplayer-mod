@@ -4,13 +4,13 @@
 
 ## 最新下载
 
-[v0.420.0 正式发布 · 2026-12-31](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/tag/v0.420.0)。兼容代升级至 **`420`**（因新增老鼠二阶段进房状态标记，**不与 `v0.419.8` 及更早版本互通**，请房主与队友一起升级至 `v0.420.0`；玩法内包字节 **`255`**；原生网络桥接保持 **ABI 5（`2026120301`）**，与 `0.388.5`～`0.419.8` 相同）。
+[v0.421.0 正式发布 · 2026-12-31](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/tag/v0.421.0)。兼容代升级至 **`421`**（因敌人状态同步字节新增恐惧特效标记位，**不与 `v0.420.0` 及更早版本互通**，请房主与队友一起升级至 `v0.421.0`；玩法内包字节 **`255`**；原生网络桥接保持 **ABI 5（`2026120301`）**，与 `0.388.5`～`0.420.0` 相同）。
 
-- **第一次安装**：下载[整包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.420.0/EtG-Multiplayer-v0.420.0-full-20261231.zip)，退出游戏后解压到含 `EtG.exe` 的目录。整包会覆盖 `doorstop_config.ini`，自定义过请先备份。
-- **已有 BepInEx**：下载[插件升级包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.420.0/EtG-Multiplayer-v0.420.0.zip)。退出游戏，把包里的 `EtgMultiplayerMod.dll` 和整个 `etgm_native/` 目录一并覆盖替换到 `BepInEx/plugins/`（从 `v0.388.4` 或更早版本升级切勿只换 DLL）。
-- **Thunderstore / r2modman**：下载[Thunderstore 标准包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.420.0/ouya_1-EtgMultiplayerMod-0.420.0.zip)（含 `256x256` 正式 Logo 与 `manifest.json`，已优化 `coop` / `co-op` 搜索关键词，支持插件子目录自动加载 Steam 原生桥接，已同步上架 Thunderstore）。
+- **第一次安装**：下载[整包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.421.0/EtG-Multiplayer-v0.421.0-full-20261231.zip)，退出游戏后解压到含 `EtG.exe` 的目录。整包会覆盖 `doorstop_config.ini`，自定义过请先备份。
+- **已有 BepInEx**：下载[插件升级包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.421.0/EtG-Multiplayer-v0.421.0.zip)。退出游戏，把包里的 `EtgMultiplayerMod.dll` 和整个 `etgm_native/` 目录一并覆盖替换到 `BepInEx/plugins/`（从 `v0.388.4` 或更早版本升级切勿只换 DLL）。
+- **Thunderstore / r2modman**：下载[Thunderstore 标准包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.421.0/ouya_1-EtgMultiplayerMod-0.421.0.zip)（含 `256x256` 正式 Logo 与 `manifest.json`，已优化 `coop` / `co-op` 搜索关键词，支持插件子目录自动加载 Steam 原生桥接，已同步上架 Thunderstore）。
 
-[本版大白话说明](docs/current/RELEASE-v0.420.0.md)：精准修复 5 项联机实机问题并升级兼容代至 `420`——修复客机 JK-47 换弹在兼容模式下恐惧敌人失效、修复阿古尼姆等 Boss 连续多次弹反子弹后的归属与碰撞异常、修复超级水枪等液体武器协同变质（可点燃/改写类型）不同步、修复老鼠一阶段打完后客机抢先跳坑导致二阶段机甲鼠卡死，以及修复清房触发收获日钻头中途异常中断导致卡房并固定 Boss 奖励宝箱编号。
+[本版大白话说明](docs/current/RELEASE-v0.421.0.md)：精准修复 5 项来自 `v0.420.0` 实机测试的联机问题并升级兼容代至 `421`——修复关闭掉落共享时客机隐藏掉落物无法触发资源鼠偷取、修复放假人或触发局部控场道具时商店偷窃状态串扰到另一名玩家、补齐客机视角三叉戟/范围减速圈地面特效、补齐客机视角 JK-47 敌人恐惧特效同步，以及优化阿古尼姆多次来回弹反炮弹的联机状态连续性。
 
 [v0.419.8 大白话说明](docs/current/RELEASE-v0.419.8.md)：精准修复 1 项严重战斗问题——修复队友弹反子弹击中敌人后偶发卡死、不掉血或子弹定在原地的问题（自动把缺失的“本地二号玩家”攻击来源改写为联机队友来源，确保伤害结算、敌人死亡与子弹销毁正常完成）。
 
