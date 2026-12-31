@@ -732,7 +732,8 @@ namespace EtgMultiplayer
         // v0.411.0: generic enemy impact 0x3C appends the actual gun projectile selector.
         // 416: Decoy cast flags at +32 and authoritative spawn/break actions with metadata at +36.
         // 417: the host replies to personal chest preview requests via environment kind 26.
-        public const int CompatibilityRevision = 419;
+        // 420: Rat boss room state adds FlagPhaseTwoEntered (16) to gate client pitfall and pull-down into Phase 2.
+        public const int CompatibilityRevision = 420;
         internal const int MaxPeers = 3;
         internal const int BasePacketSize = 24;
         public const int EnvelopeSize = 36;

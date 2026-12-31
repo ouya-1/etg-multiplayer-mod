@@ -21,6 +21,20 @@ namespace EtgMultiplayer
             public uint gunGoopSequence;
             public float nextGunBeam;
             public readonly List<Vector2> gunGoopPoints = new List<Vector2>(W.GunMaxPoints);
+            public readonly Dictionary<GoopDefinition, GoopDefinition> ignitableGoopDefs =
+                new Dictionary<GoopDefinition, GoopDefinition>();
+        }
+
+        private GoopDefinition GetIgnitableGoopDefinition(GoopDefinition source)
+        {
+            if (source == null || source.CanBeIgnited) return source;
+            GoopDefinition cached;
+            if (gunGoopIntent.ignitableGoopDefs.TryGetValue(source, out cached) && cached != null)
+                return cached;
+            cached = UnityEngine.Object.Instantiate<GoopDefinition>(source);
+            cached.CanBeIgnited = true;
+            gunGoopIntent.ignitableGoopDefs[source] = cached;
+            return cached;
         }
 
         private readonly GunGoopIntentState gunGoopIntent = new GunGoopIntentState();
@@ -134,7 +148,24 @@ namespace EtgMultiplayer
                 for (; module < 16; module++)
                 {
                     GoopModifier source = GunGoopTemplate(gun, module);
-                    if (source != null && source.goopDefinition == mod.goopDefinition) break;
+                    if (source == null) continue;
+                    if (source.goopDefinition == mod.goopDefinition) break;
+                    GoopDefinitionModificationSynergyProcessor[] procs =
+                        source.GetComponents<GoopDefinitionModificationSynergyProcessor>();
+                    bool matchedProc = false;
+                    for (int pi = 0; procs != null && pi < procs.Length; pi++)
+                    {
+                        GoopDefinitionModificationSynergyProcessor proc = procs[pi];
+                        if (proc == null || !owner.HasActiveBonusSynergy(proc.RequiredSynergy)) continue;
+                        if ((proc.ChangesGoopDefinition && proc.ChangedDefinition == mod.goopDefinition)
+                            || (proc.MakesGoopIgnitable && mod.goopDefinition != null && mod.goopDefinition.CanBeIgnited))
+                        {
+                            synergy = (ushort)proc.RequiredSynergy;
+                            matchedProc = true;
+                            break;
+                        }
+                    }
+                    if (matchedProc) break;
                 }
                 if (module == 16) return;
             }
@@ -175,15 +206,41 @@ namespace EtgMultiplayer
                 ? mod.GetComponent<ModifyBeamSynergyProcessor>() : null;
             bool freezeBeamGoop = beamSyn != null && beamSyn.AddsFreezeEffect
                 && sentSynergy == (ushort)beamSyn.SynergyToCheck && sentSynergy != 0;
+            GoopDefinitionModificationSynergyProcessor matchedGoopSyn = null;
+            if (mod != null && !mod.IsSynergyContingent && sentSynergy != 0)
+            {
+                GoopDefinitionModificationSynergyProcessor[] procs =
+                    mod.GetComponents<GoopDefinitionModificationSynergyProcessor>();
+                for (int pi = 0; procs != null && pi < procs.Length; pi++)
+                {
+                    if (procs[pi] != null && (ushort)procs[pi].RequiredSynergy == sentSynergy)
+                    {
+                        matchedGoopSyn = procs[pi];
+                        break;
+                    }
+                }
+            }
             bool synergyAllowed = mod != null && (mod.IsSynergyContingent
                 ? sentSynergy == (ushort)mod.RequiredSynergy
-                : (sentSynergy == 0 || freezeBeamGoop));
+                : (sentSynergy == 0 || freezeBeamGoop || matchedGoopSyn != null));
             if (mod == null || mod.goopDefinition == null
                 || !synergyAllowed
                 || (ignite && (id != 196 || d[22] != 0))
                 || (phase == W.GunCollision && !mod.SpawnGoopOnCollision)
                 || (phase == W.GunBeam && (!mod.SpawnGoopInFlight || !isBeamMod))
                 || (phase == W.GunLine && !beamEndLine && (!mod.SpawnGoopInFlight || isBeamMod))) return;
+            GoopDefinition effectiveDef = mod.goopDefinition;
+            DeadlyDeadlyGoopManager goopManager = mod.Manager;
+            if (matchedGoopSyn != null)
+            {
+                if (matchedGoopSyn.ChangesGoopDefinition && matchedGoopSyn.ChangedDefinition != null)
+                    effectiveDef = matchedGoopSyn.ChangedDefinition;
+                if (matchedGoopSyn.MakesGoopIgnitable && effectiveDef != null && !effectiveDef.CanBeIgnited)
+                    effectiveDef = GetIgnitableGoopDefinition(effectiveDef);
+                goopManager = effectiveDef != null
+                    ? DeadlyDeadlyGoopManager.GetGoopManagerForGoopType(effectiveDef) : null;
+            }
+            if (!ignite && goopManager == null) return;
             GunGoopWindow window = gunGoopWindows[slot];
             if (window.binding != peer.originBinding) window = new GunGoopWindow { binding = peer.originBinding };
             uint seq = W.ReadUInt32(d,16);
@@ -211,18 +268,18 @@ namespace EtgMultiplayer
                 if (ignite) DeadlyDeadlyGoopManager.IgniteGoopsLine(a, b, 2f);
                 else if (phase == W.GunLine)
                 {
-                    mod.Manager.AddGoopLine(a, b, beamEndLine ? mod.BeamEndRadius : mod.InFlightSpawnRadius);
-                    if (beamEndLine && freezeBeamGoop && mod.goopDefinition != null && mod.goopDefinition.CanBeFrozen)
+                    goopManager.AddGoopLine(a, b, beamEndLine ? mod.BeamEndRadius : mod.InFlightSpawnRadius);
+                    if (beamEndLine && freezeBeamGoop && effectiveDef != null && effectiveDef.CanBeFrozen)
                         DeadlyDeadlyGoopManager.FreezeGoopsLine(a, b, 1f);
                 }
-                else if (phase == W.GunCollision) mod.Manager.TimedAddGoopCircle(a, mod.CollisionSpawnRadius);
+                else if (phase == W.GunCollision) goopManager.TimedAddGoopCircle(a, mod.CollisionSpawnRadius);
                 else
                 {
-                    mod.Manager.AddGoopPoints(gunGoopIntent.gunGoopPoints, mod.InFlightSpawnRadius, center, 1.75f);
+                    goopManager.AddGoopPoints(gunGoopIntent.gunGoopPoints, mod.InFlightSpawnRadius, center, 1.75f);
                     if (id == 608)
                         for (int j = 1; j < gunGoopIntent.gunGoopPoints.Count; j++)
                             DeadlyDeadlyGoopManager.ElectrifyGoopsLine(gunGoopIntent.gunGoopPoints[j-1], gunGoopIntent.gunGoopPoints[j], 1f);
-                    if (freezeBeamGoop && mod.goopDefinition != null && mod.goopDefinition.CanBeFrozen)
+                    if (freezeBeamGoop && effectiveDef != null && effectiveDef.CanBeFrozen)
                         for (int j = 1; j < gunGoopIntent.gunGoopPoints.Count; j++)
                             DeadlyDeadlyGoopManager.FreezeGoopsLine(gunGoopIntent.gunGoopPoints[j-1], gunGoopIntent.gunGoopPoints[j], 1f);
                 }

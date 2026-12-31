@@ -55,6 +55,7 @@ namespace EtgMultiplayer
             }
             bool coop = (string)AccessTools.Field(typeof(Chest), "overrideOpenAnimName").GetValue(chest) == "coop_chest_open";
             bool locked = coop ? (bool)AccessTools.Field(typeof(Chest), "m_cachedLockedState").GetValue(chest) : chest.IsLocked;
+            FreezeEnvironmentId(EnvironmentChest, chest);
             int id = EnvironmentId(EnvironmentChest, chest);
             EnvironmentState state;
             if (!environmentState.environmentStates.TryGetValue(id, out state))
