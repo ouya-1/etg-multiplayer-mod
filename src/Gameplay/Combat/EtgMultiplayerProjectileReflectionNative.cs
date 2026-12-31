@@ -2831,15 +2831,20 @@ namespace EtgMultiplayer
                     currentSlashId = (int)nativeReflectionCaller.deferred.arguments[2];
                 }
                 if (clientId != 0u) projectilesState.remoteProjectiles.TryGetValue(clientId, out predState);
-                bool duplicatePredictedSlash = predState != null && predState.reflectionPrediction.Active
-                    && currentSlashId != 0 && predState.reflectionPrediction.PredictedSlashId == currentSlashId;
+                bool duplicatePredictedSlash = predState != null && currentSlashId != 0
+                    && ((predState.reflectionPrediction.Active
+                            && predState.reflectionPrediction.PredictedSlashId == currentSlashId)
+                        || predState.lastAttemptedReflectionSlashId == currentSlashId);
                 bool forwarded = false;
                 if (!duplicatePredictedSlash)
                 {
                     forwarded = projection == ClientReflectionProjection.Live
                         && ForwardClientReflectionRequest(p, newOwner, retarget, minimumSpeed, scale, damage, spread);
                     if (forwarded && predState != null)
+                    {
+                        if (currentSlashId != 0) predState.lastAttemptedReflectionSlashId = currentSlashId;
                         BeginClientReflectionPrediction(predState, p, newOwner, retarget, minimumSpeed, currentSlashId);
+                    }
                 }
                 if (projection == ClientReflectionProjection.Unavailable)
                 {

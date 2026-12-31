@@ -69,7 +69,7 @@ public class EnemyStatusLateTombstoneHarness {
     readonly FormState enemyFormState = new FormState();
     class EnemyStatusVfx {
         public readonly List<GameObject> objects = new List<GameObject>();
-        public GameObject stunVfx = null, debuffVfx = null;
+        public GameObject stunVfx = null, fearVfx = null, debuffVfx = null;
     }
     readonly Dictionary<int, EnemyStatusVfx> enemyStatusVfxByEntity = new Dictionary<int, EnemyStatusVfx>();
     void DropEnemyEliteMarker(int id) {}

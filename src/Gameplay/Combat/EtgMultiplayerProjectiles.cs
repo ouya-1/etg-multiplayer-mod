@@ -211,6 +211,7 @@ namespace EtgMultiplayer
             public float reflectionLeaseDemandUntil;
             public bool isTier0Reflectable;
             public ClientReflectionPredictionState reflectionPrediction;
+            public int lastAttemptedReflectionSlashId;
             public float lastPacket;
             // Review P1-06/P2-10: dangerous-projectile creation and terminal
             // latency are measured per replica, not inferred from a queue.
@@ -287,6 +288,7 @@ namespace EtgMultiplayer
                 reflectionLeaseDemandUntil = 0f;
                 isTier0Reflectable = false;
                 reflectionPrediction = default(ClientReflectionPredictionState);
+                lastAttemptedReflectionSlashId = 0;
                 lastPacket = 0f;
                 receivedAt = 0f;
                 createdAt = 0f;

@@ -1649,13 +1649,29 @@ namespace EtgMultiplayer
             float effectRadius,
             bool updatesForNewEnemies)
         {
+            return PackRadialSlowParams(inTime, holdTime, outTime, timeModifier, effectRadius, updatesForNewEnemies, false, false);
+        }
+
+        public static int PackRadialSlowParams(
+            float inTime,
+            float holdTime,
+            float outTime,
+            float timeModifier,
+            float effectRadius,
+            bool updatesForNewEnemies,
+            bool doesCirclePass,
+            bool doesSepia)
+        {
             int inIdx = ClampRoundToRange(inTime * 10f, 0, 31);
             int holdIdx = ClampRoundToRange(holdTime * 4f, 0, 63);
             int outIdx = ClampRoundToRange(outTime * 10f, 0, 31);
             int modIdx = ClampRoundToRange(timeModifier * 63f, 0, 63);
             int radIdx = ClampRoundToRange(effectRadius * 0.5f, 1, 63);
             int updBit = updatesForNewEnemies ? 1 : 0;
-            return inIdx | (holdIdx << 5) | (outIdx << 11) | (modIdx << 16) | (radIdx << 22) | (updBit << 28);
+            int circleBit = doesCirclePass ? 1 : 0;
+            int sepiaBit = doesSepia ? 1 : 0;
+            return inIdx | (holdIdx << 5) | (outIdx << 11) | (modIdx << 16) | (radIdx << 22)
+                | (updBit << 28) | (circleBit << 29) | (sepiaBit << 30);
         }
 
         public static bool TryUnpackRadialSlowParams(
@@ -1667,13 +1683,32 @@ namespace EtgMultiplayer
             out float effectRadius,
             out bool updatesForNewEnemies)
         {
+            bool doesCirclePass;
+            bool doesSepia;
+            return TryUnpackRadialSlowParams(packed, out inTime, out holdTime, out outTime,
+                out timeModifier, out effectRadius, out updatesForNewEnemies, out doesCirclePass, out doesSepia);
+        }
+
+        public static bool TryUnpackRadialSlowParams(
+            int packed,
+            out float inTime,
+            out float holdTime,
+            out float outTime,
+            out float timeModifier,
+            out float effectRadius,
+            out bool updatesForNewEnemies,
+            out bool doesCirclePass,
+            out bool doesSepia)
+        {
             inTime = 0f;
             holdTime = 0f;
             outTime = 0f;
             timeModifier = 0f;
             effectRadius = 0f;
             updatesForNewEnemies = false;
-            if (packed <= 0 || (packed & ~((1 << 29) - 1)) != 0) return false;
+            doesCirclePass = false;
+            doesSepia = false;
+            if (packed <= 0) return false;
             int radIdx = (packed >> 22) & 63;
             if (radIdx <= 0) return false;
             inTime = (packed & 31) * 0.1f;
@@ -1682,6 +1717,8 @@ namespace EtgMultiplayer
             timeModifier = ((packed >> 16) & 63) / 63f;
             effectRadius = radIdx * 2f;
             updatesForNewEnemies = ((packed >> 28) & 1) != 0;
+            doesCirclePass = ((packed >> 29) & 1) != 0;
+            doesSepia = ((packed >> 30) & 1) != 0;
             return true;
         }
 

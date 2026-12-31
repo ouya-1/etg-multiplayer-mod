@@ -774,6 +774,9 @@ namespace EtgMultiplayer
             if (entry.owner != Guid.Empty && entry.owner != participantId)
             {
                 AlignSharedPickup(entry);
+                // Remote-owned hidden copies disable DebrisObject below, so OnGrounded will never fire.
+                // Clear pendingGroundAlignment now so HostDriveHiddenDropRatTheft does not skip them forever.
+                entry.pendingGroundAlignment = false;
                 DetachPickupInteraction(entry.pickup);
                 if (entry.debris != null)
                 {
