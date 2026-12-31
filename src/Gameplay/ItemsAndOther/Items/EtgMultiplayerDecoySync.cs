@@ -493,6 +493,8 @@ namespace EtgMultiplayer
             proxy.transform.position = proxy.transform.position.Quantize(0.0625f);
 
             Decoy decoy = proxy.GetComponent<Decoy>();
+            if (decoy != null && ownerSlot != mySlot)
+                remoteOwnedDecoyInstanceIds.Add(decoy.GetInstanceID());
             SetDecoySpawningPlayer(decoy, ownerSlot);
             ApplyDecoyVariantSprite(decoy, variantFlags);
 
@@ -588,11 +590,14 @@ namespace EtgMultiplayer
             }
         }
 
+        private readonly HashSet<int> remoteOwnedDecoyInstanceIds = new HashSet<int>();
+
         private void ClearDecoyEntities()
         {
             foreach (KeyValuePair<int, GameObject> pair in clientDecoyProxyObjects)
                 if (pair.Value != null) UnityEngine.Object.Destroy(pair.Value);
             clientDecoyProxyObjects.Clear();
+            remoteOwnedDecoyInstanceIds.Clear();
             decoyEntitySync.Clear();
         }
     }

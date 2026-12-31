@@ -544,6 +544,8 @@ namespace EtgMultiplayer
                 tk2dBaseSprite.Anchor.MiddleCenter);
             obj.transform.position = obj.transform.position.Quantize(0.0625f);
             Decoy decoy = obj.GetComponent<Decoy>();
+            if (decoy != null && slot != 0)
+                __instance.remoteOwnedDecoyInstanceIds.Add(decoy.GetInstanceID());
             ApplyDecoyVariantSprite(decoy, variantFlags);
             __instance.RegisterAndBroadcastHostDecoy(obj, spawnPrefab.PickupObjectId, variantFlags, slot);
             __instance.SendEnvironmentAck(source, EnvironmentAckApplied, txn, id, 0f);

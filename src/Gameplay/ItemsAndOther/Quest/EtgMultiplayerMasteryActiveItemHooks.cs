@@ -48,6 +48,12 @@ namespace EtgMultiplayer
             {
                 harmony.Patch(shopStealableUpdate, postfix: new HarmonyMethod(hooks, "HostShopStealableSyncPostfix"));
             }
+            MethodInfo shopSetStealable = AccessTools.Method(typeof(BaseShopController), "SetCapableOfBeingStolenFrom",
+                new Type[] { typeof(bool), typeof(string), typeof(float?) });
+            if (shopSetStealable != null)
+            {
+                harmony.Patch(shopSetStealable, prefix: new HarmonyMethod(hooks, "ShopSetCapableOfBeingStolenFromPrefix"));
+            }
             harmony.Patch(AccessTools.Method(typeof(WandOfWonderItem), "CanBeUsed",
                 new[] { typeof(PlayerController) }), postfix: new HarmonyMethod(hooks, "ClientWandCanBeUsedPostfix"));
             harmony.Patch(AccessTools.Method(typeof(WandOfWonderItem), "DoEffect",
@@ -316,6 +322,29 @@ namespace EtgMultiplayer
             return EnvironmentId(EnvironmentTrap, shop);
         }
 
+        private static bool ShopSetCapableOfBeingStolenFromPrefix(BaseShopController __instance, bool __0, string __1)
+        {
+            if (!__0 || __1 != "Decoy" || __instance == null) return true;
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || plugin.remoteOwnedDecoyInstanceIds.Count == 0) return true;
+            RoomHandler shopRoom = __instance.GetAbsoluteParentRoom();
+            if (shopRoom == null) return true;
+            Decoy[] decoys = UnityEngine.Object.FindObjectsOfType<Decoy>();
+            if (decoys == null || decoys.Length == 0) return true;
+            bool sawRemoteInShop = false;
+            for (int i = 0; i < decoys.Length; i++)
+            {
+                Decoy d = decoys[i];
+                if (d == null || !d.gameObject.activeInHierarchy) continue;
+                RoomHandler decoyRoom = d.transform.position.GetAbsoluteRoom();
+                if (decoyRoom != shopRoom) continue;
+                if (!plugin.remoteOwnedDecoyInstanceIds.Contains(d.GetInstanceID()))
+                    return true;
+                sawRemoteInShop = true;
+            }
+            return !sawRemoteInShop;
+        }
+
         private static void PublishShopStealableUpdate(EtgMultiplayerPlugin plugin, BaseShopController shop)
         {
             if (plugin == null || plugin.IsClient || !plugin.hosting || !plugin.sessionStarted || shop == null) return;
@@ -341,7 +370,12 @@ namespace EtgMultiplayer
                         if (entry == null) continue;
                         System.Reflection.FieldInfo keyField = entry.GetType().GetField("key", bf);
                         string key = keyField != null ? keyField.GetValue(entry) as string : null;
-                        if (key != "RadialCharmItem")
+                        bool isLocalOnlyKey = key == "RadialCharmItem"
+                            || key == "RadialSlowItem"
+                            || key == "StunEnemiesInRoomItem"
+                            || key == "Decoy"
+                            || (!string.IsNullOrEmpty(key) && key.StartsWith("HostRadialSlowShop_", StringComparison.Ordinal));
+                        if (!isLocalOnlyKey)
                         {
                             hasSharedOverride = true;
                             break;

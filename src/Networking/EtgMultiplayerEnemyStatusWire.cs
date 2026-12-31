@@ -8,6 +8,8 @@ namespace EtgMultiplayer
         internal const int MaxReceiveRecords = 60;
         internal const int FlashColliderOffset = 12;
         internal const int EliteKindOffset = 16;
+        internal const byte EliteKindMask = 0x03;
+        internal const byte FearVfxFlag = 0x80;
 
         internal static bool Validate(PacketSlice data)
         {
@@ -18,7 +20,9 @@ namespace EtgMultiplayer
             for (int index = 0; index < data[6]; index++)
             {
                 int off = HeaderSize + index * RecordSize;
-                if (data.ReadInt32(off + FlashColliderOffset) < -1 || data[off + EliteKindOffset] > 2) return false;
+                if (data.ReadInt32(off + FlashColliderOffset) < -1
+                    || (data[off + EliteKindOffset] & ~FearVfxFlag) > 2)
+                    return false;
             }
             return true;
         }

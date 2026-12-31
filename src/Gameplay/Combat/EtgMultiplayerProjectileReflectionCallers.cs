@@ -1226,6 +1226,9 @@ namespace EtgMultiplayer
                     owner.AbortClientReflectionPrediction(state, "snapshot-superseded");
                     owner.TriggerClientReflectionRejectGrace();
                 }
+                // Authoritative reflection always governs player-collision allegiance even if a
+                // faster 0x30 world sample arrived first.
+                state.flags = (byte)((state.flags & ~2) | (observation.PlayerCollision ? 2 : 0));
                 if (!IsProjectileSampleNewer(state.sequence, snapshot.WorldSequence))
                 {
                     state.position = new Vector3(observation.X, observation.Y, observation.Z);
@@ -1274,24 +1277,27 @@ namespace EtgMultiplayer
                         projectile.LastVelocity = new Vector2(observation.LastVelocityX, observation.LastVelocityY);
                         projectile.AdditionalScaleMultiplier = observation.AdditionalScale;
                         body.Velocity = new Vector2(observation.VelocityX, observation.VelocityY);
-                        GameActor resolvedOwner;
-                        if (owner.TryResolveReflectionActor(observation.Owner, out resolvedOwner))
-                            projectile.Owner = resolvedOwner;
-                        else if (observation.Owner.Kind != ProjectileReflectionActorKind.Player
-                            && projectile.Owner is PlayerController)
-                            projectile.Owner = null;
-                        SpeculativeRigidbody resolvedShooter;
-                        if (owner.TryResolveReflectionShooter(observation.Shooter, out resolvedShooter))
-                            projectile.Shooter = resolvedShooter;
-                        else if (observation.Shooter.Kind != ProjectileReflectionActorKind.Player
-                            && projectile.Owner == null)
-                            projectile.Shooter = null;
-                        ApplyReplicaCollisionFlags(state, projectile, observation);
-                        projectile.UpdateCollisionMask();
                         state.reflectionMotionRestored = true;
                         owner.projectileReflectionReplicasState.reflectionReplicaMotionRestored++;
                     }
                     else owner.projectileReflectionReplicasState.reflectionReplicaMotionSkipped++;
+                    // Always restore Owner/Shooter and collision masks from the authoritative reflection
+                    // snapshot even when a newer 0x30 position packet arrived first; otherwise high-speed
+                    // multi-bounce shots (e.g. Agunim volley 3) leave Owner stuck as PlayerController.
+                    GameActor resolvedOwner;
+                    if (owner.TryResolveReflectionActor(observation.Owner, out resolvedOwner))
+                        projectile.Owner = resolvedOwner;
+                    else if (observation.Owner.Kind != ProjectileReflectionActorKind.Player
+                        && projectile.Owner is PlayerController)
+                        projectile.Owner = null;
+                    SpeculativeRigidbody resolvedShooter;
+                    if (owner.TryResolveReflectionShooter(observation.Shooter, out resolvedShooter))
+                        projectile.Shooter = resolvedShooter;
+                    else if (observation.Shooter.Kind != ProjectileReflectionActorKind.Player
+                        && projectile.Owner == null)
+                        projectile.Shooter = null;
+                    ApplyReplicaCollisionFlags(state, projectile, observation);
+                    projectile.UpdateCollisionMask();
                     state.reflectionComponentsRestored = ProjectileReflectionAgunimNative.TryRestoreStopped(projectile, agunim);
                     if (state.reflectionComponentsRestored) owner.reflectionReplicaComponentsRestored++;
                     else

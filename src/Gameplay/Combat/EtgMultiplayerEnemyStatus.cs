@@ -243,6 +243,33 @@ namespace EtgMultiplayer
 
         private static readonly FieldInfo IndependentDamageFlashersField =
             AccessTools.Field(typeof(HealthHaver), "m_independentDamageFlashers");
+        private static readonly FieldInfo MovementIsFleeingField =
+            AccessTools.Field(typeof(MovementBehaviorBase), "m_isFleeing");
+        private static readonly FieldInfo MovementExtantFearVfxField =
+            AccessTools.Field(typeof(MovementBehaviorBase), "m_extantFearVFX");
+
+        private static bool HasAuthoritativeEnemyFearVfx(AIActor actor)
+        {
+            if (actor == null || actor.behaviorSpeculator == null) return false;
+            List<MovementBehaviorBase> behaviors = actor.behaviorSpeculator.MovementBehaviors;
+            if (behaviors != null)
+            {
+                for (int i = 0; i < behaviors.Count; i++)
+                {
+                    MovementBehaviorBase mb = behaviors[i];
+                    if (mb == null) continue;
+                    try
+                    {
+                        if (MovementIsFleeingField != null && (bool)MovementIsFleeingField.GetValue(mb))
+                            return true;
+                        if (MovementExtantFearVfxField != null && MovementExtantFearVfxField.GetValue(mb) != null)
+                            return true;
+                    }
+                    catch (Exception) { }
+                }
+            }
+            return false;
+        }
 
         private sealed class EnemyStatusSample
         {
@@ -557,9 +584,23 @@ namespace EtgMultiplayer
                     if (!enemyStates.TryGetValue(pair.Key, out state) || state.actor == null) continue;
                     AIActor actor = state.actor;
                     GameObject stunVfx = pair.Value.stunVfx;
-                    if (stunVfx != null)
+                    if (stunVfx != null && actor.sprite != null)
                         stunVfx.transform.position = actor.sprite.WorldTopCenter
                             .ToVector3ZUp(stunVfx.transform.position.z);
+                    tk2dSpriteAnimator fearVfx = pair.Value.fearVfx;
+                    if (fearVfx != null)
+                    {
+                        if (actor.sprite != null)
+                            fearVfx.transform.position = actor.sprite.WorldTopCenter
+                                .ToVector3ZUp(fearVfx.transform.position.z);
+                        if (!fearVfx.Playing && !fearVfx.IsPlaying("fear_face_vfx"))
+                        {
+                            fearVfx.transform.parent = null;
+                            SpawnManager.Despawn(fearVfx.gameObject);
+                            pair.Value.fearVfx = null;
+                            enemyStatusState.VfxRemoved++;
+                        }
+                    }
                     bool positionedOverheadVfx = false;
                     tk2dBaseSprite debuffVfx = pair.Value.debuffVfx;
                     if (debuffVfx != null)
@@ -631,12 +672,15 @@ namespace EtgMultiplayer
                     ReadEnemyStatus(actor, out flags, out tint);
                     byte eliteKind = GetAuthoritativeEnemyEliteKind(actor);
                     SyncEnemyEliteMarker(kv.Key, actor, eliteKind);
-                    if (flags != 0) sawStatus = true;
+                    byte eliteAndFear = HasAuthoritativeEnemyFearVfx(actor)
+                        ? (byte)(eliteKind | EnemyStatusWire.FearVfxFlag)
+                        : eliteKind;
+                    if (flags != 0 || (eliteAndFear & EnemyStatusWire.FearVfxFlag) != 0) sawStatus = true;
                     int flashCollider;
                     byte flashSeq = FlashSeqOf(kv.Key, out flashCollider);
                     EnemyStatusSample last;
                     bool changed = !enemyStatusState.LastSent.TryGetValue(kv.Key, out last)
-                        || last.eliteKind != eliteKind
+                        || last.eliteKind != eliteAndFear
                         || last.flashSeq != flashSeq
                         || last.flashCollider != flashCollider
                         || last.flags != flags
@@ -654,7 +698,7 @@ namespace EtgMultiplayer
                             + "," + tint.b.ToString("F2") + "," + tint.a.ToString("F2"));
                     }
                     EnemyStatusSample sample = last ?? new EnemyStatusSample();
-                    sample.eliteKind = eliteKind;
+                    sample.eliteKind = eliteAndFear;
                     sample.flags = flags;
                     sample.tint = tint;
                     sample.flashSeq = flashSeq;
@@ -674,7 +718,7 @@ namespace EtgMultiplayer
                     if (++enemyStatusState.Sequence == 0) enemyStatusState.Sequence++;
                     ProjectileWire.WriteUInt32(packet, off + 8, enemyStatusState.Sequence);
                     ProjectileWire.WriteUInt32(packet, off + EnemyStatusWire.FlashColliderOffset, unchecked((uint)flashCollider));
-                    packet[off + EnemyStatusWire.EliteKindOffset] = eliteKind;
+                    packet[off + EnemyStatusWire.EliteKindOffset] = eliteAndFear;
                     count++;
                 }
                 catch (Exception error)
@@ -990,7 +1034,9 @@ namespace EtgMultiplayer
         // 镜像只同步标识、覆盖色与 VFX，不跑 effect。
         private void ApplyEnemyStatusToActor(int id, AIActor actor, byte flags, Color tint, byte eliteKind)
         {
-            SyncEnemyEliteMarker(id, actor, eliteKind);
+            byte pureEliteKind = (byte)(eliteKind & EnemyStatusWire.EliteKindMask);
+            bool fearVfx = (eliteKind & EnemyStatusWire.FearVfxFlag) != 0;
+            SyncEnemyEliteMarker(id, actor, pureEliteKind);
             // 与 `StatusIdentifiers` 一一对应（Revision 65 起 5 项：四个原生标识符 + 合成 key）。
             for (int b = 0; b < StatusIdentifiers.Length; b++)
             {
@@ -1044,7 +1090,7 @@ namespace EtgMultiplayer
             // 三个客户端 `missing=[VFX_Poison_Status,...]`）。这里按原生 `GameActor.ApplyEffect`
             // 的同一串调用补一份**纯表现**的：位置/高度/挂到身体精灵上照做，不登记 effect、
             // 不跑 tick、不产生任何伤害或抗性。
-            SyncEnemyStatusVfx(id, actor, flags);
+            SyncEnemyStatusVfx(id, actor, flags, fearVfx);
         }
 
         // 这一具镜像身上"状态 VFX"的登记表：实体没了/状态清了就要销毁，不能让它们留在场景里。
@@ -1053,6 +1099,7 @@ namespace EtgMultiplayer
             public readonly List<string> identifiers = new List<string>();
             public readonly List<GameObject> objects = new List<GameObject>();
             public GameObject stunVfx;
+            public tk2dSpriteAnimator fearVfx;
             public tk2dBaseSprite debuffVfx;
             public bool redFire, greenFire;
             // 燃烧中持续爆发的两个计数器（原生 `GameActorFireEffect.EffectTick` 的同一套速率）。
@@ -1123,7 +1170,7 @@ namespace EtgMultiplayer
             return found;
         }
 
-        private void SyncEnemyStatusVfx(int id, AIActor actor, byte flags)
+        private void SyncEnemyStatusVfx(int id, AIActor actor, byte flags, bool fearVfx)
         {
             if (actor == null) return;
             // 只有四个**原生**标识符有配对的 `OverheadVFX`（`GameActorEffect` 预制体）；
@@ -1134,7 +1181,7 @@ namespace EtgMultiplayer
             EnemyStatusVfx entry;
             if (!enemyStatusVfxByEntity.TryGetValue(id, out entry))
             {
-                if (flags == 0 || flags == StatusOtherTintBit) return;
+                if (!fearVfx && (flags == 0 || flags == StatusOtherTintBit)) return;
                 entry = new EnemyStatusVfx();
                 enemyStatusVfxByEntity[id] = entry;
             }
@@ -1151,6 +1198,42 @@ namespace EtgMultiplayer
                 SpawnManager.Despawn(entry.stunVfx);
                 entry.stunVfx = null;
                 enemyStatusState.VfxRemoved++;
+            }
+            if (fearVfx && entry.fearVfx == null)
+            {
+                GameObject fearPrefab = ResourceCache.Acquire("Global VFX/VFX_Fear") as GameObject;
+                if (fearPrefab != null && actor.sprite != null)
+                {
+                    GameObject fearObj = actor.PlayEffectOnActor(fearPrefab,
+                        (actor.sprite.WorldTopCenter - actor.CenterPosition).WithX(0f),
+                        attached: true, alreadyMiddleCenter: true);
+                    if (fearObj != null)
+                    {
+                        entry.fearVfx = fearObj.GetComponent<tk2dSpriteAnimator>();
+                        if (entry.fearVfx != null && !entry.fearVfx.IsPlaying("fear_face_vfx"))
+                            entry.fearVfx.Play("fear_face_vfx");
+                        enemyStatusState.VfxSpawned++;
+                    }
+                }
+            }
+            else if (fearVfx && entry.fearVfx != null)
+            {
+                if (!entry.fearVfx.IsPlaying("fear_face_vfx"))
+                    entry.fearVfx.Play("fear_face_vfx");
+            }
+            else if (!fearVfx && entry.fearVfx != null)
+            {
+                if (entry.fearVfx.IsPlaying("fear_face_vfx"))
+                {
+                    entry.fearVfx.Play("fear_face_vfx_out");
+                }
+                else if (!entry.fearVfx.Playing)
+                {
+                    entry.fearVfx.transform.parent = null;
+                    SpawnManager.Despawn(entry.fearVfx.gameObject);
+                    entry.fearVfx = null;
+                    enemyStatusState.VfxRemoved++;
+                }
             }
             entry.redFire = (flags & EnemyDeathProfiles.StatusBurning) != 0;
             entry.greenFire = (flags & StatusGreenFireBit) != 0;
@@ -1395,6 +1478,12 @@ namespace EtgMultiplayer
             {
                 entry.stunVfx.transform.parent = null;
                 SpawnManager.Despawn(entry.stunVfx);
+                enemyStatusState.VfxRemoved++;
+            }
+            if (entry.fearVfx != null)
+            {
+                entry.fearVfx.transform.parent = null;
+                SpawnManager.Despawn(entry.fearVfx.gameObject);
                 enemyStatusState.VfxRemoved++;
             }
             if (entry.debuffVfx != null)

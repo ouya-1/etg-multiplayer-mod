@@ -683,7 +683,6 @@ namespace EtgMultiplayer
             string stealKey)
         {
             if (target == null) yield break;
-            target.SetCapableOfBeingStolenFrom(true, stealKey);
             try
             {
                 float elapsed = 0f;
@@ -711,7 +710,6 @@ namespace EtgMultiplayer
             finally
             {
                 if (shopkeep != null) shopkeep.FpsScale = 1f;
-                if (target != null) target.SetCapableOfBeingStolenFrom(false, stealKey);
             }
         }
 
@@ -768,17 +766,6 @@ namespace EtgMultiplayer
                         room.area.basePosition.ToVector3() + room.area.dimensions.ToVector3(),
                         Vector3.up / 3f, 180f, 0f, 0.125f, duration, Color.yellow,
                         GlobalSparksDoer.SparksType.FLOATY_CHAFF);
-                }
-                if (allowSteal && StaticReferenceManager.AllShops != null)
-                {
-                    List<BaseShopController> shops = StaticReferenceManager.AllShops;
-                    for (int j = 0; j < shops.Count; j++)
-                    {
-                        if (shops[j] != null && shops[j].GetAbsoluteParentRoom() == room)
-                        {
-                            shops[j].SetCapableOfBeingStolenFrom(true, "StunEnemiesInRoomItem", duration);
-                        }
-                    }
                 }
             }
             __instance.SendEnvironmentAck(source, EnvironmentAckApplied, txn, id, 0f);
@@ -1914,10 +1901,114 @@ namespace EtgMultiplayer
             return false;
         }
 
+        private static readonly MethodInfo RadialSlowProcessCirclePassMethod =
+            AccessTools.Method(typeof(RadialSlowInterface), "ProcessCirclePass", new Type[] { typeof(Vector2) });
+        private static readonly MethodInfo RadialSlowProcessEnsepiaMethod =
+            AccessTools.Method(typeof(RadialSlowInterface), "ProcessEnsepia", Type.EmptyTypes);
+        private uint radialSlowVisualRevision;
+        private Vector2 lastLocalRadialSlowVisualPos;
+        private float lastLocalRadialSlowVisualAt = -10f;
+
+        private void PublishRadialSlowVisualTrap(int packed, Vector2 center)
+        {
+            if (IsClient || !hosting || !sessionStarted || packed <= 0 || !IsFinite(center.x) || !IsFinite(center.y))
+                return;
+            radialSlowVisualRevision++;
+            if (radialSlowVisualRevision == 0) radialSlowVisualRevision = 1;
+            EnvironmentState state = new EnvironmentState
+            {
+                id = packed,
+                kind = EnvironmentTrap,
+                position = center,
+                switchDirection = RadialSlowInterfaceTrapAction,
+                revision = radialSlowVisualRevision
+            };
+            PublishEnvironmentState(state, EnvironmentTriggered, RadialSlowInterfaceTrapAction);
+        }
+
+        private void PlayRadialSlowVisualEffects(Vector2 center, float inTime, float holdTime, float outTime,
+            float radius, bool doesCirclePass, bool doesSepia)
+        {
+            if ((!doesCirclePass && !doesSepia) || !Pixelator.HasInstance || Pixelator.Instance == null)
+                return;
+            PlayerController primary = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
+            if (primary == null || ((Vector2)primary.CenterPosition - center).sqrMagnitude > 4096f)
+                return;
+            RadialSlowInterface visual = new RadialSlowInterface
+            {
+                RadialSlowInTime = inTime,
+                RadialSlowHoldTime = holdTime,
+                RadialSlowOutTime = outTime,
+                EffectRadius = radius,
+                DoesCirclePass = doesCirclePass,
+                DoesSepia = doesSepia
+            };
+            if (doesCirclePass && RadialSlowProcessCirclePassMethod != null)
+            {
+                System.Collections.IEnumerator circleRoutine =
+                    RadialSlowProcessCirclePassMethod.Invoke(visual, new object[] { center }) as System.Collections.IEnumerator;
+                if (circleRoutine != null) Pixelator.Instance.StartCoroutine(circleRoutine);
+            }
+            if (doesSepia && RadialSlowProcessEnsepiaMethod != null)
+            {
+                System.Collections.IEnumerator sepiaRoutine =
+                    RadialSlowProcessEnsepiaMethod.Invoke(visual, null) as System.Collections.IEnumerator;
+                if (sepiaRoutine != null) Pixelator.Instance.StartCoroutine(sepiaRoutine);
+            }
+        }
+
+        private static bool TryReplayRadialSlowVisualTrapPrefix(EtgMultiplayerPlugin __instance, byte[] packet, ref bool __result)
+        {
+            if (__instance == null || !__instance.IsClient || !__instance.sessionStarted
+                || packet == null || packet.Length < EnvironmentPacketSize
+                || packet[24] != EnvironmentTriggered || packet[25] != EnvironmentTrap
+                || packet[EnvironmentFlipDirectionOffset] != RadialSlowInterfaceTrapAction)
+            {
+                return true;
+            }
+            int packed = BitConverter.ToInt32(packet, 8);
+            Vector2 position = new Vector2(BitConverter.ToSingle(packet, 16), BitConverter.ToSingle(packet, 20));
+            float inTime, holdTime, outTime, timeModifier, radius;
+            bool updatesForNewEnemies, doesCirclePass, doesSepia;
+            if (IsFinite(position.x) && IsFinite(position.y)
+                && MasteryHiddenFloorRules.TryUnpackRadialSlowParams(packed, out inTime, out holdTime, out outTime,
+                    out timeModifier, out radius, out updatesForNewEnemies, out doesCirclePass, out doesSepia)
+                && (doesCirclePass || doesSepia))
+            {
+                bool isLocalEcho = Time.unscaledTime - __instance.lastLocalRadialSlowVisualAt <= 0.5f
+                    && (position - __instance.lastLocalRadialSlowVisualPos).sqrMagnitude <= 4f;
+                if (!isLocalEcho)
+                {
+                    __instance.PlayRadialSlowVisualEffects(position, inTime, holdTime, outTime,
+                        radius, doesCirclePass, doesSepia);
+                }
+            }
+            __result = true;
+            return false;
+        }
+
         private static void ClientRadialSlowInterfacePostfix(RadialSlowInterface __instance, Vector2 __0, RoomHandler __1)
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || __instance == null || !IsFinite(__0.x) || !IsFinite(__0.y)) return;
+            int packed = MasteryHiddenFloorRules.PackRadialSlowParams(
+                __instance.RadialSlowInTime,
+                __instance.RadialSlowHoldTime,
+                __instance.RadialSlowOutTime,
+                __instance.RadialSlowTimeModifier,
+                __instance.EffectRadius,
+                __instance.UpdatesForNewEnemies,
+                __instance.DoesCirclePass,
+                __instance.DoesSepia);
+            if (!plugin.IsClient)
+            {
+                if (plugin.hosting && plugin.sessionStarted && !plugin.environmentState.replayingTrap
+                    && (__instance.DoesCirclePass || __instance.DoesSepia))
+                {
+                    plugin.PublishRadialSlowVisualTrap(packed, __0);
+                }
+                return;
+            }
             PlayerController primary = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
             bool withinRange = primary != null
                 && (primary.CurrentRoom == __1
@@ -1927,13 +2018,11 @@ namespace EtgMultiplayer
             {
                 return;
             }
-            int packed = MasteryHiddenFloorRules.PackRadialSlowParams(
-                __instance.RadialSlowInTime,
-                __instance.RadialSlowHoldTime,
-                __instance.RadialSlowOutTime,
-                __instance.RadialSlowTimeModifier,
-                __instance.EffectRadius,
-                __instance.UpdatesForNewEnemies);
+            if (__instance.DoesCirclePass || __instance.DoesSepia)
+            {
+                plugin.lastLocalRadialSlowVisualPos = __0;
+                plugin.lastLocalRadialSlowVisualAt = Time.unscaledTime;
+            }
             plugin.SendCustomEnvironmentTrapRequest(packed, __0, RadialSlowInterfaceTrapAction);
         }
 
@@ -2019,8 +2108,11 @@ namespace EtgMultiplayer
             float timeModifier;
             float radius;
             bool updatesForNewEnemies;
+            bool doesCirclePass;
+            bool doesSepia;
             if (!MasteryHiddenFloorRules.TryUnpackRadialSlowParams(
-                id, out inTime, out holdTime, out outTime, out timeModifier, out radius, out updatesForNewEnemies))
+                id, out inTime, out holdTime, out outTime, out timeModifier, out radius,
+                out updatesForNewEnemies, out doesCirclePass, out doesSepia))
             {
                 __instance.SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
                 return false;
@@ -2050,6 +2142,12 @@ namespace EtgMultiplayer
                     __instance.StartCoroutine(__instance.HostRadialSlowNewEnemiesRoutine(
                         room, position, radius, inTime, holdTime, outTime, timeModifier));
                 }
+            }
+            if (doesCirclePass || doesSepia)
+            {
+                __instance.PlayRadialSlowVisualEffects(position, inTime, holdTime, outTime,
+                    radius, doesCirclePass, doesSepia);
+                __instance.PublishRadialSlowVisualTrap(id, position);
             }
             __instance.SendEnvironmentAck(source, EnvironmentAckApplied, txn, id, 0f);
             return false;
