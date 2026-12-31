@@ -4,13 +4,13 @@
 
 ## 最新下载
 
-[v0.421.0 正式发布 · 2026-12-31](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/tag/v0.421.0)。兼容代升级至 **`421`**（因敌人状态同步字节新增恐惧特效标记位，**不与 `v0.420.0` 及更早版本互通**，请房主与队友一起升级至 `v0.421.0`；玩法内包字节 **`255`**；原生网络桥接保持 **ABI 5（`2026120301`）**，与 `0.388.5`～`0.420.0` 相同）。
+[v0.421.1 正式发布 · 2026-12-31](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/tag/v0.421.1)。兼容代保持 **`421`**（与 `v0.421.0` 底层互通，建议房主与队友一起升级以使用房主模组列表功能；**不与 `v0.420.0` 及更早版本互通**；玩法内包字节 **`255`**；原生网络桥接保持 **ABI 5（`2026120301`）**，与 `0.388.5`～`0.421.0` 相同）。
 
-- **第一次安装**：下载[整包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.421.0/EtG-Multiplayer-v0.421.0-full-20261231.zip)，退出游戏后解压到含 `EtG.exe` 的目录。整包会覆盖 `doorstop_config.ini`，自定义过请先备份。
-- **已有 BepInEx**：下载[插件升级包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.421.0/EtG-Multiplayer-v0.421.0.zip)。退出游戏，把包里的 `EtgMultiplayerMod.dll` 和整个 `etgm_native/` 目录一并覆盖替换到 `BepInEx/plugins/`（从 `v0.388.4` 或更早版本升级切勿只换 DLL）。
-- **Thunderstore / r2modman**：下载[Thunderstore 标准包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.421.0/ouya_1-EtgMultiplayerMod-0.421.0.zip)（含 `256x256` 正式 Logo 与 `manifest.json`，已优化 `coop` / `co-op` 搜索关键词，支持插件子目录自动加载 Steam 原生桥接，已同步上架 Thunderstore）。
+- **第一次安装**：下载[整包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.421.1/EtG-Multiplayer-v0.421.1-full-20261231.zip)，退出游戏后解压到含 `EtG.exe` 的目录。整包会覆盖 `doorstop_config.ini`，自定义过请先备份。
+- **已有 BepInEx**：下载[插件升级包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.421.1/EtG-Multiplayer-v0.421.1.zip)。退出游戏，把包里的 `EtgMultiplayerMod.dll` 和整个 `etgm_native/` 目录一并覆盖替换到 `BepInEx/plugins/`（从 `v0.388.4` 或更早版本升级切勿只换 DLL）。
+- **Thunderstore / r2modman**：下载[Thunderstore 标准包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.421.1/ouya_1-EtgMultiplayerMod-0.421.1.zip)（含 `256x256` 正式 Logo 与 `manifest.json`，已优化 `coop` / `co-op` 搜索关键词，支持插件子目录自动加载 Steam 原生桥接，已同步上架 Thunderstore）。
 
-[本版大白话说明](docs/current/RELEASE-v0.421.0.md)：精准修复 5 项来自 `v0.420.0` 实机测试的联机问题并升级兼容代至 `421`——修复关闭掉落共享时客机隐藏掉落物无法触发资源鼠偷取、修复放假人或触发局部控场道具时商店偷窃状态串扰到另一名玩家、补齐客机视角三叉戟/范围减速圈地面特效、补齐客机视角 JK-47 敌人恐惧特效同步，以及优化阿古尼姆多次来回弹反炮弹的联机状态连续性。
+[本版大白话说明](docs/current/RELEASE-v0.421.1.md)：房间浏览器新增「房主模组列表」与自动差异对比功能——房主创建 Steam 房间时自动上报本机已安装的第三方模组清单；大厅房间详情直接显示模组匹配摘要，点击「查看 Mod 列表」弹窗可逐条查看缺失/版本不符/已匹配/本机多出状态，支持一键复制缺失清单及直达 Thunderstore 页面。
 
 [v0.419.8 大白话说明](docs/current/RELEASE-v0.419.8.md)：精准修复 1 项严重战斗问题——修复队友弹反子弹击中敌人后偶发卡死、不掉血或子弹定在原地的问题（自动把缺失的“本地二号玩家”攻击来源改写为联机队友来源，确保伤害结算、敌人死亡与子弹销毁正常完成）。
 

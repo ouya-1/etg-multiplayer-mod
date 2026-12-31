@@ -41,6 +41,12 @@
   4. `POST https://thunderstore.io/api/experimental/submission/submit/`：提交 `{"author_name": "ouya_1", "communities": ["enter-the-gungeon"], "community_categories": {"enter-the-gungeon": ["mods", "misc", "ai-generated"]}, "has_nsfw_content": false, "upload_uuid": "<uuid>"}`（注意分类必须写在 `community_categories` 字典内，不要用全局旧字段 `categories`）。
 - **上传后复核**：查询 `GET https://thunderstore.io/api/experimental/package/ouya_1/EtgMultiplayerMod/<Version>/`，确认 `is_active == true` 且主页 `https://thunderstore.io/c/enter-the-gungeon/p/ouya_1/EtgMultiplayerMod/` 正常。
 
+## 2026-12-31 v0.421.1正式发行
+
+- 房间浏览器新增「房主模组列表」与差异对比弹窗（Phase 1，提交 `507d844f5`），兼容代保持 **421 / wire255**：新增 `SteamModManifest` 与 `EtgMultiplayerLocalModInventory` 自动扫描并分片上报房主第三方模组清单至 Steam Lobby 元数据；在 `EtgMultiplayerBrowserUi` / `EtgMultiplayerMenu` 新增房间详情模组摘要与「查看 Mod 列表」分页弹窗，支持 `[缺失]`/`[版本不符]`/`[已匹配]`/`[本机多出]` 差异对比、单项复制、一键复制缺失清单及 Thunderstore 页面直达。与 `v0.421.0` 底层互通（旧版房主自动提示未上报模组列表），**不与 `v0.420.0` 及更早版本互通**，tag `v0.421.1` 固定 `09769632d29a5a5a063c46fc079915188377b521`。[发布说明（大白话版）](RELEASE-v0.421.1.md)。
+
+- Gitea Release `id=128`、GitHub Release `id=505419810`（脱敏提交 `6e193156d`）、Thunderstore `ouya_1-EtgMultiplayerMod-0.421.1`（`is_active=true`；Thunderstore 包内 `CHANGELOG.md` 为 75,834 字符）三平台同步完成。
+
 ## 2026-12-31 v0.421.0正式发行
 
 - 精准修复 5 项来自 `v0.420.0` 实机反馈的联机问题并升级兼容代至 **421 / wire255**（提交 `c80842fa5`）：在 `EtgMultiplayerPickups` 清除隐藏远程掉落副本的 `pendingGroundAlignment` 防止资源鼠偷取逻辑长期跳过；在 `EtgMultiplayerMasteryActiveItemHooks` / `EtgMultiplayerDecoySync` 新增 `ShopSetCapableOfBeingStolenFromPrefix` 并扩展局部键隔离防止商店偷窃权限串扰；在 `EtgMultiplayerMasteryTrapAndReplayHooks` / `EtgMultiplayerRoomDamageControlSummons` 新增 `TryReplayRadialSlowVisualTrapPrefix` 补齐客机三叉戟/范围减速圈地面特效；在 `EtgMultiplayerEnemyStatus` / `EtgMultiplayerEnemyStatusWire` 于 `EliteKindOffset` 新增 `FearVfxFlag = 0x80` 同步 JK-47 敌人恐惧特效；在 `EtgMultiplayerProjectileReflection*` 优化阿古尼姆多段弹反状态连续性。**不与 `v0.420.0` 及更早版本互通**，tag `v0.421.0` 固定 `fad9df11a7fd7b4e0b3fb2a4c72d35869fe8edee`。[发布说明（大白话版）](RELEASE-v0.421.0.md)。
