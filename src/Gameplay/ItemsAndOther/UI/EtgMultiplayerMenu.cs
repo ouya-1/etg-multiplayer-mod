@@ -1235,7 +1235,7 @@ namespace EtgMultiplayer
                         browserControls.Distance,
                         networkSteamRoomRows[0], networkSteamRoomRows[1], networkSteamRoomRows[2],
                         networkSteamRoomRows[3], networkSteamRoomRows[4], browserControls.Previous, browserControls.Next,
-                        networkSteamBrowseButton, browserJoin, networkSteamCreateButton, networkBackButton }
+                        networkSteamBrowseButton, browserControls.Mods, browserJoin, networkSteamCreateButton, networkBackButton }
                 : steam
                     ? new List<dfControl> { networkSteamHostButton, networkSteamJoinButton,
                         networkSteamBrowseButton, networkBackButton }
@@ -1619,6 +1619,7 @@ namespace EtgMultiplayer
 
         private void CloseNativeNetworkMenu(bool restore)
         {
+            CloseBrowserModsDialog(false);
             CancelSteamDirectory();
             if (networkMenu != null)
             {
@@ -1676,6 +1677,11 @@ namespace EtgMultiplayer
                 && BraveInput.PlayerlessInstance.ActiveActions != null
                 && BraveInput.PlayerlessInstance.ActiveActions.CancelAction.WasPressed))
             {
+                if (IsBrowserModsDialogOpen)
+                {
+                    CloseBrowserModsDialog(true);
+                    return;
+                }
                 BackFromNetworkMenu();
                 return;
             }

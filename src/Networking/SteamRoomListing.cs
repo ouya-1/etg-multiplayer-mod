@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 
 namespace EtgMultiplayer
@@ -9,6 +10,8 @@ namespace EtgMultiplayer
         public string DifficultyCode = "";
         public int Members, Capacity, Proto;
         public bool Compatible, Joinable;
+        public bool HasModList;
+        public List<ModEntry> HostMods;
         internal int PredictedMs = -1, Recovery;
         internal string Backend;
 

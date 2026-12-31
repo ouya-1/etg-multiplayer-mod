@@ -260,6 +260,8 @@ namespace EtgMultiplayer
             RoomBrowserPresentation.SelectBrowserRow(browserControls, browserUiDisplayState, visibleIndex);
         }
         private void ClearBrowserPresentation() { RoomBrowserPresentation.ClearBrowserPresentation(browserUiDisplayState); }
+        private bool IsBrowserModsDialogOpen { get { return browserControls.IsModDialogOpen; } }
+        private void CloseBrowserModsDialog(bool returnFocus) { browserControls.CloseModDialog(returnFocus); }
 
         // A borrowed view: menu widgets, directory and browser state keep their existing owners.
         internal struct RoomBrowserHost
@@ -309,6 +311,37 @@ namespace EtgMultiplayer
             internal dfLabel Label(string name) { return owner.CreateNetworkMenuLabel(name); }
             internal Texture2D Sprite(string name) { return owner.LobbySprite(name, true); }
             internal dfTextureSprite Decor(string name, Color color) { return LobbyImage(Menu, name, Texture2D.whiteTexture, color); }
+            internal LobbyBoardPort.Frame MakeDialogFrame(dfPanel parent, string name)
+            {
+                return LobbyBoardPort.LobbyMakeFrame(parent, name, UiTheme.Brass, UiTheme.Band, true);
+            }
+            internal static void PlaceFrame(LobbyBoardPort.Frame frame, float x, float y, float w, float h, float s)
+            {
+                LobbyBoardPort.LobbyPlaceFrame(frame, x, y, w, h, s);
+            }
+            internal dfButton DialogButton(dfPanel dialog, string name, MouseEventHandler click, bool primary)
+            {
+                dfButton button = dialog.AddControl<LobbyMenuButton>();
+                button.name = name;
+                button.Font = Template.Font;
+                button.Pivot = dfPivotPoint.TopLeft;
+                button.AutoSize = false;
+                button.IsInteractive = button.CanFocus = true;
+                button.Click += click;
+                LobbyButtonStyle(button, InputAtlas, "input-fill", primary ? LobbyButtonKind.Primary : LobbyButtonKind.Secondary);
+                return button;
+            }
+            internal dfLabel DialogLabel(dfPanel dialog, string name, float pixels)
+            {
+                dfLabel label = dialog.AddControl<dfLabel>();
+                label.name = name;
+                LabelFont.Apply(label, Template.Font);
+                label.Pivot = dfPivotPoint.TopLeft;
+                label.VerticalAlignment = dfVerticalAlignment.Middle;
+                LobbyLabelStyle(label, pixels);
+                return label;
+            }
+            internal void LayoutMenu() { owner.LayoutMenuPresentation(); }
             internal static void StyleInput(dfTextbox box) { LobbyInputStyle(box); }
             internal static void Place(dfControl c, float x, float y, float w, float h, float s) { LobbyPlace(c, x, y, w, h, s); }
             internal static float PixelsPerUnit(dfControl c) { return LobbyPixelsPerUnit(c); }
