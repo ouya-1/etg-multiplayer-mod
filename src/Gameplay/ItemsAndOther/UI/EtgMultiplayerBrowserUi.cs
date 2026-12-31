@@ -9,6 +9,7 @@ namespace EtgMultiplayer
     internal static class RoomBrowserPresentation
     {
         private const int BrowserRowsPerPage = 5;
+        private const int ModDialogRowsPerPage = 6;
 
         internal sealed class BrowserControlsManager
         {
@@ -22,15 +23,28 @@ namespace EtgMultiplayer
             }
 
             private NetworkAddressTextbox browserSearch;
-            private dfButton browserJoin, browserPrevious, browserNext, browserJoinable, browserCompatible, browserDistance;
+            private dfButton browserJoin, browserPrevious, browserNext, browserJoinable, browserCompatible, browserDistance, browserMods;
             private dfLabel browserDetails;
             private dfTextureSprite[] browserIcons;
             private dfTextureSprite browserSearchIcon, browserStateIcon;
             private int browserPage;
             private bool browserFilterDirty = true;
 
+            private dfPanel modDialog;
+            private EtgMultiplayerPlugin.LobbyBoardPort.Frame modDialogFrame;
+            private dfLabel modTitle, modModeLabel, modSummaryLabel, modEmptyLabel, modPageLabel;
+            private dfLabel[] modRowStatus;
+            private dfButton[] modRowCopy, modRowLink;
+            private dfButton modPrev, modNext, modCopyMissing, modClose;
+            private int modPage;
+            private string modDialogRoomId = "";
+            private int modCopiedRow = -1;
+            private float modCopiedRowUntil;
+            private float modCopiedAllUntil;
+
             internal NetworkAddressTextbox Search { get { return browserSearch; } }
             internal dfButton Join { get { return browserJoin; } }
+            internal dfButton Mods { get { return browserMods; } }
             internal dfButton Previous { get { return browserPrevious; } }
             internal dfButton Next { get { return browserNext; } }
             internal dfButton Joinable { get { return browserJoinable; } }
@@ -41,6 +55,7 @@ namespace EtgMultiplayer
             internal dfTextureSprite StateIcon { get { return browserStateIcon; } }
             internal int Page { get { return browserPage; } }
             internal bool FilterDirty { get { return browserFilterDirty; } }
+            internal bool IsModDialogOpen { get { return modDialog != null && modDialog.IsVisible; } }
 
             internal dfTextureSprite IconAt(int row) { return browserIcons[row]; }
 
@@ -122,8 +137,15 @@ namespace EtgMultiplayer
                         SteamRoomListing selected = SelectedBrowserRoom(host.Display);
                         if (CanVerifyRoom(host, selected)) host.VerifyRoom(selected.Id);
                     });
+                browserMods = host.Button("EtgmBrowserMods",
+                    delegate
+                    {
+                        SteamRoomListing selected = SelectedBrowserRoom(host.Display);
+                        if (selected != null) OpenModDialog(host, selected);
+                    });
                 browserDetails = host.Label("EtgmBrowserDetails");
                 browserDetails.ProcessMarkup = false;
+                EnsureModDialogBuilt(host);
                 browserIcons = new dfTextureSprite[host.RoomRows.Length];
                 for (int i = 0; i < browserIcons.Length; i++)
                 {
@@ -138,14 +160,300 @@ namespace EtgMultiplayer
                 return true;
             }
 
+            private void EnsureModDialogBuilt(RoomBrowserNative host)
+            {
+                modDialog = host.Menu.AddControl<dfPanel>();
+                modDialog.name = "EtgmBrowserModDialog";
+                modDialog.BackgroundSprite = "";
+                modDialog.Pivot = dfPivotPoint.TopLeft;
+                modDialogFrame = host.MakeDialogFrame(modDialog, "EtgmBrowserModDialogFrame");
+                modTitle = host.DialogLabel(modDialog, "EtgmModTitle", 22);
+                modModeLabel = host.DialogLabel(modDialog, "EtgmModMode", 16);
+                modModeLabel.TextAlignment = TextAlignment.Right;
+                modSummaryLabel = host.DialogLabel(modDialog, "EtgmModSummary", 16);
+                modEmptyLabel = host.DialogLabel(modDialog, "EtgmModEmpty", 18);
+                modEmptyLabel.TextAlignment = TextAlignment.Center;
+                modEmptyLabel.WordWrap = true;
+                modRowStatus = new dfLabel[ModDialogRowsPerPage];
+                modRowCopy = new dfButton[ModDialogRowsPerPage];
+                modRowLink = new dfButton[ModDialogRowsPerPage];
+                for (int i = 0; i < ModDialogRowsPerPage; i++)
+                {
+                    int row = i;
+                    modRowStatus[i] = host.DialogLabel(modDialog, "EtgmModStatus" + i, 15);
+                    modRowCopy[i] = host.DialogButton(modDialog, "EtgmModCopy" + i, delegate
+                    {
+                        ModDiffItem item = CurrentModDialogItem(host, row);
+                        if (item != null && ClipboardBridge.SetText(item.Entry.CopyText))
+                        {
+                            modCopiedRow = row;
+                            modCopiedRowUntil = RoomBrowserNative.Now + 2f;
+                        }
+                    }, false);
+                    modRowCopy[i].TextAlignment = TextAlignment.Left;
+                    modRowCopy[i].Padding = new RectOffset(10, 10, 0, 0);
+                    modRowLink[i] = host.DialogButton(modDialog, "EtgmModLink" + i, delegate
+                    {
+                        ModDiffItem item = CurrentModDialogItem(host, row);
+                        if (item == null) return;
+                        bool direct;
+                        string url = item.Entry.SafeWebUrl(out direct);
+                        if (!string.IsNullOrEmpty(url)) Application.OpenURL(url);
+                    }, false);
+                }
+                modPageLabel = host.DialogLabel(modDialog, "EtgmModPage", 16);
+                modPrev = host.DialogButton(modDialog, "EtgmModPrev", delegate
+                {
+                    if (modPage > 0) { modPage--; modCopiedRow = -1; }
+                }, false);
+                modNext = host.DialogButton(modDialog, "EtgmModNext", delegate
+                {
+                    ModDiffSummary summary = CurrentModDialogSummary(host);
+                    int count = summary != null ? summary.Items.Count : 0;
+                    if ((modPage + 1) * ModDialogRowsPerPage < count) { modPage++; modCopiedRow = -1; }
+                }, false);
+                modCopyMissing = host.DialogButton(modDialog, "EtgmModCopyMissing", delegate
+                {
+                    ModDiffSummary summary = CurrentModDialogSummary(host);
+                    string text = SteamModManifest.FormatMissingCopyText(summary);
+                    if (!string.IsNullOrEmpty(text) && ClipboardBridge.SetText(text))
+                        modCopiedAllUntil = RoomBrowserNative.Now + 2f;
+                }, false);
+                modClose = host.DialogButton(modDialog, "EtgmModClose", delegate { CloseModDialog(true); }, true);
+                modDialog.IsVisible = false;
+            }
+
+            internal void OpenModDialog(RoomBrowserNative host, SteamRoomListing room)
+            {
+                if (modDialog == null || room == null) return;
+                modDialogRoomId = room.Id ?? "";
+                modPage = 0;
+                modCopiedRow = -1;
+                modCopiedRowUntil = modCopiedAllUntil = 0f;
+                modDialog.IsVisible = true;
+                modDialog.BringToFront();
+                if (!dfGUIManager.ModalStackContainsControl(modDialog)) dfGUIManager.PushModal(modDialog);
+                host.LayoutMenu();
+                if (modClose != null) modClose.Focus();
+            }
+
+            internal void CloseModDialog(bool returnFocus)
+            {
+                if (modDialog == null) return;
+                if (dfGUIManager.GetModalControl() == modDialog) dfGUIManager.PopModal();
+                modDialog.IsVisible = false;
+                if (returnFocus && browserMods != null && browserMods.IsVisible && browserMods.IsEnabled)
+                    browserMods.Focus();
+            }
+
+            private SteamRoomListing FindModDialogRoom(RoomBrowserNative host)
+            {
+                foreach (SteamRoomListing room in host.Display.browserFiltered)
+                    if (room.Id == modDialogRoomId) return room;
+                foreach (SteamRoomListing room in host.Rooms)
+                    if (room.Id == modDialogRoomId) return room;
+                return null;
+            }
+
+            private ModDiffSummary CurrentModDialogSummary(RoomBrowserNative host)
+            {
+                SteamRoomListing room = FindModDialogRoom(host);
+                if (room == null || !room.HasModList) return null;
+                return SteamModManifest.Compare(room.HostMods, LocalModInventory.GetLocalMods());
+            }
+
+            private ModDiffItem CurrentModDialogItem(RoomBrowserNative host, int row)
+            {
+                ModDiffSummary summary = CurrentModDialogSummary(host);
+                if (summary == null) return null;
+                int index = modPage * ModDialogRowsPerPage + row;
+                return index >= 0 && index < summary.Items.Count ? summary.Items[index] : null;
+            }
+
+            internal void LayoutModDialog(float w, float h, float s)
+            {
+                if (modDialog == null || !modDialog.IsVisible) return;
+                const float dw = 960f, dh = 540f, pad = 24f;
+                RoomBrowserNative.Place(modDialog, (w - dw) / 2f, (h - dh) / 2f, dw, dh, s);
+                RoomBrowserNative.PlaceFrame(modDialogFrame, 0f, 0f, dw, dh, s);
+                RoomBrowserNative.Place(modTitle, pad, 18f, 560f, 32f, s);
+                RoomBrowserNative.Heading(modTitle, 22);
+                RoomBrowserNative.Place(modModeLabel, dw - pad - 340f, 20f, 340f, 28f, s);
+                RoomBrowserNative.StyleLabel(modModeLabel, 15);
+                modModeLabel.Color = UiTheme.Muted;
+                RoomBrowserNative.Place(modSummaryLabel, pad, 56f, dw - 2f * pad, 26f, s);
+                RoomBrowserNative.StyleLabel(modSummaryLabel, 15);
+                modSummaryLabel.Color = UiTheme.Muted;
+                RoomBrowserNative.Place(modEmptyLabel, pad, 180f, dw - 2f * pad, 120f, s);
+                RoomBrowserNative.StyleLabel(modEmptyLabel, 18);
+                modEmptyLabel.Color = UiTheme.Muted;
+
+                for (int i = 0; i < ModDialogRowsPerPage; i++)
+                {
+                    float y = 96f + i * 58f;
+                    RoomBrowserNative.Place(modRowStatus[i], pad, y + 8f, 108f, 28f, s);
+                    RoomBrowserNative.StyleLabel(modRowStatus[i], 15);
+                    RoomBrowserNative.Place(modRowCopy[i], pad + 116f, y, 628f, 44f, s);
+                    RoomBrowserNative.Place(modRowLink[i], dw - pad - 156f, y, 156f, 44f, s);
+                }
+
+                float footerY = dh - pad - 44f;
+                RoomBrowserNative.Place(modPageLabel, pad, footerY + 10f, 140f, 24f, s);
+                RoomBrowserNative.StyleLabel(modPageLabel, 16);
+                modPageLabel.Color = UiTheme.Muted;
+                RoomBrowserNative.Place(modPrev, pad + 148f, footerY, 52f, 44f, s);
+                RoomBrowserNative.Place(modNext, pad + 208f, footerY, 52f, 44f, s);
+                RoomBrowserNative.Place(modCopyMissing, dw - pad - 372f, footerY, 212f, 44f, s);
+                RoomBrowserNative.Place(modClose, dw - pad - 148f, footerY, 148f, 44f, s);
+            }
+
+            internal void UpdateModDialog(RoomBrowserNative host)
+            {
+                if (modDialog == null || !modDialog.IsVisible) return;
+                if (!dfGUIManager.ModalStackContainsControl(modDialog))
+                {
+                    CloseModDialog(false);
+                    return;
+                }
+                SteamRoomListing room = FindModDialogRoom(host);
+                if (room == null)
+                {
+                    CloseModDialog(false);
+                    return;
+                }
+                bool english = RoomBrowserNative.English;
+                modTitle.Text = RoomBrowserNative.Fit(modTitle,
+                    RoomBrowserNative.Text("HOST MODS: ", "房主模组：") + room.Name);
+                modModeLabel.Text = RoomBrowserNative.Text("Local: ", "本机：")
+                    + SteamModManifest.FormatInstallMode(LocalModInventory.GetInstallMode(), english);
+
+                if (!room.HasModList)
+                {
+                    modSummaryLabel.Text = RoomBrowserNative.Text(
+                        "Click a mod name to copy; click the button to open Thunderstore.",
+                        "点击模组名可复制，点击右侧按钮可打开 Thunderstore 页面。");
+                    modEmptyLabel.IsVisible = true;
+                    modEmptyLabel.Text = RoomBrowserNative.Text(
+                        "This host is using an older version that does not publish its mod list.",
+                        "该房主使用的是旧版联机 Mod，未上报模组列表。");
+                    for (int i = 0; i < ModDialogRowsPerPage; i++)
+                    {
+                        modRowStatus[i].IsVisible = false;
+                        modRowCopy[i].IsVisible = false;
+                        modRowLink[i].IsVisible = false;
+                    }
+                    modPageLabel.Text = "0 / 0";
+                    modPrev.Text = "<";
+                    modNext.Text = ">";
+                    modPrev.IsEnabled = modNext.IsEnabled = false;
+                    modCopyMissing.IsEnabled = false;
+                    modCopyMissing.Text = RoomBrowserNative.Text("Copy Missing", "复制缺失清单");
+                    modClose.Text = RoomBrowserNative.Text("Close", "关闭");
+                    return;
+                }
+
+                ModDiffSummary summary = SteamModManifest.Compare(room.HostMods, LocalModInventory.GetLocalMods());
+                int total = summary.Items.Count;
+                int maxPage = Math.Max(0, (total - 1) / ModDialogRowsPerPage);
+                if (modPage > maxPage) modPage = maxPage;
+
+                modSummaryLabel.Text = english
+                    ? "Missing: " + summary.MissingCount + "  ·  Version: " + summary.VersionMismatchCount
+                        + "  ·  Matched: " + summary.MatchedCount + "  ·  Extra: " + summary.ExtraLocalCount
+                        + "   (Click name to copy)"
+                    : "缺失：" + summary.MissingCount + "  ·  版本不符：" + summary.VersionMismatchCount
+                        + "  ·  已匹配：" + summary.MatchedCount + "  ·  本机多出：" + summary.ExtraLocalCount
+                        + "   （点击模组名复制）";
+
+                modEmptyLabel.IsVisible = total == 0;
+                if (total == 0)
+                    modEmptyLabel.Text = RoomBrowserNative.Text(
+                        "Both host and local client have no extra mods installed (vanilla).",
+                        "房主与本机均未安装其他第三方模组（纯净原版）。");
+
+                float now = RoomBrowserNative.Now;
+                for (int i = 0; i < ModDialogRowsPerPage; i++)
+                {
+                    int index = modPage * ModDialogRowsPerPage + i;
+                    bool visible = index < total;
+                    modRowStatus[i].IsVisible = visible;
+                    modRowCopy[i].IsVisible = visible;
+                    modRowLink[i].IsVisible = visible;
+                    if (!visible) continue;
+
+                    ModDiffItem item = summary.Items[index];
+                    if (item.Status == ModDiffStatus.Missing)
+                    {
+                        modRowStatus[i].Text = english ? "[MISSING]" : "[缺失]";
+                        modRowStatus[i].Color = UiTheme.Crimson;
+                    }
+                    else if (item.Status == ModDiffStatus.VersionMismatch)
+                    {
+                        modRowStatus[i].Text = english ? "[VERSION]" : "[版本不符]";
+                        modRowStatus[i].Color = UiTheme.Brass;
+                    }
+                    else if (item.Status == ModDiffStatus.ExtraLocal)
+                    {
+                        modRowStatus[i].Text = english ? "[EXTRA]" : "[本机多出]";
+                        modRowStatus[i].Color = UiTheme.Muted;
+                    }
+                    else
+                    {
+                        modRowStatus[i].Text = english ? "[MATCH]" : "[已匹配]";
+                        modRowStatus[i].Color = UiTheme.Mint;
+                    }
+
+                    bool showCopied = modCopiedRow == i && now < modCopiedRowUntil;
+                    if (showCopied)
+                    {
+                        modRowCopy[i].Text = RoomBrowserNative.Text("Copied: ", "已复制：") + item.Entry.CopyText;
+                    }
+                    else
+                    {
+                        string label = item.Entry.DisplayName;
+                        if (!string.IsNullOrEmpty(item.Entry.Version))
+                            label += " v" + item.Entry.Version;
+                        if (item.Status == ModDiffStatus.VersionMismatch && !string.IsNullOrEmpty(item.LocalVersion))
+                            label += english ? " (local v" + item.LocalVersion + ")" : "（本机 v" + item.LocalVersion + "）";
+                        modRowCopy[i].Text = label;
+                    }
+
+                    bool isDirect;
+                    item.Entry.SafeWebUrl(out isDirect);
+                    modRowLink[i].Text = isDirect
+                        ? RoomBrowserNative.Text("Download", "打开页面")
+                        : RoomBrowserNative.Text("Search", "搜索 Mod");
+                }
+
+                modPrev.Text = "<";
+                modNext.Text = ">";
+                modPrev.IsEnabled = modPage > 0;
+                modNext.IsEnabled = (modPage + 1) * ModDialogRowsPerPage < total;
+                modPageLabel.Text = total == 0 ? "0 / 0"
+                    : (modPage * ModDialogRowsPerPage + 1) + " - "
+                        + Math.Min((modPage + 1) * ModDialogRowsPerPage, total) + " / " + total;
+                bool hasMissing = summary.MissingCount > 0 || summary.VersionMismatchCount > 0;
+                modCopyMissing.IsEnabled = hasMissing;
+                modCopyMissing.Text = now < modCopiedAllUntil
+                    ? RoomBrowserNative.Text("Copied!", "已复制！")
+                    : RoomBrowserNative.Text("Copy Missing", "复制缺失清单");
+                modClose.Text = RoomBrowserNative.Text("Close", "关闭");
+            }
+
             // The menu owns the widgets, not the current page or filter cache.
             internal void ClearForRebuild()
             {
+                CloseModDialog(false);
                 browserSearch = null;
                 browserIcons = null;
                 browserSearchIcon = browserStateIcon = null;
-                browserJoin = browserPrevious = browserNext = browserJoinable = browserCompatible = browserDistance = null;
+                browserJoin = browserMods = browserPrevious = browserNext = browserJoinable = browserCompatible = browserDistance = null;
                 browserDetails = null;
+                modDialog = null;
+                modTitle = modModeLabel = modSummaryLabel = modEmptyLabel = modPageLabel = null;
+                modRowStatus = null;
+                modRowCopy = modRowLink = null;
+                modPrev = modNext = modCopyMissing = modClose = null;
             }
         }
 
@@ -176,8 +484,9 @@ namespace EtgMultiplayer
 
         internal static void SetBrowserControlsVisible(BrowserControlsManager controls, RoomBrowserDisplay state, bool visible)
         {
+            if (!visible) controls.CloseModDialog(false);
             foreach (dfControl control in new dfControl[] { controls.Search, controls.Joinable, controls.Compatible,
-                controls.Distance, controls.Previous, controls.Next, controls.Join, controls.Details,
+                controls.Distance, controls.Previous, controls.Next, controls.Join, controls.Mods, controls.Details,
                 controls.SearchIcon, controls.StateIcon })
                 if (control != null) control.IsVisible = visible;
             if (state.browserColumnTitles != null)
@@ -286,9 +595,13 @@ namespace EtgMultiplayer
             RoomBrowserNative.Place(state.browserDetailTitle, detailX + 80, top + 32, detailWidth - 80, 32, s);
             RoomBrowserNative.Heading(state.browserDetailTitle, 22);
             float detailsY = top + 96;
-            RoomBrowserNative.Place(controls.Details, detailX, detailsY, detailWidth, page.Bottom - LobbyMetrics.LobbyGap - detailsY, s);
+            float modsButtonY = page.Bottom - LobbyMetrics.LobbyGap - LobbyMetrics.LobbyRow;
+            RoomBrowserNative.Place(controls.Details, detailX, detailsY, detailWidth, modsButtonY - LobbyMetrics.LobbyGap - detailsY, s);
             RoomBrowserNative.StyleLabel(controls.Details, 18);
             controls.Details.WordWrap = true;
+            RoomBrowserNative.Place(controls.Mods, detailX, modsButtonY, detailWidth, LobbyMetrics.LobbyRow, s);
+            host.Secondary(controls.Mods);
+            controls.LayoutModDialog(page.Width, page.Height, s);
         }
 
         private static bool BrowserFilterDue(RoomBrowserNative host, BrowserControlsManager controls, RoomBrowserDisplay state)
@@ -417,14 +730,20 @@ namespace EtgMultiplayer
                 : host.Busy ? RoomBrowserNative.Text("Searching rooms...", "正在查询房间...")
                 : !string.IsNullOrEmpty(host.Error) ? RoomBrowserNative.Text("Room search failed", "房间查询失败")
                 : RoomBrowserNative.Text("No matching rooms found", "暂无符合条件的房间");
+            ModDiffSummary selectedModDiff = selected != null && selected.HasModList
+                ? SteamModManifest.Compare(selected.HostMods, LocalModInventory.GetLocalMods()) : null;
             controls.Details.Text = selected == null ? RoomBrowserNative.Text("No room selected", "未选择房间")
                 : RoomBrowserNative.Fit(controls.Details, selected.Name) + "\n"
                     + RoomBrowserNative.Text("Difficulty  ", "难度  ") + BrowserDifficultyText(host, selected) + "\n"
                     + RoomBrowserNative.Text("Host     ", "房主  ") + SteamRoster.FitDisplayWidth(selected.Host, 18) + "\n"
                     + RoomBrowserNative.Text("Players  ", "人数  ") + selected.Members + " / " + selected.Capacity + "\n"
                     + RoomBrowserNative.Text("Mode     ", "模式  ") + BrowserModeText(selected) + "\n"
+                    + RoomBrowserNative.Text("Mods     ", "模组  ") + SteamModManifest.FormatSummaryLine(selectedModDiff, selected.HasModList, english) + "\n"
                     + (english ? "Predicted ping: " : "预测延迟：") + selected.PingText(english) + "\n"
                     + RoomBrowserNative.VersionText(selected, english);
+            controls.Mods.IsEnabled = selected != null;
+            controls.Mods.Text = RoomBrowserNative.Text("VIEW MOD LIST", "查看 Mod 列表");
+            controls.UpdateModDialog(host);
             controls.Join.IsEnabled = CanVerifyRoom(host, selected);
             controls.Join.Text = host.Validating ? RoomBrowserNative.Text("VERIFYING...", "验证房间...") : RoomBrowserNative.Text("JOIN SELECTED", "加入房间");
             controls.Previous.Text = "<";

@@ -384,7 +384,17 @@ namespace EtgMultiplayer
                 if (!SteamMatchmaking.SetLobbyData(port.LobbyId, fields[i, 0], fields[i, 1])) return false;
             steamPublishedSeats = seats;
             PublishSteamDifficulty(port.Difficulty());
+            PublishSteamModManifest();
             return true;
+        }
+
+        private void PublishSteamModManifest()
+        {
+            string[] chunks = LocalModInventory.GetHostModChunks();
+            SteamMatchmaking.SetLobbyData(port.LobbyId, SteamModManifest.LobbyKeyCount,
+                chunks.Length.ToString(CultureInfo.InvariantCulture));
+            for (int i = 0; i < chunks.Length; i++)
+                SteamMatchmaking.SetLobbyData(port.LobbyId, SteamModManifest.ChunkKey(i), chunks[i]);
         }
 
         private void PublishSteamDifficulty(byte preset)
@@ -566,6 +576,8 @@ namespace EtgMultiplayer
                 content.ToString("X8"), EtgMultiplayerPlugin.ActiveSteamTransportCapability);
             string difficulty = SteamMatchmaking.GetLobbyData(lobby, SteamLobbyMetadata.DifficultyKey);
             if (difficulty != "0" && difficulty != "1" && difficulty != "2" && difficulty != "3") difficulty = "";
+            bool hasModList;
+            List<ModEntry> hostMods = ReadSteamModManifest(lobby, out hasModList);
             return new SteamRoomListing {
                 Id = id.ToString(CultureInfo.InvariantCulture),
                 Name = SteamRoomText.Clean(SteamMatchmaking.GetLobbyData(lobby, "etgm_name"), 64),
@@ -574,6 +586,8 @@ namespace EtgMultiplayer
                 Recovery = meta.Recovery, Backend = meta.TransportCapability, PredictedMs = directoryLocations.Estimate(lobby, visibility),
                 Mode = SteamRoomText.Clean(SteamMatchmaking.GetLobbyData(lobby, "etgm_mode"), 16),
                 DifficultyCode = difficulty,
+                HasModList = hasModList,
+                HostMods = hostMods,
                 Compatible = compatible,
                 Joinable = compatible && SteamTransportCapabilities.SupportsVisibility(meta.TransportCapability, visibility)
                     && (phase != "lobby" || visibility == "public"
@@ -583,6 +597,24 @@ namespace EtgMultiplayer
                     SteamMatchmaking.GetLobbyData(lobby, SteamRejoinRules.MidRunJoinMetadataKey) == "1", combinedCount, cap)
                     && (count < cap || IsActualSteamMember(lobby, port.OwnId()))
             };
+        }
+
+        private static List<ModEntry> ReadSteamModManifest(CSteamID lobby, out bool hasModList)
+        {
+            hasModList = false;
+            string countText = SteamMatchmaking.GetLobbyData(lobby, SteamModManifest.LobbyKeyCount);
+            int chunkCount;
+            if (string.IsNullOrEmpty(countText)
+                || !int.TryParse(countText, NumberStyles.None, CultureInfo.InvariantCulture, out chunkCount)
+                || chunkCount < 0)
+                return null;
+            hasModList = true;
+            if (chunkCount == 0) return new List<ModEntry>();
+            int limit = Math.Min(chunkCount, SteamModManifest.MaxChunks);
+            List<string> chunks = new List<string>(limit);
+            for (int i = 0; i < limit; i++)
+                chunks.Add(SteamMatchmaking.GetLobbyData(lobby, SteamModManifest.ChunkKey(i)));
+            return SteamModManifest.ParseChunks(chunks);
         }
 
         internal void RequestSteamDirectory(bool force)
