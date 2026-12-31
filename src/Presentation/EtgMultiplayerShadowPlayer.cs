@@ -260,6 +260,9 @@ namespace EtgMultiplayer
             public PrimaryInbox primarySource;
             public IntVector2 lastRoomCell;
             public bool hasRoomCell;
+            public FleePlayerData fallbackScareFleeData;
+            public ushort fallbackScareGunId = NoRemoteGun;
+            public bool fallbackScareActive;
         }
 
         private struct PendingPrimary
@@ -2389,6 +2392,7 @@ namespace EtgMultiplayer
                     ghostPos, primaryAim, primaryOffset, state,
                     current ? p.remotePhase : PhaseIdle, op);
             }
+            TickShadowFallbackScareEnemies(p, rig, primaryGunId, primaryAim, primaryOut);
 
             ushort secondaryGunId = NoRemoteGun;
             RemoteSecondarySample secSample = default(RemoteSecondarySample);
@@ -2443,11 +2447,102 @@ namespace EtgMultiplayer
                     try { rig.secondaryGun.CeaseAttack(false, null); } catch (Exception) { }
                     UnityEngine.Object.Destroy(rig.secondaryGun.gameObject);
                 }
+                ClearShadowFallbackScareEnemies(rig);
                 if (rig.pc != null && rig.pc.specRigidbody != null)
                     rig.pc.specRigidbody.OnPostRigidbodyMovement = null;
                 DestroyShadowRoot(rig.root, rig.pc);
             }
             finally { shadowActionDepth--; }
+        }
+
+        private void ClearShadowFallbackScareEnemies(ShadowPeerRig rig)
+        {
+            if (rig == null || !rig.fallbackScareActive || rig.fallbackScareFleeData == null) return;
+            rig.fallbackScareActive = false;
+            RoomHandler room = rig.pc != null ? rig.pc.CurrentRoom : null;
+            if (room == null) return;
+            scareEnemiesScratch.Clear();
+            room.GetActiveEnemies(RoomHandler.ActiveEnemyType.All, ref scareEnemiesScratch);
+            if (scareEnemiesScratch != null)
+            {
+                for (int i = 0; i < scareEnemiesScratch.Count; i++)
+                {
+                    AIActor actor = scareEnemiesScratch[i];
+                    if (actor && actor.behaviorSpeculator
+                        && ReferenceEquals(actor.behaviorSpeculator.FleePlayerData, rig.fallbackScareFleeData))
+                        actor.behaviorSpeculator.FleePlayerData = null;
+                }
+                scareEnemiesScratch.Clear();
+            }
+        }
+
+        // Fallback for ScareEnemiesModifier guns (e.g. JK-47) when stockShadowGuns is unavailable
+        // (e.g. COMPAT-SHADOW-PREEMPTED) so rig.activeGun is null on Host.
+        private void TickShadowFallbackScareEnemies(Peer p, ShadowPeerRig rig, ushort primaryGunId,
+            ushort primaryAim, bool primaryOut)
+        {
+            if (IsClient || !hosting || p == null || rig == null || rig.pc == null) return;
+            if ((rig.activeGun != null && rig.activeGunId == primaryGunId)
+                || primaryOut || primaryGunId == NoRemoteGun || !PickupObjectDatabase.HasInstance)
+            {
+                ClearShadowFallbackScareEnemies(rig);
+                return;
+            }
+            Gun prefabGun = PickupObjectDatabase.GetById(primaryGunId) as Gun;
+            ScareEnemiesModifier template = prefabGun != null ? prefabGun.GetComponent<ScareEnemiesModifier>() : null;
+            if (template == null || template.FleeData == null || rig.pc.CurrentRoom == null)
+            {
+                ClearShadowFallbackScareEnemies(rig);
+                return;
+            }
+            if (rig.fallbackScareFleeData == null || rig.fallbackScareGunId != primaryGunId)
+            {
+                ClearShadowFallbackScareEnemies(rig);
+                FleePlayerData data = new FleePlayerData();
+                data.Player = rig.pc;
+                data.StartDistance = template.FleeData.StartDistance;
+                data.DeathDistance = template.FleeData.DeathDistance;
+                data.StopDistance = template.FleeData.StopDistance;
+                rig.fallbackScareFleeData = data;
+                rig.fallbackScareGunId = primaryGunId;
+            }
+            else
+            {
+                rig.fallbackScareFleeData.Player = rig.pc;
+            }
+            bool isReloading = (p.remoteGunState & 2) != 0 || p.remotePhase == PhaseReload;
+            bool active = !template.OnlyFearDuringReload || isReloading;
+            scareEnemiesScratch.Clear();
+            rig.pc.CurrentRoom.GetActiveEnemies(RoomHandler.ActiveEnemyType.All, ref scareEnemiesScratch);
+            if (scareEnemiesScratch == null || scareEnemiesScratch.Count == 0)
+            {
+                rig.fallbackScareActive = false;
+                return;
+            }
+            float currentAngle = primaryAim * 360f / 65535f;
+            Vector2 centerPosition = rig.pc.CenterPosition;
+            bool anyScared = false;
+            for (int i = 0; i < scareEnemiesScratch.Count; i++)
+            {
+                AIActor actor = scareEnemiesScratch[i];
+                if (actor && actor.healthHaver && actor.IsNormalEnemy && actor.IsWorthShootingAt
+                    && !actor.healthHaver.IsBoss && !actor.healthHaver.IsDead && actor.behaviorSpeculator)
+                {
+                    bool inCone = BraveMathCollege.AbsAngleBetween(currentAngle,
+                        BraveMathCollege.Atan2Degrees(actor.CenterPosition - centerPosition)) < template.ConeAngle;
+                    if (active && inCone)
+                    {
+                        actor.behaviorSpeculator.FleePlayerData = rig.fallbackScareFleeData;
+                        anyScared = true;
+                    }
+                    else if (ReferenceEquals(actor.behaviorSpeculator.FleePlayerData, rig.fallbackScareFleeData))
+                    {
+                        actor.behaviorSpeculator.FleePlayerData = null;
+                    }
+                }
+            }
+            scareEnemiesScratch.Clear();
+            rig.fallbackScareActive = anyScared;
         }
 
         private void ClearShadowPlayers()

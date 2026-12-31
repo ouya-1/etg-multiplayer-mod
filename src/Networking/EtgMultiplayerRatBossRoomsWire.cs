@@ -24,7 +24,8 @@ namespace EtgMultiplayer
         internal const byte FlagGratePitfallsEnabled = 2;
         internal const byte FlagMechDestroyed = 4;
         internal const byte FlagMechCameraActive = 8;
-        internal const byte AllStateFlags = FlagGrateOpened | FlagGratePitfallsEnabled | FlagMechDestroyed | FlagMechCameraActive;
+        internal const byte FlagPhaseTwoEntered = 16;
+        internal const byte AllStateFlags = FlagGrateOpened | FlagGratePitfallsEnabled | FlagMechDestroyed | FlagMechCameraActive | FlagPhaseTwoEntered;
         internal const byte MaxMouseTrapVariant = 2;
 
         [StructLayout(LayoutKind.Explicit)]

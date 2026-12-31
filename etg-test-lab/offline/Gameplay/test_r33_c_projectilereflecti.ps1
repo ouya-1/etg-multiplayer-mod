@@ -185,10 +185,12 @@ using Projectile = EtgMultiplayer.EtgMultiplayerPlugin.Projectile;
     internal enum CoreDamageTypes {None}
     internal class tk2dSpriteAnimationClip {}
     internal struct SourceSampleClock {}
-    class GameActor {}
+    internal class GameActor {}
     internal class SpeculativeRigidbody {public Vector2 Velocity; public bool enabled; public void Reinitialize(){}}
     internal class Projectile {
         public SpeculativeRigidbody specRigidbody=new SpeculativeRigidbody(); public Vector3 position;
+        public GameActor Owner;
+        public SpeculativeRigidbody Shooter;
         public bool enabled,collidesWithEnemies,collidesWithProjectiles;
         public Vector2 Direction,LastVelocity;
         public float Speed,AdditionalScaleMultiplier;
@@ -212,7 +214,7 @@ using Projectile = EtgMultiplayer.EtgMultiplayerPlugin.Projectile;
         public float duration;
         public void TriggerInvulnerabilityPeriod(float t){calls++;duration=t;}
     }
-    class PlayerController {public Health healthHaver=new Health();}
+    class PlayerController : GameActor {public Health healthHaver=new Health();}
     class GameManager {
         public static bool HasInstance=true;
         public static GameManager Instance;
@@ -224,6 +226,8 @@ using Projectile = EtgMultiplayer.EtgMultiplayerPlugin.Projectile;
     void ApplyProjectileVisual(NetworkProjectile state){ApplyProjectilePlayerCollision(state,state.projectile);}
     Vector2 ComputePredictedReflectionVelocity(Projectile p,GameActor a,bool retarget,float speed){return Vector2.zero;}
     bool IsPredictedTileBlocked(Vector2 p){return false;}
+    bool TryResolveReflectionActor(ProjectileReflectionActor identity, out GameActor actor) { actor = null; return identity.Kind == ProjectileReflectionActorKind.None; }
+    bool TryResolveReflectionShooter(ProjectileReflectionActor identity, out SpeculativeRigidbody shooter) { shooter = null; return identity.Kind == ProjectileReflectionActorKind.None; }
     class Peer {public float rttMs;}
     Dictionary<int,Peer> peers;
     int manualPeer;

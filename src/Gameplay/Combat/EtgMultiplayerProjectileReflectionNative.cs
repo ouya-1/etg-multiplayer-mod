@@ -2980,6 +2980,9 @@ namespace EtgMultiplayer
             if (ReferenceEquals(entry.pendingCaller, call)) entry.pendingCaller = null;
             try
             {
+                // A new host-side native reflection (e.g. Agunim returning a player-reflected
+                // projectile) supersedes any previously adopted client owner/shooter identity.
+                if (successful) entry.adoptedIdentity = false;
                 // Known direct callers also include their same-stack postprocessing.
                 entry.applied = successful ? CaptureNativeReflection(entry) : null;
                 if (entry.applied != null)

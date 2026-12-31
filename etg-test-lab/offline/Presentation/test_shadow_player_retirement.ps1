@@ -48,6 +48,7 @@ public class ShadowRetirementProbe {
     List<BeamController> shadowBeams = new List<BeamController>(), shadowDestroyBeamScratch = new List<BeamController>();
     void ForceDestroyShadowBeamRecursive(BeamController beam) {}
     void ForceDestroyShadowGunBeams(Gun gun) {}
+    void ClearShadowFallbackScareEnemies(ShadowPeerRig rig) {}
     void RestoreShadowSplit(Projectile projectile) {}
     $($members -join "`n")
     PlayerController AddPeer(bool active) {

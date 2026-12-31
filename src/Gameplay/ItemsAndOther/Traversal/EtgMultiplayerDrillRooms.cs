@@ -99,11 +99,42 @@ namespace EtgMultiplayer
                 disposed = true;
                 IDisposable disposable = inner as IDisposable;
                 if (disposable != null) disposable.Dispose();
+                if (root && !context.Completed && !context.Detached)
+                    plugin.RecoverInterruptedDrillTransition(context);
                 if (root) plugin.drillTransitions.Remove(this);
                 if (root && context.Target != null) plugin.drillHostRooms.Remove(context.Target);
                 if (OwnsItem && context.Item != null && context.Item.gameObject != null)
                     UnityEngine.Object.Destroy(context.Item.gameObject);
             }
+        }
+
+        private void RecoverInterruptedDrillTransition(DrillTransitionContext context)
+        {
+            if (context == null || context.Completed || IsClient || !hosting || !sessionStarted || applicationQuitting)
+                return;
+            if (context.Target != null)
+                context.Target.CompletelyPreventLeaving = false;
+            if (context.ParticipantsInTarget)
+            {
+                PublishDrillParticipants(DrillRoomOperation.ParticipantReturn, context);
+                context.ParticipantsInTarget = false;
+            }
+            PublishDrillParticipants(DrillRoomOperation.ParticipantRelease, context);
+            PublishDrillParticipants(DrillRoomOperation.ParticipantCameraRelease, context);
+            if (context.Chest != null && context.Source != null)
+            {
+                if (context.OriginalChestParent != null)
+                    context.Chest.transform.parent = context.OriginalChestParent;
+                context.Chest.transform.position = new Vector3(
+                    context.OriginalChestPosition.x, context.OriginalChestPosition.y, context.Chest.transform.position.z);
+                if (context.Chest.specRigidbody != null)
+                    context.Chest.specRigidbody.Reinitialize();
+                if (!context.Source.IsRegistered(context.Chest))
+                    context.Source.RegisterInteractable(context.Chest);
+                PublishDrillRoomEvent(DrillRoomOperation.ChestState, context);
+            }
+            context.Completed = true;
+            LogBoth("DRILL-RECOVER: restored interrupted drill transition and unlocked fallback room.");
         }
 
         private static readonly MethodInfo DrillExpandRoom = AccessTools.Method(typeof(PaydayDrillItem), "ExpandRoom");

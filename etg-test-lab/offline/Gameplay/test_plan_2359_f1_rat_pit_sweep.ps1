@@ -287,6 +287,11 @@ namespace EtgMultiplayer
             public bool pendingGroundAlignment;
             public object hiddenDropRenderers = null;
         }
+        static class RatBossRoomWire
+        {
+            public const byte FlagPhaseTwoEntered = 16;
+        }
+        void SetHostRatBossRoomFlag(byte flag, bool set, object context) {}
         static class PickupObjectDatabase
         {
             public static PickupObject GetById(int id)

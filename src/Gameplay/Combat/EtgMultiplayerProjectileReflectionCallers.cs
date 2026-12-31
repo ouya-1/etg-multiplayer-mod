@@ -1274,7 +1274,20 @@ namespace EtgMultiplayer
                         projectile.LastVelocity = new Vector2(observation.LastVelocityX, observation.LastVelocityY);
                         projectile.AdditionalScaleMultiplier = observation.AdditionalScale;
                         body.Velocity = new Vector2(observation.VelocityX, observation.VelocityY);
+                        GameActor resolvedOwner;
+                        if (owner.TryResolveReflectionActor(observation.Owner, out resolvedOwner))
+                            projectile.Owner = resolvedOwner;
+                        else if (observation.Owner.Kind != ProjectileReflectionActorKind.Player
+                            && projectile.Owner is PlayerController)
+                            projectile.Owner = null;
+                        SpeculativeRigidbody resolvedShooter;
+                        if (owner.TryResolveReflectionShooter(observation.Shooter, out resolvedShooter))
+                            projectile.Shooter = resolvedShooter;
+                        else if (observation.Shooter.Kind != ProjectileReflectionActorKind.Player
+                            && projectile.Owner == null)
+                            projectile.Shooter = null;
                         ApplyReplicaCollisionFlags(state, projectile, observation);
+                        projectile.UpdateCollisionMask();
                         state.reflectionMotionRestored = true;
                         owner.projectileReflectionReplicasState.reflectionReplicaMotionRestored++;
                     }
