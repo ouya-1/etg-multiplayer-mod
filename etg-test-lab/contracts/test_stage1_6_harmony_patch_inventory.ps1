@@ -2994,6 +2994,21 @@ namespace EtgMultiplayer {
             "public static bool NetworkDamagePrefix(HealthHaver __instance, float damage, Vector2 direction,\n            string sourceName,",
             "public static bool NetworkDamagePrefix(HealthHaver __instance, float damage, Vector2 direction,\n            ref string sourceName,",
             combatDamageFile+".networkDamagePrefixRefSourceName"));
+        // v0.421.0: reviewed shop steal isolation hook and Trident radial slow visual replay hook.
+        const string masteryActiveFile421="Gameplay/ItemsAndOther/Quest/EtgMultiplayerMasteryActiveItemHooks.cs";
+        string masteryActiveSrc421=ReplaceOnce(referenceRoots[masteryActiveFile421].ToFullString(),
+            "harmony.Patch(shopStealableUpdate, postfix: new HarmonyMethod(hooks, \"HostShopStealableSyncPostfix\"));\n            }",
+            "harmony.Patch(shopStealableUpdate, postfix: new HarmonyMethod(hooks, \"HostShopStealableSyncPostfix\"));\n            }\n            MethodInfo shopSetStealable = AccessTools.Method(typeof(BaseShopController), \"SetCapableOfBeingStolenFrom\", new Type[] { typeof(bool), typeof(string), typeof(float?) });\n            if (shopSetStealable != null) { harmony.Patch(shopSetStealable, prefix: new HarmonyMethod(hooks, \"ShopSetCapableOfBeingStolenFromPrefix\")); }",
+            masteryActiveFile421+".shopSetStealablePatch");
+        referenceRoots[masteryActiveFile421]=Parse(masteryActiveFile421,masteryActiveSrc421 + "\nnamespace EtgMultiplayer { public partial class EtgMultiplayerPlugin { private static bool ShopSetCapableOfBeingStolenFromPrefix(BaseShopController __instance, bool __0, string __1) { return true; } } }");
+        const string masteryTrapFile421="World/EtgMultiplayerMasteryTrapAndReplayHooks.cs";
+        referenceRoots[masteryTrapFile421]=Parse(masteryTrapFile421,ReplaceOnce(
+            referenceRoots[masteryTrapFile421].ToFullString(),
+            "harmony.Patch(tryReplayEnv, prefix: new HarmonyMethod(hooks, \"TryReplayDecoyEntityTrapPrefix\"));",
+            "harmony.Patch(tryReplayEnv, prefix: new HarmonyMethod(hooks, \"TryReplayDecoyEntityTrapPrefix\"));\n                harmony.Patch(tryReplayEnv, prefix: new HarmonyMethod(hooks, \"TryReplayRadialSlowVisualTrapPrefix\"));",
+            masteryTrapFile421+".radialSlowVisualPatch"));
+        const string summonsFile421="World/EtgMultiplayerRoomDamageControlSummons.cs";
+        referenceRoots[summonsFile421]=Parse(summonsFile421,referenceRoots[summonsFile421].ToFullString() + "\nnamespace EtgMultiplayer { public partial class EtgMultiplayerPlugin { private static bool TryReplayRadialSlowVisualTrapPrefix(EtgMultiplayerPlugin __instance, byte[] packet, ref bool __result) { return true; } } }");
         // #3513: predict the viewing player's first reward before the native draw.
         const string worldLoot="World/EtgMultiplayerWorldLoot.cs";
         const string rainbowPrefix=@"prefix: new HarmonyMethod(hooks, ""RainbowLootProcessingPrefix""));";
