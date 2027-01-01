@@ -84,6 +84,7 @@ namespace EtgMultiplayer
                     patched++;
                 }
                 InstallMinimapTeammateTeleportHook(harmony);
+                InstallMinimapTeamEquipmentHooks(harmony);
                 LogBoth("Minimap coop hooks installed (" + patched + "/3 methods).");
             }
             catch (Exception e)
