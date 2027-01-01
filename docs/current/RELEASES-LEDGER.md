@@ -1,5 +1,11 @@
 # 发布台账（RELEASES）
 
+## 2027-01-01 v0.421.4 正式发行
+
+- 精准修复 2 项联机房间与掉落交互问题（提交 `f7f8a563f`）：在 `EtgMultiplayerCurrencyClaims.ShowPublishedPickup` 补齐 `RoomHandler.unassignedInteractableObjects` 登记并无条件检查当前房间与相邻已开启密室的 `RegisterInteractable` 登记，恢复队友公开分享掉落物的拾取交互；在 `EtgMultiplayerRooms` 中以 `networkRoomLedger.EnterRemoteEntry()` / `LeaveRemoteEntry()` 包裹 `TickRemoteRoomEvents` 事件触发，并在 `ClientRoomMutationGuard` 对房主侧 `SealRoom` 委托 `RemoteEntrySealGuard` 延后/拦截非本机进房引发的误封门（同步更新 `test_stage1_6_harmony_patch_inventory.ps1` 审核项）。产品 `0.421.4` / `compat=421` / `wire=255`（与 `v0.421.0`～`v0.421.3` 底层互通，建议全员升级；**不与 `v0.420.0` 及更早版本互通**）；tag `v0.421.4` 固定 `b24cf6e30c48a0db79b2594fba8feb7b2d168125`，[大白话发布说明](RELEASE-v0.421.4.md)。
+- 沿用 ABI 5 / `buildId=2026120301`。全量编译 `.\tools\build_and_run.ps1 -BuildOnly` 0 错误（`EtgMultiplayerMod.dll` = `9,098,752` B，SHA256 `687CF8C0CFB5350AF5A13D505E572917C6C225B28F70F69B0DCB5783DF746C24`）；Harmony 静态校验（1,626 补丁点 / 2,723 补丁对 / 19,569 成员引用，0 错 0 警告）；Core 离线门禁 11/11 全通；`Build` 470 项、本地 `Verify` 462 项、上传回读下载 `Verify` 462 项均通过（仅离线验证，实机未验）。
+- Release `id=131` 上传 `EtG-Multiplayer-v0.421.4.zip`（`3,899,307` B，SHA256 `DC1AC3DF4F5A3D454A19B14FC20105B670A138212A6B9A781314292E4EB69AC6`）、`EtG-Multiplayer-v0.421.4-full-20270101.zip`（`4,495,081` B，SHA256 `B1E356AB60BF5D6D2001D040B3B631EAE40490372969663E036B15E4F66D3F17`）与 `ouya_1-EtgMultiplayerMod-0.421.4.zip`（`4,033,441` B，SHA256 `DFDCC3E3C42256F849CCF0AE1E8C770BD5EF3FF7E80A06861C3DE07CEBCA3E62`），下载回读复验三包 SHA256 逐字节一致且双包 `Verify` 462/462 通过，`draft=false`、`prerelease=false`；同步已发布 GitHub Release（`id=506586754`，脱敏提交 `3c0a08e20`，三包资产 `984324073` / `984324074` / `984324075`）并通过 Thunderstore API 自动上架 `ouya_1-EtgMultiplayerMod-0.421.4`（`is_active=true`）。
+
 ## 2027-01-01 v0.421.3 正式发行
 
 - 将「队友装备与协同」面板改为独立快捷键随时呼出（提交 `c5dbb8874` / `dc9948b75` / `d7ad04881`）：新增 `UI/TeamEquipmentKey`（默认 `KeyCode.U`）并接入 `EtgMultiplayerKeyOptions` 与 `EtgMultiplayerKeyConflictNotice`；通过 `TickTeamEquipmentOverlay` 支持局内直接开关、锁定角色输入至点外部关闭松开鼠标后释放、屏蔽 NPC 对话并在切层时自动释放锁定；移除 `MinimapUIController.Update`/`Deactivate` 钩子并将 Tab 地图顶部改为纯 Repaint 提示条（同步清理 `test_stage1_6_harmony_patch_inventory.ps1` 对应审核项）。产品 `0.421.3` / `compat=421` / `wire=255`（与 `v0.421.0`～`v0.421.2` 底层互通，建议全员升级；**不与 `v0.420.0` 及更早版本互通**）；tag `v0.421.3` 固定 `adb491352241ef78284ec58552ac6d5cc657cd28`，[大白话发布说明](RELEASE-v0.421.3.md)。

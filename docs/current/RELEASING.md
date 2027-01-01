@@ -41,6 +41,12 @@
   4. `POST https://thunderstore.io/api/experimental/submission/submit/`：提交 `{"author_name": "ouya_1", "communities": ["enter-the-gungeon"], "community_categories": {"enter-the-gungeon": ["mods", "misc", "ai-generated"]}, "has_nsfw_content": false, "upload_uuid": "<uuid>"}`（注意分类必须写在 `community_categories` 字典内，不要用全局旧字段 `categories`）。
 - **上传后复核**：查询 `GET https://thunderstore.io/api/experimental/package/ouya_1/EtgMultiplayerMod/<Version>/`，确认 `is_active == true` 且主页 `https://thunderstore.io/c/enter-the-gungeon/p/ouya_1/EtgMultiplayerMod/` 正常。
 
+## 2027-01-01 v0.421.4正式发行
+
+- 精准修复 2 项联机房间与掉落交互问题（提交 `f7f8a563f`），兼容代保持 **421 / wire255**：在 `EtgMultiplayerCurrencyClaims.ShowPublishedPickup` 补齐 `unassignedInteractableObjects` 与所在房间/相邻已开启密室的交互登记恢复共享掉落物拾取提示；在 `EtgMultiplayerRooms` 中以 `EnterRemoteEntry` / `LeaveRemoteEntry` 包裹 `TickRemoteRoomEvents` 并在 `ClientRoomMutationGuard` 对房主侧 `SealRoom` 委托 `RemoteEntrySealGuard` 延后/拦截非本机进房引发的误封门。与 `v0.421.0`～`v0.421.3` 底层互通，**不与 `v0.420.0` 及更早版本互通**，tag `v0.421.4` 固定 `b24cf6e30c48a0db79b2594fba8feb7b2d168125`。[发布说明（大白话版）](RELEASE-v0.421.4.md)。
+
+- Gitea Release `id=131`、GitHub Release `id=506586754`（脱敏提交 `3c0a08e20`）、Thunderstore `ouya_1-EtgMultiplayerMod-0.421.4`（`is_active=true`；Thunderstore 包内 `CHANGELOG.md` 为 76,023 字符）三平台同步完成。
+
 ## 2027-01-01 v0.421.3正式发行
 
 - 将「队友装备与协同」面板改为独立快捷键随时呼出（默认 `U` 键，提交 `d7ad04881`），兼容代保持 **421 / wire255**：新增可配置键位 `UI/TeamEquipmentKey` 并接入 `EtgMultiplayerKeyOptions` 原生改键与冲突检测；通过 `TickTeamEquipmentOverlay` 在局内随时开关面板并自动锁定角色移动/射击及 NPC 对话防止误触，移除 `MinimapUIController` 的 Update/Deactivate 钩子并将 Tab 地图顶部按钮改为纯提示条。与 `v0.421.0`～`v0.421.2` 底层互通，**不与 `v0.420.0` 及更早版本互通**，tag `v0.421.3` 固定 `adb491352241ef78284ec58552ac6d5cc657cd28`。[发布说明（大白话版）](RELEASE-v0.421.3.md)。

@@ -4,13 +4,13 @@
 
 ## 最新下载
 
-[v0.421.3 正式发布 · 2027-01-01](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/tag/v0.421.3)。兼容代保持 **`421`**（与 `v0.421.0`～`v0.421.2` 底层互通，建议全员升级；**不与 `v0.420.0` 及更早版本互通**；玩法内包字节 **`255`**；原生网络桥接保持 **ABI 5（`2026120301`）**，与 `0.388.5`～`0.421.2` 相同）。
+[v0.421.4 正式发布 · 2027-01-01](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/tag/v0.421.4)。兼容代保持 **`421`**（与 `v0.421.0`～`v0.421.3` 底层互通，建议全员升级；**不与 `v0.420.0` 及更早版本互通**；玩法内包字节 **`255`**；原生网络桥接保持 **ABI 5（`2026120301`）**，与 `0.388.5`～`0.421.3` 相同）。
 
-- **第一次安装**：下载[整包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.421.3/EtG-Multiplayer-v0.421.3-full-20270101.zip)，退出游戏后解压到含 `EtG.exe` 的目录。整包会覆盖 `doorstop_config.ini`，自定义过请先备份。
-- **已有 BepInEx**：下载[插件升级包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.421.3/EtG-Multiplayer-v0.421.3.zip)。退出游戏，把包里的 `EtgMultiplayerMod.dll` 和整个 `etgm_native/` 目录一并覆盖替换到 `BepInEx/plugins/`（从 `v0.388.4` 或更早版本升级切勿只换 DLL）。
-- **Thunderstore / r2modman**：下载[Thunderstore 标准包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.421.3/ouya_1-EtgMultiplayerMod-0.421.3.zip)（含 `256x256` 正式 Logo 与 `manifest.json`，已优化 `coop` / `co-op` 搜索关键词，支持插件子目录自动加载 Steam 原生桥接，已同步上架 Thunderstore）。
+- **第一次安装**：下载[整包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.421.4/EtG-Multiplayer-v0.421.4-full-20270101.zip)，退出游戏后解压到含 `EtG.exe` 的目录。整包会覆盖 `doorstop_config.ini`，自定义过请先备份。
+- **已有 BepInEx**：下载[插件升级包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.421.4/EtG-Multiplayer-v0.421.4.zip)。退出游戏，把包里的 `EtgMultiplayerMod.dll` 和整个 `etgm_native/` 目录一并覆盖替换到 `BepInEx/plugins/`（从 `v0.388.4` 或更早版本升级切勿只换 DLL）。
+- **Thunderstore / r2modman**：下载[Thunderstore 标准包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.421.4/ouya_1-EtgMultiplayerMod-0.421.4.zip)（含 `256x256` 正式 Logo 与 `manifest.json`，已优化 `coop` / `co-op` 搜索关键词，支持插件子目录自动加载 Steam 原生桥接，已同步上架 Thunderstore）。
 
-[本版大白话说明](docs/current/RELEASE-v0.421.3.md)：「队友装备与协同」面板改为独立快捷键随时呼出（默认 `U` 键，接入原生改键与冲突提醒）——打开时自动锁定角色操作与 NPC 对话防误触，支持再按快捷键/`Esc`/点关闭或点外部关闭；Tab 全屏地图顶部改为清爽纯文字快捷键与协同数量提示条。
+[本版大白话说明](docs/current/RELEASE-v0.421.4.md)：修复 2 项联机房间与掉落交互问题——队友公开分享出来的掉落物会补齐当前房间与相邻已开启密室的交互登记恢复正常拾取提示，以及房主替远程队友触发进房事件期间延后并拦截误封门操作。
 
 [v0.419.8 大白话说明](docs/current/RELEASE-v0.419.8.md)：精准修复 1 项严重战斗问题——修复队友弹反子弹击中敌人后偶发卡死、不掉血或子弹定在原地的问题（自动把缺失的“本地二号玩家”攻击来源改写为联机队友来源，确保伤害结算、敌人死亡与子弹销毁正常完成）。
 
