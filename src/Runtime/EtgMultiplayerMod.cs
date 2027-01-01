@@ -143,7 +143,7 @@ namespace EtgMultiplayer
         // 0.392.13 = #2244（PR #2245 彻底关闭联机复活宝箱，队友倒地后统一由长按救援、击杀 Boss 复活与切层复活承担，不再把普通宝箱变成复活宝箱），兼容代 392 / wire 255 不变，已完成全量编译、Harmony 契约 0 错、核心离线套件与 test_version_badge 验证。
         // 0.392.14 = 三轮静态+实机对抗审查确认的 25 项深层缺陷修复（11 项 P1 + 14 项 P2：闪烁消弹/吊灯机关/主机幽灵态切层门控/未握手包静默丢弃/Steam 主机离房与重连守卫/拾取回退清理/复活协程恢复/钻头房断连释放/诅咒版本单调递增/英雄献祭暂停守卫/迷你锁与原版锁同步/老鼠光束多目标与怪物穿墙视线/盾徽传送幽灵拦截/影分身与幽灵清理/高频热路径零分配与缓存加固），兼容代 392 / wire 255 不变，已完成全量编译、Harmony 契约 0 错、离线套件与隔离实机 EtG.exe 12/12 PASS 验证。
         // 0.392.15 = #2246（PR #2247 恢复房主权威资源鼠偷取、资源鼠戒指团队每层 1 次换货与客机动画/纸条同步）+ #2248（PR #2249 客机同步累加被老鼠偷取次数以支持前 5 张老鼠纸条解锁）+ #2250（PR #2251 修复客机嘲讽纸条预制体提取导致纸条不落地），兼容代 392 / wire 255 不变，已完成全量编译、Harmony 契约 0 错、离线线协议与版本徽章单测、以及双端隔离实机验证（S1+S2+S3 100% PASS）。
-        public const string PluginVersion = "0.421.2";
+        public const string PluginVersion = "0.421.3";
         private const byte MsgBlankBossCap = WireProtocol.MsgBlankBossCap;
         private const byte MsgFoyerShortcutSync = 0xC5;
 
@@ -323,7 +323,7 @@ namespace EtgMultiplayer
         private ConfigEntry<bool> cfgDropInfoEnabled;
         private ConfigEntry<bool> cfgHighlightSelf, cfgHighlightTeammates;
         private ConfigEntry<KeyCode> cfgDropInfoToggleKey;
-        private ConfigEntry<KeyCode> cfgSignalWheelKey, cfgPingKey, cfgChatKey;
+        private ConfigEntry<KeyCode> cfgSignalWheelKey, cfgPingKey, cfgChatKey, cfgTeamEquipmentKey;
         private ConfigEntry<string> cfgTeamHudDock;
         private ConfigEntry<float> cfgTeamHudOffsetX;
         private ConfigEntry<float> cfgTeamHudOffsetY;
@@ -521,6 +521,8 @@ namespace EtgMultiplayer
             cfgSignalWheelKey = Config.Bind("UI", "SignalWheelKey", KeyCode.Y, "Hold for co-op signals, release to send.");
             cfgPingKey = Config.Bind("UI", "PingKey", KeyCode.H, "Ping the cursor, controller aim point or map center.");
             cfgChatKey = Config.Bind("UI", "ChatKey", KeyCode.T, "Open in-game co-op text chat.");
+            cfgTeamEquipmentKey = Config.Bind("UI", "TeamEquipmentKey", KeyCode.U,
+                "Key to toggle the co-op team equipment & synergy overlay.");
             cfgTeamHudDock = Config.Bind("UI", "TeamHudDock", "TopLeft",
                 new ConfigDescription("Corner where the co-op team status HUD docks (TopLeft, TopRight, BottomLeft, BottomRight).",
                     new AcceptableValueList<string>("TopLeft", "TopRight", "BottomLeft", "BottomRight")));
@@ -1266,6 +1268,7 @@ namespace EtgMultiplayer
             }
             TryConsumeNetworkPanelEscape();
             SyncNetworkPanelInputLock();
+            TickTeamEquipmentOverlay(allowHotkeys);
             // R13.2：开局后的 Steam 邀请入口。只在真的有一个 Steam 房间时才有意义；
             // `SteamInviteFromGame` 在没有房间时会给出明确提示（不静默吞掉按键）。
             if (allowHotkeys && cfgInviteKey != null && Input.GetKeyDown(cfgInviteKey.Value))

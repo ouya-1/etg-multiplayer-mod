@@ -104,6 +104,7 @@ namespace EtgMultiplayer
                 case 5: return MenuText("Quick Signals", "快捷信号");
                 case 6: return MenuText("Ping", "标点");
                 case 7: return MenuText("Text Chat", "局内聊天");
+                case 8: return MenuText("Team Equipment", "队友装备");
                 default: return MenuText("Toggle Info Panel", "左侧图鉴开关");
             }
         }
@@ -113,7 +114,8 @@ namespace EtgMultiplayer
             return target == 0 ? cfgToggleKey.Value : target == 1 ? cfgShareKey.Value
                 : target == 2 ? cfgInviteKey.Value : target == 3 ? cfgPickupCycleKey.Value
                 : target == 5 ? cfgSignalWheelKey.Value : target == 6 ? cfgPingKey.Value
-                : target == 7 ? (cfgChatKey != null ? cfgChatKey.Value : KeyCode.T) : DropInfoToggleKey;
+                : target == 7 ? (cfgChatKey != null ? cfgChatKey.Value : KeyCode.T)
+                : target == 8 ? TeamEquipmentToggleKey() : DropInfoToggleKey;
         }
 
         private void CommitRebindKey(int target, KeyCode pressed)
@@ -127,6 +129,7 @@ namespace EtgMultiplayer
             else if (target == 5) cfgSignalWheelKey.Value = pressed;
             else if (target == 6) cfgPingKey.Value = pressed;
             else if (target == 7) cfgChatKey.Value = pressed;
+            else if (target == 8 && cfgTeamEquipmentKey != null) cfgTeamEquipmentKey.Value = pressed;
             else return;
             try { Config.Save(); }
             catch (Exception error) { LogBoth("保存按键设置失败: " + error.Message); }
@@ -298,6 +301,7 @@ namespace EtgMultiplayer
                 case 5: return MenuText("Quick Signals (Co-op)", "快捷信号（联机）");
                 case 6: return MenuText("Ping (Co-op)", "标点（联机）");
                 case 7: return MenuText("Text Chat (Co-op)", "局内聊天（联机）");
+                case 8: return MenuText("Team Equipment (Co-op)", "队友装备（联机）");
                 default: return MenuText("Toggle Info Panel (Co-op)", "左侧图鉴开关（联机）");
             }
         }
