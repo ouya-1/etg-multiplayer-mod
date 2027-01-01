@@ -43,6 +43,12 @@ namespace EtgMultiplayer
         public string name = "";
         public string needs = "";
         public bool active;
+        public string teammateBadge = "";
+
+        public bool IsTeammateExchange
+        {
+            get { return !active && !string.IsNullOrEmpty(teammateBadge); }
+        }
     }
 
     internal sealed class DropInfoVisualLabels

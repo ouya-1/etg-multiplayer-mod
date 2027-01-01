@@ -219,7 +219,11 @@ namespace EtgMultiplayer
                 EmitDropInfoLine();
                 return;
             }
-            if (dropInfoState.dropInfoVisual == null) dropInfoState.dropInfoVisual = BuildDropInfoVisual(dropInfoRow);
+            if (dropInfoState.dropInfoVisual == null)
+            {
+                dropInfoState.dropInfoVisual = BuildDropInfoVisual(dropInfoRow);
+                InjectTeammateSynergiesIntoGroundDropInfo(dropInfoRow != null ? dropInfoRow.pickup : null, dropInfoState.dropInfoVisual);
+            }
             dropInfoState.dropInfoDraws++;
 
             float pad, x, top, available, width;
@@ -494,7 +498,11 @@ namespace EtgMultiplayer
         private void SyncDropInfoHeader(float badgeMaxWidth, float nameWidth, float scale)
         {
             if (dropInfoRow == null) return;
-            if (dropInfoState.dropInfoVisual == null) dropInfoState.dropInfoVisual = BuildDropInfoVisual(dropInfoRow);
+            if (dropInfoState.dropInfoVisual == null)
+            {
+                dropInfoState.dropInfoVisual = BuildDropInfoVisual(dropInfoRow);
+                InjectTeammateSynergiesIntoGroundDropInfo(dropInfoRow.pickup, dropInfoState.dropInfoVisual);
+            }
             if (Mathf.Abs(dropInfoState.dropInfoHeaderWidth - badgeMaxWidth) < 0.5f
                 && Mathf.Abs(dropInfoState.dropInfoHeaderNameWidth - nameWidth) < 0.5f
                 && Mathf.Abs(dropInfoState.dropInfoHeaderScale - scale) < 0.001f)
@@ -737,39 +745,45 @@ namespace EtgMultiplayer
                 {
                     DropInfoSynergyRowLayout row = layout.synergyRows[i];
                     DropInfoSynergyItem syn = row.item;
-                    float padLeft = syn.active ? 8f * scale : 2f * scale;
-                    float padRight = syn.active ? 6f * scale : 2f * scale;
-                    float padY = syn.active ? 4f * scale : 1f * scale;
+                    bool isExchange = syn.IsTeammateExchange;
+                    bool highlighted = syn.active || isExchange;
+                    Color accentColor = syn.active ? (Color)UiTheme.Mint : (Color)UiTheme.Sky;
+                    float padLeft = highlighted ? 8f * scale : 2f * scale;
+                    float padRight = highlighted ? 6f * scale : 2f * scale;
+                    float padY = highlighted ? 4f * scale : 1f * scale;
                     float innerW = Mathf.Max(30f, width - padLeft - padRight);
-                    if (syn.active)
+                    if (highlighted)
                     {
                         Rect synBox = new Rect(0f, row.y, width, row.height);
-                        UiTheme.Fill(synBox, Color.Lerp(UiTheme.Band, UiTheme.Mint, 0.14f));
-                        UiTheme.Fill(new Rect(synBox.x, synBox.y, 2f * unit, synBox.height), UiTheme.Mint);
+                        UiTheme.Fill(synBox, Color.Lerp(UiTheme.Band, accentColor, isExchange ? 0.16f : 0.14f));
+                        UiTheme.Fill(new Rect(synBox.x, synBox.y, 2f * unit, synBox.height), accentColor);
                     }
-                    string badgeText = syn.active ? DropInfoTextSynergyActive() : "";
+                    string badgeText = syn.active ? DropInfoTextSynergyActive() : (isExchange ? syn.teammateBadge : "");
                     float badgeW = badgeText.Length > 0
                         ? MeasureDropInfoWidth(dropInfoBadgeStyle, badgeText) + 10f * scale
                         : 0f;
-                    if (syn.active && badgeW > 0f)
+                    if (highlighted && badgeW > 0f)
                     {
                         float pillH = DropInfoLineHeight(dropInfoBadgeStyle) + 1f * scale;
                         Rect pillRect = new Rect(width - padRight - badgeW, row.y + padY, badgeW, pillH);
-                        UiTheme.Fill(pillRect, Color.Lerp(UiTheme.Backdrop, UiTheme.Mint, 0.25f));
-                        UiTheme.Frame(pillRect, UiTheme.WithAlpha(UiTheme.Mint, 0.85f), unit);
-                        dropInfoBadgeStyle.normal.textColor = UiTheme.Mint;
+                        UiTheme.Fill(pillRect, Color.Lerp(UiTheme.Backdrop, accentColor, 0.25f));
+                        UiTheme.Frame(pillRect, UiTheme.WithAlpha(accentColor, 0.85f), unit);
+                        dropInfoBadgeStyle.normal.textColor = accentColor;
                         UiSkin.ShadowLabel(pillRect, badgeText, dropInfoBadgeStyle);
                         dropInfoBadgeStyle.normal.textColor = UiTheme.BrassBright;
                     }
-                    GUIStyle nameStyle = syn.active ? dropInfoState.dropInfoSynergyActiveNameStyle : dropInfoState.dropInfoSynergyNameStyle;
-                    GUIStyle needsStyle = syn.active ? dropInfoState.dropInfoSynergyActiveNeedsStyle : dropInfoState.dropInfoSynergyNeedsStyle;
+                    GUIStyle nameStyle = highlighted ? dropInfoState.dropInfoSynergyActiveNameStyle : dropInfoState.dropInfoSynergyNameStyle;
+                    GUIStyle needsStyle = highlighted ? dropInfoState.dropInfoSynergyActiveNeedsStyle : dropInfoState.dropInfoSynergyNeedsStyle;
                     string displayName = syn.name.Length > 0 ? syn.name : syn.needs;
                     string displayNeeds = syn.name.Length > 0 ? syn.needs : "";
                     float titleW = badgeW > 0f ? Mathf.Max(24f, innerW - badgeW - 6f * scale) : innerW;
                     if (displayName.Length > 0)
                     {
+                        Color prevNameInk = nameStyle.normal.textColor;
+                        if (isExchange) nameStyle.normal.textColor = UiTheme.Sky;
                         UiSkin.ShadowLabel(new Rect(padLeft, row.y + padY, titleW, row.nameHeight),
                             displayName, nameStyle);
+                        if (isExchange) nameStyle.normal.textColor = prevNameInk;
                     }
                     if (displayNeeds.Length > 0 && row.needsHeight > 0f)
                     {
@@ -1505,6 +1519,8 @@ namespace EtgMultiplayer
             internal UnityEngine.GUIStyle dropInfoSynergyNeedsStyle { get { return owner.dropInfoState.dropInfoSynergyNeedsStyle; } }
             internal EtgMultiplayer.DropInfoVisualModel dropInfoVisual { get { return owner.dropInfoState.dropInfoVisual; } set { owner.dropInfoState.dropInfoVisual = value; } }
             internal DropInfoVisualLayout dropInfoVisualLayout { get { return owner.dropInfoState.dropInfoVisualLayout; } set { owner.dropInfoState.dropInfoVisualLayout = value; } }
+            internal void InjectGroundTeammateSynergies(PickupObject pickup, EtgMultiplayer.DropInfoVisualModel visual)
+            { owner.InjectTeammateSynergiesIntoGroundDropInfo(pickup, visual); }
         }
 
 
@@ -1514,7 +1530,12 @@ namespace EtgMultiplayer
 
         private int ComputeDropInfoSignature(PickupHighlightCandidate candidate)
         {
-            return dropInfoPresentation.ComputeDropInfoSignature(candidate, this);
+            int sig = dropInfoPresentation.ComputeDropInfoSignature(candidate, this);
+            if (HasConnectedTeammateForEquipment())
+            {
+                unchecked { sig = sig * 31 + ComputeTeamEquipmentRosterSignature(); }
+            }
+            return sig;
         }
 
         private int DropInfoSynergySignature()

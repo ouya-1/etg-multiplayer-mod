@@ -113,6 +113,7 @@ namespace EtgMultiplayer
                 return true;
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin != null && (plugin.personalPauseActive || plugin.panelOpen
+                || plugin.IsMinimapTeamEquipmentOverlayOpen()
                 || plugin.settlementPending || plugin.settlementFinalized || plugin.settlementVisible))
                 return true;
             return false;
@@ -523,6 +524,7 @@ namespace EtgMultiplayer
                     for (int i = 0; i < activeSynergies.Count; i++)
                         sig = sig * 31 + activeSynergies[i];
                 }
+                sig = sig * 31 + ComputeTeamEquipmentRosterSignature();
             }
             return sig;
         }
@@ -539,12 +541,16 @@ namespace EtgMultiplayer
             minimapDockTooltipDisplayState.minimapDockTooltipSignature = signature;
             minimapDockTooltipDisplayState.minimapDockTooltipRow = BuildMinimapDockTooltipRow(item, sprite, textWidth, scale);
             minimapDockTooltipDisplayState.minimapDockTooltipVisual = BuildDropInfoVisual(minimapDockTooltipDisplayState.minimapDockTooltipRow);
-            if (!canDrop && minimapDockTooltipDisplayState.minimapDockTooltipVisual != null)
+            if (minimapDockTooltipDisplayState.minimapDockTooltipVisual != null)
             {
-                DropInfoBadge lockedBadge = new DropInfoBadge();
-                lockedBadge.text = MenuText("Undroppable", "不可丢弃");
-                lockedBadge.tone = DropInfoBadgeTone.Muted;
-                minimapDockTooltipDisplayState.minimapDockTooltipVisual.badges.Add(lockedBadge);
+                InjectTeammateSynergiesIntoDockTooltip(item, owner, canDrop, minimapDockTooltipDisplayState.minimapDockTooltipVisual);
+                if (!canDrop)
+                {
+                    DropInfoBadge lockedBadge = new DropInfoBadge();
+                    lockedBadge.text = MenuText("Undroppable", "不可丢弃");
+                    lockedBadge.tone = DropInfoBadgeTone.Muted;
+                    minimapDockTooltipDisplayState.minimapDockTooltipVisual.badges.Add(lockedBadge);
+                }
             }
             minimapDockTooltipDisplayState.minimapDockTooltipLayout = null;
             minimapDockTooltipDisplayState.minimapDockTooltipHeaderWidth = -1f;

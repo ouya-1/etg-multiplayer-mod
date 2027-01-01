@@ -2090,6 +2090,7 @@ namespace EtgMultiplayer
                 coopCommsHud.Draw(this); // World and expanded-map HUD; pause and menus are gated separately.
                 coopChatHud.Draw(this);
                 DrawMinimapDockTooltip();
+                DrawMinimapTeamEquipmentUi();
             }
             DrawSequentialPastTransition();
             if (!reconnectWait.Draw(this)) DrawNotices();
@@ -2166,6 +2167,7 @@ namespace EtgMultiplayer
             try { SteamSessionTeardown("plugin-destroy"); UninstallSteamBridge(); } catch { }
             DisposeFoyerLobbyUi();
             ClearMinimapDockTooltipCache();
+            ClearMinimapTeamEquipmentCache();
             ClearSettlementIconCache();
             ClearNativeNetworkMenu();
             domainRoutes.Cleanup(EtgCleanupReason.Destroy);

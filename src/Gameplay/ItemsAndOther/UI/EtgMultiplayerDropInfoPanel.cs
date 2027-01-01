@@ -25,7 +25,11 @@ namespace EtgMultiplayer
         internal void DropInfoLayoutDetails(DropUiPort port, float contentWidth, float scale)
         {
             if (port.Row == null) return;
-            if (port.dropInfoVisual == null) port.dropInfoVisual = port.BuildDropInfoVisual(port.Row);
+            if (port.dropInfoVisual == null)
+            {
+                port.dropInfoVisual = port.BuildDropInfoVisual(port.Row);
+                port.InjectGroundTeammateSynergies(port.Row != null ? port.Row.pickup : null, port.dropInfoVisual);
+            }
             if (port.dropInfoVisualLayout != null && port.dropInfoVisualLayout.Fits(contentWidth, scale)) return;
             // A scrollable card measures at full width, then draws at scrollbar width every OnGUI.
             DropInfoVisualLayout next = port.dropInfoPreviousLayout;
@@ -113,23 +117,24 @@ namespace EtgMultiplayer
                 for (int i = 0; i < visual.synergies.Count; i++)
                 {
                     DropInfoSynergyItem syn = visual.synergies[i];
-                    float padLeft = syn.active ? 8f * scale : 2f * scale;
-                    float padRight = syn.active ? 6f * scale : 2f * scale;
-                    float padY = syn.active ? 4f * scale : 1f * scale;
+                    bool highlighted = syn.active || syn.IsTeammateExchange;
+                    float padLeft = highlighted ? 8f * scale : 2f * scale;
+                    float padRight = highlighted ? 6f * scale : 2f * scale;
+                    float padY = highlighted ? 4f * scale : 1f * scale;
                     float innerW = Mathf.Max(30f, width - padLeft - padRight);
-                    string badgeText = syn.active ? port.SynergyActiveText() : "";
+                    string badgeText = syn.active ? port.SynergyActiveText() : (syn.IsTeammateExchange ? syn.teammateBadge : "");
                     float badgeW = badgeText.Length > 0
                         ? DropUiPort.MeasureWidth(port.BadgeStyle, badgeText) + 10f * scale + 6f * scale
                         : 0f;
                     float titleW = Mathf.Max(24f, innerW - badgeW);
-                    GUIStyle nameStyle = syn.active ? port.dropInfoSynergyActiveNameStyle : port.dropInfoSynergyNameStyle;
-                    GUIStyle needsStyle = syn.active ? port.dropInfoSynergyActiveNeedsStyle : port.dropInfoSynergyNeedsStyle;
+                    GUIStyle nameStyle = highlighted ? port.dropInfoSynergyActiveNameStyle : port.dropInfoSynergyNameStyle;
+                    GUIStyle needsStyle = highlighted ? port.dropInfoSynergyActiveNeedsStyle : port.dropInfoSynergyNeedsStyle;
                     string displayName = syn.name.Length > 0 ? syn.name : syn.needs;
                     string displayNeeds = syn.name.Length > 0 ? syn.needs : "";
                     float nameH = displayName.Length > 0
                         ? DropUiPort.TextHeight(nameStyle, displayName, titleW)
                         : 0f;
-                    if (syn.active)
+                    if (highlighted)
                     {
                         float pillH = DropUiPort.LineHeight(port.BadgeStyle) + 1f * scale;
                         if (nameH < pillH) nameH = pillH;
@@ -290,6 +295,7 @@ namespace EtgMultiplayer
                     - IconSize - 10f) * scale;
                 port.Row = port.BuildDropInfoRow(candidate, textWidth, scale);
                 port.dropInfoVisual = port.BuildDropInfoVisual(port.Row);
+                port.InjectGroundTeammateSynergies(pickup, port.dropInfoVisual);
                 port.dropInfoVisualLayout = port.dropInfoPreviousLayout = null;
                 port.dropInfoHeaderWidth = -1f;
                 port.dropInfoBuilds++;
