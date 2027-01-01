@@ -285,7 +285,8 @@ namespace EtgMultiplayer
                 plugin.personalPauseActive = false;
                 plugin.personalPauseTailState.personalPauseClosedFrame = -1;
             }
-            if (plugin.TryConsumeNetworkPanelEscape() || plugin.panelOpen || plugin.IsChatInputActive())
+            if (plugin.TryConsumeNetworkPanelEscape() || plugin.panelOpen || plugin.IsChatInputActive()
+                || plugin.TryConsumeMinimapTeamEquipmentEscape())
                 return false;
             return true;
         }
