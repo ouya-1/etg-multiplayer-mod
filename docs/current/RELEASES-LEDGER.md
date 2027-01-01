@@ -1,5 +1,11 @@
 # 发布台账（RELEASES）
 
+## 2027-01-01 v0.421.2 正式发行
+
+- 新增 Tab 全屏地图「队友装备与协同」总览面板及跨队友协同提示（提交 `281eac507`）：新增 `EtgMultiplayerTeamEquipmentSynergyCore`、`EtgMultiplayerMinimapTeamEquipment` 及离线单测 `test_minimap_team_equipment_synergy.ps1`，在 `EtgMultiplayerMinimap` 安装 `MinimapUIController.Update`/`Deactivate` 钩子隔离底层地图输入，并在 `EtgMultiplayerMinimapDockDrop`/`EtgMultiplayerMinimapDockTooltip`/`EtgMultiplayerDropInfoPanel`/`EtgMultiplayerDropInfoLayout` 接入可交换队友协同徽章与配对建议（同步更新 `test_stage1_6_harmony_patch_inventory.ps1` 审核清单）。产品 `0.421.2` / `compat=421` / `wire=255`（与 `v0.421.0`、`v0.421.1` 底层互通，建议全员升级；**不与 `v0.420.0` 及更早版本互通**）；tag `v0.421.2` 固定 `fc5422190bb3b76678cf1e08064c6314bc67d29c`，[大白话发布说明](RELEASE-v0.421.2.md)。
+- 沿用 ABI 5 / `buildId=2026120301`。全量编译 `.	oolsuild_and_run.ps1 -BuildOnly` 0 错误（`EtgMultiplayerMod.dll` = `9,097,216` B，SHA256 `4755FB4A28554D4AD8DC8B23C1570E1AEF1903253F3B05FFC1B1959E93C9CE7F`）；Harmony 静态校验（1,628 补丁点 / 2,725 补丁对 / 19,566 成员引用，0 错 0 警告）；`test_minimap_team_equipment_synergy.ps1` PASS；Core 离线门禁 11/11 全通；`Build` 470 项、本地 `Verify` 462 项、上传回读下载 `Verify` 462 项均通过。
+- Release `id=129` 上传 `EtG-Multiplayer-v0.421.2.zip`（`3,898,032` B，SHA256 `41BE108B0E72FA6B1ED20ACF8737728E3180F233C39C1019E270285FD3D2A68A`）、`EtG-Multiplayer-v0.421.2-full-20270101.zip`（`4,493,806` B，SHA256 `ACD6EE573FF4E3046BEC4FA32800D14F3ACD0554AA1CB6D1DBD3BB3AD820318A`）与 `ouya_1-EtgMultiplayerMod-0.421.2.zip`（`4,032,405` B，SHA256 `3568BB4AFEFEE5B2077EE1A7636EE1FB2260D43C8A12349774C1CD0AABE70022`），下载回读复验三包 SHA256 逐字节一致且双包 `Verify` 462/462 通过，`draft=false`、`prerelease=false`；同步已发布 GitHub Release（`id=506419003`，脱敏提交 `4bd771ac7`，三包已上传）并通过 Thunderstore API 自动上架 `ouya_1-EtgMultiplayerMod-0.421.2`（`is_active=true`）。
+
 ## 2026-12-31 v0.421.1 正式发行
 
 - 房间浏览器新增「房主模组列表」与差异对比弹窗（Phase 1，提交 `507d844f5`）：新增 `SteamModManifest`、`EtgMultiplayerLocalModInventory` 与 `SteamModManifestTests`，房主创建 Steam 房间时通过 `EtgMultiplayerSteamDirectory.PublishSteamModManifest` 分片写入 Lobby 元数据；`EtgMultiplayerBrowserUi` / `EtgMultiplayerMenu` / `EtgMultiplayerBackgroundInputGuard` 新增房间详情模组摘要与「查看 Mod 列表」分页弹窗，展示 `[缺失]`/`[版本不符]`/`[已匹配]`/`[本机多出]` 状态，支持点击复制模组名、一键复制缺失清单及跳转 Thunderstore 下载/搜索页面。产品 `0.421.1` / `compat=421` / `wire=255`（与 `v0.421.0` 底层互通，建议全员升级；**不与 `v0.420.0` 及更早版本互通**）；tag `v0.421.1` 固定 `09769632d29a5a5a063c46fc079915188377b521`，[大白话发布说明](RELEASE-v0.421.1.md)。
