@@ -1,5 +1,11 @@
 # 发布台账（RELEASES）
 
+## 2027-01-01 v0.421.3 正式发行
+
+- 将「队友装备与协同」面板改为独立快捷键随时呼出（提交 `c5dbb8874` / `dc9948b75` / `d7ad04881`）：新增 `UI/TeamEquipmentKey`（默认 `KeyCode.U`）并接入 `EtgMultiplayerKeyOptions` 与 `EtgMultiplayerKeyConflictNotice`；通过 `TickTeamEquipmentOverlay` 支持局内直接开关、锁定角色输入至点外部关闭松开鼠标后释放、屏蔽 NPC 对话并在切层时自动释放锁定；移除 `MinimapUIController.Update`/`Deactivate` 钩子并将 Tab 地图顶部改为纯 Repaint 提示条（同步清理 `test_stage1_6_harmony_patch_inventory.ps1` 对应审核项）。产品 `0.421.3` / `compat=421` / `wire=255`（与 `v0.421.0`～`v0.421.2` 底层互通，建议全员升级；**不与 `v0.420.0` 及更早版本互通**）；tag `v0.421.3` 固定 `adb491352241ef78284ec58552ac6d5cc657cd28`，[大白话发布说明](RELEASE-v0.421.3.md)。
+- 沿用 ABI 5 / `buildId=2026120301`。全量编译 `.	oolsuild_and_run.ps1 -BuildOnly` 0 错误（`EtgMultiplayerMod.dll` = `9,098,752` B，SHA256 `6F116C9AABF5A5DD5A246C5E5AC247CC217217C520F935A4073DF06AFEDCEFA3`）；Harmony 静态校验（1,626 补丁点 / 2,723 补丁对 / 19,569 成员引用，0 错 0 警告）；`test_minimap_team_equipment_synergy.ps1` PASS；Core 离线门禁 11/11 全通；`Build` 470 项、本地 `Verify` 462 项、上传回读下载 `Verify` 462 项均通过。
+- Release `id=130` 上传 `EtG-Multiplayer-v0.421.3.zip`（`3,898,968` B，SHA256 `3401150AE1B8C646C3F9AE891C47258EB0EC550682C1530ECA73F0014D100362`）、`EtG-Multiplayer-v0.421.3-full-20270101.zip`（`4,494,742` B，SHA256 `B6B7F449A0A3C12B8863E88FDFDDBBCC2D445B15F5850F2082F4E6C7F0C44F63`）与 `ouya_1-EtgMultiplayerMod-0.421.3.zip`（`4,033,168` B，SHA256 `09C3E3C690A48DA556017C6D069A079A63F476D9193FC7498E1E505FCAADBD6D`），下载回读复验三包 SHA256 逐字节一致且双包 `Verify` 462/462 通过，`draft=false`、`prerelease=false`；同步已发布 GitHub Release（`id=506437827`，脱敏提交 `0259e40d3`，三包已上传）并通过 Thunderstore API 自动上架 `ouya_1-EtgMultiplayerMod-0.421.3`（`is_active=true`）。
+
 ## 2027-01-01 v0.421.2 正式发行
 
 - 新增 Tab 全屏地图「队友装备与协同」总览面板及跨队友协同提示（提交 `281eac507`）：新增 `EtgMultiplayerTeamEquipmentSynergyCore`、`EtgMultiplayerMinimapTeamEquipment` 及离线单测 `test_minimap_team_equipment_synergy.ps1`，在 `EtgMultiplayerMinimap` 安装 `MinimapUIController.Update`/`Deactivate` 钩子隔离底层地图输入，并在 `EtgMultiplayerMinimapDockDrop`/`EtgMultiplayerMinimapDockTooltip`/`EtgMultiplayerDropInfoPanel`/`EtgMultiplayerDropInfoLayout` 接入可交换队友协同徽章与配对建议（同步更新 `test_stage1_6_harmony_patch_inventory.ps1` 审核清单）。产品 `0.421.2` / `compat=421` / `wire=255`（与 `v0.421.0`、`v0.421.1` 底层互通，建议全员升级；**不与 `v0.420.0` 及更早版本互通**）；tag `v0.421.2` 固定 `fc5422190bb3b76678cf1e08064c6314bc67d29c`，[大白话发布说明](RELEASE-v0.421.2.md)。
