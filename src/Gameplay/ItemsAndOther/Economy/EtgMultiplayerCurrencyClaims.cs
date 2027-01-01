@@ -164,8 +164,11 @@ namespace EtgMultiplayer
             root.SetActive(true);
             p.Align(entry);
             IPlayerInteractable interactable = p.Pickup(entry) as IPlayerInteractable;
-            if (interactable != null && !RoomHandler.unassignedInteractableObjects.Contains(interactable))
+            if (interactable != null)
             {
+                if (RoomHandler.unassignedInteractableObjects != null
+                    && !RoomHandler.unassignedInteractableObjects.Contains(interactable))
+                    RoomHandler.unassignedInteractableObjects.Add(interactable);
                 RoomHandler room = p.Room(p.Position(entry));
                 if (room != null && !room.IsRegistered(interactable)) room.RegisterInteractable(interactable);
                 if (room != null && room.connectedRooms != null)

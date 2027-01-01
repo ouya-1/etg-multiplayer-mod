@@ -3029,6 +3029,13 @@ namespace EtgMultiplayer
         private static bool ChestPreviewPrefix(Chest __instance, PlayerController __0, ref List<PickupObject> __result) { return true; }
     }
 }");
+        // Reviewed: extend ClientRoomMutationGuard signature to guard host synthetic remote-entry SealRoom calls.
+        const string roomsSealGuardFile="World/EtgMultiplayerRooms.cs";
+        referenceRoots[roomsSealGuardFile]=Parse(roomsSealGuardFile,ReplaceOnce(
+            referenceRoots[roomsSealGuardFile].ToFullString(),
+            "public static bool ClientRoomMutationGuard()",
+            "public static bool ClientRoomMutationGuard(RoomHandler __instance, MethodBase __originalMethod)",
+            roomsSealGuardFile+".clientRoomMutationGuardSignature"));
         ReviewedRoleFiveControls();
         var expected=new Wiring(referenceRoots,Gates);
         SwapProductionFinders(referenceRoots,expected);

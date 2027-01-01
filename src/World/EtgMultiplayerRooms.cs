@@ -389,9 +389,12 @@ namespace EtgMultiplayer
             return false;  // suppress sealing only; keep the rest of the native event pass
         }
 
-        public static bool ClientRoomMutationGuard()
+        public static bool ClientRoomMutationGuard(RoomHandler __instance, MethodBase __originalMethod)
         {
             EtgMultiplayerPlugin plugin = Instance;
+            if (plugin != null && plugin.sessionStarted && !plugin.IsClient
+                && __originalMethod != null && __originalMethod.Name == "SealRoom")
+                return RemoteEntrySealGuard(__instance, RoomEventTriggerAction.SEAL_ROOM);
             return plugin == null || !plugin.sessionStarted || !plugin.IsClient || plugin.networkRoomLedger.IsApplying;
         }
 
@@ -696,11 +699,26 @@ namespace EtgMultiplayer
             if (remoteTargetBodies.TryGetValue(slot, out body) && body != null && areas != null)
             {
                 IntVector2 cell = body.UnitCenter.ToIntVector2(VectorConversions.Floor);
-                for (int i = 0; i < areas.Count; i++)
-                    if (areas[i].triggerCells.Contains(cell))
-                        for (int eventIndex = 0; eventIndex < areas[i].events.Count; eventIndex++)
-                            if (!(areas[i].events[eventIndex] is ArtfulDodgerCameraManipulator))
-                                areas[i].events[eventIndex].Trigger(i);
+                bool enteredRemoteScope = false;
+                try
+                {
+                    for (int i = 0; i < areas.Count; i++)
+                        if (areas[i].triggerCells.Contains(cell))
+                            for (int eventIndex = 0; eventIndex < areas[i].events.Count; eventIndex++)
+                                if (!(areas[i].events[eventIndex] is ArtfulDodgerCameraManipulator))
+                                {
+                                    if (!enteredRemoteScope)
+                                    {
+                                        networkRoomLedger.EnterRemoteEntry();
+                                        enteredRemoteScope = true;
+                                    }
+                                    areas[i].events[eventIndex].Trigger(i);
+                                }
+                }
+                finally
+                {
+                    if (enteredRemoteScope) networkRoomLedger.LeaveRemoteEntry();
+                }
             }
             PlayerController local = GameManager.Instance.PrimaryPlayer;
             if (room == local.CurrentRoom && IsLivingLocalRoomOccupant(local)) return;
