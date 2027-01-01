@@ -66,7 +66,9 @@ namespace EtgMultiplayer
             internal bool hooksInstalled;
             internal bool overlayOpen;
             internal bool buttonHovered;
-            internal int consumeClickFrame = -1;
+            internal bool suppressUntilMouseUp;
+            internal int escapeConsumedFrame = -1;
+            internal float lastMaxScrollY;
             internal Vector2 scrollPos;
 
             internal int cachedRosterSignature;
@@ -111,6 +113,23 @@ namespace EtgMultiplayer
         private bool IsMinimapTeamEquipmentOverlayOpen()
         {
             return teamEquipmentUi.overlayOpen;
+        }
+
+        internal bool TryConsumeMinimapTeamEquipmentEscape()
+        {
+            return teamEquipmentUi.overlayOpen || teamEquipmentUi.escapeConsumedFrame == Time.frameCount;
+        }
+
+        private bool IsMinimapTeamEquipmentBlocked()
+        {
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            if (gm == null || gm.IsLoadingLevel || gm.IsPaused) return true;
+            if (AmmonomiconController.HasInstance && AmmonomiconController.Instance != null
+                && (AmmonomiconController.Instance.IsOpen || AmmonomiconController.Instance.IsOpening))
+                return true;
+            if (personalPauseActive || panelOpen || settlementPending || settlementFinalized || settlementVisible)
+                return true;
+            return false;
         }
 
         private void CloseMinimapTeamEquipmentOverlay()
@@ -161,6 +180,39 @@ namespace EtgMultiplayer
             teamEquipmentUi.hooksInstalled = true;
         }
 
+        private static Vector2 CurrentTeamEquipmentMouseGuiPos()
+        {
+            Vector3 mp = Input.mousePosition;
+            return new Vector2(mp.x, Screen.height - mp.y);
+        }
+
+        private void ComputeTeamEquipmentLayoutRects(
+            float scale,
+            out Rect buttonRect,
+            out Rect panelRect,
+            out Rect closeRect)
+        {
+            float desiredBtnW = teamEquipmentUi.cachedBtnValid && Mathf.Abs(teamEquipmentUi.cachedBtnScale - scale) <= 0.001f
+                ? teamEquipmentUi.cachedBtnDesiredWidth
+                : 156f * scale;
+            float btnX, btnY, btnW, btnH;
+            TeamEquipmentSynergyCore.ComputeTopButtonBounds(Screen.width, Screen.height, scale, desiredBtnW,
+                out btnX, out btnY, out btnW, out btnH);
+            buttonRect = new Rect(btnX, btnY, btnW, btnH);
+
+            float panelX, panelY, panelW, panelH;
+            TeamEquipmentSynergyCore.ComputeOverlayPanelBounds(
+                Screen.width, Screen.height, scale, buttonRect.yMax,
+                out panelX, out panelY, out panelW, out panelH);
+            panelRect = new Rect(panelX, panelY, panelW, panelH);
+
+            float pad = 12f * scale;
+            float headerH = 34f * scale;
+            closeRect = new Rect(panelRect.xMax - pad - 24f * scale,
+                panelRect.y + (headerH - 22f * scale) * 0.5f,
+                24f * scale, 22f * scale);
+        }
+
         private static bool MinimapTeamEquipmentUpdatePrefix(MinimapUIController __instance)
         {
             EtgMultiplayerPlugin plugin = Instance;
@@ -169,25 +221,97 @@ namespace EtgMultiplayer
             if (!plugin.ShouldShowMinimapTeamEquipmentUi())
             {
                 if (plugin.teamEquipmentUi.overlayOpen) plugin.CloseMinimapTeamEquipmentOverlay();
+                plugin.teamEquipmentUi.suppressUntilMouseUp = false;
                 return true;
             }
+
+            float scale = plugin.HudScale();
+            Rect buttonRect, panelRect, closeRect;
+            plugin.ComputeTeamEquipmentLayoutRects(scale, out buttonRect, out panelRect, out closeRect);
+            Vector2 mouseGui = CurrentTeamEquipmentMouseGuiPos();
+            bool overButton = buttonRect.Contains(mouseGui);
+            plugin.teamEquipmentUi.buttonHovered = overButton;
 
             if (plugin.teamEquipmentUi.overlayOpen)
             {
                 if (minimapUiIsPanningField != null) minimapUiIsPanningField.SetValue(__instance, false);
                 ClearMinimapDockHoverState();
                 plugin.ClearHoveredTeammateTeleport();
+
+                // Pressing Tab or Esc while overlay is open closes both the overlay and the fullscreen map.
+                BraveInput primaryInput;
+                TryGetBraveInput(0, out primaryInput);
+                GungeonActions actions = primaryInput != null ? primaryInput.ActiveActions : null;
+                bool closeByKey = (actions != null && (actions.MapAction.WasPressed || actions.PauseAction.WasPressed))
+                    || Input.GetKeyDown(KeyCode.Escape);
+                if (closeByKey)
+                {
+                    if (actions != null)
+                    {
+                        actions.MapAction.Suppress();
+                        actions.PauseAction.Suppress();
+                    }
+                    plugin.teamEquipmentUi.escapeConsumedFrame = Time.frameCount;
+                    plugin.CloseMinimapTeamEquipmentOverlay();
+                    plugin.teamEquipmentUi.suppressUntilMouseUp = false;
+                    if (Minimap.HasInstance && Minimap.Instance != null)
+                        Minimap.Instance.ToggleMinimap(false);
+                    return false;
+                }
+
+                // Handle scroll wheel inside the overlay instead of zooming the underlying minimap.
+                float wheel = Input.GetAxis("Mouse ScrollWheel");
+                if (wheel != 0f && plugin.teamEquipmentUi.lastMaxScrollY > 0f)
+                {
+                    plugin.teamEquipmentUi.scrollPos.y = Mathf.Clamp(
+                        plugin.teamEquipmentUi.scrollPos.y - wheel * 240f * scale,
+                        0f, plugin.teamEquipmentUi.lastMaxScrollY);
+                }
+
+                // Handle left click directly in Update (aligned with GameCursorController & MinimapUIController).
+                if (Input.GetMouseButtonDown(0))
+                {
+                    bool clickClose = overButton || closeRect.Contains(mouseGui) || !panelRect.Contains(mouseGui);
+                    if (clickClose)
+                    {
+                        plugin.CloseMinimapTeamEquipmentOverlay();
+                        plugin.teamEquipmentUi.suppressUntilMouseUp = true;
+                    }
+                    BraveInput.ConsumeAllAcrossInstances(GungeonActions.GungeonActionType.Shoot);
+                }
+                else if (plugin.teamEquipmentUi.suppressUntilMouseUp && !Input.GetMouseButton(0))
+                {
+                    plugin.teamEquipmentUi.suppressUntilMouseUp = false;
+                }
+
                 return false;
             }
 
-            // Prevent clicking/hovering the top toggle button from triggering native map panning or teleport.
-            if (plugin.teamEquipmentUi.buttonHovered || plugin.teamEquipmentUi.consumeClickFrame == Time.frameCount)
+            // Swallow the MouseUp of a click that just closed the overlay so native map doesn't teleport.
+            if (plugin.teamEquipmentUi.suppressUntilMouseUp)
             {
-                if (Input.GetMouseButtonDown(0) || Input.GetMouseButton(0) || Input.GetMouseButtonUp(0))
-                {
-                    if (minimapUiIsPanningField != null) minimapUiIsPanningField.SetValue(__instance, false);
-                    return false;
-                }
+                if (minimapUiIsPanningField != null) minimapUiIsPanningField.SetValue(__instance, false);
+                if (Input.GetMouseButtonUp(0) || !Input.GetMouseButton(0))
+                    plugin.teamEquipmentUi.suppressUntilMouseUp = false;
+                return false;
+            }
+
+            // Handle clicking the top "Team Gear" button directly in Update so holding Tab never blocks it.
+            if (overButton && Input.GetMouseButtonDown(0))
+            {
+                plugin.teamEquipmentUi.overlayOpen = true;
+                plugin.teamEquipmentUi.suppressUntilMouseUp = true;
+                plugin.teamEquipmentUi.hoveredSlot = -1;
+                plugin.teamEquipmentUi.hoveredPickupId = -1;
+                plugin.teamEquipmentUi.linkedHighlightKeys.Clear();
+                plugin.teamEquipmentUi.tooltipCache.Invalidate();
+                ClearMinimapDockHoverState();
+                plugin.ClearHoveredTeammateTeleport();
+                if (Minimap.HasInstance && Minimap.Instance != null)
+                    Minimap.Instance.HeldOpen = true;
+                if (minimapUiIsPanningField != null) minimapUiIsPanningField.SetValue(__instance, false);
+                BraveInput.ConsumeAllAcrossInstances(GungeonActions.GungeonActionType.Shoot);
+                return false;
             }
 
             return true;
@@ -222,7 +346,7 @@ namespace EtgMultiplayer
             if (!HasConnectedTeammateForEquipment()) return false;
             if (!Minimap.HasInstance || Minimap.Instance == null || !Minimap.Instance.IsFullscreen) return false;
             if (!GameManager.HasInstance || GameManager.Instance == null || GameManager.Instance.PrimaryPlayer == null) return false;
-            if (IsMinimapDockTooltipBlocked()) return false;
+            if (IsMinimapTeamEquipmentBlocked()) return false;
 
             BraveInput input;
             TryGetBraveInput(0, out input);
@@ -753,7 +877,7 @@ namespace EtgMultiplayer
             GUI.backgroundColor = Color.white;
             try
             {
-                Vector2 mouse = ev.mousePosition;
+                Vector2 mouse = CurrentTeamEquipmentMouseGuiPos();
                 bool overButton = buttonRect.Contains(mouse);
                 teamEquipmentUi.buttonHovered = overButton;
 
@@ -766,21 +890,6 @@ namespace EtgMultiplayer
                 if (ev.type == EventType.Repaint)
                 {
                     DrawTopTeamEquipmentToggleButton(buttonRect, buttonLabel, swapCount, overButton, scale, btnTextStyle);
-                }
-
-                if (ev.type == EventType.MouseDown && ev.button == 0 && overButton)
-                {
-                    teamEquipmentUi.overlayOpen = !teamEquipmentUi.overlayOpen;
-                    teamEquipmentUi.consumeClickFrame = Time.frameCount;
-                    teamEquipmentUi.hoveredSlot = -1;
-                    teamEquipmentUi.hoveredPickupId = -1;
-                    teamEquipmentUi.linkedHighlightKeys.Clear();
-                    if (teamEquipmentUi.overlayOpen)
-                    {
-                        ClearMinimapDockHoverState();
-                        ClearHoveredTeammateTeleport();
-                    }
-                    ev.Use();
                 }
             }
             finally
@@ -835,31 +944,14 @@ namespace EtgMultiplayer
                 out panelX, out panelY, out panelW, out panelH);
             Rect panelRect = new Rect(panelX, panelY, panelW, panelH);
 
-            // Dim backdrop behind overlay; clicking outside closes the overlay.
+            // Dim backdrop behind overlay (click-to-close is handled in MinimapTeamEquipmentUpdatePrefix).
             if (ev.type == EventType.Repaint)
                 UiTheme.Fill(new Rect(0f, 0f, Screen.width, Screen.height), UiTheme.WithAlpha(UiTheme.Backdrop, 0.52f));
-
-            if (ev.type == EventType.MouseDown && ev.button == 0
-                && !panelRect.Contains(mouse) && !topButtonRect.Contains(mouse))
-            {
-                CloseMinimapTeamEquipmentOverlay();
-                teamEquipmentUi.consumeClickFrame = Time.frameCount;
-                ev.Use();
-                return;
-            }
 
             float pad = 12f * scale;
             float headerH = 34f * scale;
             Rect closeRect = new Rect(panelRect.xMax - pad - 24f * scale, panelRect.y + (headerH - 22f * scale) * 0.5f,
                 24f * scale, 22f * scale);
-
-            if (ev.type == EventType.MouseDown && ev.button == 0 && closeRect.Contains(mouse))
-            {
-                CloseMinimapTeamEquipmentOverlay();
-                teamEquipmentUi.consumeClickFrame = Time.frameCount;
-                ev.Use();
-                return;
-            }
 
             if (ev.type == EventType.Repaint)
             {
@@ -923,6 +1015,7 @@ namespace EtgMultiplayer
             }
 
             Rect contentRect = new Rect(0f, 0f, contentW, Mathf.Max(viewRect.height - 2f, totalContentH));
+            teamEquipmentUi.lastMaxScrollY = Mathf.Max(0f, contentRect.height - viewRect.height);
 
             // Track hover during Repaint so highlights and tooltip always match current cursor position.
             int nextHoveredSlot = -1;
