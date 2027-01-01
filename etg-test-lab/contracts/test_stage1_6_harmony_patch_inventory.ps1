@@ -3009,41 +3009,6 @@ namespace EtgMultiplayer {
             masteryTrapFile421+".radialSlowVisualPatch"));
         const string summonsFile421="World/EtgMultiplayerRoomDamageControlSummons.cs";
         referenceRoots[summonsFile421]=Parse(summonsFile421,referenceRoots[summonsFile421].ToFullString() + "\nnamespace EtgMultiplayer { public partial class EtgMultiplayerPlugin { private static bool TryReplayRadialSlowVisualTrapPrefix(EtgMultiplayerPlugin __instance, byte[] packet, ref bool __result) { return true; } } }");
-        // v0.421.2: reviewed Tab-map team equipment overlay hooks (MinimapUIController Update/Deactivate).
-        const string minimapFile4212="Gameplay/ItemsAndOther/UI/EtgMultiplayerMinimap.cs";
-        referenceRoots[minimapFile4212]=Parse(minimapFile4212,ReplaceOnce(
-            referenceRoots[minimapFile4212].ToFullString(),
-            "InstallMinimapTeammateTeleportHook(harmony);",
-            "InstallMinimapTeammateTeleportHook(harmony);\n                InstallMinimapTeamEquipmentHooks(harmony);",
-            minimapFile4212+".teamEquipInstallEdge"));
-        const string teamEquipFile4212="Gameplay/ItemsAndOther/UI/EtgMultiplayerMinimapTeamEquipment.cs";
-        referenceRoots[teamEquipFile4212]=Parse(teamEquipFile4212,@"using System;
-using System.Collections.Generic;
-using System.Reflection;
-using System.Text;
-using HarmonyLib;
-using UnityEngine;
-namespace EtgMultiplayer {
-    public partial class EtgMultiplayerPlugin {
-        private void InstallMinimapTeamEquipmentHooks(Harmony harmony) {
-            if (teamEquipmentUi.hooksInstalled || harmony == null) return;
-            const BindingFlags instanceFlags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
-            const BindingFlags hookFlags = BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
-            MethodInfo updateMethod = typeof(MinimapUIController).GetMethod(""Update"", instanceFlags);
-            if (updateMethod != null) {
-                HarmonyMethod prefix = new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod(""MinimapTeamEquipmentUpdatePrefix"", hookFlags));
-                prefix.priority = Priority.High;
-                harmony.Patch(updateMethod, prefix: prefix);
-            }
-            MethodInfo deactivateMethod = typeof(MinimapUIController).GetMethod(""Deactivate"", instanceFlags);
-            if (deactivateMethod != null) {
-                harmony.Patch(deactivateMethod, postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod(""MinimapTeamEquipmentDeactivatePostfix"", hookFlags)));
-            }
-        }
-        private static bool MinimapTeamEquipmentUpdatePrefix(MinimapUIController __instance) { return true; }
-        private static void MinimapTeamEquipmentDeactivatePostfix(MinimapUIController __instance) {}
-    }
-}");
         // #3513: predict the viewing player's first reward before the native draw.
         const string worldLoot="World/EtgMultiplayerWorldLoot.cs";
         const string rainbowPrefix=@"prefix: new HarmonyMethod(hooks, ""RainbowLootProcessingPrefix""));";
