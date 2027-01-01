@@ -74,12 +74,14 @@ namespace EtgMultiplayer
 
         public static bool PersonalPauseConversationInputPrefix()
         {
-            return Instance == null || (!Instance.personalPauseActive && !Instance.panelOpen && !Instance.IsChatInputActive());
+            return Instance == null || (!Instance.personalPauseActive && !Instance.panelOpen && !Instance.IsChatInputActive()
+                && !Instance.IsMinimapTeamEquipmentOverlayOpen());
         }
 
         public static bool PersonalPauseDialogueAdvancePrefix(ref bool __0, ref bool __result)
         {
-            if (Instance == null || (!Instance.personalPauseActive && !Instance.panelOpen && !Instance.IsChatInputActive())) return true;
+            if (Instance == null || (!Instance.personalPauseActive && !Instance.panelOpen && !Instance.IsChatInputActive()
+                && !Instance.IsMinimapTeamEquipmentOverlayOpen())) return true;
             __0 = false;
             __result = false;
             return false;
@@ -299,6 +301,7 @@ namespace EtgMultiplayer
                 plugin.EndPersonalBook();
             plugin.HandoffPersonalPause();
             plugin.ReleaseNetworkPanelInputLock();
+            plugin.CloseMinimapTeamEquipmentOverlay();
             plugin.CloseCoopChat();
             plugin.personalGunSelectSources.Clear();
             plugin.ResetMapTeleportPending();

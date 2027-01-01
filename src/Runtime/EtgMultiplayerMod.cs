@@ -323,7 +323,7 @@ namespace EtgMultiplayer
         private ConfigEntry<bool> cfgDropInfoEnabled;
         private ConfigEntry<bool> cfgHighlightSelf, cfgHighlightTeammates;
         private ConfigEntry<KeyCode> cfgDropInfoToggleKey;
-        private ConfigEntry<KeyCode> cfgSignalWheelKey, cfgPingKey, cfgChatKey;
+        private ConfigEntry<KeyCode> cfgSignalWheelKey, cfgPingKey, cfgChatKey, cfgTeamEquipmentKey;
         private ConfigEntry<string> cfgTeamHudDock;
         private ConfigEntry<float> cfgTeamHudOffsetX;
         private ConfigEntry<float> cfgTeamHudOffsetY;
@@ -521,6 +521,8 @@ namespace EtgMultiplayer
             cfgSignalWheelKey = Config.Bind("UI", "SignalWheelKey", KeyCode.Y, "Hold for co-op signals, release to send.");
             cfgPingKey = Config.Bind("UI", "PingKey", KeyCode.H, "Ping the cursor, controller aim point or map center.");
             cfgChatKey = Config.Bind("UI", "ChatKey", KeyCode.T, "Open in-game co-op text chat.");
+            cfgTeamEquipmentKey = Config.Bind("UI", "TeamEquipmentKey", KeyCode.U,
+                "Key to toggle the co-op team equipment & synergy overlay.");
             cfgTeamHudDock = Config.Bind("UI", "TeamHudDock", "TopLeft",
                 new ConfigDescription("Corner where the co-op team status HUD docks (TopLeft, TopRight, BottomLeft, BottomRight).",
                     new AcceptableValueList<string>("TopLeft", "TopRight", "BottomLeft", "BottomRight")));
@@ -1266,6 +1268,7 @@ namespace EtgMultiplayer
             }
             TryConsumeNetworkPanelEscape();
             SyncNetworkPanelInputLock();
+            TickTeamEquipmentOverlay(allowHotkeys);
             // R13.2：开局后的 Steam 邀请入口。只在真的有一个 Steam 房间时才有意义；
             // `SteamInviteFromGame` 在没有房间时会给出明确提示（不静默吞掉按键）。
             if (allowHotkeys && cfgInviteKey != null && Input.GetKeyDown(cfgInviteKey.Value))

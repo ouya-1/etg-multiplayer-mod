@@ -1,15 +1,13 @@
 using System;
 using System.Collections.Generic;
-using System.Reflection;
 using System.Text;
-using HarmonyLib;
 using UnityEngine;
 
-// Tab 全屏地图内的「队友装备」切换按钮与临时覆盖层：
-//   - 平时不占地图空间，仅在全屏地图顶部居中放一枚紧凑切换按钮（有可交换协同则带蓝点数字角标）；
-//   - 点击后在地图中央临时展开半透明队伍装备面板（自己 + 队友分行，枪/主动/被动分区）；
-//   - 鼠标悬浮任意装备可查看详情、与谁哪件装备可交换凑协同，并同步高亮面板中对应的配对装备；
-//   - 复用同一套 TeamEquipmentSynergyCore 为平时 Tab 底部自己道具栏悬浮卡补充队友协同提示。
+// 独立快捷键呼出的「队友装备与协同」面板 + Tab 全屏地图顶部纯文字提示：
+//   - 局内随时按快捷键（默认 U，可在原生键位设置改键并参与冲突检测）打开/关闭半透明队伍装备面板；
+//   - 打开期间锁定角色输入拦截误开枪，支持再按快捷键、Esc、点右上角 × 或点面板外围关闭；
+//   - Tab 全屏地图顶部居中仅显示纯文字快捷键提示（含可交换协同数量），不拦截任何地图输入；
+//   - 复用同一套 TeamEquipmentSynergyCore 为 Tab 底部道具栏悬浮卡与地面掉落物图鉴补充队友协同提示。
 namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
@@ -61,15 +59,16 @@ namespace EtgMultiplayer
             }
         }
 
+        private const string TeamEquipmentInputSource = "etgm-team-equipment";
+
         private sealed class TeamEquipmentUiState
         {
-            internal bool hooksInstalled;
             internal bool overlayOpen;
-            internal bool buttonHovered;
             internal bool suppressUntilMouseUp;
             internal int escapeConsumedFrame = -1;
             internal float lastMaxScrollY;
             internal Vector2 scrollPos;
+            internal PlayerController inputLockedPlayer;
 
             internal int cachedRosterSignature;
             internal bool hasCachedAnalysis;
@@ -85,14 +84,14 @@ namespace EtgMultiplayer
             internal Rect hoveredTileRect;
             internal readonly HashSet<long> linkedHighlightKeys = new HashSet<long>();
 
-            // Cached top toggle button text & width (rebuilt only on state/lang/scale change)
-            internal bool cachedBtnValid;
-            internal bool cachedBtnOverlayOpen;
-            internal bool cachedBtnEnglish;
-            internal int cachedBtnSwapCount = -1;
-            internal float cachedBtnScale = -1f;
-            internal string cachedBtnLabel = "";
-            internal float cachedBtnDesiredWidth;
+            // Cached minimap top hint text & width (rebuilt only on key/lang/swapCount/scale change)
+            internal bool cachedHintValid;
+            internal KeyCode cachedHintKey = KeyCode.None;
+            internal bool cachedHintEnglish;
+            internal int cachedHintSwapCount = -1;
+            internal float cachedHintScale = -1f;
+            internal string cachedHintText = "";
+            internal float cachedHintDesiredWidth;
 
             // Cached per-member classified lists & identity strings + pre-allocated row height buffer
             internal bool hasMemberRowCache;
@@ -109,6 +108,11 @@ namespace EtgMultiplayer
         }
 
         private readonly TeamEquipmentUiState teamEquipmentUi = new TeamEquipmentUiState();
+
+        private KeyCode TeamEquipmentToggleKey()
+        {
+            return cfgTeamEquipmentKey != null ? cfgTeamEquipmentKey.Value : KeyCode.U;
+        }
 
         private bool IsMinimapTeamEquipmentOverlayOpen()
         {
@@ -135,11 +139,12 @@ namespace EtgMultiplayer
         private void CloseMinimapTeamEquipmentOverlay()
         {
             teamEquipmentUi.overlayOpen = false;
-            teamEquipmentUi.buttonHovered = false;
+            teamEquipmentUi.suppressUntilMouseUp = false;
             teamEquipmentUi.hoveredSlot = -1;
             teamEquipmentUi.hoveredPickupId = -1;
             teamEquipmentUi.linkedHighlightKeys.Clear();
             teamEquipmentUi.tooltipCache.Invalidate();
+            NetworkPresentationUi.ReleaseInput(ref teamEquipmentUi.inputLockedPlayer, TeamEquipmentInputSource);
         }
 
         private void ClearMinimapTeamEquipmentCache()
@@ -151,33 +156,8 @@ namespace EtgMultiplayer
             teamEquipmentUi.cachedSynergySource = null;
             teamEquipmentUi.cachedSynergyCount = -1;
             teamEquipmentUi.cachedSynergyRules = null;
-            teamEquipmentUi.cachedBtnValid = false;
+            teamEquipmentUi.cachedHintValid = false;
             teamEquipmentUi.hasMemberRowCache = false;
-        }
-
-        private void InstallMinimapTeamEquipmentHooks(Harmony harmony)
-        {
-            if (teamEquipmentUi.hooksInstalled || harmony == null) return;
-            const BindingFlags instanceFlags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
-            const BindingFlags hookFlags = BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
-
-            MethodInfo updateMethod = typeof(MinimapUIController).GetMethod("Update", instanceFlags);
-            if (updateMethod != null)
-            {
-                HarmonyMethod prefix = new HarmonyMethod(
-                    typeof(EtgMultiplayerPlugin).GetMethod("MinimapTeamEquipmentUpdatePrefix", hookFlags));
-                prefix.priority = Priority.High;
-                harmony.Patch(updateMethod, prefix: prefix);
-            }
-
-            MethodInfo deactivateMethod = typeof(MinimapUIController).GetMethod("Deactivate", instanceFlags);
-            if (deactivateMethod != null)
-            {
-                harmony.Patch(deactivateMethod, postfix: new HarmonyMethod(
-                    typeof(EtgMultiplayerPlugin).GetMethod("MinimapTeamEquipmentDeactivatePostfix", hookFlags)));
-            }
-
-            teamEquipmentUi.hooksInstalled = true;
         }
 
         private static Vector2 CurrentTeamEquipmentMouseGuiPos()
@@ -186,23 +166,14 @@ namespace EtgMultiplayer
             return new Vector2(mp.x, Screen.height - mp.y);
         }
 
-        private void ComputeTeamEquipmentLayoutRects(
+        private static void ComputeTeamEquipmentOverlayRects(
             float scale,
-            out Rect buttonRect,
             out Rect panelRect,
             out Rect closeRect)
         {
-            float desiredBtnW = teamEquipmentUi.cachedBtnValid && Mathf.Abs(teamEquipmentUi.cachedBtnScale - scale) <= 0.001f
-                ? teamEquipmentUi.cachedBtnDesiredWidth
-                : 156f * scale;
-            float btnX, btnY, btnW, btnH;
-            TeamEquipmentSynergyCore.ComputeTopButtonBounds(Screen.width, Screen.height, scale, desiredBtnW,
-                out btnX, out btnY, out btnW, out btnH);
-            buttonRect = new Rect(btnX, btnY, btnW, btnH);
-
             float panelX, panelY, panelW, panelH;
             TeamEquipmentSynergyCore.ComputeOverlayPanelBounds(
-                Screen.width, Screen.height, scale, buttonRect.yMax,
+                Screen.width, Screen.height, scale, 16f * scale,
                 out panelX, out panelY, out panelW, out panelH);
             panelRect = new Rect(panelX, panelY, panelW, panelH);
 
@@ -213,114 +184,104 @@ namespace EtgMultiplayer
                 24f * scale, 22f * scale);
         }
 
-        private static bool MinimapTeamEquipmentUpdatePrefix(MinimapUIController __instance)
+        private void SyncTeamEquipmentInputLock()
         {
-            EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || __instance == null) return true;
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            bool lockNeeded = teamEquipmentUi.overlayOpen || teamEquipmentUi.suppressUntilMouseUp;
+            PlayerController want = lockNeeded && gm != null && !gm.IsLoadingLevel ? gm.PrimaryPlayer : null;
+            NetworkPresentationUi.SyncInput(want, ref teamEquipmentUi.inputLockedPlayer, TeamEquipmentInputSource);
+        }
 
-            if (!plugin.ShouldShowMinimapTeamEquipmentUi())
+        private void TickTeamEquipmentOverlay(bool allowHotkeys)
+        {
+            bool canOperate = HasConnectedTeammateForEquipment()
+                && GameManager.HasInstance && GameManager.Instance != null
+                && GameManager.Instance.PrimaryPlayer != null
+                && !IsMinimapTeamEquipmentBlocked();
+
+            if (!canOperate)
             {
-                if (plugin.teamEquipmentUi.overlayOpen) plugin.CloseMinimapTeamEquipmentOverlay();
-                plugin.teamEquipmentUi.suppressUntilMouseUp = false;
-                return true;
+                if (teamEquipmentUi.overlayOpen || teamEquipmentUi.suppressUntilMouseUp)
+                    CloseMinimapTeamEquipmentOverlay();
+                else
+                    SyncTeamEquipmentInputLock();
+                return;
             }
 
-            float scale = plugin.HudScale();
-            Rect buttonRect, panelRect, closeRect;
-            plugin.ComputeTeamEquipmentLayoutRects(scale, out buttonRect, out panelRect, out closeRect);
-            Vector2 mouseGui = CurrentTeamEquipmentMouseGuiPos();
-            bool overButton = buttonRect.Contains(mouseGui);
-            plugin.teamEquipmentUi.buttonHovered = overButton;
-
-            if (plugin.teamEquipmentUi.overlayOpen)
+            if (teamEquipmentUi.suppressUntilMouseUp && !Input.GetMouseButton(0))
             {
-                if (minimapUiIsPanningField != null) minimapUiIsPanningField.SetValue(__instance, false);
-                ClearMinimapDockHoverState();
-                plugin.ClearHoveredTeammateTeleport();
+                teamEquipmentUi.suppressUntilMouseUp = false;
+                BraveInput.ConsumeAllAcrossInstances(GungeonActions.GungeonActionType.Shoot);
+            }
 
-                // Pressing Tab or Esc while overlay is open closes both the overlay and the fullscreen map.
+            KeyCode toggleKey = TeamEquipmentToggleKey();
+            if (allowHotkeys && toggleKey != KeyCode.None && Input.GetKeyDown(toggleKey))
+            {
+                if (teamEquipmentUi.overlayOpen)
+                {
+                    CloseMinimapTeamEquipmentOverlay();
+                    BraveInput.ConsumeAllAcrossInstances(GungeonActions.GungeonActionType.Shoot);
+                }
+                else
+                {
+                    if (Minimap.HasInstance && Minimap.Instance != null && Minimap.Instance.IsFullscreen)
+                        Minimap.Instance.ToggleMinimap(false);
+                    teamEquipmentUi.overlayOpen = true;
+                    teamEquipmentUi.suppressUntilMouseUp = false;
+                    teamEquipmentUi.hoveredSlot = -1;
+                    teamEquipmentUi.hoveredPickupId = -1;
+                    teamEquipmentUi.linkedHighlightKeys.Clear();
+                    teamEquipmentUi.tooltipCache.Invalidate();
+                    ClearMinimapDockHoverState();
+                    ClearHoveredTeammateTeleport();
+                }
+                SyncTeamEquipmentInputLock();
+                return;
+            }
+
+            if (teamEquipmentUi.overlayOpen)
+            {
+                // Close on Esc / PauseAction without triggering native pause menu.
                 BraveInput primaryInput;
                 TryGetBraveInput(0, out primaryInput);
                 GungeonActions actions = primaryInput != null ? primaryInput.ActiveActions : null;
-                bool closeByKey = (actions != null && (actions.MapAction.WasPressed || actions.PauseAction.WasPressed))
-                    || Input.GetKeyDown(KeyCode.Escape);
-                if (closeByKey)
+                if (Input.GetKeyDown(KeyCode.Escape) || (actions != null && actions.PauseAction.WasPressed))
                 {
-                    if (actions != null)
-                    {
-                        actions.MapAction.Suppress();
-                        actions.PauseAction.Suppress();
-                    }
-                    plugin.teamEquipmentUi.escapeConsumedFrame = Time.frameCount;
-                    plugin.CloseMinimapTeamEquipmentOverlay();
-                    plugin.teamEquipmentUi.suppressUntilMouseUp = false;
-                    if (Minimap.HasInstance && Minimap.Instance != null)
-                        Minimap.Instance.ToggleMinimap(false);
-                    return false;
+                    if (actions != null) actions.PauseAction.Suppress();
+                    teamEquipmentUi.escapeConsumedFrame = Time.frameCount;
+                    CloseMinimapTeamEquipmentOverlay();
+                    SyncTeamEquipmentInputLock();
+                    return;
                 }
 
-                // Handle scroll wheel inside the overlay instead of zooming the underlying minimap.
+                float scale = HudScale();
                 float wheel = Input.GetAxis("Mouse ScrollWheel");
-                if (wheel != 0f && plugin.teamEquipmentUi.lastMaxScrollY > 0f)
+                if (wheel != 0f && teamEquipmentUi.lastMaxScrollY > 0f)
                 {
-                    plugin.teamEquipmentUi.scrollPos.y = Mathf.Clamp(
-                        plugin.teamEquipmentUi.scrollPos.y - wheel * 240f * scale,
-                        0f, plugin.teamEquipmentUi.lastMaxScrollY);
+                    teamEquipmentUi.scrollPos.y = Mathf.Clamp(
+                        teamEquipmentUi.scrollPos.y - wheel * 240f * scale,
+                        0f, teamEquipmentUi.lastMaxScrollY);
                 }
 
-                // Handle left click directly in Update (aligned with GameCursorController & MinimapUIController).
                 if (Input.GetMouseButtonDown(0))
                 {
-                    bool clickClose = overButton || closeRect.Contains(mouseGui) || !panelRect.Contains(mouseGui);
-                    if (clickClose)
+                    Rect panelRect, closeRect;
+                    ComputeTeamEquipmentOverlayRects(scale, out panelRect, out closeRect);
+                    Vector2 mouseGui = CurrentTeamEquipmentMouseGuiPos();
+                    if (closeRect.Contains(mouseGui) || !panelRect.Contains(mouseGui))
                     {
-                        plugin.CloseMinimapTeamEquipmentOverlay();
-                        plugin.teamEquipmentUi.suppressUntilMouseUp = true;
+                        teamEquipmentUi.overlayOpen = false;
+                        teamEquipmentUi.suppressUntilMouseUp = true;
+                        teamEquipmentUi.hoveredSlot = -1;
+                        teamEquipmentUi.hoveredPickupId = -1;
+                        teamEquipmentUi.linkedHighlightKeys.Clear();
+                        teamEquipmentUi.tooltipCache.Invalidate();
                     }
                     BraveInput.ConsumeAllAcrossInstances(GungeonActions.GungeonActionType.Shoot);
                 }
-                else if (plugin.teamEquipmentUi.suppressUntilMouseUp && !Input.GetMouseButton(0))
-                {
-                    plugin.teamEquipmentUi.suppressUntilMouseUp = false;
-                }
-
-                return false;
             }
 
-            // Swallow the MouseUp of a click that just closed the overlay so native map doesn't teleport.
-            if (plugin.teamEquipmentUi.suppressUntilMouseUp)
-            {
-                if (minimapUiIsPanningField != null) minimapUiIsPanningField.SetValue(__instance, false);
-                if (Input.GetMouseButtonUp(0) || !Input.GetMouseButton(0))
-                    plugin.teamEquipmentUi.suppressUntilMouseUp = false;
-                return false;
-            }
-
-            // Handle clicking the top "Team Gear" button directly in Update so holding Tab never blocks it.
-            if (overButton && Input.GetMouseButtonDown(0))
-            {
-                plugin.teamEquipmentUi.overlayOpen = true;
-                plugin.teamEquipmentUi.suppressUntilMouseUp = true;
-                plugin.teamEquipmentUi.hoveredSlot = -1;
-                plugin.teamEquipmentUi.hoveredPickupId = -1;
-                plugin.teamEquipmentUi.linkedHighlightKeys.Clear();
-                plugin.teamEquipmentUi.tooltipCache.Invalidate();
-                ClearMinimapDockHoverState();
-                plugin.ClearHoveredTeammateTeleport();
-                if (Minimap.HasInstance && Minimap.Instance != null)
-                    Minimap.Instance.HeldOpen = true;
-                if (minimapUiIsPanningField != null) minimapUiIsPanningField.SetValue(__instance, false);
-                BraveInput.ConsumeAllAcrossInstances(GungeonActions.GungeonActionType.Shoot);
-                return false;
-            }
-
-            return true;
-        }
-
-        private static void MinimapTeamEquipmentDeactivatePostfix(MinimapUIController __instance)
-        {
-            EtgMultiplayerPlugin plugin = Instance;
-            if (plugin != null) plugin.CloseMinimapTeamEquipmentOverlay();
+            SyncTeamEquipmentInputLock();
         }
 
         private int LocalTeamEquipmentSlot()
@@ -341,8 +302,9 @@ namespace EtgMultiplayer
             return false;
         }
 
-        private bool ShouldShowMinimapTeamEquipmentUi()
+        private bool ShouldShowMinimapTeamEquipmentHint()
         {
+            if (teamEquipmentUi.overlayOpen) return false;
             if (!HasConnectedTeammateForEquipment()) return false;
             if (!Minimap.HasInstance || Minimap.Instance == null || !Minimap.Instance.IsFullscreen) return false;
             if (!GameManager.HasInstance || GameManager.Instance == null || GameManager.Instance.PrimaryPlayer == null) return false;
@@ -818,15 +780,17 @@ namespace EtgMultiplayer
 
         private void DrawMinimapTeamEquipmentUi()
         {
-            if (!ShouldShowMinimapTeamEquipmentUi())
-            {
-                if (teamEquipmentUi.overlayOpen) CloseMinimapTeamEquipmentOverlay();
-                teamEquipmentUi.buttonHovered = false;
-                return;
-            }
-
             Event ev = Event.current;
             if (ev == null) return;
+
+            bool drawOverlay = teamEquipmentUi.overlayOpen
+                && HasConnectedTeammateForEquipment()
+                && GameManager.HasInstance && GameManager.Instance != null
+                && GameManager.Instance.PrimaryPlayer != null
+                && !IsMinimapTeamEquipmentBlocked();
+            bool drawMapHint = !drawOverlay && ev.type == EventType.Repaint && ShouldShowMinimapTeamEquipmentHint();
+
+            if (!drawOverlay && !drawMapHint) return;
 
             float scale = HudScale();
             EnsureDropInfoStyles(scale);
@@ -834,38 +798,10 @@ namespace EtgMultiplayer
             if (party == null || party.Members.Count <= 1)
             {
                 if (teamEquipmentUi.overlayOpen) CloseMinimapTeamEquipmentOverlay();
-                teamEquipmentUi.buttonHovered = false;
                 return;
             }
 
             bool english = DropInfoIsEnglish();
-            int swapCount = party.TotalActionableSynergyPairs;
-            GUIStyle btnTextStyle = UiTheme.Text(Mathf.RoundToInt(13f * scale), TextAnchor.MiddleCenter, true);
-            if (!teamEquipmentUi.cachedBtnValid
-                || teamEquipmentUi.cachedBtnOverlayOpen != teamEquipmentUi.overlayOpen
-                || teamEquipmentUi.cachedBtnEnglish != english
-                || teamEquipmentUi.cachedBtnSwapCount != swapCount
-                || Mathf.Abs(teamEquipmentUi.cachedBtnScale - scale) > 0.001f)
-            {
-                string label = teamEquipmentUi.overlayOpen
-                    ? (english ? "Back to Map" : "返回地图")
-                    : (swapCount > 0
-                        ? (english ? "Team Gear · " + swapCount : "队友装备 · " + swapCount)
-                        : (english ? "Team Gear" : "队友装备"));
-                teamEquipmentUi.cachedBtnLabel = label;
-                teamEquipmentUi.cachedBtnDesiredWidth = Mathf.Max(136f * scale, MeasureDropInfoWidth(btnTextStyle, label) + 30f * scale);
-                teamEquipmentUi.cachedBtnOverlayOpen = teamEquipmentUi.overlayOpen;
-                teamEquipmentUi.cachedBtnEnglish = english;
-                teamEquipmentUi.cachedBtnSwapCount = swapCount;
-                teamEquipmentUi.cachedBtnScale = scale;
-                teamEquipmentUi.cachedBtnValid = true;
-            }
-            string buttonLabel = teamEquipmentUi.cachedBtnLabel;
-            float desiredBtnW = teamEquipmentUi.cachedBtnDesiredWidth;
-            float btnX, btnY, btnW, btnH;
-            TeamEquipmentSynergyCore.ComputeTopButtonBounds(Screen.width, Screen.height, scale, desiredBtnW,
-                out btnX, out btnY, out btnW, out btnH);
-            Rect buttonRect = new Rect(btnX, btnY, btnW, btnH);
 
             Matrix4x4 prevMatrix = GUI.matrix;
             Color prevColor = GUI.color;
@@ -877,19 +813,14 @@ namespace EtgMultiplayer
             GUI.backgroundColor = Color.white;
             try
             {
-                Vector2 mouse = CurrentTeamEquipmentMouseGuiPos();
-                bool overButton = buttonRect.Contains(mouse);
-                teamEquipmentUi.buttonHovered = overButton;
-
-                if (teamEquipmentUi.overlayOpen)
+                if (drawOverlay)
                 {
-                    DrawTeamEquipmentOverlay(party, buttonRect, scale, english, ev, mouse);
+                    Vector2 mouse = CurrentTeamEquipmentMouseGuiPos();
+                    DrawTeamEquipmentOverlay(party, scale, english, ev, mouse);
                 }
-
-                // Draw top toggle button on top during Repaint so it's always reachable.
-                if (ev.type == EventType.Repaint)
+                else if (drawMapHint)
                 {
-                    DrawTopTeamEquipmentToggleButton(buttonRect, buttonLabel, swapCount, overButton, scale, btnTextStyle);
+                    DrawMinimapTopTextHint(party.TotalActionableSynergyPairs, scale, english);
                 }
             }
             finally
@@ -901,57 +832,66 @@ namespace EtgMultiplayer
             }
         }
 
-        private void DrawTopTeamEquipmentToggleButton(
-            Rect rect,
-            string label,
-            int swapCount,
-            bool hovered,
-            float scale,
-            GUIStyle textStyle)
+        private void DrawMinimapTopTextHint(int swapCount, float scale, bool english)
         {
-            float unit = Mathf.Max(1f, Mathf.Round(scale));
-            Color fill = teamEquipmentUi.overlayOpen
-                ? (hovered ? (Color)UiTheme.BrassHover : (Color)UiTheme.BrassDeep)
-                : (hovered ? (Color)UiTheme.SurfaceHover : UiTheme.WithAlpha(UiTheme.Surface, 0.94f));
-            Color border = teamEquipmentUi.overlayOpen
-                ? (Color)UiTheme.BrassBright
-                : (swapCount > 0 ? TeamEquipSynergyCyan : (hovered ? (Color)UiTheme.BrassBright : (Color)UiTheme.Brass));
-            Color ink = teamEquipmentUi.overlayOpen
-                ? (Color)UiTheme.BrassBright
-                : (swapCount > 0 ? TeamEquipSynergyCyan : (Color)UiTheme.Ink);
+            KeyCode key = TeamEquipmentToggleKey();
+            GUIStyle hintStyle = UiTheme.Text(Mathf.RoundToInt(12f * scale), TextAnchor.MiddleCenter, swapCount > 0);
+            if (!teamEquipmentUi.cachedHintValid
+                || teamEquipmentUi.cachedHintKey != key
+                || teamEquipmentUi.cachedHintEnglish != english
+                || teamEquipmentUi.cachedHintSwapCount != swapCount
+                || Mathf.Abs(teamEquipmentUi.cachedHintScale - scale) > 0.001f)
+            {
+                string keyName = key.ToString();
+                string label = swapCount > 0
+                    ? (english
+                        ? ("Press " + keyName + " for Team Gear · " + swapCount + (swapCount == 1 ? " synergy" : " synergies"))
+                        : ("按 " + keyName + " 查看队友装备 · " + swapCount + " 组可协同"))
+                    : (english
+                        ? ("Press " + keyName + " for Team Gear")
+                        : ("按 " + keyName + " 查看队友装备"));
+                teamEquipmentUi.cachedHintText = label;
+                teamEquipmentUi.cachedHintDesiredWidth = Mathf.Max(140f * scale, MeasureDropInfoWidth(hintStyle, label) + 22f * scale);
+                teamEquipmentUi.cachedHintKey = key;
+                teamEquipmentUi.cachedHintEnglish = english;
+                teamEquipmentUi.cachedHintSwapCount = swapCount;
+                teamEquipmentUi.cachedHintScale = scale;
+                teamEquipmentUi.cachedHintValid = true;
+            }
 
-            UiTheme.Fill(new Rect(rect.x + 2f * unit, rect.y + 2f * unit, rect.width, rect.height), UiTheme.Shadow);
-            UiTheme.Fill(rect, fill);
+            float x, y, w, h;
+            TeamEquipmentSynergyCore.ComputeTopButtonBounds(Screen.width, Screen.height, scale,
+                teamEquipmentUi.cachedHintDesiredWidth, out x, out y, out w, out h);
+            Rect rect = new Rect(x, y, w, h);
+
+            float unit = Mathf.Max(1f, Mathf.Round(scale));
+            Color border = swapCount > 0 ? UiTheme.WithAlpha(TeamEquipSynergyCyan, 0.75f) : UiTheme.WithAlpha(UiTheme.Line, 0.85f);
+            Color ink = swapCount > 0 ? TeamEquipSynergyCyan : (Color)UiTheme.Muted;
+            UiTheme.Fill(rect, UiTheme.WithAlpha(UiTheme.Backdrop, 0.78f));
             UiTheme.Frame(rect, border, unit);
-            Color prevInk = textStyle.normal.textColor;
-            textStyle.normal.textColor = ink;
-            UiSkin.ShadowLabel(rect, label, textStyle);
-            textStyle.normal.textColor = prevInk;
+            Color prevInk = hintStyle.normal.textColor;
+            hintStyle.normal.textColor = ink;
+            UiSkin.ShadowLabel(rect, teamEquipmentUi.cachedHintText, hintStyle);
+            hintStyle.normal.textColor = prevInk;
         }
 
         private void DrawTeamEquipmentOverlay(
             TeamEquipmentPartyAnalysis party,
-            Rect topButtonRect,
             float scale,
             bool english,
             Event ev,
             Vector2 mouse)
         {
             float unit = Mathf.Max(1f, Mathf.Round(scale));
-            float panelX, panelY, panelW, panelH;
-            TeamEquipmentSynergyCore.ComputeOverlayPanelBounds(
-                Screen.width, Screen.height, scale, topButtonRect.yMax,
-                out panelX, out panelY, out panelW, out panelH);
-            Rect panelRect = new Rect(panelX, panelY, panelW, panelH);
+            Rect panelRect, closeRect;
+            ComputeTeamEquipmentOverlayRects(scale, out panelRect, out closeRect);
 
-            // Dim backdrop behind overlay (click-to-close is handled in MinimapTeamEquipmentUpdatePrefix).
+            // Dim backdrop behind overlay (Esc / click-to-close is handled in TickTeamEquipmentOverlay).
             if (ev.type == EventType.Repaint)
                 UiTheme.Fill(new Rect(0f, 0f, Screen.width, Screen.height), UiTheme.WithAlpha(UiTheme.Backdrop, 0.52f));
 
             float pad = 12f * scale;
             float headerH = 34f * scale;
-            Rect closeRect = new Rect(panelRect.xMax - pad - 24f * scale, panelRect.y + (headerH - 22f * scale) * 0.5f,
-                24f * scale, 22f * scale);
 
             if (ev.type == EventType.Repaint)
             {
@@ -967,8 +907,8 @@ namespace EtgMultiplayer
                     title, Mathf.RoundToInt(14f * scale), UiTheme.BrassBright, TextAnchor.MiddleLeft, true, scale);
 
                 string legend = english
-                    ? "Cyan dot = swap synergy available · Hover any item for details"
-                    : "蓝点 = 可与队友交换凑协同 · 悬浮任意装备查看详情";
+                    ? "Cyan dot = swap synergy · Hover for details · Esc to close"
+                    : "蓝点 = 可交换协同 · 悬浮看详情 · Esc 关闭";
                 UiTheme.ShadowedLabel(
                     new Rect(panelRect.x + pad + 180f * scale, panelRect.y,
                         Mathf.Max(40f, closeRect.x - (panelRect.x + pad + 188f * scale)), headerH),
