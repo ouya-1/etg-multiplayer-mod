@@ -94,6 +94,8 @@ class EtgMultiplayerPlugin
         $reader
     }
 
+    const byte RadialSlowInterfaceTrapAction = 0xDB;
+    void ReceiveRadialSlowVisualTrap(byte[] packet, uint revision) { throw new NotSupportedException(); }
     const byte ProtocolRevision = 255, EnvironmentChestCarried = 7, EnvironmentTruthChestUnsealed = 8,
         EnvironmentChestFuseLit = 9, EnvironmentChestFuseKilled = 10, EnvironmentChestFuseExploded = 11,
         EnvironmentChestMimicTransformed = 12, EnvironmentDragunBridge = 7;

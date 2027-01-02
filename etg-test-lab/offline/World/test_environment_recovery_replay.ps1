@@ -45,6 +45,7 @@ $members = @(
     Project 'World/EtgMultiplayerEnvironmentColumns' 'IsColumnTerminalStatus'
 )
 $ports = Project '../etg-test-lab/offline/World/EnvironmentTerminalReplayTests' (@(
+    'RadialSlowInterfaceTrapAction ReceiveRadialSlowVisualTrap'
     'RatTrapdoorWire RatMazeWire RatBossRoomWire CompatCustomChestWire CompatChestReconnectWire NpcBlocknerWire BossRewardChestPacketSize EnvironmentCursePot MaxPeers'
     'HandleRatTrapdoorState HandleRatMazeState HandleRatBossRoomPacket HandleCustomChestVisualState HandleCompatChestReconnectSnapshot HandleNpcBlocknerState HandleSellPitState HandleCursePotState'
     'HandlePressureDoorState HandleFireplaceState HandleKickableState HandleCrestDoorState TryReplayDragunBridge TryReplayChestFuse IsFinite EnvironmentLogThrottled LogBoth ProfileSeconds PerfDeferredWork'

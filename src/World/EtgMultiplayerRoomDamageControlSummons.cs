@@ -1915,8 +1915,19 @@ namespace EtgMultiplayer
         private static readonly MethodInfo RadialSlowProcessEnsepiaMethod =
             AccessTools.Method(typeof(RadialSlowInterface), "ProcessEnsepia", Type.EmptyTypes);
         private uint radialSlowVisualRevision;
-        private Vector2 lastLocalRadialSlowVisualPos;
-        private float lastLocalRadialSlowVisualAt = -10f;
+        private CompatProjectileImpactVfxRules.EventWindow radialSlowVisualEvents;
+
+        private void ReceiveRadialSlowVisualTrap(byte[] packet, uint revision)
+        {
+            // @8 encodes the effect profile. Only the host revision identifies a cast.
+            if (!sessionStarted || ClientRecoveryEnvironmentHeld() || !radialSlowVisualEvents.TryMark(revision)) return;
+            if (!EnvironmentReplayAllowed() || !TryReplayEnvironmentState(packet))
+            {
+                // Environment object IDs are positive. Reserve negative queue keys for these events.
+                int key = unchecked((int)revision) | int.MinValue;
+                DeferEnvironmentReplay(key, packet, readyForUpdate: true);
+            }
+        }
 
         private void PublishRadialSlowVisualTrap(int packed, Vector2 center)
         {
@@ -1935,14 +1946,13 @@ namespace EtgMultiplayer
             PublishEnvironmentState(state, EnvironmentTriggered, RadialSlowInterfaceTrapAction);
         }
 
-        private void PlayRadialSlowVisualEffects(Vector2 center, float inTime, float holdTime, float outTime,
+        private bool PlayRadialSlowVisualEffects(Vector2 center, float inTime, float holdTime, float outTime,
             float radius, bool doesCirclePass, bool doesSepia)
         {
-            if ((!doesCirclePass && !doesSepia) || !Pixelator.HasInstance || Pixelator.Instance == null)
-                return;
+            if (!Pixelator.HasInstance || Pixelator.Instance == null) return false;
             PlayerController primary = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
-            if (primary == null || ((Vector2)primary.CenterPosition - center).sqrMagnitude > 4096f)
-                return;
+            if (primary == null) return false;
+            if (((Vector2)primary.CenterPosition - center).sqrMagnitude > 4096f) return true;
             RadialSlowInterface visual = new RadialSlowInterface
             {
                 RadialSlowInTime = inTime,
@@ -1964,6 +1974,7 @@ namespace EtgMultiplayer
                     RadialSlowProcessEnsepiaMethod.Invoke(visual, null) as System.Collections.IEnumerator;
                 if (sepiaRoutine != null) Pixelator.Instance.StartCoroutine(sepiaRoutine);
             }
+            return true;
         }
 
         private static bool TryReplayRadialSlowVisualTrapPrefix(EtgMultiplayerPlugin __instance, byte[] packet, ref bool __result)
@@ -1984,15 +1995,11 @@ namespace EtgMultiplayer
                     out timeModifier, out radius, out updatesForNewEnemies, out doesCirclePass, out doesSepia)
                 && (doesCirclePass || doesSepia))
             {
-                bool isLocalEcho = Time.unscaledTime - __instance.lastLocalRadialSlowVisualAt <= 0.5f
-                    && (position - __instance.lastLocalRadialSlowVisualPos).sqrMagnitude <= 4f;
-                if (!isLocalEcho)
-                {
-                    __instance.PlayRadialSlowVisualEffects(position, inTime, holdTime, outTime,
-                        radius, doesCirclePass, doesSepia);
-                }
+                // ClientItemAuthorityPrefix suppressed the client's native pass, including for the shooter.
+                __result = __instance.PlayRadialSlowVisualEffects(position, inTime, holdTime, outTime,
+                    radius, doesCirclePass, doesSepia);
             }
-            __result = true;
+            else __result = true;
             return false;
         }
 
@@ -2026,11 +2033,6 @@ namespace EtgMultiplayer
                 plugin.IsClient, plugin.sessionStarted, plugin.environmentState.replayingTrap, __1 != null, withinRange))
             {
                 return;
-            }
-            if (__instance.DoesCirclePass || __instance.DoesSepia)
-            {
-                plugin.lastLocalRadialSlowVisualPos = __0;
-                plugin.lastLocalRadialSlowVisualAt = Time.unscaledTime;
             }
             plugin.SendCustomEnvironmentTrapRequest(packed, __0, RadialSlowInterfaceTrapAction);
         }
