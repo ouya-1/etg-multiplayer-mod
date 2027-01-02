@@ -308,6 +308,7 @@ namespace EtgMultiplayer
             foreach (KeyValuePair<int, CheckpointPlayer> pair in barrier.players)
             {
                 checkpoint.players.Add(pair.Key, pair.Value);
+                if (barrier.floor.generation > 1 && pair.Value.inventory.mastery > 0) teamMasteryThisRun = true;
                 PlayerRunStats stats = CloneRunStats(GetRunStats(pair.Key));
                 stats.character = pair.Value.inventory.character;
                 checkpoint.stats.Add(pair.Key, stats);
@@ -317,6 +318,7 @@ namespace EtgMultiplayer
                     reviveFloor = source.reviveFloor, downed = source.downed
                 });
             }
+            checkpoint.native.teamMastery = teamMasteryThisRun;
             EncodeHostCheckpoint(checkpoint);
             return checkpoint;
         }
@@ -438,8 +440,11 @@ namespace EtgMultiplayer
                 AdoptIncomeContinuation(continuationBranch, checkpoint.incomeCommit, checkpoint.incomeCumulative);
                 RestoreHostNpcTrades(checkpoint);
                 checkpointHandoff.BeginContinuation(checkpoint);
+                teamMasteryThisRun = checkpoint.native.teamMastery;
                 foreach (KeyValuePair<int, CheckpointPlayer> pair in checkpoint.players)
                 {
+                    // Earlier saves have only personal counts. Recover guest awards for subsequent floors.
+                    if (checkpoint.floor.generation > 1 && pair.Value.inventory.mastery > 0) teamMasteryThisRun = true;
                     // R12（计划 14.3.2）：恢复出来的统计记录带着**它自己的参与者身份**。checkpoint
                     // 里记录与玩家是分开编码的，所以只在记录确实没有身份时用玩家那一份补空洞——
                     // 回滚之后这些数字仍然归原来那个人，谁接着坐这张椅子都不会继承。

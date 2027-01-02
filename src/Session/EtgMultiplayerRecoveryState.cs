@@ -42,9 +42,9 @@ namespace EtgMultiplayer
         private const ushort RecoveryFormat = 10;
         // Host 12 adds each participant's native save slot to the current checkpoint payload.
         // Original PR482 used host 11; do not accept that older candidate as this merged layout.
-        // HCP19/20 require a DIF1 tail. HCP16/17 (stock) and HCP18 (catalog) migrate on read.
+        // HCP21/22 add team mastery before DIF1. HCP19/20 have only DIF1, HCP16–18 predate it.
         private const ushort HostCheckpointFormat = HostCheckpointFormatVersion,
-            HostCheckpointFormatVersion = 19, HostCheckpointStableFormatVersion = 20;
+            HostCheckpointFormatVersion = 21, HostCheckpointStableFormatVersion = 22;
         // Client 11 binds native currency to its applied in-memory income cut.
         // Older client snapshots may contain credits above their stored watermark.
         // Client 12 adds the participant's native save slot; income 10 and NPC 2 stay unchanged.
@@ -1164,8 +1164,8 @@ namespace EtgMultiplayer
                 return null;
             ushort version = BitConverter.ToUInt16(encoded, 4), expected = RecoveryBodyFormat(kind, encoded, 44);
             if (version != expected
-                && !(kind == 1 && expected == HostCheckpointFormatVersion && (version == 16 || version == 17))
-                && !(kind == 1 && expected == HostCheckpointStableFormatVersion && version == 18)
+                && !(kind == 1 && expected == HostCheckpointFormatVersion && (version == 16 || version == 17 || version == 19))
+                && !(kind == 1 && expected == HostCheckpointStableFormatVersion && (version == 18 || version == 20))
                 && !(kind == 2 && version == expected - 2) // CJ18 / CJ19 without the damage cut
                 && !(kind == 2 && expected == ClientJournalFormat
                     && (version == 12 || version == 13 || version == 14 || version == 16 || version == 17))) return null;

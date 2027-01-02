@@ -142,9 +142,26 @@ using EtgMultiplayer.Dungeonator;
 $([IO.File]::ReadAllText($core.Path))
 $([IO.File]::ReadAllText($wait.Path))
 namespace EtgMultiplayer {
-    namespace Dungeonator { public class Dungeon { public GameManager.LevelOverrideState LevelOverrideType; } }
+    namespace Dungeonator {
+        public class RoomHandler { public bool remoteAward; }
+        public class Dungeon {
+            public GameManager.LevelOverrideState LevelOverrideType;
+            public object data = new object();
+            public int BossMasteryTokenItemId = 467;
+            public bool HasGivenMasteryToken;
+            public GlobalDungeonData tileIndices = new GlobalDungeonData();
+        }
+    }
+    public class GlobalDungeonData {
+        public enum ValidTilesets { MINEGEON, CATACOMBGEON }
+        public ValidTilesets tilesetId = ValidTilesets.CATACOMBGEON;
+    }
+    class PlayerController { public int MasteryTokensCollectedThisRun { get; set; } }
     public class GameManager {
         public enum LevelOverrideState { Normal, FOYER }
+        public static bool HasInstance = true;
+        public Dungeon Dungeon = new Dungeon();
+        internal PlayerController PrimaryPlayer = new PlayerController();
         public static GameManager Instance = new GameManager();
         public Dungeonator.Dungeon BestGenerationDungeonPrefab = new Dungeonator.Dungeon();
     }
@@ -167,6 +184,10 @@ namespace EtgMultiplayer {
         public DungeonData DeferredGeneratedData = new DungeonData();
     }
     class DungeonLayoutCodec {
+        public static bool ValidatePayload(byte[] data, uint epoch, int floor, int seed, string scene, out string failure) {
+            failure = null;
+            return data != null;
+        }
         public static bool corrupt;
         public static int encodes;
         public static byte[] Encode(DungeonData data, uint epoch, int floor, int seed, string scene, string flow) {
@@ -197,6 +218,37 @@ namespace EtgMultiplayer {
         $(Method ComputeGenAuthSha256)
         $(Method EncodeGenAuthoritySnapshot)
         $(Method DecodeGenAuthoritySnapshot)
+        $(Method ApplyHostGenAuthoritySnapshot)
+        $(Method OpenGenerationDiag)
+        $(Method BossMasteryPerPlayerPostfix)
+        $(Method HollowGenerationMastery)
+        $(foreach ($n in 'GenerationMasteryKey','generationMastery','teamMasteryThisRun','genDiagSeen','genDiagOpen','genDiagOrder','genDiagSeqHash','genDiagCalls','genDiagFlow','genDiagFloor','genDiagOpenedAt','genDiagInputs') {
+            (Get-TestMember -Index $index -Id "F:$plugin.$n").Source
+        })
+        static EtgMultiplayerPlugin Instance;
+        bool IsClient, hosting = true, hostContinuationPending;
+        int localLayoutFloor = -1;
+        uint localLayoutHash;
+        class Time { internal static float unscaledTime; }
+        class CheckpointPlayer { internal Inventory inventory; }
+        class Inventory { internal List<RecoveryEquipment> passives; }
+        class RecoveryEquipment { internal RecoveryEquipment state; internal int pickupId; }
+        class SevenLeafCloverItem {}
+        class PickupObjectDatabase { internal static object GetById(int id) { return null; } }
+        class Checkpoint { internal Dictionary<int, CheckpointPlayer> players; internal bool teamMastery; }
+        Checkpoint continuingHostCheckpoint, checkpointGenerationContext;
+        class Clover { internal void OpenGenerationSnapshot(bool held) {} internal void IncludeCheckpointClover() {} }
+        Clover cloverGenerationReport = new Clover();
+        bool RemoteTeamHasClover() { return false; }
+        int SpiceLootCount(PlayerController p, bool secondary) { return 2; }
+        string DescribeGenerationInputs() { return ""; }
+        void ArmTimedOutFloorGate(FloorDescriptor floor, string reason) {}
+        void ArmTimedOutFloorGate(uint epoch, int floor, string reason) {}
+        class Restart { public bool requested; public void RequestFoyerRestart() { requested = true; } }
+        Restart restartFlags = new Restart();
+        void HandleBossMasteryCleared(RoomHandler room, Dungeon dungeon) {
+            if (room.remoteAward) dungeon.HasGivenMasteryToken = true;
+        }
         bool sessionStarted = true;
         uint sessionEpoch = 8u;
         public EtgMultiplayerPlugin() { generationSpice.CaptureHost(2); }
@@ -309,8 +361,63 @@ namespace EtgMultiplayer {
                 other.Stamp(4, 8, -11, 1);
             }
         }
+        void MasteryCases() {
+            GameManager gm = GameManager.Instance;
+            var player = gm.PrimaryPlayer;
+            Instance = this;
+            BossMasteryPerPlayerPostfix(new RoomHandler());
+            OpenGenerationDiag();
+            Check(HollowGenerationMastery(player) == 0, "no award");
+            BossMasteryPerPlayerPostfix(new RoomHandler { remoteAward = true });
+            Check(HollowGenerationMastery(player) == 0, "late award does not change floor input");
+            gm.Dungeon = new Dungeon();
+            OpenGenerationDiag();
+            Check(HollowGenerationMastery(player) == 1 && player.MasteryTokensCollectedThisRun == 0,
+                "remote-only generation survives floor and roster loss without host credit");
+            generationAssemblyWindow.FreezeHostReads(genDiagSeen, 4);
+            Check(!Start().MoveNext(), "layout capture for guest replay");
+            CaptureHostGenAuthoritySnapshot(4, null, null);
+            string encoded = Encoding.UTF8.GetString(hostGenAuthorityBytes);
+            var guest = new EtgMultiplayerPlugin { IsClient = true, hosting = false };
+            Instance = guest;
+            guest.ApplyHostGenAuthoritySnapshot(4, 8, encoded);
+            guest.OpenGenerationDiag();
+            Check(HollowGenerationMastery(player) == 1 && !guest.restartFlags.requested, "fresh guest on rejoin");
+            player.MasteryTokensCollectedThisRun = 3;
+            gm.BestGenerationDungeonPrefab.tileIndices.tilesetId = GlobalDungeonData.ValidTilesets.MINEGEON;
+            Check(HollowGenerationMastery(player) == 3, "other tileset");
+            gm.BestGenerationDungeonPrefab.tileIndices.tilesetId = GlobalDungeonData.ValidTilesets.CATACOMBGEON;
+            var snapshot = new Dictionary<string,string>();
+            DecodeGenAuthoritySnapshot(encoded, snapshot);
+            snapshot[GenerationMasteryKey] = "0";
+            guest.ApplyHostGenAuthoritySnapshot(4, 8, EncodeGenAuthoritySnapshot(snapshot));
+            Check(HollowGenerationMastery(player) == 0 && player.MasteryTokensCollectedThisRun == 3,
+                "authoritative false overrides previous true and personal credit");
+            snapshot.Remove(GenerationMasteryKey);
+            guest.ApplyHostGenAuthoritySnapshot(4, 8, EncodeGenAuthoritySnapshot(snapshot));
+            Check(guest.restartFlags.requested, "missing input rejected");
+            guest.sessionStarted = false;
+            Check(HollowGenerationMastery(player) == 3, "offline uses native count");
+            Instance = new EtgMultiplayerPlugin();
+            gm.Dungeon.HasGivenMasteryToken = true;
+            BossMasteryPerPlayerPostfix(new RoomHandler());
+            Instance.OpenGenerationDiag();
+            Check(HollowGenerationMastery(player) == 1, "native award");
+            Instance.checkpointGenerationContext = new Checkpoint { teamMastery = false };
+            Instance.OpenGenerationDiag();
+            Check(HollowGenerationMastery(player) == 0, "saved layout takes precedence on restore");
+            Instance.checkpointGenerationContext = null;
+            Instance.OpenGenerationDiag();
+            Check(HollowGenerationMastery(player) == 1, "next floor uses the restored run's team award");
+            Instance.ClearGenAuthority();
+            Check(HollowGenerationMastery(player) == 0, "session reset discards the previous floor input");
+            Instance.OpenGenerationDiag();
+            Check(HollowGenerationMastery(player) == 0 && genDiagSeen[GenerationMasteryKey] == "0"
+                && player.MasteryTokensCollectedThisRun == 3, "new run publishes zero even before native player reset");
+        }
         public static int Run() {
             new EtgMultiplayerPlugin().Exercise();
+            new EtgMultiplayerPlugin().MasteryCases();
             return checks;
         }
     }

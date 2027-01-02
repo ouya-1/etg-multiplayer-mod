@@ -205,6 +205,7 @@ try {
         'EtgMultiplayerCrestConversation.cs' = @('CrestRecoverySnapshot','ValidateCrestRecovery','WriteCrestRecovery','ReadCrestRecovery',
             'CaptureCrestRecoveryInventory','CaptureCrestRecovery','CrestOfferingTransaction','crestOfferings','crestBindings','CrestItemToken')
         'EtgMultiplayerCrestState.cs' = @('CrestDoorBinding','CrestDoorOffering')
+        'EtgMultiplayerMasteryAchievements.cs' = @('teamMasteryThisRun')
         'EtgMultiplayerHostContinuation.cs' = @('InstallHostCheckpointHooks','InitializeHostCheckpoint',
             'HostCheckpointSlotPath','NextHostContinuationEpoch','PersistHostContinuationEpoch',
             'BeginHostContinuation','EndHostCheckpoint','HandleHostRestoreChunk','ResetClientHostContinuation',
@@ -262,9 +263,12 @@ try {
             'pendingRecoveryPickupAcks','pickupOutcomes','PickupOutcome','SharedKeyChimeClaim','BuildPickupControl','PickupWireBytes','MsgPickupAck')
         $members['EtgMultiplayerWorld.cs'] = @('SendRunPacket','WrapRunPacket','WrapWithScope','MsgWorldEnvelope','WorldEnvelopeSize')
         $members['EtgMultiplayerCrestConversation.cs'] += @('RestoreCrestTransactions','RestoreCrestRecovery','RetainMountedCrestBindings')
+        $members['EtgMultiplayerSessionAuthorityAccess.cs'] += @('retiredProjectileOrigins','retiredProjectileOrder','retiredProjectileWire','retiredProjectileEpoch')
+        $members['EtgMultiplayerPlayerMeshes.cs'] = @('PlayerMeshIdCursorCore','playerMeshIdCursor')
+        $members['EtgMultiplayerReconnect.cs'] += 'ReportClientSaveFailure'
         $members['EtgMultiplayerSessionAuthorityAccess.cs'] += @('identityAdmission','ResetIdentityAnnouncements',
             'localOriginBinding','LocalOriginBinding','RemoteIdentityAdmitted','ProtocolRevision','MsgHello')
-        $members['EtgMultiplayerSession.cs'] = @('rosterAnnouncements','remotePlayers','lastRosterEpoch',
+        $members['EtgMultiplayerSession.cs'] = @('associatedMeshOfferAttempt','rosterAnnouncements','remotePlayers','lastRosterEpoch',
             'StampSessionOffer','HelloBoundVisualPages','BoundSessionLayoutMask','nativeLeaveSendsBlocked')
         $members['EtgMultiplayerFloors.cs'] += @('clientLoadingFloor','floorArrival')
         $members['EtgMultiplayerPastScene.cs'] = @('hostSeqTransitionPackets')
@@ -345,6 +349,7 @@ try {
         'EtgMultiplayerRecoveryPickupRefs.cs','EtgMultiplayerCompatWireMap.cs','EtgMultiplayerCompatEquipmentRefs.cs',
         'EtgMultiplayerDifficultyRules.cs','EtgMultiplayerDifficultyWire.cs','EtgMultiplayerCompatCatalogHello.cs',
         'EtgMultiplayerDifficultyRun.cs','EtgMultiplayerNpcHostJournal.cs','EtgMultiplayerCrestOfferingWire.cs',
+        'CoinWire.cs','PickupWire.cs','EtgMultiplayerTeamEntryWire.cs',
         'EtgMultiplayerCrestRecovery.cs','EtgMultiplayerShrineMeta.cs','EtgMultiplayerCrestBindingCore.cs',
         'BossRushRoutes.cs','EtgMultiplayerHostCheckpointHandoffCore.cs','EtgMultiplayerClientRecoveryGateCore.cs',
         'EtgMultiplayerCheckpointDeflate.cs','EtgMultiplayerCompatCustomFloor.cs','EtgMultiplayerWireSessionAdmissionIdentityCore.cs',
@@ -578,6 +583,7 @@ try {
                 'LocalSlot','LocalBinding','Host','Peers','Players','Announcements','RosterEpoch')
             '} internal sealed partial class Peer {'
             DirectMembers $peerDeclaration[0] @('handle','originBinding','connectionGeneration','transportRecoveryPending','contentVerified',
+                'associatedMeshes','marker77Wire','marker77Binding','marker77Handle',
                 'lastTxAt','trace','traceWrites','datagramsSentTo')
             '} } }'
             # This real adapter consumes native Foyer event delegates. Its parameter's
@@ -849,6 +855,9 @@ try {
                 $_.Parent -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and
                 $_.Parent.Identifier.ValueText -eq 'EtgMultiplayerPlugin'
             })
+            if ($memberName -ceq 'MaxPeers') {
+                $nodes = @($nodes | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] })
+            }
             if ($nodes.Count -ne 1) { throw "Expected one member: $fileName $memberName" }
             if ($order.ContainsKey($memberName)) {
                 $body = ($nodes[0].Body.DescendantTokens() | ForEach-Object Text) -join ''
@@ -980,10 +989,10 @@ try {
         'returning-to-original-slot-retains-own-continue-records','same-slot-journal-admitted-for-current-host-connection',
         'same-slot-journal-prepares-inventory-before-floor-load','initialization-after-native-load-uses-ready-slot',
         'role-and-native-slot-form-distinct-paths','checkpoint-player-rejects-out-of-range-native-slot',
-        'client-journal-rejects-out-of-range-native-slot','host-file-format-nineteen','client-file-format-twenty',
+        'client-journal-rejects-out-of-range-native-slot','host-mastery-formats-21-22','client-file-format-twenty',
         'income-file-format-ten-unchanged','npc-file-format-two-unchanged','old-unscoped-formats-are-not-inferred-or-migrated',
         'framing-only-cj12-through14-admitted-cj15-and-hcp14-refused',
-        'framing-only-hcp16-and17-remain-readable','framing-legacy-version-must-match-stock-or-catalog-body-kind',
+        'legacy-host-checkpoint-framing','framing-legacy-version-must-match-stock-or-catalog-body-kind',
         'recovery-frame-rejects-wrong-kind',
         'client-file-mismatched-slot-rejected-before-admission','mismatched-client-record-cannot-reach-inventory-preparation',
         'host-continue-mismatched-slot-rejected-before-assets-or-write','ending-old-host-checkpoint-writes-its-original-slot',
@@ -998,6 +1007,10 @@ try {
         $expected += 'production-client-capture-uses-current-native-slot-' + $saveSlot
         $expected += 'checkpoint-player-codec-retains-native-slot-' + $saveSlot
         $expected += 'client-journal-codec-retains-native-slot-' + $saveSlot
+    }
+    foreach ($version in 16..20) {
+        $expected += "hcp$version-layout-uses-host-count-1", "hcp$version-layout-uses-host-count-0",
+            "hcp$version-guest-qualifies-next-floor-only"
     }
     $actual = @($output | Where-Object { $_ -match '^(PASS|FAIL) ' } | ForEach-Object { $_.ToString().Substring(5) })
     $caseDifferences = @(Compare-Object ($expected | Sort-Object) ($actual | Sort-Object))
