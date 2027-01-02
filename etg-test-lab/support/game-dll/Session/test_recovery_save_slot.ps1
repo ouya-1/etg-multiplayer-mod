@@ -1008,6 +1008,10 @@ try {
         $expected += 'checkpoint-player-codec-retains-native-slot-' + $saveSlot
         $expected += 'client-journal-codec-retains-native-slot-' + $saveSlot
     }
+    foreach ($version in 16..20) {
+        $expected += "hcp$version-layout-uses-host-count-1", "hcp$version-layout-uses-host-count-0",
+            "hcp$version-guest-qualifies-next-floor-only"
+    }
     $actual = @($output | Where-Object { $_ -match '^(PASS|FAIL) ' } | ForEach-Object { $_.ToString().Substring(5) })
     $caseDifferences = @(Compare-Object ($expected | Sort-Object) ($actual | Sort-Object))
     if ($result.testExit -ne 0 -or $result.failures.Count -ne 0 -or

@@ -406,6 +406,14 @@ namespace EtgMultiplayer {
             Instance.checkpointGenerationContext = new Checkpoint { teamMastery = false };
             Instance.OpenGenerationDiag();
             Check(HollowGenerationMastery(player) == 0, "saved layout takes precedence on restore");
+            Instance.checkpointGenerationContext = null;
+            Instance.OpenGenerationDiag();
+            Check(HollowGenerationMastery(player) == 1, "next floor uses the restored run's team award");
+            Instance.ClearGenAuthority();
+            Check(HollowGenerationMastery(player) == 0, "session reset discards the previous floor input");
+            Instance.OpenGenerationDiag();
+            Check(HollowGenerationMastery(player) == 0 && genDiagSeen[GenerationMasteryKey] == "0"
+                && player.MasteryTokensCollectedThisRun == 3, "new run publishes zero even before native player reset");
         }
         public static int Run() {
             new EtgMultiplayerPlugin().Exercise();

@@ -73,7 +73,7 @@ $gate = @($tick.Node.Body.Statements | Where-Object {
 })
 if ($tick.Path -cne (Resolve-Source 'EtgMultiplayerFloors.cs') -or $gate.Count -ne 1) { throw 'C2 snapshot gate' }
 $declarations = foreach ($name in 'generationWait','GenAuthorityWaitSeconds','DungeonLayoutKey','hostLayoutStamp',
-    'hostLayoutSnapshot','generationAssemblyWindow',
+    'hostLayoutSnapshot','generationAssemblyWindow','teamMasteryThisRun','generationMastery',
     'clientGenAuthority','clientGenAuthorityFloor','clientGenAuthorityEpoch','genAuthorityMissLogged','clientGenAuthBytes',
     'clientGenAuthDigest','clientGenAuthChunks','clientGenAuthReceived','clientGenAuthFloor','clientGenAuthEpoch',
     'clientGenAuthComplete','clientGenAuthFirstChunkAt','generationAuthorityTailState','hostGenAuthorityBytes',

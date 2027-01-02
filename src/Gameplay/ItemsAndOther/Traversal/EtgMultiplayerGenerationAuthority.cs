@@ -148,6 +148,7 @@ namespace EtgMultiplayer
             generationAssemblyWindow.Reset();
             hostLayoutSnapshot.Clear();
             hostLayoutStamp.Reset();
+            teamMasteryThisRun = generationMastery = false;
             clientGenAuthority.Clear();
             clientGenAuthorityFloor = -1;
             clientGenAuthorityEpoch = 0u;
