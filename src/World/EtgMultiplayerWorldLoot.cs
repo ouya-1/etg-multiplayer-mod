@@ -307,6 +307,8 @@ namespace EtgMultiplayer
             InstallTrace("---- install begin pid=" + System.Diagnostics.Process.GetCurrentProcess().Id);
             InstallPatch(harmony, "SpawnItem", typeof(LootEngine), "SpawnItem",
                 null, "WorldLootSpawnPostfix");
+            InstallPatch(harmony, "PuzzleBoxItem.Open", typeof(PuzzleBoxItem), "Open",
+                null, "PuzzleBoxRewardPostfix");
             // Enemy shell drops do NOT go through SpawnItem: they come from
             // LootEngine.SpawnCurrency, whose coins are built by
             // SpawnManager.SpawnDebris and returned as void.  Snapshot-diffing
@@ -1281,6 +1283,28 @@ namespace EtgMultiplayer
         // `ObserveCurrencyNow`：权威端登记，客户端走宣告（本端自造的币由主机定价）。
         // 接收端的复制品走 `SpawnManager.SpawnDebris`（`CreateCoinReplica`），不经过这里，
         // 所以不会把自己的复制品再宣告一遍。
+        // Open returns the exact native roll. Gun.DropGun has already registered its shell,
+        // but DoEffect will append the curse only after Open returns.
+        private static void PuzzleBoxRewardPostfix(PlayerController __0, PickupObject __result)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || __result == null
+                || __0 != GameManager.Instance.PrimaryPlayer) return;
+
+            int instanceId = __result.GetInstanceID();
+            LocalDrop drop;
+            if (plugin.pendingLocalDrops.TryGetValue(instanceId, out drop))
+                drop.puzzleBoxReward = true;
+            if (plugin.IsClient)
+            {
+                __result.IgnoredByRat = true;
+                __result.ClearIgnoredByRatFlagOnPickup = true;
+            }
+            plugin.LogBoth("PuzzleBox reward item=" + __result.PickupObjectId + " instance=" + instanceId
+                + " client=" + plugin.IsClient + " pending=" + (drop != null)
+                + " floor=" + (plugin.IsClient ? plugin.myFloor : plugin.hostFloorCounter));
+        }
+
         public static void WorldLootSpawnPostfix(GameObject __0, DebrisObject __result)
         {
             try

@@ -110,6 +110,7 @@ namespace EtgMultiplayer
             public uint epoch;
             public int floor;
             public uint heartStorageTransaction;
+            public bool puzzleBoxReward;
         }
 
         private sealed class PendingDrop
@@ -650,6 +651,13 @@ namespace EtgMultiplayer
             if (!pendingLocalDrops.Remove(instanceId) || drop.pickup == null || drop.debris == null
                 || !sessionStarted || drop.epoch != sessionEpoch
                 || drop.floor != (IsClient ? myFloor : hostFloorCounter)) return;
+            // Like the client's passive and active rewards, the original gun belongs to
+            // the opener. Removing the pending entry above releases native interaction.
+            if (IsClient && drop.puzzleBoxReward)
+            {
+                LogBoth("PuzzleBox reward grounded instance=" + instanceId + " floor=" + drop.floor);
+                return;
+            }
             try
             {
                 bool npcReward = false;
@@ -663,7 +671,8 @@ namespace EtgMultiplayer
                 if (!IsClient)
                 {
                     if ((state.flags & 1) == 0 && drop.heartStorageTransaction == 0)
-                        RegisterPersonalWorldLoot(drop.pickup, state, IsPersonalBossDrop(drop.pickup, state));
+                        RegisterPersonalWorldLoot(drop.pickup, state,
+                            !drop.puzzleBoxReward && IsPersonalBossDrop(drop.pickup, state));
                     else RegisterOwnedHostPickup(state.pickupId, drop.pickup,
                         IsOrdinarySharedKey(drop.pickup) ? Guid.Empty : participantId);
                     return;
