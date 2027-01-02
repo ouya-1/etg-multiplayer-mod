@@ -6881,6 +6881,11 @@
       "review": "Managed discovery, projectile ownership, atlas and dispersal with synthetic components, hit and step counters."
     },
     {
+      "path": "offline/Presentation/test_team_equipment_rendering.ps1",
+      "capabilities": ["offline", "source", "compiler"],
+      "review": "Managed equipment overlay, atlas orientation, roster invalidation and settlement with GUI and inventory doubles."
+    },
+    {
       "path": "offline/Diagnostics/test_receive_ui_hot_paths.ps1",
       "capabilities": ["offline", "source", "compiler"],
       "review": "Managed receive leases, recovery dispatch, GUI text, synergy and disabled diagnostics with SDK and GUI doubles."
