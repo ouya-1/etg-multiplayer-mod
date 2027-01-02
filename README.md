@@ -98,9 +98,11 @@
 
 ## UDP 直连 / Direct connect
 
-在「房间号 / 地址加入」或 F9 面板输入 `play.example.com:7777` 或 `192.168.1.20:7777`，也可用启动参数 `-etgm-connect play.example.com:7777`。省略端口时使用 `Network.RemotePort`（默认 `7777`）。域名须能解析到 IPv4，房主的 UDP 端口须可达；不要加 `https://` 或路径。
+联机首页左侧选择「局域网加入 / 房间号」，粘贴房主复制的局域网地址，按回车加入。续局请在右侧「继续上一局」选择房主继续或队员重新加入。按钮按当前存档槽的联机记录启用。
 
-Enter `play.example.com:7777` or an IPv4 address in **ID / ADDRESS** or the F9 panel. You can also use `-etgm-connect play.example.com:7777`. Without a port, the game uses `Network.RemotePort` (default `7777`). The hostname must resolve to IPv4 and the host's UDP port must be reachable.
+地址框和 F9 面板都可输入 `play.example.com:7777` 或 `192.168.1.20:7777`，也可用启动参数 `-etgm-connect play.example.com:7777`。省略端口时使用 `Network.RemotePort`（默认 `7777`）。域名须能解析到 IPv4，房主的 UDP 端口须可达；不要加 `https://` 或路径。
+
+Choose **JOIN LAN / ROOM ID** on the lobby home screen or use F9. Enter `play.example.com:7777` or an IPv4 address. You can also use `-etgm-connect play.example.com:7777`. Without a port, the game uses `Network.RemotePort` (default `7777`). The hostname must resolve to IPv4 and the host's UDP port must be reachable. To resume, choose your role under **CONTINUE LAST RUN** for the current save slot.
 
 ## 集合与队内信号 / Assembly and signals
 

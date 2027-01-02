@@ -181,16 +181,34 @@ namespace EtgMultiplayer
                 NetworkMenuView.Steam, NetworkMenuView.SteamCreate, NetworkMenuView.SteamBrowser })
             {
                 EtgMultiplayerPlugin client = Fresh(true); client.networkMenuView = view;
+                client.formOrigin = NetworkMenuView.Choose;
                 if (view == NetworkMenuView.SteamCreate) client.steamLobby.Phase = SteamLobbyPhase.CreatingLobby;
                 Foyer.DoMainMenu = false; client.SeedRecoveryWork();
                 ClientRecoveryJournal journal = client.pendingClientJournal;
                 client.BackFromNetworkMenu();
-                NetworkMenuView expected = view == NetworkMenuView.Join || view == NetworkMenuView.Steam
-                    ? NetworkMenuView.Choose : view == NetworkMenuView.SteamCreate ? NetworkMenuView.Steam : NetworkMenuView.Closed;
+                NetworkMenuView expected = view == NetworkMenuView.Choose || view == NetworkMenuView.Closed
+                    ? NetworkMenuView.Closed : NetworkMenuView.Choose;
                 Check(client.combatResets == 0 && client.sent.Count == 0 && client.HasManualPeer
                     && client.pendingClientJournal == journal && client.clientRecoveryRequired && client.networkMenuView == expected,
                     "non-Connecting navigation preserves session and recovery " + view);
             }
+            foreach (NetworkMenuView origin in new[] { NetworkMenuView.SteamBrowser, NetworkMenuView.Steam })
+            foreach (NetworkMenuView form in new[] { NetworkMenuView.Join, NetworkMenuView.SteamCreate })
+            {
+                EtgMultiplayerPlugin client = Fresh(true);
+                client.networkMenuView = form;
+                client.formOrigin = origin;
+                client.BackFromNetworkMenu();
+                Check(client.networkMenuView == origin, "Back from " + form + " restores " + origin);
+            }
+            EtgMultiplayerPlugin pending = Fresh(true);
+            pending.networkMenuView = NetworkMenuView.Choose;
+            pending.steamLobby.Phase = SteamLobbyPhase.CreatingLobby;
+            pending.BackFromNetworkMenu();
+            Check(pending.networkMenuView == NetworkMenuView.Choose, "quick host cannot exit before callback");
+            pending.steamLobby.Phase = SteamLobbyPhase.Idle;
+            pending.BackFromNetworkMenu();
+            Check(pending.networkMenuView == NetworkMenuView.Closed, "Back works as soon as quick host becomes idle");
         }
         private static void ReconnectKeepsWork()
         {

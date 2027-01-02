@@ -403,7 +403,7 @@ try {
     $nativeFixture = Replace-Once $nativeFixture ', wireSessionId = Guid.NewGuid(), admissionAttemptId = Guid.NewGuid()' ''
     $nativeFixture = Replace-Once $nativeFixture 'wireSessionId = wire;' 'wireAdmission.AcceptClient(wire);'
     $nativeFixture = Replace-Once $nativeFixture 'private TransportKind activeTransportKind;' ''
-    $nativeFixture = Replace-Once $nativeFixture 'private bool steamJoining, connectionFromBrowser, browserCreatingRoom;' 'private bool browserCreatingRoom;'
+    $nativeFixture = Replace-Once $nativeFixture 'private bool steamJoining, connectionFromBrowser;' ''
     $nativeFixture = Replace-Once $nativeFixture 'private string steamJoinLobbyTarget;' ''
     $nativeFixture = Replace-Once $nativeFixture 'continuingHostCheckpoint, clientHostCheckpoint, availableHostCheckpoint;' 'availableHostCheckpoint;'
     $nativeFixture = Replace-Once $nativeFixture 'private bool hostContinuationPending, hostContinuationPrepared, hostSelectingCharacter;' ''

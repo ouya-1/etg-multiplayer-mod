@@ -242,6 +242,7 @@ namespace EtgMultiplayer
                     HostExit("close", inRun, true); HostExit("close", inRun, false);
                 }
                 PanelRoleGates();
+                OtherPages();
                 Console.WriteLine("REPLACE_STOP_SESSION checks=" + checks + " failures=0 boundary=PRODUCT_METHODS_NAMED_PROJECTIONS_ENDPOINTS");
                 return 0;
             }

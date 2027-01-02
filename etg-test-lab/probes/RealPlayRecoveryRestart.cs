@@ -83,7 +83,7 @@ public sealed partial class RealPlayProbe
         foreach (string name in new string[] { "connectionProcessId", "participantId", "clientRecoveryPath",
             "availableClientJournal", "clientRecoveryRequired", "clientRecoveryRestores",
             "clientJournalRestoreActive", "clientJournalRestores", "clientRecoveryCompletions",
-            "networkMenu", "menuIpTab", "networkReconnectButton" })
+            "networkMenu", "networkReconnectButton" })
             if (AccessTools.Field(product, name) == null && (AccessTools.Property(product, name) == null || AccessTools.Property(product, name).GetGetMethod(true) == null)) throw new MissingFieldException(product.FullName, name);
         observation.Patch(AccessTools.Method(product, "RestoreClientJournal"),
             prefix: new HarmonyMethod(typeof(RealPlayProbe), "ObserveRecoveryRestartJournal"));
@@ -139,11 +139,6 @@ public sealed partial class RealPlayProbe
         yield return new WaitForSeconds(0.3f);
         if (Field<dfPanel>("networkMenu") == null || !Field<dfPanel>("networkMenu").IsVisible)
             main.XboxLiveButton.DoClick();
-        yield return Wait("restarted native transport tab", delegate {
-            dfButton tab = Field<dfButton>("menuIpTab");
-            return tab != null && tab.IsVisible && tab.IsEnabled;
-        }, 15f);
-        Field<dfButton>("menuIpTab").DoClick();
         yield return Wait("native reconnect control", delegate {
             dfButton button = Field<dfButton>("networkReconnectButton");
             return button != null && button.IsVisible && button.IsEnabled;

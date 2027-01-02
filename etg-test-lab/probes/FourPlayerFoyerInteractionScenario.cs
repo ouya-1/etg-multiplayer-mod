@@ -436,13 +436,13 @@ public sealed partial class FourPlayerScenario
                 && Map("ghosts").Count == 0 && !GameManager.Instance.IsPaused;
         }, 40f);
         if (failed) yield break;
-        yield return WaitFor(stage + " opens the rendered room browser", delegate
+        yield return WaitFor(stage + " opens the rendered lobby home", delegate
         {
             MainMenuFoyerController menu = UnityEngine.Object.FindObjectOfType<MainMenuFoyerController>();
             dfPanel panel = Field<dfPanel>("networkMenu");
             return Foyer.DoMainMenu && !GameManager.Instance.IsLoadingLevel && menu != null
                 && (bool)typeof(MainMenuFoyerController).GetField("Initialized", Hidden).GetValue(menu)
-                && Field<object>("networkMenuView").ToString() == "SteamBrowser"
+                && Field<object>("networkMenuView").ToString() == "Choose"
                 && panel != null && panel.IsVisible && panel.IsInteractive && panel.GUIManager.RenderCamera.enabled
                 && (bool)typeof(MainMenuFoyerController).GetMethod("IsDioramaRevealed", Hidden)
                     .Invoke(menu, new object[] { false });
