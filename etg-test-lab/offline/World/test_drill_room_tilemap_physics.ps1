@@ -24,6 +24,7 @@ $inputs = @(
     foreach ($file in $nativeFiles) { Join-Path $NativeSource $file }
     Join-Path $repoRoot 'src/Gameplay/ItemsAndOther/Traversal/EtgMultiplayerDrillRooms.cs'
     Join-Path $repoRoot 'src/Gameplay/ItemsAndOther/Traversal/EtgMultiplayerDrillParticipants.cs'
+    Join-Path $repoRoot 'src/Gameplay/ItemsAndOther/Traversal/EtgMultiplayerDrillRequestCore.cs'
     Join-Path $repoRoot 'src/Networking/EtgMultiplayerDrillRoomWire.cs'
 )
 $sources = @(
@@ -43,10 +44,12 @@ $roomMethods = @(
     }
 )
 $drillMethods = foreach ($name in 'HandleSeamlessTransitionToCombatRoom','HandleCombatRoomExpansion',
-        'HandleCombatWaves','HandleCombatRoomShrinking','MoveObjectBetweenRooms') {
+        'HandleTransitionToFallbackCombatRoom','HandleCombatWaves','HandleCombatRoomShrinking','MoveObjectBetweenRooms') {
     $method = Get-TestMember -Index $index -TypeName PaydayDrillItem -Kind Method -Name $name
     # Drop an optional argument label emitted before a positional argument (C# 7.2).
-    $method.Source.Replace('reverse: true, 0.125f', 'true, 0.125f')
+    # Match the distance call redirected by DrillParticipantTranspiler.
+    $method.Source.Replace('reverse: true, 0.125f', 'true, 0.125f').Replace(
+        'Vector2.Distance(', 'EtgMultiplayerPlugin.DrillParticipantsDistance(')
 }
 $plugin = 'EtgMultiplayer.EtgMultiplayerPlugin'
 $pluginMembers = @(
@@ -54,16 +57,16 @@ $pluginMembers = @(
         (Get-TestMember -Index $index -Id "T:$plugin.$name").Source
     }
     foreach ($name in 'activeDrillTransition','drillReplayCreation','drillHostRooms','drillRoomStates',
-            'drillRoomSequence','drillRoomHistory','drillTransitions') {
+            'drillRoomSequence','drillRoomHistory','drillTransitions','drillCombatRooms') {
         (Get-TestMember -Index $index -Id "F:$plugin.$name").Source
     }
-    foreach ($name in 'DrillRuntimeRoomCreatedPostfix','DrillStartCoroutine','DrillWarpParticipants',
-            'PublishDrillParticipants','PublishDrillRoomEvent') {
+    foreach ($name in 'DrillTransitionPostfix','DrillRuntimeRoomCreatedPostfix','DrillStartCoroutine','DrillWarpParticipants',
+            'PublishDrillParticipants','PublishDrillRoomEvent','RecoverInterruptedDrillTransition','DrillParticipantsDistance') {
         (Get-TestMember -Index $index -TypeName $plugin -Kind Method -Name $name).Source
     }
 )
 $drillTypes = foreach ($name in 'DrillRoomOperation','DrillParticipantState','DrillChestFlags',
-        'DrillRoomEvent','DrillRoomSentSequenceCore') {
+        'DrillRoomEvent','DrillRoomSentSequenceCore','DrillRequestCore') {
     (Get-TestMember -Index $index -Id "T:EtgMultiplayer.$name").Source
 }
 
@@ -150,6 +153,7 @@ public struct IntVector2
     public int x, y;
     public IntVector2(int x, int y) { this.x = x; this.y = y; }
     public Vector2 ToVector2() { return new Vector2(x, y); }
+    public Vector3 ToVector3() { return ToVector2(); }
     public static IntVector2 operator +(IntVector2 a, IntVector2 b) { return new IntVector2(a.x+b.x, a.y+b.y); }
 }
 
@@ -229,6 +233,11 @@ namespace Dungeonator
         public RoomHandler Target;
         public string enemyGuid = "rubber";
         public Dungeon GetWeightedProceduralEnemy() { return this; }
+        public RoomHandler AddRuntimeRoom(object prototype)
+        {
+            EtgMultiplayerPlugin.DrillRuntimeRoomCreatedPostfix(Target);
+            return Target;
+        }
         public RoomHandler RuntimeDuplicateChunk(IntVector2 origin, IntVector2 size, int padding,
             RoomHandler source, bool ignoreOtherRoomCells)
         {
@@ -259,7 +268,9 @@ namespace UnityEngine
     public struct Vector3
     {
         public float x, y, z;
+        public Vector3(float x, float y, float z) { this.x=x; this.y=y; this.z=z; }
         public Vector2 XY() { return new Vector2(x, y); }
+        public static implicit operator Vector2(Vector3 p) { return p.XY(); }
         public static implicit operator Vector3(Vector2 p) { return new Vector3 { x = p.x, y = p.y }; }
         public static Vector3 operator +(Vector3 a, Vector3 b) { return a.XY() + b.XY(); }
         public RoomHandler GetAbsoluteRoom()
@@ -293,6 +304,7 @@ namespace UnityEngine
         public WaitForSeconds(float seconds) { Seconds = seconds; }
     }
     public static class Random { public static int Range(int min, int max) { return min; } }
+    public static class Mathf { public static float Max(float a, float b) { return Math.Max(a,b); } }
     public struct Quaternion { public static Quaternion identity; }
     public struct Color { public static Color white, red; }
 }
@@ -321,6 +333,7 @@ public class SpeculativeRigidbody : UnityEngine.Object
 }
 public class Chest
 {
+    public T GetComponent<T>() where T : new() { return new T(); }
     public string name = "Chest";
     public Transform transform = new Transform();
     public SpeculativeRigidbody specRigidbody = new SpeculativeRigidbody();
@@ -330,6 +343,7 @@ public class Chest
 }
 public class PlayerController
 {
+    public RoomHandler CurrentRoom;
     public Transform transform = new Transform();
     public Vector2 CenterPosition { get { return transform.position.XY(); } }
     // Route the native warp calls to the production participant dispatch used by Harmony.
@@ -371,6 +385,8 @@ public enum ItemQuality { D, C, B, A, S }
 public struct DrillWaveDefinition { public int MinEnemies, MaxEnemies; }
 public class PaydayDrillItem : MonoBehaviour
 {
+    public object GenericFallbackCombatRoom;
+    public new Coroutine StartCoroutine(IEnumerator routine) { return EtgMultiplayerPlugin.DrillStartCoroutine(this, routine); }
     private DrillWaveDefinition[] D_Quality_Waves = { new DrillWaveDefinition { MinEnemies = 1, MaxEnemies = 1 } };
     private DrillWaveDefinition[] C_Quality_Waves, B_Quality_Waves, A_Quality_Waves, S_Quality_Waves;
     private bool m_inEffect;
@@ -381,7 +397,14 @@ public class PaydayDrillItem : MonoBehaviour
     public int Changes;
     private void ExpandRoom(RoomHandler room) { Changes++; }
     private void ShrinkRoom(RoomHandler room) { Changes--; }
-    public IEnumerator Begin(RoomHandler source, Chest chest) { return HandleSeamlessTransitionToCombatRoom(source, chest); }
+    public IEnumerator Begin(RoomHandler source, Chest chest, bool fallback)
+    {
+        string name = fallback ? "HandleTransitionToFallbackCombatRoom" : "HandleSeamlessTransitionToCombatRoom";
+        MethodInfo method = GetType().GetMethod(name, BindingFlags.Instance | BindingFlags.NonPublic);
+        IEnumerator routine = (IEnumerator)method.Invoke(this, new object[] { source, chest });
+        EtgMultiplayerPlugin.DrillTransitionPostfix(this, source, chest, method, ref routine);
+        return routine;
+    }
     public IEnumerator Wave(Dungeon dungeon, RoomHandler room, Chest chest) { return HandleCombatWaves(dungeon, room, chest); }
     /*DRILL_METHODS*/
 }
@@ -400,6 +423,7 @@ public class GameManager : MonoBehaviour
     public enum GameType { SINGLE_PLAYER, COOP_2_PLAYER }
     public GameType CurrentGameType;
     public PlayerController BestActivePlayer = new PlayerController();
+    public PlayerController PrimaryPlayer { get { return BestActivePlayer; } }
     public PlayerController[] AllPlayers { get { return new[] { BestActivePlayer }; } }
     public PlayerController GetOtherPlayer(PlayerController player) { throw new Exception("unexpected second local"); }
     public Vector2 OverridePosition;
@@ -525,10 +549,28 @@ namespace EtgMultiplayer
     {
         public static EtgMultiplayerPlugin Instance;
         public bool sessionStarted, IsClient;
+        private bool hosting = true, applicationQuitting;
+        private void LogBoth(string message) {}
         /*PLUGIN_MEMBERS*/
-        private readonly Guid participant = Guid.NewGuid();
-        private bool CoopSlotConnected(int slot) { return slot == 1; }
-        private Guid ParticipantForSlot(int slot) { return participant; }
+        private readonly Guid participantId = Guid.NewGuid();
+        private readonly DrillRequestCore drillRequest = new DrillRequestCore();
+        private const byte EnvironmentChest = 5;
+        private static int EnvironmentId(byte kind, Chest chest) { return 42; }
+        private class Peer {
+            public int assignedSlot;
+            public Guid participantId = Guid.NewGuid();
+            public RoomHandler room;
+            public Vector2 netPos;
+        }
+        private readonly Dictionary<int,Peer> remotePlayers = new Dictionary<int,Peer>();
+        private bool IsLivingLocalRoomOccupant(PlayerController player) { return true; }
+        private RoomHandler ResolveRemoteRoom(Peer peer) { return peer.room; }
+        private bool CoopSlotConnected(int slot) { return slot == 0 || remotePlayers.ContainsKey(slot); }
+        private Guid ParticipantForSlot(int slot) { return slot == 0 ? participantId : remotePlayers[slot].participantId; }
+        private bool TryCoopPosition(int slot, out Vector2 position) {
+            position = slot == 0 ? GameManager.Instance.PrimaryPlayer.CenterPosition : remotePlayers[slot].netPos;
+            return true;
+        }
         private bool IsCoopDown(int slot) { return false; }
         private void ApplyDrillParticipant(DrillRoomEvent value, DrillTransitionContext context) {}
 
@@ -589,7 +631,7 @@ namespace EtgMultiplayer
             }
         }
 
-        private void CheckDrillWave(RoomHandler source, RoomHandler target)
+        private void CheckDrillWave(RoomHandler source, RoomHandler target, RoomHandler outside)
         {
             Dungeon dungeon = GameManager.Instance.Dungeon;
             dungeon.Target = target;
@@ -598,16 +640,22 @@ namespace EtgMultiplayer
             chest.transform.position = new Vector2(45, 45);
             source.RegisterInteractable(chest);
             PaydayDrillItem item = new PaydayDrillItem();
-            DrillTransitionContext context = new DrillTransitionContext {
-                Source = source, Dungeon = dungeon, Chest = chest, Item = item, Operation = DrillRoomOperation.Duplicate
-            };
-            context.Participants[1] = new DrillParticipant { Identity = participant, OriginalPosition = new Vector2(44, 45) };
+            PlayerController player = GameManager.Instance.BestActivePlayer;
+            player.CurrentRoom = source;
+            player.transform.position = new Vector2(46, 45);
+            remotePlayers[1] = new Peer { assignedSlot = 1, room = source, netPos = new Vector2(44, 45) };
+            remotePlayers[2] = new Peer { assignedSlot = 2, room = outside };
             int clears = 0;
             target.OnEnemiesCleared = delegate { clears++; };
-            var transition = new DrillTransitionIterator(this, context, item.Begin(source, chest));
+            var transition = (DrillTransitionIterator)item.Begin(source, chest, false);
+            DrillTransitionContext context = transition.context;
+            Check(!context.RemoteRequested && context.Participants.Count == 2 && !context.Participants.ContainsKey(2),
+                "host use snapshots only occupants of the source room");
             var frames = Frames(transition).GetEnumerator();
             Check(frames.MoveNext() && context.Target == target && context.ParticipantsInTarget,
                 "native duplicate enters the runtime room through the host postfix");
+            Check(drillCombatRooms.Contains(target) && !drillCombatRooms.Contains(source),
+                "only the duplicate is excluded from teammate teleport");
             Check(!dungeon.data.cellData[135][10].HasCachedPhysicsTile,
                 "host creation invalidates only the new room cache");
             for (int i = 0; i < 30 && !target.EverHadEnemies; i++) Check(frames.MoveNext(), "advance expansion");
@@ -628,21 +676,31 @@ namespace EtgMultiplayer
             Check(clears == 1 && target.GetActiveEnemies(RoomHandler.ActiveEnemyType.All).Single() == exempt,
                 "lethal damage deregisters the enemy and raises the native room clear once");
             chest.specRigidbody.UnitCenter = new Vector2(140, 15);
-            PlayerController player = GameManager.Instance.BestActivePlayer;
+            remotePlayers[1].room = target;
+            remotePlayers[1].netPos = new Vector2(136, 15);
+            remotePlayers[2].room = target;
             Check(frames.MoveNext() && !chest.IsLocked && context.ParticipantsInTarget,
                 "wave completion unlocks chest before the native approach check");
             Check(frames.MoveNext() && context.ParticipantsInTarget && item.Changes > 0,
                 "return is deferred until the player approaches");
             player.transform.position = chest.specRigidbody.UnitCenter;
+            Check(frames.MoveNext() && context.ParticipantsInTarget && item.Changes > 0,
+                "second participant still outside approach radius");
+            remotePlayers[1].netPos = chest.specRigidbody.UnitCenter;
             int budget = 30;
             while (frames.MoveNext()) Check(--budget > 0, "native return completes");
-            DrillRoomEvent returned = drillRoomHistory.Single(e => e.Operation == DrillRoomOperation.ParticipantReturn);
-            Check(returned.Slot == 1 && returned.Participant == participant && returned.PlayerX == 44 && returned.PlayerY == 45
+            var returns = drillRoomHistory.Where(e => e.Operation == DrillRoomOperation.ParticipantReturn).ToList();
+            Check(returns.Count == 2 && returns.Any(e => e.Slot == 0 && e.PlayerX == 46 && e.PlayerY == 45),
+                "host returns to personal origin, late observer is not recruited");
+            DrillRoomEvent returned = returns.Single(e => e.Slot == 1);
+            Check(returned.Participant == ParticipantForSlot(1) && returned.PlayerX == 44 && returned.PlayerY == 45
                 && !context.ParticipantsInTarget && (context.Participants[1].State & DrillParticipantState.InTarget) == 0,
                 "native warp dispatches exactly one participant return to the original position");
             Check(item.Changes == 0, "native shrink reverses expansion");
             Check(source.IsRegistered(chest) && !chest.IsLocked && context.Completed,
                 "native chest return and completion are published");
+            Check(!drillHostRooms.ContainsKey(target) && drillCombatRooms.Contains(target),
+                "late requests cannot use the old duplicate after disposal");
 
             RoomHandler failedRoom = new RoomHandler();
             Chest failedChest = new Chest();
@@ -656,6 +714,59 @@ namespace EtgMultiplayer
             catch (Exception error) { caught = error; }
             Check(caught == fault && activeDrillTransition == null && failedChest.IsLocked && drillRoomHistory.Count == events,
                 "native registration failure propagates out of the wave without a return or leaked drill context");
+        }
+
+        private void CheckRemoteFallback(RoomHandler source, RoomHandler outside, bool interrupt)
+        {
+            var target = new RoomHandler();
+            int x = interrupt ? 75 : 55;
+            StampRoom(GameManager.Instance.Dungeon.data.cellData, target, x, 10, 10, 10, false, 101, 1);
+            int clears = 0;
+            target.OnEnemiesCleared = delegate { clears++; };
+            remotePlayers[1].room = source;
+            remotePlayers[1].netPos = new Vector2(44, 45);
+            remotePlayers[2].room = outside;
+            var player = GameManager.Instance.PrimaryPlayer;
+            player.CurrentRoom = outside;
+            player.transform.position = new Vector2(104, 83);
+            GameManager.Instance.Dungeon.Target = target;
+            var chest = new Chest();
+            chest.transform.parent = source.hierarchyParent;
+            chest.transform.position = new Vector2(45, 45);
+            source.RegisterInteractable(chest);
+            var item = new PaydayDrillItem();
+            drillRequest.BeginRemoteInvoke(item);
+            var transition = (DrillTransitionIterator)item.Begin(source, chest, true);
+            drillRequest.EndRemoteInvoke();
+            var context = transition.context;
+            Check(context.RemoteRequested && context.Participants.Count == 1 && context.Participants.ContainsKey(1),
+                "client request excludes the host and peer in another room");
+            int start = drillRoomHistory.Count;
+            var frames = Frames(transition).GetEnumerator();
+            Check(frames.MoveNext() && drillCombatRooms.Contains(target) && !drillCombatRooms.Contains(source),
+                "host registers remote fallback before combat");
+            remotePlayers[1].room = target;
+            remotePlayers[1].netPos = new Vector2(x + 4, 10);
+            if (interrupt) {
+                PublishDrillParticipants(DrillRoomOperation.ParticipantCameraHold, context);
+                PublishDrillParticipants(DrillRoomOperation.ParticipantShrink, context);
+                transition.Dispose();
+                Check(!target.CompletelyPreventLeaving && context.Participants[1].State == DrillParticipantState.Entered,
+                    "interrupted return clears input, camera and in-target flags");
+            } else {
+                int budget = 30;
+                while (!target.HasActiveEnemies(RoomHandler.ActiveEnemyType.RoomClear))
+                    Check(--budget > 0 && frames.MoveNext(), "fallback reaches wave");
+                target.GetActiveEnemies(RoomHandler.ActiveEnemyType.RoomClear).Single().ApplyDamage(2);
+                chest.specRigidbody.UnitCenter = target.Epicenter.ToVector2();
+                Check(frames.MoveNext() && clears == 1 && !chest.IsLocked && context.ParticipantsInTarget,
+                    "fallback clear precedes participant return");
+                remotePlayers[1].netPos = chest.specRigidbody.UnitCenter;
+                while (frames.MoveNext()) Check(--budget > 0, "fallback returns");
+            }
+            var returned = drillRoomHistory.Skip(start).Single(e => e.Operation == DrillRoomOperation.ParticipantReturn);
+            Check(returned.Slot == 1 && returned.PlayerX == 44 && returned.PlayerY == 45 && context.Completed
+                && source.IsRegistered(chest) && drillCombatRooms.Contains(target), "remote fallback restores owner and chest");
         }
 
         public static int RunAll()
@@ -713,6 +824,7 @@ namespace EtgMultiplayer
             plugin.sessionStarted = false;
             DrillRuntimeRoomCreatedPostfix(drillRoom1);
             plugin.sessionStarted = true;
+            Check(!plugin.drillCombatRooms.Contains(drillRoom1), "ordinary, eye, mismatched and inactive rooms stay eligible");
             drillRoom1.OverrideTilemap = null;
             DrillRuntimeRoomCreatedPostfix(drillRoom1);
             drillRoom1.OverrideTilemap = drillMap1;
@@ -721,6 +833,13 @@ namespace EtgMultiplayer
                 "ordinary, eye, mismatched, inactive and mapless room creations skip the repair");
             DrillRuntimeRoomCreatedPostfix(drillRoom1);
             plugin.drillReplayCreation = null;
+            Check(plugin.drillCombatRooms.Contains(drillRoom1), "client recognizes the replayed fallback");
+            var duplicate = new RoomHandler { area = new CellArea(new IntVector2(90, 16), new IntVector2(10, 10)) };
+            plugin.drillReplayCreation = new DrillRoomEvent { Operation = DrillRoomOperation.Duplicate, TargetX = 90, TargetY = 16 };
+            DrillRuntimeRoomCreatedPostfix(duplicate);
+            plugin.drillReplayCreation = null;
+            Check(plugin.drillCombatRooms.Contains(duplicate) && plugin.drillCombatRooms.Contains(drillRoom1),
+                "a subsequent duplicate keeps both client runtime targets excluded");
             plugin.IsClient = false;
             Check(plugin.drillRoomHistory.Count == 0, "client replay does not publish host room events");
             Check(engine.m_cachedDungeonWidth == 160 && engine.m_cachedDungeonHeight == 160,
@@ -766,7 +885,9 @@ namespace EtgMultiplayer
             };
             StampRoom(data.cellData, drillRoom2, 135, 10, 10, 10, true, 301, 3);
             data.cellData[135][10].HasCachedPhysicsTile = true;
-            plugin.CheckDrillWave(mainRoomA, drillRoom2);
+            plugin.CheckDrillWave(mainRoomA, drillRoom2, mainRoomB);
+            plugin.CheckRemoteFallback(mainRoomA, mainRoomB, false);
+            plugin.CheckRemoteFallback(mainRoomA, mainRoomB, true);
             // Make local (2, 2) a floor in drillMap1 (simulate expanded wall) while still wall in drillMap2.
             drillMap1.Layers[2].SetTile(2, 2, -1);
             data.cellData[115][10].HasCachedPhysicsTile = false;

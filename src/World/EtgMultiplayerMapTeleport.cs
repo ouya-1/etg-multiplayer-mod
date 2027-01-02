@@ -104,6 +104,7 @@ namespace EtgMultiplayer
             if (target == null) return false;
 
             if (plugin == null || !plugin.sessionStarted) return true;
+            if (plugin.drillCombatRooms.Contains(target)) return false;
             if (!plugin.IsClient) return plugin.LocalCartKey() == 0;
             plugin.RequestMapTeleport(target);
             return false;
@@ -348,6 +349,7 @@ namespace EtgMultiplayer
 
         private bool CanGrantMapTeleport(RoomHandler room)
         {
+            if (drillCombatRooms.Contains(room)) return false;
             // The native exit query checks ordinary doors without imposing the host's
             // TeleportersActive / fog on the requester. The client still checks both ends.
             try

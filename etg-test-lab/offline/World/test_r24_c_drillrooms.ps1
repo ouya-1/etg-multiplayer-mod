@@ -335,6 +335,23 @@ public partial class Client {
         Check(!c.drillRequest.MatchesRemote(item) && c.drillRequest.RequestChest==null,"floor clear releases request");
         Audio(2,2,"floor clear once");
     }
+    static void ReturnControls() {
+        var c = new Client(Op.Duplicate);
+        c.Step(c.Packet(Op.ParticipantEnter, Locked));
+        c.Step(c.Packet(Op.ParticipantCameraHold, Open));
+        c.Step(c.Packet(Op.ParticipantShrink, Open));
+        Check(c.gm.PrimaryPlayer.held && c.gm.MainCameraController.manual, "shrink holds participant");
+        c.Step(c.Packet(Op.ParticipantRelease, Open));
+        c.Step(c.Packet(Op.ParticipantCameraRelease, Open));
+        c.Step(c.Packet(Op.ParticipantReturn, Home));
+        Check(c.gm.PrimaryPlayer.warps == 2 && !c.room.LocalParticipating && !c.gm.PrimaryPlayer.held
+            && !c.gm.MainCameraController.manual, "participant returns unlocked");
+        c.Step(c.Packet(Op.ParticipantShrink, Open, State.None, 2));
+        c.Step(c.Packet(Op.ParticipantCameraHold, Open, State.None, 2));
+        c.Step(c.Packet(Op.ParticipantReturn, Home, State.None, 2));
+        Check(c.gm.PrimaryPlayer.warps == 2 && !c.gm.PrimaryPlayer.held && !c.gm.MainCameraController.manual,
+            "another slot cannot take local controls or return the observer");
+    }
     static void Host() {
         var c=new Client(); c.IsClient=false;
         var e=new DrillRoomEvent {Operation=Op.ParticipantEnter,Participant=c.participantId};
@@ -386,6 +403,7 @@ public partial class Client {
         Case("Failed posts",FailedPosts);
         Case("Gun Soul reset and restore",GunSoul);
         Case("Teardown",Teardown);
+        Case("Return controls",ReturnControls);
         Case("Host",Host);
         Case("Missing warm",delegate{Warm(false);});
         Case("Bound warm",delegate{Warm(true);});

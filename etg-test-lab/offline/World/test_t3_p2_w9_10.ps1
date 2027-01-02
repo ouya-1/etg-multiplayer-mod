@@ -127,7 +127,7 @@ $pieces = @(
         (Pick (Pick $g 'GunSoulWorldRecoveryPort').Members $name).ToString()
     }
     '}'
-    foreach ($name in 'drillRoomSequence',$target,'drillRoomStates','drillRoomHistory','PublishDrillRoomEvent','DrillRoomRecoveryActive','BeginDrillRoomReplay','ClearDrillRooms') { (Pick $r $name).ToString() }
+    foreach ($name in 'drillRoomSequence',$target,'drillRoomStates','drillRoomHistory','drillCombatRooms','PublishDrillRoomEvent','DrillRoomRecoveryActive','BeginDrillRoomReplay','ClearDrillRooms') { (Pick $r $name).ToString() }
     foreach ($name in 'TeleporterEyeRoomCreatedPostfix','deferredTeleporterPosition','pendingTeleporterJournalPosition') { (Pick $e $name).ToString() }
     $teleporterPieces
     foreach ($name in 'GunSoulPeerWorldRecoveryReady','CompleteGunSoulPeerWorldRecovery') { (Pick $g $name).ToString() }
@@ -237,7 +237,9 @@ $source += ($pieces -join [Environment]::NewLine) + @'
         a.deferredTeleporterPosition.DeferCompleted(deferred);
         Check(a.pendingTeleporterJournalPosition==deferred.teleporterTicket,"seed actual deferred position receipt");
         a.pendingDrillTarget=a.activeDrillTransition=a.drillReplayCreation=c; a.nextDrillChestRetry=1; a.applied=4; a.expectedAtClear=1;
+        a.drillCombatRooms.Add(c.Target);
         a.ClearDrillRooms(); Check(a.observed && a.drillRoomSentSequence==0 && a.applied==0 && b.drillRoomSentSequence==1,"clear local only");
+        Check(a.drillCombatRooms.Count == 0, "floor change releases runtime drill rooms");
         a.PublishDrillRoomEvent(DrillRoomOperation.Expand,c); Check(a.drillRoomHistory[0].Sequence==1,"first event after clear");
         return checks;
     }
