@@ -2378,6 +2378,8 @@ namespace EtgMultiplayer
             internal dfButton Join { get { return owner.networkJoinButton; } }
             internal dfButton Reconnect { get { return owner.networkReconnectButton; } }
             internal dfButton ContinueHost { get { return owner.networkContinueHostButton; } }
+            internal bool CanContinueHost { get { return owner.availableHostCheckpoint != null; } }
+            internal bool CanReconnect { get { return owner.availableClientJournal != null; } }
             internal dfButton SteamHost { get { return owner.networkSteamHostButton; } }
             internal dfButton SteamJoin { get { return owner.networkSteamJoinButton; } }
             internal dfButton Browse { get { return owner.networkSteamBrowseButton; } }

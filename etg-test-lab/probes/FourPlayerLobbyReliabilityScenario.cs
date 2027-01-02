@@ -333,7 +333,7 @@ public sealed partial class FourPlayerScenario
 
     private IEnumerator CheckRemovalAfterNewRoom(PeerHandle previousHost)
     {
-        Field<dfButton>("menuIpTab").DoClick();
+        Check(Field<dfButton>("networkJoinButton").IsVisible, "removed member returns to lobby home");
         if (role == "C")
         {
             Field<dfButton>("networkHostButton").DoClick();

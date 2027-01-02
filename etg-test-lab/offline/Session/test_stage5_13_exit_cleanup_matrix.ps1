@@ -177,7 +177,8 @@ public sealed class Stage513 : IHostTransportBinding, FoyerRestartCoordinator.IP
     bool gunslingerRelayPending {get{return relayAckWait.IsPending;}}
     bool settlementPending, settlementFinalized;
     bool isActiveAndEnabled = true, SteamHasLobby, steamBridgeInstalled = true, listenFailed;
-    bool recoveryRuntimeEnabled = true, browserCreatingRoom, NormalLichParadoxReached;
+    bool recoveryRuntimeEnabled = true, NormalLichParadoxReached;
+    NetworkMenuView formOrigin;
     string ipField { get { return lobbyPanelInput.Address; } }
 
     TransportKind activeTransportKind { get { return hostTransportSelection.Kind; } }
