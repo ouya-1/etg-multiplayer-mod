@@ -400,7 +400,7 @@ namespace EtgMultiplayer
         {
             clientGenAuthority.Clear();
             DecodeGenAuthoritySnapshot(encoded, clientGenAuthority);
-            string layout, spice;
+            string layout, spice, mastery;
             byte[] bytes = null;
             try
             {
@@ -411,6 +411,8 @@ namespace EtgMultiplayer
             string failure = "missing floor descriptor";
             if (currentFloorDescriptor == null || !DungeonLayoutCodec.ValidatePayload(bytes, epoch, floor,
                 currentFloorDescriptor.seed, currentFloorDescriptor.scene, out failure)
+                || !clientGenAuthority.TryGetValue(GenerationMasteryKey, out mastery)
+                || (mastery != "0" && mastery != "1")
                 || !clientGenAuthority.TryGetValue(GenerationSpiceKey, out spice)
                 || !generationSpice.TryApplyClientSnapshot(spice))
             {
@@ -424,6 +426,7 @@ namespace EtgMultiplayer
                 LogBoth("DUNGEON-LAYOUT invalid authority payload; local generation refused: " + failure);
                 return;
             }
+            generationMastery = mastery == "1";
             clientGenAuthorityFloor = floor;
             clientGenAuthorityEpoch = epoch;
             genAuthorityMissLogged = 0;
@@ -799,6 +802,23 @@ namespace EtgMultiplayer
             return count;
         }
 
+        // Only these two generation sites consume team mastery. Keep all personal reads and writes native.
+        private static int HollowGenerationMastery(PlayerController player)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin != null && plugin.sessionStarted && plugin.currentFloorDescriptor != null
+                && GameManager.Instance.BestGenerationDungeonPrefab.tileIndices.tilesetId == GlobalDungeonData.ValidTilesets.CATACOMBGEON)
+                return plugin.generationMastery ? 1 : 0;
+            return player.MasteryTokensCollectedThisRun;
+        }
+
+        private static IEnumerable<CodeInstruction> GenerationMasteryTranspiler(IEnumerable<CodeInstruction> instructions)
+        {
+            return Transpilers.MethodReplacer(instructions,
+                AccessTools.PropertyGetter(typeof(PlayerController), "MasteryTokensCollectedThisRun"),
+                AccessTools.Method(typeof(EtgMultiplayerPlugin), "HollowGenerationMastery"));
+        }
+
         // ---- 安装覆盖钩子：与诊断钩子挂在同一批 GameStatsManager 读取方法上（prefix） ----
         private void InstallGenerationAuthorityHooks(Harmony harmony)
         {
@@ -822,6 +842,10 @@ namespace EtgMultiplayer
             PatchGenAuth(harmony, AccessTools.Method(stats, "QueryRoomEncountered", new Type[] { typeof(PrototypeDungeonRoom) }), self, "GenAuthOverrideRoomProto");
             PatchGenAuth(harmony, AccessTools.Method(stats, "QueryRoomDifferentiator", new Type[] { typeof(PrototypeDungeonRoom) }), self, "GenAuthOverrideRoomDiff");
             PatchGenAuth(harmony, AccessTools.Method(stats, "QueryFlowDifferentiator", new Type[] { typeof(string) }), self, "GenAuthOverrideFlowDiff");
+            harmony.Patch(AccessTools.PropertyGetter(typeof(Dungeonator.ProceduralFlowModifierData), "PrerequisitesMet"),
+                transpiler: new HarmonyMethod(self, "GenerationMasteryTranspiler"));
+            harmony.Patch(AccessTools.Method(typeof(Dungeonator.DungeonPlaceable), "SelectVariantByWeighting"),
+                transpiler: new HarmonyMethod(self, "GenerationMasteryTranspiler"));
             harmony.Patch(AccessTools.Method(typeof(RewardManager), "GenerationSpawnRewardChestAt"),
                 transpiler: new HarmonyMethod(self, "GenerationChestTranspiler"));
             harmony.Patch(AccessTools.Method(typeof(Dungeonator.DungeonPlaceable), "InstantiateObject", new Type[] {

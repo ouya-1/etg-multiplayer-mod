@@ -230,7 +230,7 @@ namespace EtgMultiplayer
         internal sealed class CheckpointNativeContext
         {
             public int mode, shortcut;
-            public bool turbo, rainbow;
+            public bool turbo, rainbow, teamMastery;
             public string injectedFlow = "";
             public RunData run;
             public MidGameStaticShopData shop;
@@ -389,7 +389,14 @@ namespace EtgMultiplayer
         private static byte[] EncodeCheckpointPlayer(CheckpointPlayer player, RecoveryPickupRefs refs = null) { return EtgMultiplayer.HostCheckpointCodecAndState.EncodeCheckpointPlayer(player, refs); }
         private static CheckpointPlayer DecodeCheckpointPlayer(byte[] payload, RecoveryPickupRefs refs = null) { return EtgMultiplayer.HostCheckpointCodecAndState.DecodeCheckpointPlayer<CheckpointPlayer>(payload, refs); }
         private static byte[] EncodeHostCheckpoint(HostCheckpoint checkpoint, RecoveryPickupRefs refs = null) { return EtgMultiplayer.HostCheckpointCodecAndState.EncodeHostCheckpoint(checkpoint, refs); }
-        private static HostCheckpoint DecodeHostCheckpointBody(byte[] payload, ushort version) { return EtgMultiplayer.HostCheckpointCodecAndState.DecodeHostCheckpointBody<HostCheckpoint>(payload, version); }
+        private static HostCheckpoint DecodeHostCheckpointBody(byte[] payload, ushort version)
+        {
+            HostCheckpoint checkpoint = EtgMultiplayer.HostCheckpointCodecAndState.DecodeHostCheckpointBody<HostCheckpoint>(payload, version);
+            // HCP 16–20 generated the saved layout using only the host's personal count.
+            if (checkpoint != null && version < HostCheckpointFormatVersion)
+                checkpoint.native.teamMastery = checkpoint.players[0].inventory.mastery > 0;
+            return checkpoint;
+        }
         private static void WriteCheckpointString(System.IO.BinaryWriter writer, string value, int maximum) { EtgMultiplayer.HostCheckpointCodecAndState.WriteCheckpointString(writer, value, maximum); }
         private static string ReadCheckpointString(System.IO.BinaryReader reader, int maximum) { return EtgMultiplayer.HostCheckpointCodecAndState.ReadCheckpointString(reader, maximum); }
         private static bool ReadCheckpointBool(System.IO.BinaryReader reader) { return EtgMultiplayer.HostCheckpointCodecAndState.ReadCheckpointBool(reader); }

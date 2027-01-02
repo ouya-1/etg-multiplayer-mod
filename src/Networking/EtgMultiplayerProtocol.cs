@@ -734,7 +734,7 @@ namespace EtgMultiplayer
         // 417: the host replies to personal chest preview requests via environment kind 26.
         // 420: Rat boss room state adds FlagPhaseTwoEntered (16) to gate client pitfall and pull-down into Phase 2.
         // 421: EnemyStatusWire adds FearVfxFlag (0x80) to EliteKind byte for JK-47 fear VFX sync.
-        public const int CompatibilityRevision = 421;
+        public const int CompatibilityRevision = 422;
         internal const int MaxPeers = 3;
         internal const int BasePacketSize = 24;
         public const int EnvelopeSize = 36;

@@ -2457,6 +2457,7 @@ namespace EtgMultiplayer
         private void ResetFloorDescriptors()
         {
             ResetRunDifficultyState();
+            teamMasteryThisRun = generationMastery = false;
             recoveryReceiveQueue.Clear();
             floorsState.clientPitRespawn = null;
             floorsState.pendingRecoveryFloor = null;

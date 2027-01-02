@@ -346,6 +346,13 @@ namespace EtgMultiplayer
             }
             generationAssemblyWindow.Open();
             genDiagSeen.Clear();
+            if (!IsClient)
+            {
+                // Resume the saved layout with its original input, including pre-team checkpoints.
+                generationMastery = checkpointGenerationContext != null
+                    ? checkpointGenerationContext.teamMastery : teamMasteryThisRun;
+                genDiagSeen[GenerationMasteryKey] = generationMastery ? "1" : "0";
+            }
             genDiagOrder.Clear();
             genDiagSeqHash = 2166136261;
             genDiagCalls = 0;

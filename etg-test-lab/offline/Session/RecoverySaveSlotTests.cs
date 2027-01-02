@@ -388,6 +388,7 @@ namespace EtgMultiplayer
 
         private readonly Dictionary<PlayerController, object> clientRecoveryCompletions = new Dictionary<PlayerController, object>();
         private bool HasManualPeer;
+        private Guid admissionAttemptId;
         private PeerHandle manualPeer = new PeerHandle {
             id = 1, endpoint = new System.Net.IPEndPoint(System.Net.IPAddress.Loopback, 7777)
         };
@@ -713,7 +714,8 @@ namespace EtgMultiplayer
 
         private static void CheckRecoveryFraming(byte[] payload)
         {
-            Check(BitConverter.ToUInt16(PackRecoveryFile(1, payload), 4) == 19, "host-file-format-nineteen");
+            Check(BitConverter.ToUInt16(PackRecoveryFile(1, payload), 4) == 21
+                && BitConverter.ToUInt16(PackRecoveryFile(1, new byte[16]), 4) == 22, "host-mastery-formats-21-22");
             Check(BitConverter.ToUInt16(PackRecoveryFile(2, payload), 4) == 20, "client-file-format-twenty");
             Check(BitConverter.ToUInt16(PackRecoveryFile(RecoveryKindIncome, payload), 4) == 10, "income-file-format-ten-unchanged");
             Check(BitConverter.ToUInt16(PackRecoveryFile(RecoveryKindNpcHost, payload), 4) == 2, "npc-file-format-two-unchanged");
@@ -734,8 +736,11 @@ namespace EtgMultiplayer
                 "framing-only-cj12-through14-admitted-cj15-and-hcp14-refused");
             byte[] hcp16 = PackRecoveryFile(1, payload); hcp16[4] = 16;
             byte[] hcp17 = PackRecoveryFile(1, payload); hcp17[4] = 17;
-            Check(UnpackRecoveryFile(1, hcp16) != null && UnpackRecoveryFile(1, hcp17) != null,
-                "framing-only-hcp16-and17-remain-readable");
+            byte[] hcp19 = PackRecoveryFile(1, payload); hcp19[4] = 19;
+            byte[] hcp20 = PackRecoveryFile(1, new byte[16]); hcp20[4] = 20;
+            Check(UnpackRecoveryFile(1, hcp16) != null && UnpackRecoveryFile(1, hcp17) != null
+                && UnpackRecoveryFile(1, hcp19) != null && UnpackRecoveryFile(1, hcp20) != null,
+                "legacy-host-checkpoint-framing");
             byte[] cj18 = PackRecoveryFile(2, payload); cj18[4] = 18;
             byte[] cj19 = PackRecoveryFile(2, payload); cj19[4] = 19;
             Check(UnpackRecoveryFile(2, cj18) != null && UnpackRecoveryFile(2, cj19) == null,
@@ -984,10 +989,13 @@ namespace EtgMultiplayer
             plugin.RefreshRecoverySaveSlot();
             // A nonzero host wallet distinguishes a real legacy import from an empty ledger.
             plugin.availableHostCheckpoint.players[0].inventory.keys = 4;
+            plugin.availableHostCheckpoint.native.teamMastery = true;
             plugin.memoryFiles[plugin.hostCheckpointPath] = PackRecoveryFile(1, EncodeHostCheckpoint(plugin.availableHostCheckpoint));
             bool continued = plugin.BeginHostContinuation();
             if (!continued) Console.Error.WriteLine("SAVE_SLOT_CONTINUE error={0}", plugin.hostCheckpointError);
             Check(continued && plugin.hostContinuationPending && plugin.applications == 1
+                && plugin.teamMasteryThisRun && plugin.continuingHostCheckpoint.native.teamMastery
+                && plugin.continuingHostCheckpoint.players[0].inventory.mastery == 0
                 && plugin.runId != Guid.Empty && plugin.sharedKeyLedger.RunId == plugin.runId
                 && plugin.sharedKeyLedger.SharedKeyCount == 4
                 && plugin.sharedKeyLedger.FloorGeneration == plugin.continuingHostCheckpoint.floor.generation,

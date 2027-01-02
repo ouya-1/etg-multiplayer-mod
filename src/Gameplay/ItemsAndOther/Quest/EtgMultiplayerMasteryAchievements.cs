@@ -29,6 +29,9 @@ namespace EtgMultiplayer
             new Dictionary<string, bool[]>();
         private readonly HashSet<string> masteryTemplateTokens = new HashSet<string>();
         private readonly MasteryItemCreditLedger masteryItemCredits = new MasteryItemCreditLedger();
+        private bool teamMasteryThisRun;
+        private bool generationMastery;
+        private const string GenerationMasteryKey = "P:Mastery";
 
         private static readonly GungeonFlags[] SecretBulletManFlags = new GungeonFlags[]
         {
@@ -246,15 +249,17 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.hosting || !plugin.sessionStarted || plugin.IsClient || __instance == null) return;
-            plugin.HandleBossMasteryCleared(__instance);
-        }
-
-        private void HandleBossMasteryCleared(RoomHandler bossRoom)
-        {
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
             Dungeon dungeon = gm != null ? gm.Dungeon : null;
             if (gm == null || dungeon == null || dungeon.data == null || dungeon.BossMasteryTokenItemId < 0) return;
 
+            plugin.HandleBossMasteryCleared(__instance, dungeon);
+            // Both the native pedestal and the remote-only template set this at generation, before pickup.
+            plugin.teamMasteryThisRun |= dungeon.HasGivenMasteryToken;
+        }
+
+        private void HandleBossMasteryCleared(RoomHandler bossRoom, Dungeon dungeon)
+        {
             BossFlawlessRoomState state;
             bossFlawlessRooms.TryGetValue(bossRoom, out state);
             if (state != null) state.cleared = true;
