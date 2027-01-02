@@ -167,6 +167,12 @@ public class W502Projection {
 $runtime=@'
     private class Cache {internal Action onReset; internal void ClearForRebuild(){if(onReset!=null)onReset();}}
     private class Tail {internal object networkInputMaterial;}
+    private class Board {
+        internal bool cleared;
+        internal void ClearMemberControls(){cleared=true;}
+    }
+    private class LobbyState {internal Board Presentation=new Board();}
+    LobbyState lobbyPanelState=new LobbyState();
     Panel networkMenu; Tail menuTailState=new Tail(); object networkSteamRoomNameInput,networkSteamRoomRows;
     Cache steamBoardCache=new Cache(),browserControls=new Cache(),lobbyChrome=new Cache();
     void CloseNativeNetworkMenu(bool restore){} void ClearBrowserPresentation(){}
@@ -187,6 +193,7 @@ $runtime=@'
         v.SteamJoinAccepted("pending");int observed=0;a.steamBoardCache.onReset=delegate{
             Expect(a.networkMainMenu==null&&a.networkSteamCopyButton==button,"actual cache reset boundary");observed++;};
         a.ClearNativeNetworkMenu();Expect(observed==1&&a.networkSteamCopyButton==null&&a.connectionFromBrowser&&a.steamJoining&&a.Target()=="pending"&&b.Defaults(),"teardown does not reset join");
+        Expect(a.lobbyPanelState.Presentation.cleared&&!b.lobbyPanelState.Presentation.cleared,"teardown clears only this menu's member controls");
         return "C#5 actual owner+read views+native teardown: defaults, manual/directory/LAN, bind/cancel, cache boundary and instance isolation PASS";
     }
 }
