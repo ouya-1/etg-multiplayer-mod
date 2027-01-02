@@ -1779,6 +1779,8 @@ namespace EtgMultiplayer
             yield return new WaitForSeconds(60f);
             if (targetActor != null && targetActor.healthHaver != null && targetActor.healthHaver.IsAlive)
             {
+                LogBoth("PUZZLE-ERASE floor=" + hostFloorCounter + " native=" + targetActor.healthHaver.GetInstanceID()
+                    + " guid=" + targetActor.EnemyGuid + " room=" + RoomLedgerKey(targetActor.healthHaver));
                 targetActor.EraseFromExistence();
             }
         }
@@ -1791,9 +1793,13 @@ namespace EtgMultiplayer
             bool isLocal = __0 != null && __0 == primary;
             bool hasRoom = isLocal && __0.CurrentRoom != null;
             float roll = UnityEngine.Random.value;
-            if (MasteryHiddenFloorRules.ShouldSendClientPuzzleBoxRitualRequest(
+            bool ritual = MasteryHiddenFloorRules.ShouldSendClientPuzzleBoxRitualRequest(
                 plugin.IsClient, plugin.sessionStarted, isLocal, hasRoom, __1,
-                __instance.ShouldUseRitualEveryUse, roll, __instance.DemonicRitualChance, __instance.PickupObjectId))
+                __instance.ShouldUseRitualEveryUse, roll, __instance.DemonicRitualChance, __instance.PickupObjectId);
+            if (hasRoom)
+                plugin.LogBoth("PUZZLE-USE floor=" + plugin.myFloor + " slot=" + plugin.mySlot
+                    + " room=" + __0.CurrentRoom.GetRoomName() + " open=" + __1 + " ritual=" + ritual);
+            if (ritual)
             {
                 plugin.SendCustomEnvironmentTrapRequest(
                     __instance.PickupObjectId, __0.CenterPosition, PuzzleBoxRitualTrapAction);
@@ -1867,6 +1873,9 @@ namespace EtgMultiplayer
                         if (spawned != null)
                         {
                             spawned.StartCoroutine(__instance.HostPuzzleBoxTimedKillRoutine(spawned));
+                            __instance.LogBoth("PUZZLE-SPAWN floor=" + __instance.hostFloorCounter + " slot=" + slot
+                                + " txn=" + txn + " room=" + room.GetRoomName() + " guid=" + spawned.EnemyGuid
+                                + " native=" + spawned.healthHaver.GetInstanceID());
                             spawnedCount++;
                             spawned.HandleReinforcementFallIntoRoom();
                         }
