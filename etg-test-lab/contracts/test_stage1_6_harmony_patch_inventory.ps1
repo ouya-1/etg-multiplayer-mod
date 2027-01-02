@@ -2870,9 +2870,16 @@ namespace EtgMultiplayer
         const string lastRoomHook=@"PatchGenAuth(harmony, AccessTools.Method(stats, ""QueryRoomEncountered"", new Type[] { typeof(PrototypeDungeonRoom) }), self, ""GenAuthOverrideRoomProto"");";
         string chestHooks=ReplaceOnce("using System.Reflection.Emit;"+referenceRoots[generation].ToFullString(), lastRoomHook, lastRoomHook+@"
             harmony.Patch(AccessTools.Method(typeof(RewardManager), ""GenerationSpawnRewardChestAt""),
-                transpiler: new HarmonyMethod(self, ""GenerationChestTranspiler""));", generation+".chest");
+                transpiler: new HarmonyMethod(self, ""GenerationChestTranspiler""));
+            harmony.Patch(AccessTools.Method(typeof(Dungeonator.DungeonPlaceable), ""InstantiateObject"", new Type[] {
+                typeof(Dungeonator.RoomHandler), typeof(IntVector2), typeof(int).MakeByRefType(), typeof(int), typeof(bool), typeof(bool) }),
+                transpiler: new HarmonyMethod(self, ""GenerationChestVariantTranspiler""));
+            harmony.Patch(AccessTools.Method(typeof(FloorChestPlacer), ""ConfigureOnPlacement""),
+                transpiler: new HarmonyMethod(self, ""GenerationChestLockTranspiler""));", generation+".chest");
         referenceRoots[generation]=Parse(generation,ReplaceOnce(chestHooks,"private void InstallGenerationAuthorityHooks(Harmony harmony)",
             @"private static IEnumerable<CodeInstruction> GenerationChestTranspiler(IEnumerable<CodeInstruction> instructions) { return instructions; }
+        private static IEnumerable<CodeInstruction> GenerationChestVariantTranspiler(IEnumerable<CodeInstruction> instructions) { return instructions; }
+        private static IEnumerable<CodeInstruction> GenerationChestLockTranspiler(IEnumerable<CodeInstruction> instructions) { return instructions; }
         private void InstallGenerationAuthorityHooks(Harmony harmony)", generation+".chest-signature"));
         // v0.419.3: reviewed hooks for JK-47 shadow reload fear and floor shrine differentiator sync.
         const string shadowFile="Presentation/EtgMultiplayerShadowPlayer.cs";
