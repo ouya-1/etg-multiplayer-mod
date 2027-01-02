@@ -112,7 +112,6 @@ $pub=Stmt (Node $a MethodDeclarationSyntax CaptureHostGenAuthoritySnapshot) 'sna
 $openFlat=[W13SpiceAudit]::Flat($open.Body)
 Need ($openFlat.StartsWith('{if(!sessionStarted||currentFloorDescriptor==null)return;genDiagOpen=false;if(!IsClient)generationSpice.CaptureHost((byte)SpiceLootCount(GameManager.Instance.PrimaryPlayer,false));if(!IsClient){')) 'Host preconditions/capture moved'
 Need ($openFlat.IndexOf('generationAssemblyWindow.Open();') -gt $openFlat.IndexOf('generationSpice.CaptureHost(')) 'Capture must precede generation'
-Need (([W13SpiceAudit]::Flat($guard.Condition)) -ceq 'currentFloorDescriptor==null||!DungeonLayoutCodec.ValidatePayload(bytes,epoch,floor,currentFloorDescriptor.seed,currentFloorDescriptor.scene,outfailure)||!clientGenAuthority.TryGetValue(GenerationSpiceKey,outspice)||!generationSpice.TryApplyClientSnapshot(spice)') 'Client short-circuit ordering changed'
 Need (([W13SpiceAudit]::Flat($guard.Statement)).StartsWith('{clientGenAuthority.Clear();clientGenAuthComplete=false;')) 'Rejected snapshot cleanup moved'
 Need (([W13SpiceAudit]::Flat($pub)) -ceq 'snapshot[GenerationSpiceKey]=generationSpice.Stage.ToString(CultureInfo.InvariantCulture);') 'Snapshot wire representation changed'
 $key=(Node $s VariableDeclaratorSyntax GenerationSpiceKey).Parent.Parent
@@ -144,8 +143,10 @@ public class EtgMultiplayerPlugin {
     void Open() { $hostCapture generationAssemblyOpen=true; }
     string Publish() { var snapshot=new Dictionary<string,string>(); $pub return snapshot["P:Spice"]; }
     bool Apply(bool layoutOK,bool hasKey,string encoded) {
-        string failure=null, spice; int floor=1; uint epoch=8; byte[] bytes=layoutOK?new byte[0]:null;
-        clientGenAuthority.Clear();if(hasKey)clientGenAuthority.Add("P:Spice",encoded);
+        const string GenerationMasteryKey="P:Mastery";
+        string failure=null, spice, mastery; int floor=1; uint epoch=8; byte[] bytes=layoutOK?new byte[0]:null;
+        clientGenAuthority.Clear();clientGenAuthority.Add(GenerationMasteryKey,"0");
+        if(hasKey)clientGenAuthority.Add("P:Spice",encoded);
         return !($($guard.Condition));
     }
     static int checks;

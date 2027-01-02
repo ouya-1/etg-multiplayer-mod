@@ -3070,6 +3070,17 @@ namespace EtgMultiplayer
         referenceRoots[bossPlacement]=Parse(bossPlacement,ReplaceOnce(placementHooks,hostInRoom,
             @"private static IEnumerable<CodeInstruction> BossPlacementTranspiler(IEnumerable<CodeInstruction> instructions) { return instructions; }
         "+hostInRoom,bossPlacement+".placement-signature"));
+        const string installGen="private void InstallGenerationAuthorityHooks(Harmony harmony)";
+        const string chestGen=@"harmony.Patch(AccessTools.Method(typeof(RewardManager), ""GenerationSpawnRewardChestAt""),";
+        string masteryHooks=ReplaceOnce(referenceRoots[genAuthFile].ToFullString(),installGen,
+            @"private static IEnumerable<CodeInstruction> GenerationMasteryTranspiler(IEnumerable<CodeInstruction> instructions) { return instructions; }
+        "+installGen,genAuthFile+".mastery-signature");
+        referenceRoots[genAuthFile]=Parse(genAuthFile,ReplaceOnce(masteryHooks,chestGen,
+            @"harmony.Patch(AccessTools.PropertyGetter(typeof(Dungeonator.ProceduralFlowModifierData), ""PrerequisitesMet""),
+                transpiler: new HarmonyMethod(self, ""GenerationMasteryTranspiler""));
+            harmony.Patch(AccessTools.Method(typeof(Dungeonator.DungeonPlaceable), ""SelectVariantByWeighting""),
+                transpiler: new HarmonyMethod(self, ""GenerationMasteryTranspiler""));
+            "+chestGen,genAuthFile+".hollow-mastery"));
         ReviewedRoleFiveControls();
         var expected=new Wiring(referenceRoots,Gates);
         SwapProductionFinders(referenceRoots,expected);

@@ -554,6 +554,7 @@ namespace EtgMultiplayer
                     writer.Write(0x3152424Cu); // "LBR1"
                     writer.Write(checkpoint.lobbyRules);
                 }
+                writer.Write(checkpoint.native.teamMastery);
                 DifficultyContinuationWire.WriteDif1Block(writer, checkpoint.DifficultyRules);
                 RequireRecovery(stream.Length <= MaxRecoveryBytes, "Host checkpoint is too large.");
                 return stream.ToArray();
@@ -565,7 +566,8 @@ namespace EtgMultiplayer
         {
             if (payload == null || payload.Length > MaxRecoveryBytes) return null;
             bool legacy = version == 16 || version == 17 || version == 18;
-            if (!legacy && version != HostCheckpointFormatVersion && version != HostCheckpointStableFormatVersion) return null;
+            if (!legacy && version != 19 && version != 20
+                && version != HostCheckpointFormatVersion && version != HostCheckpointStableFormatVersion) return null;
             try
             {
                 using (MemoryStream stream = new MemoryStream(payload, false))
@@ -602,7 +604,8 @@ namespace EtgMultiplayer
                     for (int i = 0; i < count; i++)
                         checkpoint.ReadRosterEntry(reader, refs);
                     checkpoint.ReadRosterTail(reader, refs);
-                    long optionalEnd = stream.Length - (legacy ? 0 : DifficultyContinuationWire.Dif1BlockLength);
+                    bool hasMastery = version >= HostCheckpointFormatVersion;
+                    long optionalEnd = stream.Length - (legacy ? 0 : DifficultyContinuationWire.Dif1BlockLength) - (hasMastery ? 1 : 0);
                     if (stream.Position < optionalEnd && BitConverter.ToUInt32(payload, (int)stream.Position) == 0x314B4643u)
                     {
                         reader.ReadUInt32(); // CFK1
@@ -619,6 +622,7 @@ namespace EtgMultiplayer
                         checkpoint.lobbyRules = reader.ReadByte();
                         RequireRecovery(checkpoint.lobbyRules < 3, "Invalid host checkpoint lobby rules.");
                     }
+                    if (hasMastery) checkpoint.native.teamMastery = ReadCheckpointBool(reader);
                     if (legacy)
                     {
                         RunDifficultyRules migrated = DifficultyContinuationWire.CreateLegacyMigratedRules(count, checkpoint.native.rainbow);

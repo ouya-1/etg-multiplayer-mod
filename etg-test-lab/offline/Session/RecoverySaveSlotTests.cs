@@ -388,6 +388,7 @@ namespace EtgMultiplayer
 
         private readonly Dictionary<PlayerController, object> clientRecoveryCompletions = new Dictionary<PlayerController, object>();
         private bool HasManualPeer;
+        private Guid admissionAttemptId;
         private PeerHandle manualPeer = new PeerHandle {
             id = 1, endpoint = new System.Net.IPEndPoint(System.Net.IPAddress.Loopback, 7777)
         };
@@ -713,7 +714,8 @@ namespace EtgMultiplayer
 
         private static void CheckRecoveryFraming(byte[] payload)
         {
-            Check(BitConverter.ToUInt16(PackRecoveryFile(1, payload), 4) == 19, "host-file-format-nineteen");
+            Check(BitConverter.ToUInt16(PackRecoveryFile(1, payload), 4) == 21
+                && BitConverter.ToUInt16(PackRecoveryFile(1, new byte[16]), 4) == 22, "host-mastery-formats-21-22");
             Check(BitConverter.ToUInt16(PackRecoveryFile(2, payload), 4) == 20, "client-file-format-twenty");
             Check(BitConverter.ToUInt16(PackRecoveryFile(RecoveryKindIncome, payload), 4) == 10, "income-file-format-ten-unchanged");
             Check(BitConverter.ToUInt16(PackRecoveryFile(RecoveryKindNpcHost, payload), 4) == 2, "npc-file-format-two-unchanged");
@@ -734,8 +736,11 @@ namespace EtgMultiplayer
                 "framing-only-cj12-through14-admitted-cj15-and-hcp14-refused");
             byte[] hcp16 = PackRecoveryFile(1, payload); hcp16[4] = 16;
             byte[] hcp17 = PackRecoveryFile(1, payload); hcp17[4] = 17;
-            Check(UnpackRecoveryFile(1, hcp16) != null && UnpackRecoveryFile(1, hcp17) != null,
-                "framing-only-hcp16-and17-remain-readable");
+            byte[] hcp19 = PackRecoveryFile(1, payload); hcp19[4] = 19;
+            byte[] hcp20 = PackRecoveryFile(1, new byte[16]); hcp20[4] = 20;
+            Check(UnpackRecoveryFile(1, hcp16) != null && UnpackRecoveryFile(1, hcp17) != null
+                && UnpackRecoveryFile(1, hcp19) != null && UnpackRecoveryFile(1, hcp20) != null,
+                "legacy-host-checkpoint-framing");
             byte[] cj18 = PackRecoveryFile(2, payload); cj18[4] = 18;
             byte[] cj19 = PackRecoveryFile(2, payload); cj19[4] = 19;
             Check(UnpackRecoveryFile(2, cj18) != null && UnpackRecoveryFile(2, cj19) == null,
@@ -789,6 +794,51 @@ namespace EtgMultiplayer
             return checks - before == 6 && failures == errors ? 0 : 1;
         }
 #endif
+
+        private static void CheckLegacyMastery(string root, ushort version)
+        {
+            var plugin = CreateFixture(root);
+            var checkpoint = plugin.SavedCheckpoint(SaveManager.SaveSlot.A, SaveManager.SaveSlot.B, true);
+            // Resume as the host of this two-player image, with only the guest credited.
+            plugin.participantId = checkpoint.host;
+            checkpoint.floor.generation = checkpoint.floor.nextIndex = 4;
+            checkpoint.floor.scene = "tt_catacombs";
+            checkpoint.players[1].inventory.mastery = 1;
+            string label = "hcp" + version;
+            foreach (int hostCount in new int[] { 1, 0 })
+            {
+                checkpoint.players[0].inventory.mastery = hostCount;
+                byte[] encoded = EncodeHostCheckpoint(checkpoint);
+                var body = new List<byte>(encoded);
+                int masteryOffset = body.Count - DifficultyContinuationWire.Dif1BlockLength - 1;
+                body.RemoveRange(masteryOffset, version < 19 ? body.Count - masteryOffset : 1);
+                // This fixture has an empty catalog and no pickup IDs. Stock files omit its header.
+                if (version != 18 && version != 20)
+                {
+                    using (var reader = new BinaryReader(new MemoryStream(encoded)))
+                    {
+                        RecoveryPickupRefs.ReadHeader(reader);
+                        body.RemoveRange(0, (int)reader.BaseStream.Position);
+                    }
+                }
+                byte[] payload = body.ToArray();
+                HostCheckpoint decoded = DecodeHostCheckpointBody(payload, version);
+                Check(decoded != null && decoded.native.teamMastery == (hostCount > 0)
+                    && decoded.players[0].inventory.mastery == hostCount && decoded.players[1].inventory.mastery == 1,
+                    label + "-layout-uses-host-count-" + hostCount);
+                if (hostCount != 0) continue;
+                byte[] file = PackRecoveryFile(1, payload);
+                file[4] = (byte)version;
+                plugin.memoryFiles[plugin.RecoverySlotPath("host", SaveManager.SaveSlot.A)] = file;
+                plugin.RefreshRecoverySaveSlot();
+                bool continued = plugin.BeginHostContinuation();
+                if (!continued) Console.Error.WriteLine(label + " " + plugin.hostCheckpointError);
+                Check(continued && plugin.teamMasteryThisRun && !plugin.continuingHostCheckpoint.native.teamMastery
+                    && plugin.continuingHostCheckpoint.players[0].inventory.mastery == 0
+                    && plugin.continuingHostCheckpoint.players[1].inventory.mastery == 1,
+                    label + "-guest-qualifies-next-floor-only");
+            }
+        }
 
         public static int RunSaveSlotCases(string root)
         {
@@ -984,14 +1034,19 @@ namespace EtgMultiplayer
             plugin.RefreshRecoverySaveSlot();
             // A nonzero host wallet distinguishes a real legacy import from an empty ledger.
             plugin.availableHostCheckpoint.players[0].inventory.keys = 4;
+            plugin.availableHostCheckpoint.native.teamMastery = true;
             plugin.memoryFiles[plugin.hostCheckpointPath] = PackRecoveryFile(1, EncodeHostCheckpoint(plugin.availableHostCheckpoint));
             bool continued = plugin.BeginHostContinuation();
             if (!continued) Console.Error.WriteLine("SAVE_SLOT_CONTINUE error={0}", plugin.hostCheckpointError);
             Check(continued && plugin.hostContinuationPending && plugin.applications == 1
+                && plugin.teamMasteryThisRun && plugin.continuingHostCheckpoint.native.teamMastery
+                && plugin.continuingHostCheckpoint.players[0].inventory.mastery == 0
                 && plugin.runId != Guid.Empty && plugin.sharedKeyLedger.RunId == plugin.runId
                 && plugin.sharedKeyLedger.SharedKeyCount == 4
                 && plugin.sharedKeyLedger.FloorGeneration == plugin.continuingHostCheckpoint.floor.generation,
                 "same-slot-host-continue-keeps-existing-continuation");
+
+            for (ushort version = 16; version <= 20; version++) CheckLegacyMastery(root, version);
 
             plugin = CreateFixture(root);
             HostCheckpoint remote = plugin.SavedCheckpoint(SaveManager.SaveSlot.A, SaveManager.SaveSlot.B, true);

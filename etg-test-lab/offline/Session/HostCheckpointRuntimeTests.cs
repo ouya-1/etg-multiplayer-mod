@@ -119,8 +119,8 @@ public sealed partial class RuntimeSmokeTests
                     == Convert.ToBase64String(encoded),
                 "atomic host checkpoint publication retains the previous complete checksummed file");
             byte[] packed = (byte[])PickupStaticCall("PackRecoveryFile", (byte)1, encoded);
-            Check(BitConverter.ToUInt16(packed, 4) == (ReadTestGuid(encoded, 0) == Guid.Empty ? 20 : 19),
-                "DIF1 checkpoints use HCP 19 for stock or HCP 20 for the stable catalog");
+            Check(BitConverter.ToUInt16(packed, 4) == (ReadTestGuid(encoded, 0) == Guid.Empty ? 22 : 21),
+                "team mastery checkpoints use HCP 21 for stock or HCP 22 for the stable catalog");
             Check(PickupStaticCall("UnpackRecoveryFile", (byte)2, packed) == null,
                 "host checkpoints cannot be misread as client recovery journals");
             packed[packed.Length - 1] ^= 1;
@@ -161,7 +161,7 @@ public sealed partial class RuntimeSmokeTests
             SetField(context, "turbo", turbo);
             SetField(context, "rainbow", rainbow);
             byte[] legacy = (byte[])PickupStaticCall("EncodeHostCheckpoint", checkpoint);
-            Array.Resize(ref legacy, legacy.Length - DifficultyContinuationWire.Dif1BlockLength);
+            Array.Resize(ref legacy, legacy.Length - DifficultyContinuationWire.Dif1BlockLength - 1);
             for (ushort version = 16; version <= 18; version++)
             {
                 string label = "HCP " + version + " turbo=" + turbo + " rainbow=" + rainbow;
