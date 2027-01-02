@@ -486,6 +486,8 @@ namespace EtgMultiplayer
                 postfix: new HarmonyMethod(hooks, "OwnerDigPostfix"));
             harmony.Patch(AccessTools.Method(typeof(EmptyBottleItem), "ThrowContainedItem"),
                 prefix: new HarmonyMethod(hooks, "BottleThrowPrefix"), finalizer: new HarmonyMethod(hooks, "BottleThrowFinalizer"));
+            InstallPatch(harmony, "PuzzleBoxItem.Open", typeof(PuzzleBoxItem), "Open",
+                null, "PuzzleBoxRewardPostfix");
         }
 
         public static bool KeyBulletUpdatePrefix(KeyBulletPickup __instance)
@@ -1292,6 +1294,28 @@ namespace EtgMultiplayer
         {
             if (deathRewardDepth > 0) deathRewardDepth--;
             return __exception;
+        }
+
+        // Open returns the exact native roll. Gun.DropGun has already registered its shell,
+        // but DoEffect will append the curse only after Open returns.
+        private static void PuzzleBoxRewardPostfix(PlayerController __0, PickupObject __result)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || __result == null
+                || __0 != GameManager.Instance.PrimaryPlayer) return;
+
+            int instanceId = __result.GetInstanceID();
+            LocalDrop drop;
+            if (plugin.pendingLocalDrops.TryGetValue(instanceId, out drop))
+                drop.puzzleBoxReward = true;
+            if (plugin.IsClient)
+            {
+                __result.IgnoredByRat = true;
+                __result.ClearIgnoredByRatFlagOnPickup = true;
+            }
+            plugin.LogBoth("PuzzleBox reward item=" + __result.PickupObjectId + " instance=" + instanceId
+                + " client=" + plugin.IsClient + " pending=" + (drop != null)
+                + " floor=" + (plugin.IsClient ? plugin.myFloor : plugin.hostFloorCounter));
         }
 
         // 通用 loot 入口（`LootEngine.SpawnItem`）产出的币：这条路径不走 `SpawnCurrency`，
