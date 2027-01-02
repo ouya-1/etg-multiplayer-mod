@@ -116,15 +116,6 @@ $layout = (Member $presentation 'LayoutMenuPresentation').Body
 $build = Member $core 'LayoutMenuPresentation'
 if (($layout.DescendantTokens().Text -join '') -cne '{lobbyChrome.LayoutMenuPresentation();}' -or
     @($build.Body.Statements | Where-Object { $_.ToString() -ceq 'EnsureBuilt();' }).Count -ne 1) { throw 'Build site' }
-$header = Member $core 'LayoutLobbyHeader'
-$headerText = $header.ToString()
-if (-not $headerText.Contains('bool lobbyNavigationAvailable = !host.CreatingLobby;') -or
-    -not $headerText.Contains('host.Text("PUBLIC ROOMS", "公开房间"), lobbyNavigationAvailable, true)') -or
-    -not $headerText.Contains('host.Text("FRIEND ROOMS", "好友房间"), lobbyNavigationAvailable, true)') -or
-    -not $headerText.Contains('host.Text("DIRECT / RESUME", "直连 / 续档"), lobbyNavigationAvailable, true)') -or
-    -not $headerText.Contains('if (!choose) host.Back.IsEnabled = true;')) {
-    throw 'Choose navigation must follow CreatingLobby availability'
-}
 $tail = (Member $menu 'ClearNativeNetworkMenu').Body.Statements
 if (($tail[-3..-1] -join '') -cne 'browserControls.ClearForRebuild();lobbyChrome.ClearForRebuild();ClearBrowserPresentation();') {
     throw 'Browser reset order'
@@ -137,7 +128,9 @@ if ((((Member $core 'ClearForRebuild').Body.Statements -join '') -replace '\s','
 $fixture = @'
 public class EtgMultiplayerPlugin {
     class dfControl {
-        public string name, Text;
+        public string name, Text, Tooltip;
+        public float X, Y, Width, Height;
+        public int Color;
         public bool IsVisible, IsEnabled = true;
     }
     class dfTextureSprite : dfControl { }
@@ -149,16 +142,26 @@ public class EtgMultiplayerPlugin {
         public InputBox Font { get { return this; } }
         public int FontSize = 16;
     }
-    class LobbyLayout { public float LeftWidth = 800, FooterY = 653; }
+    /*page*/
     static class LobbyMetrics {
-        public const float LobbyMargin = 32, LobbyGap = 16, LobbyRow = 44, LobbyAction = 48, LobbySecondaryWidth = 260;
+        public const float LobbyMargin = 32, LobbyGap = 16, LobbyRow = 44, LobbyAction = 48, LobbyFooter = 86;
+        public static float LobbyTopActionY(float scale) { return 40; }
         public static float LobbyTextScale(float pixels, int size, float scale) { return 1; }
     }
     static class SteamRoomText { public static string Clean(string text, int limit) { return text.Trim(); } }
     enum SteamRoomVisibility { Unselected, Friends }
-    enum ButtonKind { Primary, Secondary }
+    enum ButtonKind { Primary, Secondary, Quiet }
     enum CheckState { Checked, Unchecked }
-    static void LobbyPlace(dfControl widget, float x, float y, float width, float height, float scale) { }
+    static void LobbyPlace(dfControl widget, float x, float y, float width, float height, float scale) {
+        widget.X = x * scale; widget.Y = y * scale; widget.Width = width * scale; widget.Height = height * scale;
+    }
+    const int LobbyMuted = 0, LobbyCoral = 1, LobbyMint = 2;
+    static float LobbyLine(float scale) { return 1; }
+    static string FitLobbyLabel(dfLabel label, string text) { return text; }
+    static void LobbyPlaceRaw(dfControl widget, float x, float y, float width, float height) { }
+    static void SetLobbySegment(dfButton button, bool selected, string text, bool enabled, bool tab) {
+        button.Text = text; button.IsEnabled = enabled;
+    }
     static void LobbyHeading(dfLabel label, int size) { }
     static void LobbyLabelStyle(dfLabel label, int size) { }
     static void LobbyActionStyle(dfButton button, ButtonKind kind, string icon = null, bool browser = false) { }
@@ -175,7 +178,8 @@ public class EtgMultiplayerPlugin {
     LobbyFrame ruleCard = new LobbyFrame(), menuListFrame, menuDetailFrame;
     dfTextureSprite menuHeaderRule, menuSearchRing;
     NetworkMenuView view;
-    readonly List<string> networkMenu = new List<string>();
+    class MenuList : List<string> { public float Width = 1280; }
+    readonly MenuList networkMenu = new MenuList();
     static dfTextureSprite LobbyImage(List<string> menu, string name, object texture, object color) {
         menu.Add(name);
         return new dfTextureSprite { name = name };
@@ -199,6 +203,17 @@ public class EtgMultiplayerPlugin {
     readonly InputBox roomName = new InputBox { Text = "My Room" };
     readonly SteamLobbySession steamLobby = new SteamLobbySession(true);
     string steamError = "";
+    bool chinese, offline;
+    class Checkpoint { public Checkpoint floor { get {return this;} } public int generation = 3; }
+    class SaveManager { public const int CurrentSaveSlot = 2; }
+    class Tail { public bool waitingForRecovery; }
+    readonly Tail menuTailState = new Tail();
+    Checkpoint availableHostCheckpoint;
+    object availableClientJournal, bufferedHostCheckpoint, bufferedClientJournal;
+    string hostCheckpointError, recoveryError;
+    dfLabel networkSteamStatus { get { return createStatus; } }
+    string MenuText(string en, string zh) { return chinese ? zh : en; }
+    readonly dfButton publicButton = new dfButton(), friendsButton = new dfButton();
     readonly dfLabel directStatus = new dfLabel(), createStatus = new dfLabel();
     private struct LobbyChromePort {
         private readonly EtgMultiplayerPlugin owner;
@@ -209,15 +224,24 @@ public class EtgMultiplayerPlugin {
             MidRunJoin = new dfButton();
             ContinueHost = owner.continueHostButton;
             Back = owner.backButton;
+            Public = owner.publicButton;
+            Friends = owner.friendsButton;
+            Title = new dfLabel();
+            Address = new InputBox();
+            AddressLabel = new dfLabel();
             Status = owner.directStatus;
             SteamStatus = owner.createStatus;
         }
-        internal List<string> Menu {get{return owner.networkMenu;}}
+        internal MenuList Menu {get{return owner.networkMenu;}}
+        internal bool SteamAvailable {get{return !owner.offline;}}
+        internal bool IsConnecting, IsJoin, IsCreate, IsClient, HasSteamLobby, UsesUdp, FriendDirectory;
+        internal string LinkProblem;
+        internal dfLabel Title;
         /*lobbyState*/
         internal dfButton Host { get { return owner.hostButton; } }
         internal dfButton Create { get { return owner.createButton; } }
         internal InputBox RoomName { get { return owner.roomName; } }
-        internal string Text(string english, string chinese) { return english; }
+        internal string Text(string english, string chinese) { return owner.chinese ? chinese : english; }
         internal SteamRoomVisibility Visibility { get { return SteamRoomVisibility.Friends; } }
         internal bool AllowsMidRunJoin, NeedsRepair;
         internal dfButton Back, Join, MidRunJoin, Reconnect, ContinueHost, Public, Friends, SteamHost, SteamJoin, Browse;
@@ -266,10 +290,58 @@ public class EtgMultiplayerPlugin {
         Check(networkMenu.Count == 23 && ReadChromeField("menuBackdrop") == items[0], "build once");
         return items;
     }
+    void CheckHome() {
+        foreach (bool local in new[]{true,false})
+        foreach (bool noSteam in new[]{true,false})
+        foreach (bool checkpoint in new[]{false,true})
+        foreach (bool journal in new[]{false,true}) {
+            chinese = local; offline = noSteam;
+            availableHostCheckpoint = checkpoint ? new Checkpoint() : null;
+            availableClientJournal = journal ? new object() : null;
+            RefreshMenuRecoveryStatus();
+            Check(createStatus.Text.Contains("2"), "current slot");
+            Check(createStatus.Text.Contains(local ? "没有可继续" : "No multiplayer save") == (!checkpoint && !journal), "empty slot");
+            Check(createStatus.Text.Contains(local ? "楼层检查点 3" : "Floor checkpoint 3") == checkpoint, "host progress");
+            Check(createStatus.Text.Contains(local ? "上次的房主" : "previous host") == journal, "client journal");
+            foreach (var page in new[]{new LobbyLayout(1280,720),new LobbyLayout(1280,960),new LobbyLayout(1680,720)}) {
+                lobbyChrome.LayoutLobbyHeader(page.Width - 340, 1, 1, false, true, false);
+                lobbyChrome.LayoutLobbyForm(page, 1, true, false, false);
+                Check(joinButton.IsEnabled && joinButton.Text.Contains(local ? "局域网加入" : "JOIN LAN"), "LAN remains discoverable");
+                Check(menuGateCaption.Text.Contains(local ? "继续上一局" : "CONTINUE LAST RUN"), "resume heading");
+                Check(continueHostButton.IsEnabled == checkpoint && reconnectButton.IsEnabled == journal, "independent recovery availability");
+                Check(hostButton.IsEnabled && createButton.IsEnabled == !offline, "LAN host independent of Steam");
+                var controls = new dfControl[]{lobbyChrome.IpTab, publicButton, friendsButton, backButton,
+                    menuFieldTitle, joinButton, menuVisibilityTitle, hostButton, createButton, ReadMidRunJoin(),
+                    ReadChromeField("menuFacts"), directStatus, menuGate, menuGateCaption, createStatus, continueHostButton, reconnectButton};
+                for (int i=0; i<controls.Length; i++) {
+                    dfControl a=controls[i];
+                    Check(a.Width>0 && a.Height>0 && a.X>=0 && a.Y>=0 && a.X+a.Width<=page.Width && a.Y+a.Height<=page.Bottom, "home bounds: " + i);
+                    for (int j=0; j<i; j++) {
+                        dfControl b=controls[j];
+                        Check(a.X+a.Width<=b.X || b.X+b.Width<=a.X || a.Y+a.Height<=b.Y || b.Y+b.Height<=a.Y, "home overlap: "+i+"/"+j);
+                    }
+                }
+            }
+        }
+        chinese = offline = false;
+        availableHostCheckpoint = null;
+        availableClientJournal = null;
+        bufferedClientJournal = new object();
+        RefreshMenuRecoveryStatus();
+        Check(menuTailState.waitingForRecovery && createStatus.Text.Contains("Loading"), "pending load is not an empty slot");
+        bufferedClientJournal = null;
+        recoveryError = "journal error";
+        hostCheckpointError = "checkpoint error";
+        RefreshMenuRecoveryStatus();
+        Check(!menuTailState.waitingForRecovery && createStatus.Text.Contains(recoveryError)
+            && createStatus.Text.Contains(hostCheckpointError), "preserve both errors");
+        availableHostCheckpoint = new Checkpoint();
+        availableClientJournal = new object();
+    }
     void CheckHostButtons() {
-        var page = new LobbyLayout();
+        var page = new LobbyLayout(1280,720);
         lobbyChrome.LayoutLobbyForm(page, 1, true, false, false);
-        Check(hostButton.IsEnabled && hostButton.Text == "HOST ROOM" && continueHostButton.IsEnabled && backButton.IsEnabled, "direct host, continuation and back available");
+        Check(hostButton.IsEnabled && hostButton.Text == "QUICK HOST" && continueHostButton.IsEnabled && backButton.IsEnabled, "direct host, continuation and back available");
         Check(joinButton.IsEnabled && reconnectButton.IsEnabled, "join and reconnect available");
         int operation = steamLobby.BeginCreateLobby("76561198000000001");
         directStatus.Text = "Opening Steam + LAN room...";
@@ -279,13 +351,20 @@ public class EtgMultiplayerPlugin {
             && !joinButton.IsEnabled && !reconnectButton.IsEnabled && !backButton.IsEnabled,
             "direct host, join, reconnect, continuation and back disabled during Steam creation");
         Check(!ReadMidRunJoin().IsEnabled, "direct mid-run join disabled during Steam creation");
-        Check(hostButton.Text == "CREATING", "direct host progress while pending");
+        lobbyChrome.LayoutLobbyHeader(920, 1, 1, false, true, false);
+        Check(!publicButton.IsEnabled && !friendsButton.IsEnabled && !lobbyChrome.IpTab.IsEnabled
+            && !backButton.IsEnabled && !createButton.IsEnabled, "navigation locked during quick host");
+        Check(hostButton.Text.Contains("CREATING"), "direct host progress while pending");
+        lobbyChrome.LayoutLobbyHeader(920, 1, 1, false, false, false);
+        Check(backButton.IsEnabled, "custom creation can still be cancelled");
         lobbyChrome.LayoutLobbyForm(page, 1, false, true, false);
         Check(!createButton.IsEnabled && roomName.ReadOnly && !ReadMidRunJoin().IsEnabled, "named room pending");
         Check(!steamLobby.HandleLobbyCreated(operation, false, "") && steamLobby.Phase == SteamLobbyPhase.Idle,
             "failed callback returns to idle");
         lobbyChrome.LayoutLobbyForm(page, 1, true, false, false);
-        Check(hostButton.IsEnabled && hostButton.Text == "HOST ROOM" && continueHostButton.IsEnabled
+        lobbyChrome.LayoutLobbyHeader(920, 1, 1, false, true, false);
+        Check(publicButton.IsEnabled && friendsButton.IsEnabled && lobbyChrome.IpTab.IsEnabled && createButton.IsEnabled, "navigation restored");
+        Check(hostButton.IsEnabled && hostButton.Text == "QUICK HOST" && continueHostButton.IsEnabled
             && joinButton.IsEnabled && reconnectButton.IsEnabled && backButton.IsEnabled && ReadMidRunJoin().IsEnabled,
             "direct retry, join, reconnect, continuation and back after failure");
         lobbyChrome.LayoutLobbyForm(page, 1, false, true, false);
@@ -338,6 +417,7 @@ public class EtgMultiplayerPlugin {
         var b = new EtgMultiplayerPlugin();
         a.Defaults(); b.Defaults();
         var first = a.Build(); b.Defaults();
+        a.CheckHome();
         a.CheckHostButtons();
         var other = b.Build();
         a.lobbyChrome.IpTab.Click();
@@ -372,14 +452,19 @@ $real = @(
     $chromeViews
     (Member $core 'EnsureBuilt').ToString().Replace('private void EnsureBuilt()', 'internal void EnsureBuilt()')
     (Member $core 'ClearForRebuild').ToString()
+    (Member $core 'LayoutLobbyHeader').ToString().Replace('private void LayoutLobbyHeader', 'internal void LayoutLobbyHeader')
     (Member $core 'LayoutLobbyForm').ToString().Replace('private void LayoutLobbyForm', 'internal void LayoutLobbyForm')
     '}'
     $managerCode
     $bindingCode
+    (Member $menu 'RefreshMenuRecoveryStatus').ToString()
     (Member $presentation 'CreateChromeNavigationButton').ToString()
 ) + $facades
 $port = Member $presentation 'LobbyChromePort'
-$lobbyState = $port.Members | Where-Object { $_.Identifier.ValueText -cin 'CreatingLobby','LobbyCreateError' }
+$metrics = Get-Content -Raw (Join-Path $src 'Diagnostics/EtgMultiplayerLobbyMetrics.cs')
+$page = Member ([CSharpSyntaxTree]::ParseText($metrics,$options).GetRoot().Members[0]) 'LobbyLayout'
+$fixture = $fixture.Replace('/*page*/', $page.ToString())
+$lobbyState = $port.Members | Where-Object { $_.Identifier.ValueText -cin 'CreatingLobby','LobbyCreateError','CanContinueHost','CanReconnect' }
 $fixture = $fixture.Replace('/*lobbyState*/', ($lobbyState -join [Environment]::NewLine))
 $steam = Get-Content -Raw (Join-Path $src 'Networking/EtgMultiplayerSteamLobby.cs')
 $transport = Get-Content -Raw (Join-Path $src 'Networking/EtgMultiplayerTransport.cs')

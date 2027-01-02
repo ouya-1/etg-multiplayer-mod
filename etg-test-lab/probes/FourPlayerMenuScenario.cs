@@ -187,16 +187,23 @@ public sealed partial class FourPlayerScenario
         dfButton host = Field<dfButton>("networkHostButton");
         dfButton join = Field<dfButton>("networkJoinButton");
         dfButton back = Field<dfButton>("networkBackButton");
-        Check(host.HasFocus && !menu.NewGameButton.IsVisible, "host choice owns focus with root buttons hidden");
+        Check(join.HasFocus && !menu.NewGameButton.IsVisible, "LAN join owns focus with root buttons hidden");
         yield return CaptureNativeMenu("menu-choices");
         // R13.2：Steam 联机页必须是一张自洽的**房间页**——IP 专用控件（地址标签/地址框/连接键）
         // 在这一页全部隐藏，且同一时刻可见的控件两两不重叠（用户报的截图就是那条重叠）。
         {
-            dfButton steamEntry = Field<dfButton>("networkSteamButton");
-            Check(steamEntry != null && steamEntry.IsVisible, "the choose page exposes the Steam entry");
+            dfButton steamEntry = Field<dfButton>("networkSteamPublicButton");
+            Check(steamEntry != null && steamEntry.IsVisible, "home exposes the public directory");
             if (steamEntry != null)
             {
                 steamEntry.DoClick();
+                yield return YieldUnscaled(0.2f);
+                Check(Field<object>("networkMenuView").ToString() == "SteamBrowser", "public tab opens room list");
+                back.DoClick();
+                yield return YieldUnscaled(0.2f);
+                Check(join.HasFocus && host.IsVisible, "directory Back restores home");
+                // 单独检查旧房间页和下方的房间预览。
+                SetMenuView("Steam");
                 yield return YieldUnscaled(0.2f);
                 dfButton steamHostRow = Field<dfButton>("networkSteamHostButton");
                 dfButton steamJoinRow = Field<dfButton>("networkSteamJoinButton");
@@ -301,11 +308,13 @@ public sealed partial class FourPlayerScenario
                 }
                 back.DoClick();
                 yield return YieldUnscaled(0.2f);
-                Check(host.IsVisible && host.HasFocus && panel.IsVisible,
+                Check(host.IsVisible && join.HasFocus && panel.IsVisible,
                     "leaving the Steam page returns to the choose rows");
             }
         }
-        NativeMenuKey(host, KeyCode.DownArrow, '\0');
+        NativeMenuKey(join, KeyCode.DownArrow, '\0');
+        Check(host.HasFocus, "native navigation reaches Quick Host");
+        NativeMenuKey(host, KeyCode.UpArrow, '\0');
         Check(join.HasFocus, "native navigation reaches Join Game");
         NativeMenuKey(join, KeyCode.Return, '\0');
         yield return YieldUnscaled(0.5f);
@@ -364,7 +373,7 @@ public sealed partial class FourPlayerScenario
         yield return CaptureNativeMenu("menu-invalid-address");
         NativeMenuKey(address, KeyCode.Escape, '\0');
         yield return null;
-        Check(host.IsVisible && host.HasFocus && panel.IsVisible, "one Escape returns from address to role selection");
+        Check(host.IsVisible && join.HasFocus && panel.IsVisible, "one Escape returns from address to lobby home");
         back.DoClick();
         Log("MENU BACK immediate view=" + Field<object>("networkMenuView") + " active=" + dfGUIManager.ActiveControl
             + " entry=" + menu.XboxLiveButton.HasFocus + " panel=" + panel.IsVisible + " root=" + menu.NewGameButton.IsVisible);

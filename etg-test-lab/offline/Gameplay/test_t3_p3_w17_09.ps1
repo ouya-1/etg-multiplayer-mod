@@ -62,7 +62,7 @@ $rows = @($create.Body.Statements | Where-Object {
 })
 if ($rows.Count -ne 2) { throw 'Row creation/selection not found' }
 Project $menu $p @('NetworkMenuView','networkMenuView','networkMainMenu','networkMenu','networkMenuJoinView','networkAddressInput',
-    'networkMenuBackFrame','connectionFromBrowser','browserCreatingRoom','BackFromNetworkMenu',
+    'networkMenuBackFrame','connectionFromBrowser','formOrigin','BackFromNetworkMenu',
     'networkSteamStatus','networkSteamCreateButton','networkSteamRoomRows','networkSteamRoomNameInput','MenuText','joinClock',
     'ApplyNetworkMenuTextScale','CreateNetworkMenuButton','CreateNetworkMenuLabel','PanelDesignWidth','PanelDesignHeight',
     'PanelLayoutScale','CloseNativeNetworkMenu','ClearNativeNetworkMenu') ("private void MountRows() {" + (($rows | ForEach-Object ToString) -join [Environment]::NewLine) + "}")
@@ -245,15 +245,16 @@ namespace EtgMultiplayer {
         private void LeaveTeamRoom() {throw new Exception("unexpected team leave");}
         private void CancelPendingMenuJoin() {throw new Exception("unexpected connection teardown");}
         private void CancelCreation() {
-            foreach(bool browser in new[]{false,true}) foreach(bool creating in new[]{false,true}) {
+            foreach(var origin in new[]{NetworkMenuView.Choose,NetworkMenuView.Steam,NetworkMenuView.SteamBrowser})
+            foreach(bool creating in new[]{false,true}) {
                 Time.frameCount++;
                 networkMenuView=NetworkMenuView.SteamCreate;
-                browserCreatingRoom=browser;
+                formOrigin=origin;
                 steamLobby.Phase=creating ? SteamLobbyPhase.CreatingLobby : SteamLobbyPhase.Idle;
                 int before=cancellations;
                 BackFromNetworkMenu(); BackFromNetworkMenu();
                 Check(cancellations==before+(creating?1:0),"only cancel an in-flight creation once");
-                Check(networkMenuView==(browser?NetworkMenuView.SteamBrowser:NetworkMenuView.Steam),"return to source once per frame");
+                Check(networkMenuView==origin,"return to source once per frame");
             }
         }
 

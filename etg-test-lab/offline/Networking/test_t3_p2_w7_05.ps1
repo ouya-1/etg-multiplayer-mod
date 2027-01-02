@@ -167,12 +167,14 @@ public partial class EtgMultiplayerPlugin {
     EtgMultiplayerPlugin steamDirectory { get { return this; } }
     bool SteamIsHostSide(){return hostSide;}string SteamSocketsBridgeRoot(){return "";}
 '@+'void Announce(){'+[W705Scan]::Announce+'} string[] DiscoveryVisibility(){return new string[]'+[W705Scan]::VisibilityField+';}'+@'
-    void RequestSteamDirectory(bool force){Check(steamDirectoryVisibility.DirectoryVisible,"visible before query");requests++;}
+    enum NetworkMenuView { Choose, SteamBrowser, Join }
+    bool forced;
+    void RequestSteamDirectory(bool force){Check(steamDirectoryVisibility.DirectoryVisible,"visible before query");requests++;forced=force;}
     void FailDirectory(string why){directoryBusy=false;}string MenuText(string a,string b){return a;}
     SteamLobbySession steamLobby=new SteamLobbySession(),steamMembershipSession;Id steamLobbyId=new Id{m_SteamID=8};
     ulong steamMembershipLobby;int steamMembershipOperation,steamMembershipPublishedVersion;
     List<ulong> steamMembershipOrder=new List<ulong>();List<string> steamMembershipNames=new List<string>();Dictionary<ulong,string> steamMembershipSnapshot=new Dictionary<ulong,string>();
-'@+[W705Scan]::Owner+[W705Scan]::Alias+[W705Scan]::Visibility+[W705Scan]::Interval+[W705Scan]::Refresh+[W705Scan]::Cancel+[W705Scan]::Tick+'void Toggle(bool steamBrowser){'+[W705Scan]::Toggle+'}'+@'
+'@+[W705Scan]::Owner+[W705Scan]::Alias+[W705Scan]::Visibility+[W705Scan]::Interval+[W705Scan]::Refresh+[W705Scan]::Cancel+[W705Scan]::Tick+'void Toggle(bool steamBrowser, NetworkMenuView previous = NetworkMenuView.Choose){'+[W705Scan]::Toggle+'}'+@'
     static int checks;static void Check(bool ok,string why){if(!ok)throw new Exception(why);checks++;}
     public static int Verify(){
         var p=new EtgMultiplayerPlugin();var q=new EtgMultiplayerPlugin();
@@ -181,7 +183,12 @@ public partial class EtgMultiplayerPlugin {
         Check(c.GetType().FullName=="EtgMultiplayer.SteamRoomDirectoryVisibilityCore" && c.GetType().IsSealed && c.GetType().IsNotPublic,"namespace-level internal sealed owner");
         Check(!c.TryBeginMembershipRefresh(false,-2f,SteamMembershipRefreshSeconds) && c.TryBeginMembershipRefresh(false,-1f,SteamMembershipRefreshSeconds),"initial deadline -1");
         Check(!c.TryBeginMembershipRefresh(false,Single.NaN,SteamMembershipRefreshSeconds),"NaN not expired");
-        c.SelectRoomVisibility(SteamRoomVisibility.Public);p.Toggle(true);Check(p.requests==1 && c.DirectoryVisible,"show and request");
+        c.SelectRoomVisibility(SteamRoomVisibility.Public);p.Toggle(true);Check(p.requests==1 && p.forced && c.DirectoryVisible,"show and request");
+        var tabs = new EtgMultiplayerPlugin();
+        tabs.Toggle(true, NetworkMenuView.SteamBrowser);
+        Check(tabs.requests==1 && tabs.forced, "switch list immediately");
+        tabs.Toggle(true, NetworkMenuView.Join);
+        Check(tabs.requests==2 && !tabs.forced, "return to list respects cooldown");
         p.TickSteamDirectory();Check(p.requests==2,"visible directory tick");p.directoryBusy=true;p.Toggle(false);
         Check(!c.DirectoryVisible && p.directoryBusy && p.requests==2,"leaving hides without clearing busy");
         p.Toggle(true);p.directoryJoinTarget="other";p.steamDirectoryTailState.directoryPending.Add(9);

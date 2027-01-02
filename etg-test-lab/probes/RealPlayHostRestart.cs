@@ -240,11 +240,6 @@ public sealed partial class RealPlayProbe
         yield return new WaitForSeconds(0.3f);
         if (Field<dfPanel>("networkMenu") == null || !Field<dfPanel>("networkMenu").IsVisible)
             main.XboxLiveButton.DoClick();
-        yield return Wait("replacement host native transport tab", delegate {
-            dfButton tab = Field<dfButton>("menuIpTab");
-            return tab != null && tab.IsVisible && tab.IsEnabled;
-        }, 15f);
-        Field<dfButton>("menuIpTab").DoClick();
         yield return Wait("native continue-host control", delegate {
             dfButton button = Field<dfButton>("networkContinueHostButton");
             return button != null && button.IsVisible && button.IsEnabled;

@@ -492,13 +492,13 @@ namespace EtgMultiplayer
             bool connecting = host.IsConnecting;
             bool join = connecting || host.IsJoin;
             bool create = host.IsCreate;
-            float textWidth = w - (board || browser ? 430f : 176f);
+            float textWidth = w - (board || browser ? 430f : 248f);
             LobbyPlace(menuTitleBar, LobbyMetrics.LobbyMargin, 16, 4, 58, s);
             LobbyPlace(host.Title, LobbyMetrics.LobbyMargin + LobbyMetrics.LobbyGap, 12, textWidth, 36, s);
             LobbyLabelStyle(host.Title, 28);
             host.Title.Text = board ? host.Text("TEAM ROOM", "组队大厅")
                 : create ? host.Text("CREATE ROOM", "创建房间")
-                : join ? host.Text("ID / ADDRESS", "房间号 / 地址加入")
+                : join ? host.Text("JOIN LAN / ROOM ID", "局域网加入 / 房间号")
                 : host.Text("MULTIPLAYER", "联机大厅");
             string linkError = host.LinkProblem;
             bool error = !string.IsNullOrEmpty(linkError);
@@ -513,22 +513,23 @@ namespace EtgMultiplayer
                 : steam ? host.Text("Steam online  /  LAN", "Steam 在线  /  局域网")
                 : host.Text("Steam offline  /  LAN available", "Steam 离线  /  可用局域网");
             if (!error) menuSubtitle.Tooltip = "";
-            LobbyPlace(host.Back, w - 112, LobbyMetrics.LobbyTopActionY(screenScale), 76, 44, s);
+            float backWidth = board || browser ? 100 : 152;
+            LobbyPlace(host.Back, w - LobbyMetrics.LobbyMargin - backWidth, LobbyMetrics.LobbyTopActionY(screenScale), backWidth, 44, s);
             host.Back.Tooltip = connecting ? host.Text("Cancel", "取消连接") : host.Text("Back", "返回");
             host.Back.Text = host.Back.Tooltip;
-            LobbyActionStyle(host.Back, ButtonKind.Quiet, "browser_back", true, true);
+            LobbyActionStyle(host.Back, ButtonKind.Quiet);
             if (!choose) host.Back.IsEnabled = true;
 
             IpTab.IsVisible = menuTabRule.IsVisible = browser || choose;
             if (!IpTab.IsVisible) return;
             LobbyPlaceRaw(menuTabRule, LobbyMetrics.LobbyMargin * s, 142f * s, host.Menu.Width - 2 * LobbyMetrics.LobbyMargin * s, LobbyLine(s));
-            LobbyPlace(host.Public, LobbyMetrics.LobbyMargin, 98, 192, LobbyMetrics.LobbyRow, s);
-            LobbyPlace(host.Friends, LobbyMetrics.LobbyMargin + 200, 98, 192, LobbyMetrics.LobbyRow, s);
-            LobbyPlace(IpTab, LobbyMetrics.LobbyMargin + 400, 98, 216, LobbyMetrics.LobbyRow, s);
+            LobbyPlace(IpTab, LobbyMetrics.LobbyMargin, 98, 216, LobbyMetrics.LobbyRow, s);
+            LobbyPlace(host.Public, LobbyMetrics.LobbyMargin + 224, 98, 216, LobbyMetrics.LobbyRow, s);
+            LobbyPlace(host.Friends, LobbyMetrics.LobbyMargin + 448, 98, 216, LobbyMetrics.LobbyRow, s);
             bool lobbyNavigationAvailable = !host.CreatingLobby;
+            SetLobbySegment(IpTab, choose, host.Text("HOME", "联机首页"), lobbyNavigationAvailable, true);
             SetLobbySegment(host.Public, browser && !host.FriendDirectory, host.Text("PUBLIC ROOMS", "公开房间"), lobbyNavigationAvailable, true);
             SetLobbySegment(host.Friends, browser && host.FriendDirectory, host.Text("FRIEND ROOMS", "好友房间"), lobbyNavigationAvailable, true);
-            SetLobbySegment(IpTab, choose, host.Text("DIRECT / RESUME", "直连 / 续档"), lobbyNavigationAvailable, true);
         }
 
         internal void LayoutMenuPresentation()
@@ -565,27 +566,27 @@ namespace EtgMultiplayer
             menuHeaderRule.IsVisible = RoomIdButton.IsVisible = browser;
             menuDivider.IsVisible = board;
             menuFieldTitle.IsVisible = create || choose || board;
-            menuVisibilityTitle.IsVisible = create || board;
-            menuFacts.IsVisible = create || choose;
+            menuVisibilityTitle.IsVisible = create || choose || board;
+            menuFacts.IsVisible = create || choose || host.IsJoin;
             menuGateCaption.IsVisible = !browser;
             menuGate.IsVisible = !board && menuGate.Texture != null;
             if (!browser) menuSearchRing.IsVisible = false;
 
-            // 主动作始终停在底栏右端，辅助操作在左端；中间留给原生占角时的角标。
+            // 首页按任务分组，其他页面的确认操作放在底栏右端。
             dfButton primary = browser ? host.BrowserJoin : board ? host.Start
-                : create ? host.Create : choose ? host.Host : join ? host.Connect : null;
+                : create ? host.Create : join ? host.Connect : null;
             if (primary != null)
             {
                 LobbyPlace(primary, w - LobbyMetrics.LobbyPrimaryInset, page.FooterY,
                     LobbyMetrics.LobbyPrimaryWidth, LobbyMetrics.LobbyAction, s);
-                LobbyActionStyle(primary, ButtonKind.Primary, create || choose ? "browser_create"
+                LobbyActionStyle(primary, ButtonKind.Primary, create ? "browser_create"
                     : browser ? "browser_join" : null, true);
             }
             if (browser)
             {
-                RoomIdButton.Text = host.Text("ID / ADDRESS", "房间号 / 地址加入");
+                RoomIdButton.Text = host.Text("JOIN LAN / ROOM ID", "局域网加入 / 房间号");
                 LobbyPlace(RoomIdButton, LobbyMetrics.LobbyMargin, page.FooterY, LobbyMetrics.LobbySecondaryWidth, LobbyMetrics.LobbyAction, s);
-                LobbyActionStyle(RoomIdButton, ButtonKind.Secondary, "browser_join", true);
+                LobbyActionStyle(RoomIdButton, ButtonKind.Secondary);
                 host.LayoutBrowser(page, headerRight, screen, s);
                 host.UpdateBrowser();
             }
@@ -595,11 +596,14 @@ namespace EtgMultiplayer
                 float top = choose ? 158 : LobbyMetrics.LobbyHeader + LobbyMetrics.LobbyGap;
                 LobbyPlaceFrame(menuListFrame, LobbyMetrics.LobbyMargin, top, page.LeftWidth, page.Bottom - top, s);
                 LobbyPlaceFrame(menuGateFrame, page.RightX, top, page.RightWidth, page.Bottom - top, s);
-                float centerY = (top + page.Bottom) * 0.5f;
-                LobbyPlace(menuGate, page.RightX + (page.RightWidth - 256) / 2, centerY - 152, 256, 256, s);
-                LobbyPlace(menuGateCaption, page.RightX, centerY + 124, page.RightWidth, 36, s);
-                menuGateCaption.Text = host.Text("ASSEMBLY FOYER", "集结前厅");
-                LobbyHeading(menuGateCaption, 23);
+                if (!choose)
+                {
+                    float centerY = (top + page.Bottom) * 0.5f;
+                    LobbyPlace(menuGate, page.RightX + (page.RightWidth - 256) / 2, centerY - 152, 256, 256, s);
+                    LobbyPlace(menuGateCaption, page.RightX, centerY + 124, page.RightWidth, 36, s);
+                    menuGateCaption.Text = host.Text("ASSEMBLY FOYER", "集结前厅");
+                    LobbyHeading(menuGateCaption, 23);
+                }
                 LayoutLobbyForm(page, s, choose, create, join);
             }
             LobbySyncRing(menuAddressRing, host.Address, s);
@@ -624,7 +628,7 @@ namespace EtgMultiplayer
                         : host.Text("CREATING ROOM...", "正在创建房间…");
                     if (status.Text == pending) status.Text = createError;
                 }
-                LobbyPlace(host.MidRunJoin, x, choose ? 238 : 342, half, LobbyMetrics.LobbyRow, s);
+                LobbyPlace(host.MidRunJoin, x, choose ? 402 : 342, half, LobbyMetrics.LobbyRow, s);
                 SetLobbyCheck(host.MidRunJoin, host.AllowsMidRunJoin ? CheckState.Checked : CheckState.Unchecked,
                     host.Text("Mid-run join", "允许中途加入"), !busy);
                 LobbyPlace(menuFieldTitle, x, choose ? 186 : 132, width, 32, s);
@@ -634,29 +638,49 @@ namespace EtgMultiplayer
             }
             if (choose)
             {
-                menuFieldTitle.Text = host.Text("DIRECT / RESUME", "直连与续档");
-                bool chooseActionsAvailable = !host.CreatingLobby;
-                host.Host.IsEnabled = chooseActionsAvailable;
-                host.Join.IsEnabled = chooseActionsAvailable;
-                host.Reconnect.IsEnabled = chooseActionsAvailable;
-                host.ContinueHost.IsEnabled = chooseActionsAvailable;
-                host.Back.IsEnabled = chooseActionsAvailable;
-                host.Host.Text = host.CreatingLobby ? host.Text("CREATING", "创建中...")
-                    : host.Text("HOST ROOM", "创建房间");
-                host.Join.Text = host.Text("ID / ADDRESS", "房间号 / 地址加入");
-                LobbyPlace(host.Join, LobbyMetrics.LobbyMargin, page.FooterY, LobbyMetrics.LobbySecondaryWidth, LobbyMetrics.LobbyAction, s);
-                LobbyActionStyle(host.Join, ButtonKind.Secondary, "browser_join", true);
-                menuFacts.Text = host.Text(
-                    "Host for Steam friends and LAN players. Without Steam, LAN only.\nChoose Create Room in the browser to set visibility.",
-                    "这里创建的 Steam 房间仅好友可见，局域网也可加入。Steam 不可用时仅开局域网。\n如需指定可见性，请从房间列表选择「创建房间」。");
-                LobbyPlace(menuFacts, x, 308, width, 100, s);
-                LobbyPlace(host.Reconnect, x, 428, half, LobbyMetrics.LobbyRow, s);
-                LobbyPlace(host.ContinueHost, x + half + LobbyMetrics.LobbyGap, 428, half, LobbyMetrics.LobbyRow, s);
-                LobbyActionStyle(host.Reconnect, ButtonKind.Secondary);
-                LobbyActionStyle(host.ContinueHost, ButtonKind.Secondary);
-                LobbyPlace(host.Status, x, 496, width, 92, s);
+                menuFieldTitle.Text = host.Text("JOIN A ROOM", "加入房间");
+                host.Join.Text = host.Text("JOIN LAN / ROOM ID", "局域网加入 / 房间号");
+                host.Join.IsEnabled = host.Host.IsEnabled = host.Back.IsEnabled = !busy;
+                LobbyPlace(host.Join, x, 230, width, LobbyMetrics.LobbyAction, s);
+                LobbyActionStyle(host.Join, ButtonKind.Primary, "browser_join", true);
+
+                menuVisibilityTitle.Text = host.Text("HOST A ROOM", "创建房间");
+                LobbyPlace(menuVisibilityTitle, x, 298, width, 32, s);
+                LobbyHeading(menuVisibilityTitle, 22);
+                host.Host.Text = busy ? host.Text("CREATING...", "创建中...") : host.Text("QUICK HOST", "快速建房");
+                host.Create.Text = host.Text("CUSTOM ROOM", "自定义建房");
+                host.Create.IsEnabled = !busy && host.SteamAvailable;
+                LobbyPlace(host.Host, x, 338, half, LobbyMetrics.LobbyAction, s);
+                LobbyPlace(host.Create, x + half + LobbyMetrics.LobbyGap, 338, half, LobbyMetrics.LobbyAction, s);
+                LobbyActionStyle(host.Host, ButtonKind.Secondary, "browser_create", true);
+                LobbyActionStyle(host.Create, ButtonKind.Secondary);
+                menuFacts.Text = host.SteamAvailable
+                    ? host.Text("Quick host: Steam friends and LAN.\nCustom room: set a name and Steam visibility.",
+                        "快速建房允许 Steam 好友和局域网玩家加入。\n自定义建房可设置房间名称和 Steam 可见性。")
+                    : host.Text("Quick host opens a LAN room.\nCustom rooms require Steam.",
+                        "快速建房将创建局域网房间。\n自定义建房需要 Steam 在线。");
+                LobbyPlace(menuFacts, x, 462, width, 64, s);
+                LobbyPlace(host.Status, x, 532, width, page.Bottom - 548, s);
                 LobbyLabelStyle(host.Status, 16);
                 host.Status.WordWrap = true;
+
+                float right = page.RightX + LobbyMetrics.LobbyGap;
+                float cardWidth = page.RightWidth - 2 * LobbyMetrics.LobbyGap;
+                LobbyPlace(menuGate, right + (cardWidth - 112) / 2, 178, 112, 112, s);
+                LobbyPlace(menuGateCaption, right, 298, cardWidth, 32, s);
+                menuGateCaption.Text = host.Text("CONTINUE LAST RUN", "继续上一局");
+                LobbyHeading(menuGateCaption, 22);
+                LobbyPlace(host.SteamStatus, right, 344, cardWidth, page.Bottom - 498, s);
+                LobbyLabelStyle(host.SteamStatus, 16);
+                host.SteamStatus.WordWrap = true;
+                host.ContinueHost.Text = host.Text("RESUME AS HOST", "以房主身份继续");
+                host.Reconnect.Text = host.Text("REJOIN AS PLAYER", "以队员身份重新加入");
+                host.ContinueHost.IsEnabled = !busy && host.CanContinueHost;
+                host.Reconnect.IsEnabled = !busy && host.CanReconnect;
+                LobbyPlace(host.ContinueHost, right, page.Bottom - 138, cardWidth, LobbyMetrics.LobbyAction, s);
+                LobbyPlace(host.Reconnect, right, page.Bottom - 74, cardWidth, LobbyMetrics.LobbyAction, s);
+                LobbyActionStyle(host.ContinueHost, ButtonKind.Secondary);
+                LobbyActionStyle(host.Reconnect, ButtonKind.Secondary);
             }
             else if (create)
             {
@@ -691,8 +715,13 @@ namespace EtgMultiplayer
                 LobbyPlace(host.Address, x, 204, width, LobbyMetrics.LobbyAction, s);
                 host.Address.TextScale = LobbyMetrics.LobbyTextScale(20f, host.Address.Font.FontSize,
                     LobbyPixelsPerUnit(host.Address));
-                LobbyPlace(host.SteamStatus, x, 276, width, 170, s);
-                LobbyPlace(host.Status, x, 466, width, 124, s);
+                LobbyPlace(menuFacts, x, 270, width, 62, s);
+                LobbyLabelStyle(menuFacts, 16);
+                menuFacts.WordWrap = true;
+                menuFacts.Text = host.Text("Paste the host's LAN address or Steam room ID with Ctrl+V. Press Enter to join.",
+                    "请房主复制局域网地址或 Steam 房间号。按 Ctrl+V 粘贴，回车加入。");
+                LobbyPlace(host.SteamStatus, x, 342, width, 154, s);
+                LobbyPlace(host.Status, x, host.IsConnecting ? 276 : 506, width, host.IsConnecting ? 240 : 96, s);
                 LobbyLabelStyle(host.SteamStatus, 18);
                 LobbyLabelStyle(host.Status, 18);
                 host.Status.WordWrap = host.SteamStatus.WordWrap = true;

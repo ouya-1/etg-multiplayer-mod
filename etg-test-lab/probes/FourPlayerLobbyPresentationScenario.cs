@@ -41,7 +41,7 @@ public sealed partial class FourPlayerScenario
         }, 15f);
         if (Field<dfPanel>("networkMenu") == null || !Field<dfPanel>("networkMenu").IsVisible)
             menu.XboxLiveButton.DoClick();
-        yield return WaitFor("the visible native multiplayer entry opens the browser", delegate
+        yield return WaitFor("the visible native multiplayer entry opens the lobby home", delegate
         {
             return Field<dfPanel>("networkMenu") != null && Field<dfPanel>("networkMenu").IsVisible;
         }, 10f);
@@ -49,7 +49,13 @@ public sealed partial class FourPlayerScenario
         yield return YieldUnscaled(0.5f);
         dfPanel panel = Field<dfPanel>("networkMenu");
         Check(panel != null && panel.IsVisible && dfGUIManager.GetModalControl() == panel,
-            "public browser opens as native modal");
+            "lobby home opens as native modal");
+        Check(Field<dfButton>("networkJoinButton").HasFocus && Field<dfButton>("networkContinueHostButton").IsVisible
+            && Field<dfButton>("networkReconnectButton").IsVisible, "home shows LAN and both recovery actions");
+        yield return CaptureLobbyPage("lobby-home");
+        Field<dfButton>("networkSteamPublicButton").DoClick();
+        yield return YieldUnscaled(0.3f);
+        Check(Field<object>("networkMenuView").ToString() == "SteamBrowser", "public tab opens the browser");
         if (failed) yield break;
         yield return CaptureLobbyPage("lobby-browser-empty");
         // Fake rows exercise presentation only. Never join these IDs or send them
@@ -94,9 +100,9 @@ public sealed partial class FourPlayerScenario
         yield return YieldUnscaled(0.2f);
         rooms.Clear();
         typeof(EtgMultiplayerPlugin).GetField("browserFilterDirty", Hidden).SetValue(mod, true);
-        Field<dfButton>("menuIpTab").DoClick();
+        Field<dfButton>("networkBackButton").DoClick();
         yield return YieldUnscaled(0.3f);
-        Check(Field<dfButton>("networkHostButton").IsVisible, "IP tab exposes host creation independently of Steam");
+        Check(Field<dfButton>("networkHostButton").IsVisible, "home exposes host creation independently of Steam");
         yield return CaptureLobbyPage("lobby-ip-entry");
         Field<dfButton>("networkJoinButton").DoClick();
         yield return YieldUnscaled(0.2f);

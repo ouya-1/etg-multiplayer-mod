@@ -444,10 +444,11 @@ namespace EtgMultiplayer
             internal float reopenNetworkMenuAt = -1f;
             internal int addressClipboardFrame = -1;
             internal char addressClipboardKind;
+            internal bool waitingForRecovery;
         }
         private readonly MenuTailState menuTailState = new MenuTailState();
         private bool steamJoining { get { return networkMenuJoinView.Joining; } }
-        private bool browserCreatingRoom;
+        private NetworkMenuView formOrigin;
         private bool connectionFromBrowser { get { return networkMenuJoinView.FromBrowser; } }
         // Steam P2P 连接页的超时：打洞+握手+元数据校验比 IP 直连慢，20 秒后明说超时
         // （而不是像旧版那样永远显示"正在连接"）。
@@ -773,9 +774,9 @@ namespace EtgMultiplayer
             networkMenu.IsVisible = true;
             if (!dfGUIManager.ModalStackContainsControl(networkMenu)) dfGUIManager.PushModal(networkMenu);
             coopRecoveryInteraction.CloseNetworkPanel();
-            // Probe before rendering Choose; a null lobby means "not checked", not unavailable.
+            // 首屏可离线加入或续局，进入公开/好友房间后再请求目录。
             InstallSteamBridge();
-            SetNetworkMenuView(NetworkMenuView.SteamBrowser);
+            SetNetworkMenuView(NetworkMenuView.Choose);
         }
 
         private dfButton CreateNetworkMenuButton(string name, MouseEventHandler action)
@@ -873,7 +874,6 @@ namespace EtgMultiplayer
                     return;
                 }
                 steamDirectoryVisibility.SelectRoomVisibility(SteamRoomVisibility.Unselected);
-                browserCreatingRoom = false;
                 SetNetworkMenuView(NetworkMenuView.SteamCreate);
             });
             networkSteamJoinButton = CreateNetworkMenuButton("EtgmSteamJoin", delegate
@@ -923,7 +923,6 @@ namespace EtgMultiplayer
                         directoryFriends = false;
                         browserControls.DirectoryChanged();
                         SetNetworkMenuView(NetworkMenuView.SteamBrowser);
-                        RequestSteamDirectory(true);
                     }
                     else if (steamRoomVisibility == SteamRoomVisibility.Public) return;
                     else if (networkMenuView == NetworkMenuView.Steam && SteamBoardActive())
@@ -947,7 +946,6 @@ namespace EtgMultiplayer
                         directoryFriends = true;
                         browserControls.DirectoryChanged();
                         SetNetworkMenuView(NetworkMenuView.SteamBrowser);
-                        RequestSteamDirectory(true);
                     }
                     else if (steamRoomVisibility == SteamRoomVisibility.Friends) return;
                     else if (networkMenuView == NetworkMenuView.Steam && SteamBoardActive())
@@ -968,7 +966,6 @@ namespace EtgMultiplayer
                 if (networkMenuView == NetworkMenuView.SteamBrowser || networkMenuView == NetworkMenuView.Choose)
                 {
                     steamDirectoryVisibility.SelectRoomVisibility(SteamRoomVisibility.Unselected);
-                    browserCreatingRoom = networkMenuView == NetworkMenuView.SteamBrowser;
                     SetNetworkMenuView(NetworkMenuView.SteamCreate);
                     return;
                 }
@@ -1016,8 +1013,6 @@ namespace EtgMultiplayer
                     SetSteamNotice(MenuText("Cannot start yet; waiting for team connections.",
                         "暂时无法开始，正在等待队伍连接完成。"), 8f);
             });
-            // Choose 页多一行"Steam 联机"：IP 两项与它各自独立，Steam 不可用时这一行明说不可用，
-            // 但**不会**把 IP 入口一起禁掉（计划 16.2 第 1 条）。
             networkSteamButton = CreateNetworkMenuButton("EtgmSteam",
                 delegate { SetNetworkMenuView(NetworkMenuView.Steam); });
             networkContinueHostButton = CreateNetworkMenuButton("EtgmContinueHost", delegate
@@ -1127,8 +1122,29 @@ namespace EtgMultiplayer
             LayoutMenuPresentation();
         }
 
+        private void RefreshMenuRecoveryStatus()
+        {
+            // 存档可能早于物品表加载。等预读完成后刷新一次，不重置用户当前焦点。
+            menuTailState.waitingForRecovery = bufferedHostCheckpoint != null || bufferedClientJournal != null;
+            string hostRecord = availableHostCheckpoint != null
+                ? MenuText("Floor checkpoint ", "楼层检查点 ") + availableHostCheckpoint.floor.generation
+                : hostCheckpointError;
+            string clientRecord = availableClientJournal != null
+                ? MenuText("Rejoin your previous host.", "可重新加入上次的房主。") : recoveryError;
+            string summary = (hostRecord + "\n" + clientRecord).Trim();
+            if (summary.Length == 0)
+                summary = menuTailState.waitingForRecovery ? MenuText("Loading...", "正在读取联机记录…")
+                    : MenuText("No multiplayer save in this slot.", "此存档槽没有可继续的联机记录。");
+            networkSteamStatus.Text = MenuText("Save slot ", "当前存档槽 ") + SaveManager.CurrentSaveSlot + "\n" + summary;
+        }
+
         private void SetNetworkMenuView(NetworkMenuView view)
         {
+            // 切换可见性会重绘建房页，取消连接会回到地址框。两者都要保留原入口。
+            NetworkMenuView previous = networkMenuView;
+            if ((view == NetworkMenuView.Join || view == NetworkMenuView.SteamCreate)
+                && (previous == NetworkMenuView.Choose || previous == NetworkMenuView.SteamBrowser || previous == NetworkMenuView.Steam))
+                formOrigin = previous;
             if (networkMenuView == NetworkMenuView.SteamBrowser && view != NetworkMenuView.SteamBrowser)
                 CancelSteamDirectory();
             networkMenuView = view;
@@ -1136,24 +1152,18 @@ namespace EtgMultiplayer
             bool steam = view == NetworkMenuView.Steam;
             bool steamCreate = view == NetworkMenuView.SteamCreate;
             bool steamBrowser = view == NetworkMenuView.SteamBrowser;
-            if ((steamBrowser || choose) && networkSteamCreateButton != null)
-                networkSteamCreateButton.IsEnabled = true;
+            if (steamBrowser) networkSteamCreateButton.IsEnabled = true;
             SetBrowserControlsVisible(steamBrowser);
             bool connecting = view == NetworkMenuView.Connecting;
             // 加入页/连接页共用地址框那套控件；Steam 页是独立的房间页，两者不许同屏。
             bool addressView = view == NetworkMenuView.Join || connecting;
             bool roomOpen = TeamRoomOpen();
-            networkReconnectButton.Text = MenuText("REJOIN LAST RUN (SLOT ", "重新加入上一局（槽 ")
-                + SaveManager.CurrentSaveSlot + MenuText(")", "）");
-            networkContinueHostButton.Text = MenuText("CONTINUE LAST RUN (SLOT ", "继续上一局（槽 ")
-                + SaveManager.CurrentSaveSlot + MenuText(")", "）");
-            // 标签别再写 Ctrl+V 提示（太长会被 logo 压住，用户截图），提示移到下方状态行。
-            networkAddressLabel.Text = MenuText("LOBBY ID OR IP / HOST[:PORT]", "Steam 房间号或 IP / 域名[:端口]");
+            networkAddressLabel.Text = MenuText("Host IP or hostname[:port], or Steam room ID", "房主 IP 或域名（可带端口），或 Steam 房间号");
             if (steam && !roomOpen)
             {
                 networkSteamHostButton.IsEnabled = networkSteamJoinButton.IsEnabled = true;
                 networkSteamHostButton.Text = MenuText("CREATE ROOM", "创建房间");
-                networkSteamJoinButton.Text = MenuText("ID / ADDRESS", "房间号 / 地址加入");
+                networkSteamJoinButton.Text = MenuText("JOIN LAN / ROOM ID", "局域网加入 / 房间号");
             }
             networkSteamBrowseButton.Text = steamBrowser
                 ? MenuText("REFRESH", "刷新")
@@ -1163,12 +1173,12 @@ namespace EtgMultiplayer
             networkSteamStartButton.IsVisible = board;
             RefreshSteamEntryButton();
             networkConnectButton.Text = MenuText("CONNECT", "\u8fde\u63a5");
-            networkMenuStatus.Text = choose && availableClientJournal == null && !string.IsNullOrEmpty(recoveryError)
-                ? recoveryError : "";
+            networkMenuStatus.Text = "";
             networkHostButton.IsVisible = networkJoinButton.IsVisible = choose;
+            networkReconnectButton.IsVisible = networkContinueHostButton.IsVisible = choose;
             networkSteamHostButton.IsVisible = networkSteamJoinButton.IsVisible = steam;
             networkSteamBrowseButton.IsVisible = (steam && !board) || steamBrowser;
-            networkSteamCreateButton.IsVisible = steamCreate || steamBrowser;
+            networkSteamCreateButton.IsVisible = choose || steamCreate || steamBrowser;
             networkSteamPublicButton.IsVisible = networkSteamFriendsButton.IsVisible =
                 steamCreate || steamBrowser || choose || (board && SteamHasLobby);
             networkSteamRoomNameInput.IsVisible = steamCreate;
@@ -1180,9 +1190,9 @@ namespace EtgMultiplayer
             networkSteamButton.IsVisible = false;
             if (networkSteamCopyButton != null) networkSteamCopyButton.IsVisible = board;
             if (!board) HideSteamBoardControls();
-            // 状态行：房间页（无论开没开房）与加入页都显示；房间开着时显示"房间号 + 人数"。
-            networkSteamStatus.IsVisible = steam || steamCreate || steamBrowser || view == NetworkMenuView.Join;
-            if (networkSteamStatus.IsVisible)
+            networkSteamStatus.IsVisible = choose || steam || steamCreate || steamBrowser || view == NetworkMenuView.Join;
+            if (choose) RefreshMenuRecoveryStatus();
+            else if (networkSteamStatus.IsVisible)
                 networkSteamStatus.Text = board ? ""
                     : steamBrowser ? (directoryBusy ? MenuText("SEARCHING ROOMS...", "正在查询房间…")
                         : string.IsNullOrEmpty(directoryError) ? MenuText("SELECT A ROOM TO JOIN.", "选择一个房间加入。")
@@ -1190,28 +1200,10 @@ namespace EtgMultiplayer
                     : steamCreate ? (steamRoomVisibility == SteamRoomVisibility.Unselected
                         ? MenuText("Choose visibility before creating.", "创建前请选择房间可见性。") : "")
                     : SteamStatusText();
-            // 连接/恢复状态行属于选择页与加入页；Steam 房间页有自己的一行，两者同屏就会叠字
-            // （夹具的 `MenuControlsDoNotOverlap` 就是这么量出来的）。
+            // 左栏保留建房、退队反馈，右栏的存档说明独立显示。
             networkMenuStatus.IsVisible = !steam && !steamCreate && !steamBrowser;
-            if (view == NetworkMenuView.Join)
-                networkMenuStatus.Text = "";
             networkSteamMembers.IsVisible = false;
             networkSteamMembers.Text = "";
-            networkReconnectButton.IsVisible = choose && availableClientJournal != null;
-            networkContinueHostButton.IsVisible = choose && availableHostCheckpoint != null;
-            if (networkContinueHostButton.IsVisible)
-                networkMenuStatus.Text = MenuText("Slot ", "存档槽 ") + SaveManager.CurrentSaveSlot + " · "
-                    + MenuText("FLOOR CHECKPOINT ", "\u5173\u5361\u8d77\u70b9\u68c0\u67e5\u70b9 ")
-                    + availableHostCheckpoint.floor.generation;
-            else if (choose && !networkReconnectButton.IsVisible && !string.IsNullOrEmpty(hostCheckpointError))
-                networkMenuStatus.Text = hostCheckpointError;
-            else if (choose && networkReconnectButton.IsVisible)
-                networkMenuStatus.Text = MenuText("Slot ", "存档槽 ") + SaveManager.CurrentSaveSlot
-                    + MenuText(" · Rejoin your last run.", " · 重新加入本人上一局。");
-            else if (choose && !networkReconnectButton.IsVisible && string.IsNullOrEmpty(networkMenuStatus.Text))
-                networkMenuStatus.Text = MenuText("Save slot ", "当前存档槽 ") + SaveManager.CurrentSaveSlot
-                    + MenuText(" has no multiplayer checkpoint; saves from other slots are kept separate.",
-                        " 没有可继续的联机记录；其他槽的记录不会代入。");
             // 地址标签/地址框/连接键**只属于**加入页与连接页。Steam 房间页把它们全部隐藏——
             // 不是"留在原地不管"，那正是用户截图里"地址框压在房间按钮上"的来源。
             networkAddressLabel.IsVisible = networkAddressInput.IsVisible = addressView;
@@ -1222,8 +1214,12 @@ namespace EtgMultiplayer
             menuTailState.steamRoomPageOpen = roomOpen;
             // 房间开着时整页是 dfGUI 四格大厅，键盘导航与鼠标点击都走游戏自己的 UI 栈；
             // 其余页面照旧走 dfGUI 焦点链。
+            TickSteamBoardPage();
+            LayoutNativeNetworkMenu();
             List<dfControl> controls = choose
-                ? new List<dfControl> { networkHostButton, networkJoinButton, networkBackButton }
+                ? new List<dfControl> { lobbyChrome.IpTab, networkSteamPublicButton, networkSteamFriendsButton,
+                    networkJoinButton, networkHostButton, networkSteamCreateButton, networkMidRunJoinButton,
+                    networkContinueHostButton, networkReconnectButton, networkBackButton }
                 : board
                     ? new List<dfControl> { networkSteamPublicButton, networkSteamFriendsButton,
                         networkSteamCopyButton, networkSteamHostButton,
@@ -1231,23 +1227,20 @@ namespace EtgMultiplayer
                         networkSteamBrowseButton, networkBackButton }
                 : steamCreate
                     ? new List<dfControl> { networkSteamRoomNameInput, networkSteamPublicButton,
-                        networkSteamFriendsButton, networkSteamCreateButton, networkBackButton }
+                        networkSteamFriendsButton, networkMidRunJoinButton, networkSteamCreateButton, networkBackButton }
                 : steamBrowser
-                    ? new List<dfControl> { networkSteamPublicButton, networkSteamFriendsButton,
+                    ? new List<dfControl> { lobbyChrome.IpTab, networkSteamPublicButton, networkSteamFriendsButton,
+                        networkSteamCreateButton,
                         browserControls.Search, browserControls.Joinable, browserControls.Compatible,
-                        browserControls.Distance,
+                        browserControls.Distance, networkSteamBrowseButton,
                         networkSteamRoomRows[0], networkSteamRoomRows[1], networkSteamRoomRows[2],
                         networkSteamRoomRows[3], networkSteamRoomRows[4], browserControls.Previous, browserControls.Next,
-                        networkSteamBrowseButton, browserControls.Mods, browserJoin, networkSteamCreateButton, networkBackButton }
+                        browserControls.Mods, lobbyChrome.RoomIdButton, browserJoin, networkBackButton }
                 : steam
                     ? new List<dfControl> { networkSteamHostButton, networkSteamJoinButton,
                         networkSteamBrowseButton, networkBackButton }
                 : connecting ? new List<dfControl> { networkBackButton }
                 : new List<dfControl> { networkAddressInput, networkConnectButton, networkBackButton };
-            if (choose && networkReconnectButton.IsVisible) controls.Insert(2, networkReconnectButton);
-            if (choose && networkContinueHostButton.IsVisible) controls.Insert(2, networkContinueHostButton);
-            TickSteamBoardPage();
-            LayoutNativeNetworkMenu();
             if (board)
             {
                 if (networkMidRunJoinButton != null && networkMidRunJoinButton.IsVisible)
@@ -1264,33 +1257,23 @@ namespace EtgMultiplayer
                 if (networkLanSwitchButton != null && networkLanSwitchButton.IsVisible)
                     controls.Add(networkLanSwitchButton);
             }
-            else if ((steamCreate || choose) && networkMidRunJoinButton != null && networkMidRunJoinButton.IsVisible)
-            {
-                controls.Insert(Mathf.Min(3, controls.Count), networkMidRunJoinButton);
-            }
-            if (choose || steamBrowser)
-            {
-                controls.Remove(networkSteamPublicButton);
-                controls.Remove(networkSteamFriendsButton);
-                controls.Insert(0, lobbyChrome.IpTab);
-                controls.Insert(0, networkSteamFriendsButton);
-                controls.Insert(0, networkSteamPublicButton);
-                if (steamBrowser) controls.Add(lobbyChrome.RoomIdButton);
-            }
             networkLobbyNavigation.Reset(controls);
             networkLobbyNavigation.Refresh(networkMenu);
-            if (controls.Count > 0)
-            {
-                if (choose) networkHostButton.Focus();
-                else
-                    foreach (dfControl control in controls)
-                        if (control != null && control.IsVisible && control.IsEnabled
-                            && control.CanFocus && control.IsInteractive) { control.Focus(); break; }
-            }
+            dfControl preferred = null;
+            if ((choose || steamBrowser) && previous == NetworkMenuView.SteamCreate) preferred = networkSteamCreateButton;
+            else if (choose) preferred = networkJoinButton;
+            else if (steamBrowser && previous == NetworkMenuView.Join) preferred = lobbyChrome.RoomIdButton;
+            else if (steamBrowser) preferred = directoryFriends ? networkSteamFriendsButton : networkSteamPublicButton;
+            if (preferred != null && preferred.IsEnabled) preferred.Focus();
+            else
+                foreach (dfControl control in controls)
+                    if (control != null && control.IsVisible && control.IsEnabled
+                        && control.CanFocus && control.IsInteractive) { control.Focus(); break; }
             if (steamBrowser)
             {
                 steamDirectoryVisibility.ShowDirectory();
-                RequestSteamDirectory(false);
+                // 切换目录要跳过上次查询的冷却，每次切换只提交一次请求。
+                RequestSteamDirectory(previous == NetworkMenuView.SteamBrowser || previous == NetworkMenuView.Choose);
             }
             else steamDirectoryVisibility.HideDirectory();
         }
@@ -1590,18 +1573,14 @@ namespace EtgMultiplayer
                 SetNetworkMenuView(connectionFromBrowser ? NetworkMenuView.SteamBrowser : NetworkMenuView.Join);
                 networkMenuJoinView.ClearBrowserOrigin();
             }
-            else if (networkMenuView == NetworkMenuView.Join) SetNetworkMenuView(NetworkMenuView.Choose);
-            else if (networkMenuView == NetworkMenuView.SteamCreate)
+            else if (networkMenuView == NetworkMenuView.Join || networkMenuView == NetworkMenuView.SteamCreate)
             {
-                if (steamLobby != null && steamLobby.Phase == SteamLobbyPhase.CreatingLobby)
+                if (networkMenuView == NetworkMenuView.SteamCreate && steamLobby != null
+                    && steamLobby.Phase == SteamLobbyPhase.CreatingLobby)
                     LeaveSteamLobby("create-cancel");
-                SetNetworkMenuView(browserCreatingRoom ? NetworkMenuView.SteamBrowser : NetworkMenuView.Steam);
+                SetNetworkMenuView(formOrigin);
             }
-            else if (networkMenuView == NetworkMenuView.SteamBrowser)
-                CloseNativeNetworkMenu(true);
-            // Steam 页的"返回"必须真的回上一级（多人联机的入口选择页）。旧写法是 Steam → Steam，
-            // 等于返回键/手柄 Cancel 在这一页原地不动：玩家进了 Steam 页就退不出菜单（实机夹具量出来的）。
-            else if (networkMenuView == NetworkMenuView.Steam)
+            else if (networkMenuView == NetworkMenuView.SteamBrowser || networkMenuView == NetworkMenuView.Steam)
                 SetNetworkMenuView(NetworkMenuView.Choose);
             else CloseNativeNetworkMenu(true);
         }
@@ -1666,6 +1645,9 @@ namespace EtgMultiplayer
             TickSteamBoardPage();
             TickSteamBrowserPage();
             TickSteamCreatePage();
+            if (networkMenuView == NetworkMenuView.Choose && menuTailState.waitingForRecovery
+                && bufferedHostCheckpoint == null && bufferedClientJournal == null)
+                RefreshMenuRecoveryStatus();
             LayoutNativeNetworkMenu();
             networkLobbyNavigation.Refresh(networkMenu);
             TickAddressClipboardShortcuts();

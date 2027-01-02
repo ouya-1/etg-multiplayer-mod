@@ -40,6 +40,10 @@ public class LobbyHotkeys
     }
     readonly FrameWorkGovernor workGovernor = new FrameWorkGovernor();
     class Hud { public void Tick(LobbyHotkeys host) { } }
+    readonly Hud coopChatHud = new Hud();
+    bool chatActive;
+    bool IsChatInputActive() { return chatActive; }
+    void TickTeamEquipmentOverlay(bool allowHotkeys) { }
     readonly Hud coopCommsHud = new Hud();
     const int TickAllocSlotWindow = 0, TickAllocSlotKeyConflictNotice = 1, TickAllocSlotGodMode = 2;
     bool tickSectionAllocEnabled = false;
@@ -73,6 +77,9 @@ public class LobbyHotkeys
         Press('I', "escape lock invite");
         Press('D', "escape lock info");
 
+        chatActive = true;
+        foreach (char key in "PID") Press(key, "escape lock");
+        chatActive = false;
         nativeRebindTarget = 0;
         foreach (char key in "PID") Press(key, "escape lock");
         if (failures.Count > 0) throw new Exception(string.Join(Environment.NewLine, failures));

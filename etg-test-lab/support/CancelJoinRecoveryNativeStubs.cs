@@ -132,7 +132,8 @@ namespace EtgMultiplayer
         private bool SteamHasLobby;
         private NetworkMenuView networkMenuView;
         private int networkMenuBackFrame = -1;
-        private bool steamJoining, connectionFromBrowser, browserCreatingRoom;
+        private bool steamJoining, connectionFromBrowser;
+        private NetworkMenuView formOrigin;
         private string steamJoinLobbyTarget;
 #if STEAM_PENDING
         private SteamLobbySession steamLobby;

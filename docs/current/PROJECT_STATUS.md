@@ -26,7 +26,7 @@
 
 [401.0](RELEASE-v0.401.0.md) [四人 UDP](steam-stutter-audit-20261120.md) #2360–66 各 0/2；#3444 域名仅离线。[394.4](RELEASE-v0.394.4.md) 重连/热加入双开过，已发未部署。
 
-[#2367 难度](lobby-difficulty-design.md) #3442 滑块＋左右按钮（离线）。#2173 [特殊模式](special-modes-redteam-20261205.md)：04 覆写、FSM、彩虹、HCP、祝福阻断，仅审查。
+[#2367难度](lobby-difficulty-design.md)#3442滑块±、#3910大厅离线。[#2173](special-modes-redteam-20261205.md)04覆写、FSM、彩虹、HCP、祝福阻断仅审查。
 
 [三人复检](three-player-review-20261204.md) #2135–46 仅离线未合推；[388.9](RELEASE-v0.388.9.md) [H1–H4、#2129–32](NEXT_GOAL.md)。均未部署。
 

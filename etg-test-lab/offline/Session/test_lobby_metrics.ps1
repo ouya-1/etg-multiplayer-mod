@@ -79,12 +79,14 @@ try {
     $corner = Read-Source 'EtgMultiplayerHudCorner.cs'
     $hud = Read-Source 'EtgMultiplayerHud.cs'
     $avoidance = Read-Source 'EtgMultiplayerHudCornerAvoidance.cs'
+    if ($presentation -notmatch 'LobbyPlace[(]host[.]Back,[^,]+,\s*LobbyMetrics[.]LobbyTopActionY[(]screenScale[)]') {
+        throw 'Back must use clock-safe vertical placement'
+    }
     $wiring = @(
         @($presentation, 'label.TextScale = LobbyMetrics.LobbyTextScale(pixels, ', 'label metrics lift bitmap text to 1:1'),
         @($presentation, 'button.TextScale = LobbyMetrics.LobbyTextScale(18f, ', 'button metrics lift bitmap text to 1:1'),
         @($presentation, 'host.SetBadgeSlot(LobbyMetrics.LobbyBadgeSlot(w, h, screenScale));', 'lobby publishes the badge slot'),
         @($lifecycle, 'internal void SetBadgeSlot(UnityEngine.Rect slot) { owner.versionBadgeTailState.LobbySlot = slot; }', 'lobby port writes the badge slot'),
-        @($presentation, 'LobbyPlace(host.Back, w - 112, LobbyMetrics.LobbyTopActionY(screenScale), 76, 44, s);', 'back button clears the clock'),
         @((Read-Source 'EtgMultiplayerBackgroundInputGuard.cs'), 'RoomBrowserPresentation.LayoutBrowser(new RoomBrowserHost(this), page, width, screen, s);', 'browser layout forwards the host and dimensions'),
         @($browser, 'BrowserControlsManager controls = host.Controls;', 'browser uses host controls'),
         @($browser, 'controls.Search.TextScale = LobbyMetrics.LobbyTextScale(18f, controls.Search.Font.FontSize, RoomBrowserNative.PixelsPerUnit(controls.Search));', 'browser search text lifted'),
