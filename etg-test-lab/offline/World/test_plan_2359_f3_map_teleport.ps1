@@ -22,6 +22,7 @@ function Member([string]$source, [string]$from) {
     (Section $source $from ([char]10 + '        }')) + [char]10 + '        }'
 }
 $rooms = Read-Unit Rooms
+$teammate = Read-Unit MinimapTeammateTeleport
 $carts = Read-Unit MineCart
 $dock = Read-Unit MinimapDockDrop
 $wire = Read-Unit MapTeleportWire
@@ -67,14 +68,22 @@ namespace UnityEngine {
         public override bool Equals(object other) { return this == other as Object; }
         public override int GetHashCode() { return base.GetHashCode(); }
     }
-    public class Transform : Object { public Transform parent; public int childCount; }
+    public class Transform : Object { public Transform parent; public int childCount; public MapPoint position; }
     public class GameObject : Object {
+        public Transform transform = new Transform();
         public bool activeSelf;
         public void SetActive(bool active) { activeSelf = active; }
     }
 }
+// The dock fixture supplies its own screen-space Vector2.
+public class MapPoint {
+    public static readonly MapPoint zero = new MapPoint();
+    public RoomHandler room;
+    public RoomHandler GetAbsoluteRoom() { return room; }
+}
 public struct IntVector2 {
     public int x, y;
+    public MapPoint ToCenterVector2() { return new MapPoint { room = GameManager.Instance.Dungeon.data.rooms[x] }; }
     public IntVector2(int a, int b) { x = a; y = b; }
 }
 public class PrototypeDungeonRoom { public enum RoomCategory { NORMAL, SECRET } }
@@ -125,7 +134,8 @@ namespace Dungeonator {
         public Door door;
         public string name = "Far shop";
         public bool IsSealed, RevealedOnMap, forceTeleportersActive, WasEverSecretRoom, IsSecretRoom;
-        public bool CompletelyPreventLeaving, combat, visible;
+        public bool CompletelyPreventLeaving, combat, visible, PreventMinimapUpdates;
+        public List<IntVector2> CellsWithoutExits = new List<IntVector2>();
         public object OverrideTilemap;
         public int fallbackSearches;
         public bool TeleportersActive { get { return visible || forceTeleportersActive; } }
@@ -198,6 +208,12 @@ public partial class Minimap {
     }
 }
 namespace EtgMultiplayer {
+    static class MidRunJoinFlow {
+        public static MapPoint SafeHotJoinWarpPosition(MapPoint desired) { return desired; }
+        public static bool IsWalkableHotJoinCell(DungeonData data, IntVector2 cell, RoomHandler room) {
+            return cell.ToCenterVector2().GetAbsoluteRoom() == room;
+        }
+    }
     static class WireProtocol {
 '@
     ((Read-Unit Protocol) -split "`n" -match '^\s*public const (uint Magic|byte Revision) = ')
@@ -213,7 +229,13 @@ namespace EtgMultiplayer {
     static class MinimapCoopRules {
 '@
     (Member (Read-Unit MinimapCoopRules) 'public static bool ShouldBlockClientRemoteTeleporterByNetworkState(')
+    (Member (Read-Unit MinimapCoopRules) 'public static bool CanTargetTeammateForMinimapTeleport(')
     '} public partial class EtgMultiplayerPlugin {'
+    foreach ($method in 'private bool TryResolveEligibleTeammateTarget(', 'private static Vector2 ResolveTeammateTeleportSpot(',
+            'private bool TryHandleHoveredTeammateMapTeleport(', 'private void TryInitiateTeammateMapTeleport(',
+            'private bool TryExecutePendingTeammateMapTeleport(') {
+        (Member $teammate $method) -creplace '\bVector2\b','MapPoint'
+    }
     (Member (Read-Unit GhostExploration) 'private static bool IsPermanentSecretRoom(')
     (Section $rooms 'private readonly List<Dictionary<int, int>> roomPageOffsets' 'private sealed class ClientRoomClearWitness')
     (Member (Read-Unit NpcGunslingChallenge) 'private sealed class NpcGunslingTargetRoomCore')
@@ -243,7 +265,7 @@ namespace EtgMultiplayer {
         const int RoomRecordSize = 9;
         enum LinkState { Connected, Offline }
         LinkState link = LinkState.Connected;
-        class Peer { public int handle = 1; }
+        class Peer { public int handle = 1, assignedSlot, floor; public RoomHandler remoteOccupiedRoom; }
         int myFloor = 7, manualPeer = 1;
         byte mySlot = 1;
         bool sessionStarted = true, HasManualPeer = true;
@@ -253,8 +275,28 @@ namespace EtgMultiplayer {
         readonly Dictionary<int,List<int>> cartRiders = new Dictionary<int,List<int>>();
         readonly Dictionary<int,int> cartDrivers = new Dictionary<int,int>();
         void InstallMinimapCoopHooks(Harmony h) {}
-        bool TryHandleHoveredTeammateMapTeleport() { return false; }
-        bool TryExecutePendingTeammateMapTeleport(uint txn) { return false; }
+        readonly HashSet<RoomHandler> drillCombatRooms = new HashSet<RoomHandler>();
+        readonly Dictionary<int,GameObject> ghosts = new Dictionary<int,GameObject>();
+        readonly Dictionary<int,GameObject> minimapMarkers = new Dictionary<int,GameObject>();
+        class CoopLife { public int phase = 0; }
+        readonly Dictionary<int,CoopLife> coopLives = new Dictionary<int,CoopLife>();
+        bool LifeIsDown(int phase) { return phase != 0; }
+        class tk2dBaseSprite {
+            public bool enabled = true;
+            public tk2dBaseSprite renderer { get { return this; } }
+        }
+        tk2dBaseSprite MarkerSprite(GameObject marker) { return new tk2dBaseSprite(); }
+        int hostFloorCounter = 7, hoveredTeammateTeleportSlot = -1, mapTeleportPendingTeammateSlot = -1;
+        uint mapTeleportPendingTeammateTxn;
+        bool CanLocalPlayerInitiateTeammateTeleportNow(out PlayerController[] players) {
+            players = gm.AllPlayers;
+            return true;
+        }
+        readonly List<RoomHandler> teammateDispatches = new List<RoomHandler>();
+        void ExecuteTeammateMapTeleport(PlayerController[] players, RoomHandler target, MapPoint spot, int slot) {
+            Check(target == spot.room, "dispatch uses the resolved room");
+            teammateDispatches.Add(target);
+        }
         void LogBoth(string s) {
             if (!s.StartsWith("Map teleport hooks applied") && !s.StartsWith("Minimap dock drop hooks installed")) throw new Exception(s);
         }
@@ -902,8 +944,76 @@ namespace EtgMultiplayer {
                 && p.mapTeleportTail.mapTeleportTimeouts == 0 && p.two.dispatches == 1, "all players arrived exactly once");
             p.CheckRetired(1);
         }
+        void PointAt(RoomHandler occupied, RoomHandler ghostRoom) {
+            int slot = IsClient ? 0 : 1;
+            remotePlayers[slot] = new Peer { assignedSlot = slot, floor = myFloor, remoteOccupiedRoom = occupied };
+            minimapMarkers[slot] = new GameObject();
+            ghosts[slot] = new GameObject();
+            ghosts[slot].transform.position = new MapPoint { room = ghostRoom };
+            hoveredTeammateTeleportSlot = slot;
+        }
+        bool CanHover() {
+            RoomHandler target;
+            MapPoint spot;
+            GameObject marker;
+            return TryResolveEligibleTeammateTarget(hoveredTeammateTeleportSlot, out target, out spot, out marker);
+        }
+        static void DrillDestinations() {
+            foreach (bool client in new[] { false, true }) {
+                var p = New();
+                p.HasManualPeer = client;
+                p.shop.CellsWithoutExits.Add(new IntVector2(0, 0));
+                var temporary = new RoomHandler { name = "", CompletelyPreventLeaving = true, combat = true };
+                temporary.area.basePosition = new IntVector2(290, 16);
+                p.gm.Dungeon.data.rooms.Add(temporary);
+                p.drillCombatRooms.Add(temporary);
+                p.PointAt(temporary, temporary);
+                Check(!p.CanHover(), "no drill marker during combat");
+                temporary.combat = false;
+                Check(p.MapTeleportRoomOpen(temporary) && !p.CanHover() && !p.Click(),
+                    "clear before return cannot turn drill into a destination");
+                p.PointAt(null, temporary);
+                Check(!p.CanHover(), "position fallback rejects drill");
+                p.PointAt(temporary, p.shop);
+                Check(!p.CanHover(), "occupancy already entered drill");
+                p.PointAt(p.shop, temporary);
+                Check(!p.CanHover() && !p.Click(), "ghost entered before occupancy");
+                Check(p.sent.Count == 0 && p.teammateDispatches.Count == 0, "stale selection cannot dispatch or send");
+                p.hoveredTeammateTeleportSlot = -1;
+                p.controller.m_currentTeleportTarget = temporary;
+                Check(!p.Click() && p.sent.Count == 0, "native map selection cannot bypass the target rule");
+                if (!client) {
+                    Check(!p.HostAllows(290,16), "host rejects delayed request after clear");
+                    temporary.CompletelyPreventLeaving = false;
+                    Check(!p.HostAllows(290,16) && p.HostAllows(91,43), "unlock does not authorize the retired room");
+                }
+                foreach (RoomHandler legal in new[] { p.shop, p.source, new RoomHandler { name = "", IsSecretRoom = true } }) {
+                    if (!p.gm.Dungeon.data.rooms.Contains(legal)) p.gm.Dungeon.data.rooms.Add(legal);
+                    p.PointAt(legal, legal);
+                    Check(p.CanHover() && !p.Click(), "ordinary, shop and secret teammate targets remain selectable");
+                    if (client) p.Grant(p.mapTeleportRequest.Id);
+                    Check(p.teammateDispatches[p.teammateDispatches.Count - 1] == legal, "legal target after return");
+                }
+                if (!client) continue;
+                p.PointAt(p.shop, p.shop);
+                p.Click();
+                uint txn = p.mapTeleportRequest.Id;
+                p.PointAt(p.shop, temporary);
+                p.Grant(txn);
+                p.PointAt(p.shop, p.shop);
+                p.Grant(txn);
+                Check(txn != 0 && p.mapTeleportRequest.Id == 0 && p.teammateDispatches.Count == 3,
+                    "pre-drill grant is consumed without dispatch and cannot be reused after return");
+                p.Click();
+                txn = p.mapTeleportRequest.Id;
+                p.PointAt(temporary, temporary);
+                p.Grant(txn);
+                Check(txn != 0 && p.teammateDispatches.Count == 3, "pending request cannot follow a teammate into drill");
+            }
+        }
         public static int RunF3() {
             checks = 0;
+            DrillDestinations();
             SuppressionBeforeTeleportGuards();
             DormantPadRepair(); Pads(); RepeatedRoomPasses(); FallbackReplacement();
             DeferredRefreshAndMisses(); ResetAndDestroyedObjects(); DisabledProfiler();
