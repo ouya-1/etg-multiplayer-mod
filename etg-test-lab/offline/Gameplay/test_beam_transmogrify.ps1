@@ -115,6 +115,7 @@ $source = @(
         "partial class $owner {"
         $names = $projection[$unit].Trim() -split '\s+'
         foreach ($member in $type.Members) {
+            if ($member.ExplicitInterfaceSpecifier) { continue }
             $keys = if ($member -is [Syntax.FieldDeclarationSyntax]) { $member.Declaration.Variables.Identifier.ValueText } else { $member.Identifier.ValueText }
             if ($keys | Where-Object { $_ -cin $names }) { $member.ToString() }
         }

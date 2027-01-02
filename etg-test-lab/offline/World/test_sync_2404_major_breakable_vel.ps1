@@ -100,6 +100,8 @@ class EtgMultiplayerPlugin
         public static void WriteUInt16(byte[] p, int i, ushort x) { BitConverter.GetBytes(x).CopyTo(p, i); }
     }
     const uint Magic = 1;
+    const byte RadialSlowInterfaceTrapAction = 0xDB;
+    void ReceiveRadialSlowVisualTrap(byte[] packet, uint revision) { throw new NotSupportedException(); }
     const byte ProtocolRevision = 255, MaxPeers = 4, BossRewardChestPacketSize = 50, EnvironmentSourceState = 1;
     const byte EnvironmentSellPit = 20, EnvironmentDragunBridge = 21, EnvironmentChestCarried = 22,
         EnvironmentTruthChestUnsealed = 23, EnvironmentChestFuseLit = 24, EnvironmentChestFuseExploded = 25,
