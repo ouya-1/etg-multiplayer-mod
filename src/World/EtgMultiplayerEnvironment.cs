@@ -176,6 +176,7 @@ namespace EtgMultiplayer
             public float hitPoints;
             public Vector2? majorBreakDirection;
             public int tableSourceWire;
+            public int tableMajorId;
             public FlippableCover tablePrefab;
             public uint moduleShotHash;
             public float? flamePipeEndsAt;
@@ -1236,6 +1237,7 @@ namespace EtgMultiplayer
             environmentState.pendingEnvironmentReplayDeferredAt.Clear();
             environmentState.pendingEnvironmentReplayAttempts.Clear();
             environmentState.pendingEnvironmentReplayFirstAt.Clear();
+            radialSlowVisualEvents = default(CompatProjectileImpactVfxRules.EventWindow);
             environmentState.pendingTableFlipAttempts.Clear();
             environmentState.pendingTableFlipFirstAt.Clear();
             environmentState.pendingTableFlipRetryAt.Clear();

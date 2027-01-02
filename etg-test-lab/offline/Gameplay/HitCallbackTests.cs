@@ -14,7 +14,7 @@ namespace EtgMultiplayer
             }
         }
         internal class LongNumericEnumAttribute : Attribute { }
-        internal enum CustomSynergyType { Burst = 164, Single = 205, Slow = 310 }
+        internal enum CustomSynergyType { Burst = 164, Single = 205, Slow = 265 }
         internal class MonoBehaviour
         {
             public Projectile shot;
@@ -63,7 +63,6 @@ namespace EtgMultiplayer
         static class LootEngine { public static void SpawnCurrency(Vector2 point, int amount) { throw new InvalidOperationException(); } }
         internal partial class PlayerController
         {
-            public Gun CurrentGun;
             public static implicit operator bool(PlayerController player) { return player != null; }
             public void OnLostArmor() { throw new InvalidOperationException("enemy damage reached player armor"); }
             public readonly HealthHaver healthHaver = new HealthHaver { hp = 2f };

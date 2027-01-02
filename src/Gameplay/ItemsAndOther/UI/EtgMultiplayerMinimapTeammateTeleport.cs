@@ -161,10 +161,14 @@ namespace EtgMultiplayer
 
             Vector2 ghostPos = matchedGhost.transform.position;
             RoomHandler room = matchedPeer.remoteOccupiedRoom;
-            if (room == null)
+            // Occupancy and the rendered ghost can switch rooms on different frames.
+            if (room == null || drillCombatRooms.Count != 0)
             {
-                try { room = ghostPos.GetAbsoluteRoom(); }
-                catch (Exception) { room = null; }
+                RoomHandler ghostRoom;
+                try { ghostRoom = ghostPos.GetAbsoluteRoom(); }
+                catch (Exception) { ghostRoom = null; }
+                if (drillCombatRooms.Contains(room) || drillCombatRooms.Contains(ghostRoom)) return false;
+                if (room == null) room = ghostRoom;
             }
             bool roomValid = room != null && room.area != null && dungeon.data.rooms.Contains(room);
             bool roomPreventsMinimap = roomValid && room.PreventMinimapUpdates;

@@ -14,11 +14,21 @@ namespace EtgMultiplayer
     {
         private static readonly Color TeamEquipSynergyCyan = new Color(0.59607846f, 0.98039216f, 1f, 1f);
 
+        private struct TeamEquipmentTile
+        {
+            internal int pickupId;
+            internal SettlementIcon icon;
+            internal string initial;
+            internal Color ink;
+            internal bool hasSwap;
+            internal bool undroppable;
+        }
+
         private sealed class TeamEquipmentMemberRowCache
         {
-            internal readonly List<int> guns = new List<int>();
-            internal readonly List<int> actives = new List<int>();
-            internal readonly List<int> passives = new List<int>();
+            internal readonly List<TeamEquipmentTile> guns = new List<TeamEquipmentTile>();
+            internal readonly List<TeamEquipmentTile> actives = new List<TeamEquipmentTile>();
+            internal readonly List<TeamEquipmentTile> passives = new List<TeamEquipmentTile>();
             internal string displayName = "";
             internal string countsText = "";
         }
@@ -70,6 +80,8 @@ namespace EtgMultiplayer
             internal Vector2 scrollPos;
             internal PlayerController inputLockedPlayer;
 
+            internal Dungeonator.Dungeon dungeon;
+            internal TeamEquipmentTile hoveredTile;
             internal int cachedRosterSignature;
             internal bool hasCachedAnalysis;
             internal TeamEquipmentPartyAnalysis cachedAnalysis;
@@ -94,8 +106,10 @@ namespace EtgMultiplayer
             internal float cachedHintDesiredWidth;
 
             // Cached per-member classified lists & identity strings + pre-allocated row height buffer
-            internal bool hasMemberRowCache;
-            internal int memberRowCacheSignature;
+            internal TeamEquipmentPartyAnalysis memberRowParty;
+            internal float gridWidth;
+            internal float gridScale;
+            internal float contentHeight;
             internal bool memberRowCacheEnglish;
             internal readonly TeamEquipmentMemberRowCache[] memberRowCaches =
                 new TeamEquipmentMemberRowCache[MaxPeers + 1];
@@ -157,7 +171,13 @@ namespace EtgMultiplayer
             teamEquipmentUi.cachedSynergyCount = -1;
             teamEquipmentUi.cachedSynergyRules = null;
             teamEquipmentUi.cachedHintValid = false;
-            teamEquipmentUi.hasMemberRowCache = false;
+            teamEquipmentUi.memberRowParty = null;
+            teamEquipmentUi.dungeon = null;
+            teamEquipmentUi.hoveredTile = default(TeamEquipmentTile);
+            settlementIcons.Clear();
+            localWeaponIcons.Clear();
+            teamEquipmentUi.scratchMembers.Clear();
+            Array.Clear(teamEquipmentUi.memberRowCaches, 0, teamEquipmentUi.memberRowCaches.Length);
         }
 
         private static Vector2 CurrentTeamEquipmentMouseGuiPos()
@@ -194,9 +214,14 @@ namespace EtgMultiplayer
 
         private void TickTeamEquipmentOverlay(bool allowHotkeys)
         {
-            bool canOperate = HasConnectedTeammateForEquipment()
-                && GameManager.HasInstance && GameManager.Instance != null
-                && GameManager.Instance.PrimaryPlayer != null
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            if (teamEquipmentUi.hasCachedAnalysis && (!sessionStarted || gm == null || gm.IsLoadingLevel
+                || !ReferenceEquals(teamEquipmentUi.dungeon, gm.Dungeon)))
+            {
+                ClearMinimapTeamEquipmentCache();
+            }
+
+            bool canOperate = HasConnectedTeammateForEquipment() && gm != null && gm.PrimaryPlayer != null
                 && !IsMinimapTeamEquipmentBlocked();
 
             if (!canOperate)
@@ -235,11 +260,8 @@ namespace EtgMultiplayer
                     ClearMinimapDockHoverState();
                     ClearHoveredTeammateTeleport();
                 }
-                SyncTeamEquipmentInputLock();
-                return;
             }
-
-            if (teamEquipmentUi.overlayOpen)
+            else if (teamEquipmentUi.overlayOpen)
             {
                 // Close on Esc / PauseAction without triggering native pause menu.
                 BraveInput primaryInput;
@@ -282,6 +304,8 @@ namespace EtgMultiplayer
             }
 
             SyncTeamEquipmentInputLock();
+            if (teamEquipmentUi.overlayOpen)
+                EnsureMemberRowCaches(EnsureTeamEquipmentAnalysis(), DropInfoIsEnglish());
         }
 
         private int LocalTeamEquipmentSlot()
@@ -331,13 +355,22 @@ namespace EtgMultiplayer
                 PlayerController primary = gm != null ? gm.PrimaryPlayer : null;
                 if (primary != null)
                 {
+                    sig = sig * 31 + primary.GetInstanceID();
+                    sig = sig * 31 + (int)primary.characterIdentity;
+                    sig = sig * 31 + (localDowned || primary.IsGhost ? 1 : 0);
                     sig = sig * 31 + (primary.EverHadMap ? 1 : 0);
                     if (primary.inventory != null && primary.inventory.AllGuns != null)
                     {
                         List<Gun> guns = primary.inventory.AllGuns;
                         sig = sig * 31 + guns.Count;
                         for (int i = 0; i < guns.Count; i++)
-                            if (guns[i] != null) sig = sig * 31 + guns[i].PickupObjectId;
+                        {
+                            Gun gun = guns[i];
+                            if (gun == null) continue;
+                            sig = sig * 31 + gun.PickupObjectId;
+                            sig = sig * 31 + EffectiveGunPickupId(gun);
+                            sig = sig * 31 + gun.DefaultSpriteID;
+                        }
                     }
                     if (primary.activeItems != null)
                     {
@@ -359,12 +392,16 @@ namespace EtgMultiplayer
                     bool present = remotePlayers.ContainsKey(slot) || playerVitals.ContainsKey(slot);
                     if (!present) continue;
                     sig = sig * 31 + (slot + 100);
+                    Peer peer = PeerForSlot(slot);
+                    sig = sig * 31 + (peer == null ? -1 : peer.charIdentity);
+                    string playerName;
+                    if (playerNames.TryGetValue(slot, out playerName) && playerName != null)
+                        sig = sig * 31 + playerName.GetHashCode();
                     sig = sig * 31 + (IsCoopDown(slot) ? 1 : 0);
                     PlayerVitals vitals;
                     if (playerVitals.TryGetValue(slot, out vitals) && vitals != null)
                     {
-                        sig = sig * 31 + unchecked((int)vitals.equipmentRevision);
-                        sig = sig * 31 + (vitals.equipText != null ? vitals.equipText.Length : 0);
+                        sig = sig * 31 + (vitals.equipText != null ? vitals.equipText.GetHashCode() : 0);
                     }
                 }
             }
@@ -464,6 +501,7 @@ namespace EtgMultiplayer
 
             TeamEquipmentSynergyRule[] rules = EnsureTeamEquipmentSynergyRules();
             teamEquipmentUi.cachedAnalysis = TeamEquipmentSynergyCore.Analyze(members, rules, GlobalItemIds.Map);
+            teamEquipmentUi.dungeon = GameManager.HasInstance ? GameManager.Instance.Dungeon : null;
             teamEquipmentUi.cachedRosterSignature = signature;
             teamEquipmentUi.hasCachedAnalysis = true;
             return teamEquipmentUi.cachedAnalysis;
@@ -783,7 +821,7 @@ namespace EtgMultiplayer
             Event ev = Event.current;
             if (ev == null) return;
 
-            bool drawOverlay = teamEquipmentUi.overlayOpen
+            bool drawOverlay = teamEquipmentUi.overlayOpen && teamEquipmentUi.memberRowParty != null
                 && HasConnectedTeammateForEquipment()
                 && GameManager.HasInstance && GameManager.Instance != null
                 && GameManager.Instance.PrimaryPlayer != null
@@ -793,15 +831,14 @@ namespace EtgMultiplayer
             if (!drawOverlay && !drawMapHint) return;
 
             float scale = HudScale();
-            EnsureDropInfoStyles(scale);
-            TeamEquipmentPartyAnalysis party = EnsureTeamEquipmentAnalysis();
+            TeamEquipmentPartyAnalysis party = drawOverlay ? teamEquipmentUi.memberRowParty : EnsureTeamEquipmentAnalysis();
             if (party == null || party.Members.Count <= 1)
             {
                 if (teamEquipmentUi.overlayOpen) CloseMinimapTeamEquipmentOverlay();
                 return;
             }
 
-            bool english = DropInfoIsEnglish();
+            bool english = drawOverlay ? teamEquipmentUi.memberRowCacheEnglish : DropInfoIsEnglish();
 
             Matrix4x4 prevMatrix = GUI.matrix;
             Color prevColor = GUI.color;
@@ -935,27 +972,32 @@ namespace EtgMultiplayer
             float contentW = Mathf.Max(120f, viewRect.width - scrollBarReserve);
             float gridW = Mathf.Max(tileSize, contentW - leftColW - rowPad * 3f);
 
-            EnsureMemberRowCaches(party, english);
-
             // Compute row heights using pre-allocated buffer and cached classified lists
             int memberCount = Math.Min(party.Members.Count, teamEquipmentUi.rowHeightsScratch.Length);
-            float totalContentH = 0f;
             float[] rowHeights = teamEquipmentUi.rowHeightsScratch;
-            for (int m = 0; m < memberCount; m++)
+            if (teamEquipmentUi.gridWidth != gridW || teamEquipmentUi.gridScale != scale)
             {
-                TeamEquipmentMemberRowCache rowCache = teamEquipmentUi.memberRowCaches[m];
-                float gridH = MeasureGroupedItemGridHeight(
-                    rowCache.guns.Count,
-                    rowCache.actives.Count,
-                    rowCache.passives.Count,
-                    gridW, tileSize, tileGap, groupGap);
-                float minLeftH = (party.Members[m].HasSynergyCompletionItem ? 62f : 48f) * scale;
-                rowHeights[m] = Mathf.Max(minLeftH, gridH) + rowPad * 2f;
-                totalContentH += rowHeights[m] + (m > 0 ? rowGap : 0f);
+                float totalContentH = 0f;
+                for (int m = 0; m < memberCount; m++)
+                {
+                    TeamEquipmentMemberRowCache rowCache = teamEquipmentUi.memberRowCaches[m];
+                    float gridH = MeasureGroupedItemGridHeight(
+                        rowCache.guns.Count,
+                        rowCache.actives.Count,
+                        rowCache.passives.Count,
+                        gridW, tileSize, tileGap, groupGap);
+                    float minLeftH = (party.Members[m].HasSynergyCompletionItem ? 62f : 48f) * scale;
+                    rowHeights[m] = Mathf.Max(minLeftH, gridH) + rowPad * 2f;
+                    totalContentH += rowHeights[m] + (m > 0 ? rowGap : 0f);
+                }
+                teamEquipmentUi.gridWidth = gridW;
+                teamEquipmentUi.gridScale = scale;
+                teamEquipmentUi.contentHeight = totalContentH;
             }
 
-            Rect contentRect = new Rect(0f, 0f, contentW, Mathf.Max(viewRect.height - 2f, totalContentH));
+            Rect contentRect = new Rect(0f, 0f, contentW, Mathf.Max(viewRect.height - 2f, teamEquipmentUi.contentHeight));
             teamEquipmentUi.lastMaxScrollY = Mathf.Max(0f, contentRect.height - viewRect.height);
+            teamEquipmentUi.scrollPos.y = Mathf.Clamp(teamEquipmentUi.scrollPos.y, 0f, teamEquipmentUi.lastMaxScrollY);
 
             // Track hover during Repaint so highlights and tooltip always match current cursor position.
             int nextHoveredSlot = -1;
@@ -966,6 +1008,8 @@ namespace EtgMultiplayer
             teamEquipmentUi.scrollPos = GUI.BeginScrollView(viewRect, teamEquipmentUi.scrollPos, contentRect);
             try
             {
+                // Layout 和滚动条事件仍需成对进入滚动容器，格子、命中检测只在重绘时执行。
+                if (ev.type != EventType.Repaint) return;
                 float cursorY = 0f;
                 for (int m = 0; m < memberCount; m++)
                 {
@@ -974,36 +1018,35 @@ namespace EtgMultiplayer
                     float rowH = rowHeights[m];
                     Rect rowRect = new Rect(0f, cursorY, contentW, rowH);
 
-                    if (ev.type == EventType.Repaint)
-                    {
-                        Color rowFill = member.IsLocal
-                            ? Color.Lerp(UiTheme.Band, UiTheme.SurfaceRaised, 0.55f)
-                            : UiTheme.WithAlpha(UiTheme.Band, 0.90f);
-                        UiTheme.Fill(rowRect, rowFill);
-                        UiTheme.Frame(rowRect, member.IsLocal ? (Color)UiTheme.Border : (Color)UiTheme.Line, unit);
+                    cursorY += rowH + rowGap;
+                    if (rowRect.yMax <= teamEquipmentUi.scrollPos.y) continue;
+                    if (rowRect.y >= teamEquipmentUi.scrollPos.y + viewRect.height) break;
 
-                        // Left slot color strip
-                        Color slotCol = SlotColor(member.Slot);
-                        if (member.IsDowned) slotCol = UiTheme.WithAlpha(slotCol, 0.45f);
-                        UiTheme.Fill(new Rect(rowRect.x + unit, rowRect.y + unit, 3f * unit, rowRect.height - 2f * unit), slotCol);
+                    Color rowFill = member.IsLocal
+                        ? Color.Lerp(UiTheme.Band, UiTheme.SurfaceRaised, 0.55f)
+                        : UiTheme.WithAlpha(UiTheme.Band, 0.90f);
+                    UiTheme.Fill(rowRect, rowFill);
+                    UiTheme.Frame(rowRect, member.IsLocal ? (Color)UiTheme.Border : (Color)UiTheme.Line, unit);
 
-                        DrawMemberLeftIdentity(rowRect, member, rowCache, leftColW, rowPad, scale, english);
-                    }
+                    // Left slot color strip
+                    Color slotCol = SlotColor(member.Slot);
+                    if (member.IsDowned) slotCol = UiTheme.WithAlpha(slotCol, 0.45f);
+                    UiTheme.Fill(new Rect(rowRect.x + unit, rowRect.y + unit, 3f * unit, rowRect.height - 2f * unit), slotCol);
+
+                    DrawMemberLeftIdentity(rowRect, member, rowCache, leftColW, rowPad, scale, english);
 
                     float gridStartX = rowRect.x + leftColW + rowPad * 2f;
                     float gridStartY = rowRect.y + rowPad;
 
                     DrawMemberGroupedItems(
-                        party, member,
+                        member,
                         rowCache.guns,
                         rowCache.actives,
                         rowCache.passives,
                         gridStartX, gridStartY, gridW, tileSize, tileGap, groupGap,
-                        viewRect, teamEquipmentUi.scrollPos, mouse, insideView, ev.type == EventType.Repaint,
+                        viewRect, teamEquipmentUi.scrollPos, mouse, insideView,
                         unit, scale,
                         ref nextHoveredSlot, ref nextHoveredPickupId, ref nextHoveredTileScreenRect);
-
-                    cursorY += rowH + rowGap;
                 }
             }
             finally
@@ -1011,36 +1054,37 @@ namespace EtgMultiplayer
                 GUI.EndScrollView();
             }
 
-            if (ev.type == EventType.Repaint)
+            if (nextHoveredSlot != teamEquipmentUi.hoveredSlot || nextHoveredPickupId != teamEquipmentUi.hoveredPickupId)
             {
-                if (nextHoveredSlot != teamEquipmentUi.hoveredSlot || nextHoveredPickupId != teamEquipmentUi.hoveredPickupId)
-                {
-                    teamEquipmentUi.hoveredSlot = nextHoveredSlot;
-                    teamEquipmentUi.hoveredPickupId = nextHoveredPickupId;
-                    if (nextHoveredSlot >= 0 && nextHoveredPickupId > 0)
-                        party.CollectLinkedHighlights(nextHoveredSlot, nextHoveredPickupId, teamEquipmentUi.linkedHighlightKeys);
-                    else
-                        teamEquipmentUi.linkedHighlightKeys.Clear();
-                }
-                teamEquipmentUi.hoveredTileRect = nextHoveredTileScreenRect;
+                teamEquipmentUi.hoveredSlot = nextHoveredSlot;
+                teamEquipmentUi.hoveredPickupId = nextHoveredPickupId;
+                if (nextHoveredSlot >= 0 && nextHoveredPickupId > 0)
+                    party.CollectLinkedHighlights(nextHoveredSlot, nextHoveredPickupId, teamEquipmentUi.linkedHighlightKeys);
+                else
+                    teamEquipmentUi.linkedHighlightKeys.Clear();
+            }
+            teamEquipmentUi.hoveredTileRect = nextHoveredTileScreenRect;
 
-                if (teamEquipmentUi.hoveredSlot >= 0 && teamEquipmentUi.hoveredPickupId > 0)
-                {
-                    DrawTeamEquipmentHoverTooltip(party, teamEquipmentUi.hoveredSlot,
-                        teamEquipmentUi.hoveredPickupId, teamEquipmentUi.hoveredTileRect, scale, english);
-                }
+            if (teamEquipmentUi.hoveredSlot >= 0 && teamEquipmentUi.hoveredPickupId > 0)
+            {
+                DrawTeamEquipmentHoverTooltip(party, teamEquipmentUi.hoveredSlot,
+                    teamEquipmentUi.hoveredPickupId, teamEquipmentUi.hoveredTileRect, scale, english);
             }
         }
 
         private void EnsureMemberRowCaches(TeamEquipmentPartyAnalysis party, bool english)
         {
-            if (teamEquipmentUi.hasMemberRowCache
-                && teamEquipmentUi.memberRowCacheSignature == teamEquipmentUi.cachedRosterSignature
+            if (ReferenceEquals(teamEquipmentUi.memberRowParty, party)
                 && teamEquipmentUi.memberRowCacheEnglish == english)
             {
                 return;
             }
 
+            CaptureRuntimeWeaponIcons();
+            teamEquipmentUi.hoveredSlot = -1;
+            teamEquipmentUi.hoveredPickupId = -1;
+            teamEquipmentUi.linkedHighlightKeys.Clear();
+            teamEquipmentUi.tooltipCache.Invalidate();
             int count = Math.Min(party.Members.Count, teamEquipmentUi.memberRowCaches.Length);
             for (int m = 0; m < count; m++)
             {
@@ -1051,7 +1095,7 @@ namespace EtgMultiplayer
                     teamEquipmentUi.memberRowCaches[m] = cache;
                 }
                 TeamEquipmentMember member = party.Members[m];
-                ClassifyMemberItems(member, cache.guns, cache.actives, cache.passives);
+                ClassifyMemberItems(party, member, cache);
 
                 string displayName = TeamHudPresentation.FitHudLabel(
                     string.IsNullOrEmpty(member.DisplayName) ? ("P" + (member.Slot + 1)) : member.DisplayName, 10);
@@ -1064,9 +1108,11 @@ namespace EtgMultiplayer
                     : ("枪 " + cache.guns.Count + " · 主 " + cache.actives.Count + " · 被 " + cache.passives.Count);
             }
 
-            teamEquipmentUi.memberRowCacheSignature = teamEquipmentUi.cachedRosterSignature;
+            if (teamEquipmentUi.memberRowParty != null && teamEquipmentUi.memberRowParty.Members.Count > count)
+                Array.Clear(teamEquipmentUi.memberRowCaches, count, teamEquipmentUi.memberRowCaches.Length - count);
+            teamEquipmentUi.memberRowParty = party;
             teamEquipmentUi.memberRowCacheEnglish = english;
-            teamEquipmentUi.hasMemberRowCache = true;
+            teamEquipmentUi.gridWidth = 0f;
         }
 
         private void DrawMemberLeftIdentity(
@@ -1097,24 +1143,34 @@ namespace EtgMultiplayer
             }
         }
 
-        private static void ClassifyMemberItems(
-            TeamEquipmentMember member,
-            List<int> guns,
-            List<int> actives,
-            List<int> passives)
+        private void ClassifyMemberItems(TeamEquipmentPartyAnalysis party, TeamEquipmentMember member,
+            TeamEquipmentMemberRowCache row)
         {
-            guns.Clear();
-            actives.Clear();
-            passives.Clear();
-            if (member == null) return;
+            row.guns.Clear();
+            row.actives.Clear();
+            row.passives.Clear();
             for (int i = 0; i < member.ItemIds.Count; i++)
             {
                 int id = member.ItemIds[i];
                 PickupObject prefab = SafeGetPickupPrefab(id);
                 if (prefab == null) continue;
-                if (prefab is Gun) guns.Add(id);
-                else if (prefab is PlayerItem) actives.Add(id);
-                else passives.Add(id);
+                TeamEquipmentItemAnalysis analysis = party.Find(member.Slot, id);
+                TeamEquipmentTile tile = new TeamEquipmentTile {
+                    pickupId = id,
+                    hasSwap = analysis != null && analysis.HasActionableExchange,
+                    undroppable = member.UndroppableIds.Contains(id)
+                };
+                if (!member.IsLocal || !localWeaponIcons.TryGetValue(id, out tile.icon))
+                    tile.icon = CachedPickupIcon(id, prefab);
+                if (tile.icon == null)
+                {
+                    string name = DropInfoName(prefab);
+                    tile.initial = string.IsNullOrEmpty(name) ? "?" : name.Substring(0, 1);
+                    tile.ink = DropInfoQualityColor(prefab.quality);
+                }
+                if (prefab is Gun) row.guns.Add(tile);
+                else if (prefab is PlayerItem) row.actives.Add(tile);
+                else row.passives.Add(tile);
             }
         }
 
@@ -1156,11 +1212,10 @@ namespace EtgMultiplayer
         }
 
         private void DrawMemberGroupedItems(
-            TeamEquipmentPartyAnalysis party,
             TeamEquipmentMember member,
-            List<int> guns,
-            List<int> actives,
-            List<int> passives,
+            List<TeamEquipmentTile> guns,
+            List<TeamEquipmentTile> actives,
+            List<TeamEquipmentTile> passives,
             float startX,
             float startY,
             float gridW,
@@ -1171,7 +1226,6 @@ namespace EtgMultiplayer
             Vector2 scrollPos,
             Vector2 screenMouse,
             bool insideView,
-            bool isRepaint,
             float unit,
             float scale,
             ref int nextHoveredSlot,
@@ -1184,29 +1238,23 @@ namespace EtgMultiplayer
 
             if (guns.Count == 0 && actives.Count == 0 && passives.Count == 0)
             {
-                if (isRepaint)
-                {
-                    UiTheme.ShadowedLabel(new Rect(startX, startY, gridW, tileSize),
-                        DropInfoIsEnglish() ? "No synced equipment yet" : "暂无已同步装备",
-                        Mathf.RoundToInt(11f * scale), UiTheme.Faint, TextAnchor.MiddleLeft, false, scale);
-                }
+                UiTheme.ShadowedLabel(new Rect(startX, startY, gridW, tileSize),
+                    DropInfoIsEnglish() ? "No synced equipment yet" : "暂无已同步装备",
+                    Mathf.RoundToInt(11f * scale), UiTheme.Faint, TextAnchor.MiddleLeft, false, scale);
                 return;
             }
 
             for (int g = 0; g < 3; g++)
             {
-                List<int> list = g == 0 ? guns : (g == 1 ? actives : passives);
+                List<TeamEquipmentTile> list = g == 0 ? guns : (g == 1 ? actives : passives);
                 if (list.Count == 0) continue;
 
                 if (anyPreviousGroup && x > 0f)
                 {
                     if (x + groupGap + tileSize <= gridW + 0.5f)
                     {
-                        if (isRepaint)
-                        {
-                            float sepX = startX + x + (groupGap - tileGap) * 0.5f;
-                            UiTheme.Fill(new Rect(sepX, startY + y + 4f * scale, unit, tileSize - 8f * scale), UiTheme.Line);
-                        }
+                        float sepX = startX + x + (groupGap - tileGap) * 0.5f;
+                        UiTheme.Fill(new Rect(sepX, startY + y + 4f * scale, unit, tileSize - 8f * scale), UiTheme.Line);
                         x += groupGap;
                     }
                     else
@@ -1224,7 +1272,14 @@ namespace EtgMultiplayer
                         y += tileSize + tileGap;
                     }
 
-                    int pickupId = list[i];
+                    if (startY + y >= scrollPos.y + viewRect.height) return;
+                    if (startY + y + tileSize <= scrollPos.y)
+                    {
+                        x += tileSize + tileGap;
+                        continue;
+                    }
+                    TeamEquipmentTile tile = list[i];
+                    int pickupId = tile.pickupId;
                     Rect tileRect = new Rect(startX + x, startY + y, tileSize, tileSize);
                     Rect screenRect = new Rect(
                         viewRect.x + tileRect.x - scrollPos.x,
@@ -1235,52 +1290,46 @@ namespace EtgMultiplayer
                     bool isHovered = insideView && screenRect.Contains(screenMouse);
                     if (isHovered)
                     {
+                        teamEquipmentUi.hoveredTile = tile;
                         nextHoveredSlot = member.Slot;
                         nextHoveredPickupId = pickupId;
                         nextHoveredTileScreenRect = screenRect;
                     }
 
-                    if (isRepaint)
+                    long itemKey = TeamEquipmentSynergyCore.MakeItemKey(member.Slot, pickupId);
+                    bool isLinked = teamEquipmentUi.linkedHighlightKeys.Contains(itemKey);
+                    Color tileFill = isLinked
+                        ? Color.Lerp(UiTheme.Backdrop, TeamEquipSynergyCyan, 0.24f)
+                        : (isHovered ? (Color)UiTheme.SurfaceHover : (Color)UiTheme.Backdrop);
+                    Color tileBorder = isHovered
+                        ? (Color)UiTheme.BrassBright
+                        : (isLinked ? TeamEquipSynergyCyan : (Color)UiTheme.Line);
+                    float borderThickness = (isHovered || isLinked) ? 2f * unit : unit;
+
+                    UiTheme.Fill(tileRect, tileFill);
+                    UiTheme.Frame(tileRect, tileBorder, borderThickness);
+
+                    float inset = 3f * scale;
+                    Rect iconCell = new Rect(tileRect.x + inset, tileRect.y + inset,
+                        Mathf.Max(4f, tileRect.width - inset * 2f),
+                        Mathf.Max(4f, tileRect.height - inset * 2f));
+                    DrawTeamEquipmentTileIcon(tile, iconCell);
+
+                    // Top-right cyan pip when an actionable swap synergy exists.
+                    if (tile.hasSwap)
                     {
-                        long itemKey = TeamEquipmentSynergyCore.MakeItemKey(member.Slot, pickupId);
-                        bool isLinked = teamEquipmentUi.linkedHighlightKeys.Contains(itemKey);
-                        TeamEquipmentItemAnalysis analysis = party.Find(member.Slot, pickupId);
-                        bool hasSwap = analysis != null && analysis.HasActionableExchange;
-                        bool undroppable = member.UndroppableIds.Contains(pickupId);
+                        float pip = Mathf.Max(5f * scale, 4f * unit);
+                        Rect pipRect = new Rect(tileRect.xMax - pip - unit, tileRect.y + unit, pip, pip);
+                        UiTheme.Fill(pipRect, TeamEquipSynergyCyan);
+                    }
 
-                        Color tileFill = isLinked
-                            ? Color.Lerp(UiTheme.Backdrop, TeamEquipSynergyCyan, 0.24f)
-                            : (isHovered ? (Color)UiTheme.SurfaceHover : (Color)UiTheme.Backdrop);
-                        Color tileBorder = isHovered
-                            ? (Color)UiTheme.BrassBright
-                            : (isLinked ? TeamEquipSynergyCyan : (Color)UiTheme.Line);
-                        float borderThickness = (isHovered || isLinked) ? 2f * unit : unit;
-
-                        UiTheme.Fill(tileRect, tileFill);
-                        UiTheme.Frame(tileRect, tileBorder, borderThickness);
-
-                        float inset = 3f * scale;
-                        Rect iconCell = new Rect(tileRect.x + inset, tileRect.y + inset,
-                            Mathf.Max(4f, tileRect.width - inset * 2f),
-                            Mathf.Max(4f, tileRect.height - inset * 2f));
-                        DrawTeamEquipmentTileIcon(pickupId, iconCell);
-
-                        // Top-right cyan pip when an actionable swap synergy exists.
-                        if (hasSwap)
-                        {
-                            float pip = Mathf.Max(5f * scale, 4f * unit);
-                            Rect pipRect = new Rect(tileRect.xMax - pip - unit, tileRect.y + unit, pip, pip);
-                            UiTheme.Fill(pipRect, TeamEquipSynergyCyan);
-                        }
-
-                        // Subtle bottom-right bar for undroppable items.
-                        if (undroppable)
-                        {
-                            float lockW = 6f * scale;
-                            float lockH = 3f * scale;
-                            UiTheme.Fill(new Rect(tileRect.xMax - lockW - 2f * unit,
-                                tileRect.yMax - lockH - 2f * unit, lockW, lockH), UiTheme.Faint);
-                        }
+                    // Subtle bottom-right bar for undroppable items.
+                    if (tile.undroppable)
+                    {
+                        float lockW = 6f * scale;
+                        float lockH = 3f * scale;
+                        UiTheme.Fill(new Rect(tileRect.xMax - lockW - 2f * unit,
+                            tileRect.yMax - lockH - 2f * unit, lockW, lockH), UiTheme.Faint);
                     }
 
                     x += tileSize + tileGap;
@@ -1290,23 +1339,12 @@ namespace EtgMultiplayer
             }
         }
 
-        private void DrawTeamEquipmentTileIcon(int pickupId, Rect cell)
+        private static void DrawTeamEquipmentTileIcon(TeamEquipmentTile tile, Rect cell)
         {
-            SettlementIcon icon = ResolvePickupIcon(pickupId);
-            if (icon != null && icon.texture != null)
-            {
-                Rect fit = FitDropInfoIcon(cell, icon);
-                Color before = GUI.color;
-                GUI.color = Color.white;
-                GUI.DrawTextureWithTexCoords(fit, icon.texture, icon.uv, true);
-                GUI.color = before;
-                return;
-            }
-            PickupObject prefab = SafeGetPickupPrefab(pickupId);
-            string name = prefab != null ? DropInfoName(prefab) : "?";
-            string initial = name.Length > 0 ? name.Substring(0, 1) : "?";
-            Color ink = prefab != null ? DropInfoQualityColor(prefab.quality) : (Color)UiTheme.Muted;
-            UiTheme.ShadowedLabel(cell, initial, 12, ink, TextAnchor.MiddleCenter, true, 1f);
+            if (tile.icon != null && tile.icon.texture != null)
+                DrawEquipmentIcon(cell, tile.icon);
+            else
+                UiTheme.ShadowedLabel(cell, tile.initial, 12, tile.ink, TextAnchor.MiddleCenter, true, 1f);
         }
 
         // ---------- Floating Hover Tooltip for Overlay ----------
@@ -1510,7 +1548,7 @@ namespace EtgMultiplayer
                     iconSize, iconSize);
                 UiTheme.Fill(iconSlot, UiTheme.Backdrop);
                 UiTheme.Frame(iconSlot, UiTheme.WithAlpha(cache.qualityColor, 0.85f), unit);
-                DrawTeamEquipmentTileIcon(pickupId, new Rect(iconSlot.x + 3f * scale, iconSlot.y + 3f * scale,
+                DrawTeamEquipmentTileIcon(teamEquipmentUi.hoveredTile, new Rect(iconSlot.x + 3f * scale, iconSlot.y + 3f * scale,
                     iconSlot.width - 6f * scale, iconSlot.height - 6f * scale));
 
                 // Header text

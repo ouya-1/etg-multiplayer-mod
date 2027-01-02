@@ -360,7 +360,7 @@ namespace EtgMultiplayer
             public uint chestCarryToken;
             public float fuseEndsAt;
             public Vector2? majorBreakDirection;
-            public int tableSourceWire;
+            public int tableSourceWire, tableMajorId;
             public ShrineChestResult bossRewardChest;
         }
         internal sealed class EnvStateStore

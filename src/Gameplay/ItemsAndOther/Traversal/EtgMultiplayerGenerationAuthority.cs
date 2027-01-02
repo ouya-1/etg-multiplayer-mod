@@ -490,6 +490,112 @@ namespace EtgMultiplayer
             }
         }
 
+        // Secret rooms can place a Chest prefab directly, without ever calling RewardManager.
+        // Keep the native weighted draw. The filtered list can differ, so publish the original tier.
+        private static Dungeonator.DungeonPlaceableVariant GenerationChestVariant(
+            Dungeonator.DungeonPlaceableVariant local, Dungeonator.DungeonPlaceable table,
+            Dungeonator.RoomHandler room, IntVector2 position, bool onlyActors)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !genDiagOpen || !plugin.generationAssemblyOpen || onlyActors || room == null)
+                return local;
+            List<Dungeonator.DungeonPlaceableVariant> tiers = table.variantTiers;
+            if (tiers.Count < 2) return local;
+            foreach (Dungeonator.DungeonPlaceableVariant tier in tiers)
+            {
+                GameObject prefab = tier.nonDatabasePlaceable;
+                if (prefab == null || prefab.GetComponent<Chest>() == null) continue;
+                IntVector2 cell = room.area.basePosition + position;
+                string key = "ChestTier:" + cell.x + "," + cell.y + ":" + table.name;
+                if (!plugin.IsClient)
+                {
+                    genDiagSeen[key] = tiers.IndexOf(local).ToString(CultureInfo.InvariantCulture);
+                    return local;
+                }
+                string value;
+                int index;
+                if (!plugin.GenAuthorityTryOverride(key, out value) || !int.TryParse(value, out index)) return local;
+                if (index == -1) return null;
+                return index >= 0 && index < tiers.Count ? tiers[index] : local;
+            }
+            return local;
+        }
+
+        private static IEnumerable<CodeInstruction> GenerationChestVariantTranspiler(IEnumerable<CodeInstruction> instructions)
+        {
+            MethodInfo select = AccessTools.Method(typeof(Dungeonator.DungeonPlaceable), "SelectVariantByWeighting");
+            foreach (CodeInstruction instruction in instructions)
+            {
+                yield return instruction;
+                if (!instruction.Calls(select)) continue;
+                // Before variantIndex, encounter tracking, prefab instantiation and unitOffset.
+                yield return new CodeInstruction(OpCodes.Ldarg_0);
+                yield return new CodeInstruction(OpCodes.Ldarg_1);
+                yield return new CodeInstruction(OpCodes.Ldarg_2);
+                yield return new CodeInstruction(OpCodes.Ldarg_S, (byte)5);
+                yield return new CodeInstruction(OpCodes.Call, AccessTools.Method(typeof(EtgMultiplayerPlugin), "GenerationChestVariant"));
+            }
+        }
+
+        // FloorChestPlacer may override the prefab lock AFTER RewardManager has returned.
+        // Replace just the draw, keeping ForceUnlockedIfWooden and the native unlock animation.
+        private static bool GenerationChestUnlock(bool local, FloorChestPlacer placer)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !genDiagOpen || !plugin.generationAssemblyOpen) return local;
+            IntVector2 cell = placer.transform.position.IntXY();
+            string key = "ChestUnlock:" + cell.x + "," + cell.y;
+            if (!plugin.IsClient)
+            {
+                genDiagSeen[key] = local ? "1" : "0";
+                return local;
+            }
+            string value;
+            if (!plugin.GenAuthorityTryOverride(key, out value)) return local;
+            return value == "1" || (value != "0" && local);
+        }
+
+        private static IEnumerable<CodeInstruction> GenerationChestLockTranspiler(IEnumerable<CodeInstruction> instructions)
+        {
+            FieldInfo chance = AccessTools.Field(typeof(FloorChestPlacer), "LockChance");
+            List<CodeInstruction> code = new List<CodeInstruction>(instructions);
+            for (int i = 0; i < code.Count; i++)
+            {
+                yield return code[i];
+                if (!code[i].LoadsField(chance)) continue;
+                CodeInstruction unlock = code[++i];
+                if (unlock.opcode != OpCodes.Blt && unlock.opcode != OpCodes.Blt_S)
+                    throw new InvalidOperationException("Unexpected floor chest lock comparison");
+                yield return new CodeInstruction(OpCodes.Clt);
+                yield return new CodeInstruction(OpCodes.Ldarg_0);
+                yield return new CodeInstruction(OpCodes.Call, AccessTools.Method(typeof(EtgMultiplayerPlugin), "GenerationChestUnlock"));
+                yield return new CodeInstruction(OpCodes.Brtrue, unlock.operand);
+            }
+        }
+
+        // ConfigureOnPlacement calls Initialize before the placer applies its own lock rule.
+        // Keep the pixel offsets of large and synergy chests distinct from the original tier cell.
+        private static string GeneratedChestKey(Chest chest)
+        {
+            Vector3 at = chest.transform.position;
+            return "ChestInit:" + Mathf.RoundToInt(at.x * 16f) + "," + Mathf.RoundToInt(at.y * 16f) + ":" + chest.name;
+        }
+
+        private bool ApplyGeneratedChestInitialization(Chest chest)
+        {
+            if (!IsClient || !genDiagOpen || !generationAssemblyOpen || chest.IsMirrorChest) return false;
+            string value;
+            if (!GenAuthorityTryOverride(GeneratedChestKey(chest), out value)) return false;
+            string[] fields = value.Split(',');
+            byte identifier;
+            ushort flags;
+            if (fields.Length != 3 || !byte.TryParse(fields[0], out identifier) || !ushort.TryParse(fields[1], out flags)
+                || (fields[2] != "0" && fields[2] != "1"))
+                return false;
+            ApplyChestInitialization(chest, (Chest.SpecialChestIdentifier)identifier, flags, fields[2] == "1");
+            return true;
+        }
+
         private static string GenAuthorityKeyFlag(GungeonFlags flag) { return "F:" + flag; }
         private static string GenAuthorityKeyStat(TrackedStats stat) { return "S:" + stat; }
         private static string GenAuthorityKeyMax(TrackedMaximums stat) { return "M:" + stat; }
@@ -718,6 +824,11 @@ namespace EtgMultiplayer
             PatchGenAuth(harmony, AccessTools.Method(stats, "QueryFlowDifferentiator", new Type[] { typeof(string) }), self, "GenAuthOverrideFlowDiff");
             harmony.Patch(AccessTools.Method(typeof(RewardManager), "GenerationSpawnRewardChestAt"),
                 transpiler: new HarmonyMethod(self, "GenerationChestTranspiler"));
+            harmony.Patch(AccessTools.Method(typeof(Dungeonator.DungeonPlaceable), "InstantiateObject", new Type[] {
+                typeof(Dungeonator.RoomHandler), typeof(IntVector2), typeof(int).MakeByRefType(), typeof(int), typeof(bool), typeof(bool) }),
+                transpiler: new HarmonyMethod(self, "GenerationChestVariantTranspiler"));
+            harmony.Patch(AccessTools.Method(typeof(FloorChestPlacer), "ConfigureOnPlacement"),
+                transpiler: new HarmonyMethod(self, "GenerationChestLockTranspiler"));
         }
 
         private void PatchGenAuth(Harmony harmony, MethodInfo target, Type self, string hook)
