@@ -3052,6 +3052,17 @@ namespace EtgMultiplayer
         referenceRoots[worldLoot]=Parse(worldLoot,ReplaceOnce(boxHooks,spawnHook,
             @"private static void PuzzleBoxRewardPostfix(PlayerController __0, PickupObject __result) {}
         "+spawnHook,worldLoot+".box-reward-signature"));
+        // #3894: only the placement-time CurrentRoom comparison needs a downed host reference.
+        const string bossPlacement="Gameplay/Combat/EtgMultiplayerBossSilentIntro.cs";
+        const string triggerStart="MethodInfo triggerSeq = AccessTools.Method(typeof(GenericIntroDoer),";
+        string placementHooks=ReplaceOnce(referenceRoots[bossPlacement].ToFullString(),triggerStart,
+            @"harmony.Patch(AccessTools.Method(typeof(AIActor), ""ConfigureOnPlacement"", new Type[] { typeof(RoomHandler) }),
+                transpiler: new HarmonyMethod(hooks, ""BossPlacementTranspiler""));
+            "+triggerStart,bossPlacement+".placement");
+        const string hostInRoom="private bool IsHostPhysicallyInRoom(";
+        referenceRoots[bossPlacement]=Parse(bossPlacement,ReplaceOnce(placementHooks,hostInRoom,
+            @"private static IEnumerable<CodeInstruction> BossPlacementTranspiler(IEnumerable<CodeInstruction> instructions) { return instructions; }
+        "+hostInRoom,bossPlacement+".placement-signature"));
         ReviewedRoleFiveControls();
         var expected=new Wiring(referenceRoots,Gates);
         SwapProductionFinders(referenceRoots,expected);

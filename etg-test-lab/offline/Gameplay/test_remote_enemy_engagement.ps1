@@ -90,12 +90,14 @@ public class EtgMultiplayerPlugin {
         public string GetRoomName(){return "boss";}
     }
     public class ResourcefulRatBossRoomController {public Transform transform;public RoomHandler room;}
+    static class RatBossRoomWire { public const byte FlagPhaseTwoEntered=16; }
+    void SetHostRatBossRoomFlag(byte flag,bool value,ResourcefulRatBossRoomController room) {}
     static System.Reflection.FieldInfo RatBossRoomField=typeof(ResourcefulRatBossRoomController).GetField("room"),GenericIntroIsRunningField;
     int anchor,lootMoves;
     void RelocateDownedAnchorsTo(Vector2 point){anchor=point.x;}
     void RelocateRatPhaseCollapseLoot(RoomHandler from,RoomHandler to,string reason){lootMoves++;}
     public class SpeculativeRigidbody {
-        public bool enabled=true,activeInHierarchy=true,m_initialized=true;
+        public bool enabled=true,activeInHierarchy=true,m_initialized=true,CollideWithOthers;
         public SpeculativeRigidbody gameObject {get{return this;}}
         public Vector2 GetUnitCenter(object collider){return new Vector2();}
     }
@@ -144,6 +146,9 @@ public class EtgMultiplayerPlugin {
         public void NextFrame(){if(pending!=null && !pending.MoveNext())pending=null;}
         public bool Trigger(PlayerController player){return BossAssemblyIntroPrefix(this) && RemoteSilentBossIntroPrefix(this,player);}
         public void GetComponentsInChildren<T>(bool inactive,List<T> result){}
+        public T[] GetComponentsInChildren<T>(bool inactive) where T:class {
+            return new T[]{aiActor.specRigidbody as T, aiActor as T};
+        }
     }
     public class DragunCracktonMap {
         public bool preGold;
@@ -295,9 +300,11 @@ public class EtgMultiplayerPlugin {
         bool direct=specific is AdvancedDraGunIntroDoer && !noGate && hooks && !stopped;
         if(direct || stopped)BossMusicDragunTwoPostfix(null);
         if(stopped){host.bossMusicPlayback.BeginNativeStop(false);host.bossMusicPlayback.PublishHostStop();}
-        Check(!intro.Trigger(player) && !intro.Trigger(player),"silent trigger must not play native intro");
         var dragon=specific as AdvancedDraGunIntroDoer;
+        var enterer=dragon==null?player:null;
+        Check(!intro.Trigger(enterer) && !intro.Trigger(enterer),"silent trigger must not play native intro");
         if(dragon!=null){
+            boss.IsGone=true;
             boss.gold.preGold=true;dragon.pit=false;
             Check(!BossAssemblyBehaviorPrefix(boss) && !dragon.initialized && callbacks==0 && !boss.IsVulnerable,"old dragun still owns pit before destruction");
         }
@@ -308,6 +315,7 @@ public class EtgMultiplayerPlugin {
         host.localDowned=false;
         Console.WriteLine("{0} {1}: callbacks={2} ends={3} world={4} AI={5} replay={6}",specific.GetType().Name,noGate?"ungated":"released",callbacks,specific.ends,specific.Ready(),after,replay);
         Check(readyAtCallback && callbacks==1 && specific.Ready() && after && boss.IsVulnerable && boss.behaviorSpeculator.enabled,"silent world/AI not ready at callback");
+        if(dragon!=null)Check(!boss.IsGone && boss.specRigidbody.CollideWithOthers,"gold boss must be present and collidable");
         Check(!replay && !intro.Trigger(player),"revival replayed intro");
         string expected=direct?DragunTwoTrack:!hooks?intro.BossMusicEvent:specific is MetalGearRatIntroDoer?RatTrack:
             specific is MegalichIntroDoer?LichPhaseTwoTrack:specific is InfinilichIntroDoer?LichPhaseThreeTrack:intro.BossMusicEvent;
