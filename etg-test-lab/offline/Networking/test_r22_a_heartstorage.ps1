@@ -212,11 +212,15 @@ $cs += @'
         class Transform { public Vector2 position; }
         class HealthPickup : PickupObject { public float healAmount=0.5f,armorAmount; }
         const int CompanionClearDrop = -1678002, PassiveClearDrop = -1678003;
+        const int NpcPersonalKeyDrop=-1678007;
+        class KeyBulletPickup : PickupObject {}
+        bool CreditSharedKeyPickup(int netId, KeyBulletPickup key) { throw new Exception("unexpected personal key credit"); }
+        void CompleteNpcPersonalKey(PickupObject key) { throw new Exception("unexpected personal key receipt"); }
         const int ShovelDrop=-1678004,BottleReturn=-1678005,DispenserReturn=-1678006;
         bool ResolveGeneratedLoot(Peer peer,PickupState request,int source,PickupObject reward,Vector2 position,out PickupState state,out Guid owner,out Action commit){
             throw new Exception("heart routed as generated loot");
         }
-        class OwnerRoomClearDrop { public int operation = 0; }
+        class OwnerRoomClearDrop { public int operation = 0; public PickupObject personalKey; }
         readonly List<OwnerRoomClearDrop> pendingRoomClearDrops = new List<OwnerRoomClearDrop>();
         bool ResolveOwnerRoomClearDrop(Peer peer, int source, PickupObject reward, Vector2 position,
             out PickupState state, out Guid owner) { throw new Exception("heart routed as room reward"); }
