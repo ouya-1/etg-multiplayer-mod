@@ -361,6 +361,8 @@ namespace EtgMultiplayer
             InstallCoinAttractHook(harmony);
             harmony.Patch(AccessTools.DeclaredMethod(typeof(CurrencyPickup), "Update"),
                 transpiler: new HarmonyMethod(hooks, "CoinRoomOccupancyTranspiler"));
+            harmony.Patch(AccessTools.Method(typeof(PlayerController), "AcquirePassiveItemPrefabDirectly"),
+                transpiler: new HarmonyMethod(hooks, "StartingPassiveTranspiler"));
             LogBoth("Reliable shared-equipment hooks applied: " + count + " concrete pickup methods.");
         }
 
@@ -932,11 +934,39 @@ namespace EtgMultiplayer
             return __exception;
         }
 
+        private PickupObject paradoxStartingPassive;
+
+        private static IEnumerable<CodeInstruction> StartingPassiveTranspiler(IEnumerable<CodeInstruction> instructions)
+        {
+            return Transpilers.MethodReplacer(instructions,
+                AccessTools.Method(typeof(PickupObject), "Pickup", new Type[] { typeof(PlayerController) }),
+                AccessTools.Method(typeof(EtgMultiplayerPlugin), "PickupStartingPassive"));
+        }
+
+        // 原版在前厅只抽取被动，首层先标记已发再调用 Pickup。只让这件新副本通过，
+        // 避免收包短暂停顿吞掉唯一一次发放。续局和重连仍由保存的库存决定。
+        private static void PickupStartingPassive(PickupObject item, PlayerController player)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || player.characterIdentity != PlayableCharacters.Eevee
+                || player != GameManager.Instance.PrimaryPlayer || !player.startingPassiveItemIds.Contains(item.PickupObjectId)
+                || plugin.clientRecoveryRequired || plugin.gunSoulWorldRecovering || plugin.CheckpointLocalBlocked)
+            {
+                item.Pickup(player);
+                return;
+            }
+            PickupObject previous = plugin.paradoxStartingPassive;
+            plugin.paradoxStartingPassive = item;
+            try { item.Pickup(player); }
+            finally { plugin.paradoxStartingPassive = previous; }
+        }
+
         public static bool EquipmentPickupPrefix(PickupObject __instance, PlayerController __0)
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.sessionStarted) return true;
             if (ArkController.IsResettingPlayers) return true;
+            if (ReferenceEquals(__instance, plugin.paradoxStartingPassive) && __instance != null) return true;
             try
             {
                 if (plugin.applyingPickupGrant)

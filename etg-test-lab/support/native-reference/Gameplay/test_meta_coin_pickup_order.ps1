@@ -21,11 +21,11 @@ function Members([string]$path, [string]$names) {
         $selected[0].ToString()
     }
 }
-$coin = Members "$economy/EtgMultiplayerCurrency.cs" 'currencyState WorldCoin CoinPhaseGrounded CurrencyPickupPrefix CurrencyPickupPostfix OnNativeMetaPickup ResetCoinPickupLatch CoinPickupLatch'
-$state = Members "$economy/EtgMultiplayerCurrencyState.cs" 'worldCoins coinIdByObject localCollectedMetaCoins metaCoinsCollectedNative coinIncomeProgress coinTerminals coinTerminalStaleRejects rejectedCoinObjects metaCoinErrors'
+$coin = Members "$economy/EtgMultiplayerCurrency.cs" 'currencyState WorldCoin CoinFlight CoinPhaseGrounded CurrencyPickupPrefix CurrencyPickupPostfix OnNativeMetaPickup ResetCoinPickupLatch CoinPickupLatch'
+$state = Members "$economy/EtgMultiplayerCurrencyState.cs" 'worldCoins coinFlights coinIdByObject localCollectedMetaCoins metaCoinsCollectedNative coinIncomeProgress coinTerminals coinTerminalStaleRejects rejectedCoinObjects metaCoinErrors'
 $spawn = Members "$economy/EtgMultiplayerCurrencyWorldView.cs" 'HandleCoinSpawn'
 $terminal = Members "$economy/EtgMultiplayerIncome.cs" 'CoinTerminalState CoinTerminalLedger'
-$equipment,$filter = Members "$src/Gameplay/ItemsAndOther/Loot/EtgMultiplayerPickups.cs" 'EquipmentPickupPrefix FilterEquipmentPickup'
+$starter,$equipment,$filter = Members "$src/Gameplay/ItemsAndOther/Loot/EtgMultiplayerPickups.cs" 'paradoxStartingPassive EquipmentPickupPrefix FilterEquipmentPickup'
 $decision = Members "$src/World/EtgMultiplayerNpcInteraction.cs" 'RecordNpcPickupDecision'
 $collision = Members "$src/World/EtgMultiplayerWorldLoot.cs" 'WorldConsumableCollisionPrefix'
 $filter = $filter.Substring(0,$filter.IndexOf('NPCCellKeyItem jailKey')) + 'throw new NotSupportedException(); }'
@@ -76,6 +76,10 @@ public class EtgMultiplayerPlugin {
     bool ContainsAnnouncedCoin(int id) { return false; }
     bool CanUseLocalNpc(PlayerController player) { return false; }
     NpcPersonalRewardSource NpcPersonalSource(PickupObject pickup) { return null; }
+    bool SharedKeysActive;
+    readonly HashSet<int> retiredPickupObjects = new HashSet<int>();
+    bool IsOrdinarySharedKey(PickupObject pickup) { return false; }
+    void ClaimNpcPersonalKey(KeyBulletPickup key,NpcPersonalRewardSource source) { throw new Exception("coin claimed as key"); }
     void AuthorizeNpcNestedPickup(PickupObject pickup,PlayerController player,ref bool admitted) { throw new Exception(); }
     void FilterAuthorizedNpcPickup(PickupObject pickup,PlayerController player,ref bool handled) {}
     void NpcRewardPickupGate(PickupObject pickup,ref bool blocked) {}
@@ -88,6 +92,7 @@ public class EtgMultiplayerPlugin {
     static bool IsFinite(float value) { return !float.IsInfinity(value) && !float.IsNaN(value); }
     void LogBoth(string text) { if (text.Contains("failed")) throw new Exception(text); }
     $($coin -join "`n")
+    $starter
     $equipment
     $filter
     $decision
