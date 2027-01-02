@@ -110,6 +110,7 @@ namespace EtgMultiplayer
             public uint epoch;
             public int floor;
             public uint heartStorageTransaction;
+            public bool puzzleBoxReward;
         }
 
         private sealed class PendingDrop
@@ -148,6 +149,7 @@ namespace EtgMultiplayer
             private readonly int[] operations = new int[DropReceiptWindowSize];
             private readonly int[] results = new int[DropReceiptWindowSize];
             public int highest;
+            public readonly Dictionary<int, int> winchesterKeyFloors = new Dictionary<int, int>();
 
             public bool TryGet(int operation, out int result)
             {
@@ -650,6 +652,13 @@ namespace EtgMultiplayer
             if (!pendingLocalDrops.Remove(instanceId) || drop.pickup == null || drop.debris == null
                 || !sessionStarted || drop.epoch != sessionEpoch
                 || drop.floor != (IsClient ? myFloor : hostFloorCounter)) return;
+            // Like the client's passive and active rewards, the original gun belongs to
+            // the opener. Removing the pending entry above releases native interaction.
+            if (IsClient && drop.puzzleBoxReward)
+            {
+                LogBoth("PuzzleBox reward grounded instance=" + instanceId + " floor=" + drop.floor);
+                return;
+            }
             try
             {
                 bool npcReward = false;
@@ -663,7 +672,8 @@ namespace EtgMultiplayer
                 if (!IsClient)
                 {
                     if ((state.flags & 1) == 0 && drop.heartStorageTransaction == 0)
-                        RegisterPersonalWorldLoot(drop.pickup, state, IsPersonalBossDrop(drop.pickup, state));
+                        RegisterPersonalWorldLoot(drop.pickup, state,
+                            !drop.puzzleBoxReward && IsPersonalBossDrop(drop.pickup, state));
                     else RegisterOwnedHostPickup(state.pickupId, drop.pickup,
                         IsOrdinarySharedKey(drop.pickup) ? Guid.Empty : participantId);
                     return;
@@ -981,12 +991,21 @@ namespace EtgMultiplayer
                 CurrencyPickup coin = pickup as CurrencyPickup;
                 if (coin != null) ResetCoinPickupLatch(coin);
                 KeyBulletPickup key = pickup as KeyBulletPickup;
-                if (key != null && key.IsRatKey && KeyPickedUpField != null) KeyPickedUpField.SetValue(key, false);
+                if (key != null && KeyPickedUpField != null && (key.IsRatKey
+                    || (IsOrdinarySharedKey(key) && NpcPersonalSource(key) != null))) KeyPickedUpField.SetValue(key, false);
                 return false;
             }
             NpcPersonalRewardSource personalSource = NpcPersonalSource(pickup);
             if (personalSource != null && personalSource.owner == Guid.Empty)
-                return personalSource.player == player && CanUseLocalNpc(player);
+            {
+                bool allowed = personalSource.player == player && CanUseLocalNpc(player);
+                if (!IsOrdinarySharedKey(pickup) || !SharedKeysActive) return allowed;
+                // OnPreCollision latched before Pickup. Leave the key available until committed.
+                if (retiredPickupObjects.Contains(pickup.GetInstanceID())) return false;
+                if (KeyPickedUpField != null) KeyPickedUpField.SetValue(pickup, false);
+                if (allowed) ClaimNpcPersonalKey((KeyBulletPickup)pickup, personalSource);
+                return false;
+            }
             bool npcBlocked = false;
             NpcRewardPickupGate(pickup, ref npcBlocked);
             if (npcBlocked) return false;
@@ -1051,6 +1070,47 @@ namespace EtgMultiplayer
 
         partial void FilterAuthorizedNpcPickup(PickupObject pickup, PlayerController player, ref bool handled);
         partial void AuthorizeNpcNestedPickup(PickupObject pickup, PlayerController player, ref bool admitted);
+
+        private void ClaimNpcPersonalKey(KeyBulletPickup key, NpcPersonalRewardSource source)
+        {
+            if (!IsClient)
+            {
+                if (CreditSharedKeyPickup(pickupGrantAndIdentity.TakePickupNetId(), key))
+                    CompleteNpcPersonalKey(key);
+                return;
+            }
+            if (clientGameplayReadiness != ClientGameplayReadiness.Ready || mySlot == 0 || !HasManualPeer) return;
+            if (source.keyOperation != 0)
+                foreach (OwnerRoomClearDrop pending in pendingRoomClearDrops)
+                    if (pending.operation == source.keyOperation)
+                    {
+                        pending.personalKey = key;
+                        return;
+                    }
+            Vector2 position = key.transform.position;
+            RoomHandler room = position.GetAbsoluteRoom();
+            PickupState request = CapturePickupState(key);
+            if (request == null || room == null) return;
+            if (source.keyOperation == 0)
+            {
+                if (!CanAdmitLocalPickupDrop()) return;
+                source.keyOperation = nextDropId;
+                pickupGrantAndIdentity.CommitPreparedDrop();
+            }
+            if (!PersistClientRecovery()) return;
+            request.extra.Add(NpcPersonalKeyDrop);
+            request.extra.Add(NetworkRoomKey(room.area.basePosition));
+            QueueOwnerLootDrop(request, position, personalKey: key, keyOperation: source.keyOperation);
+        }
+
+        private void CompleteNpcPersonalKey(PickupObject key)
+        {
+            if (KeyPickedUpField != null) KeyPickedUpField.SetValue(key, true);
+            NoteSharedKeyCollected();
+            DestroyGroundPickup(key, "shared-key");
+            PlaySharedGroundKeyPickupChime();
+            if (IsClient) MarkClientRecoveryDirty();
+        }
 
         private void SendPickupClaim(NetPickup entry)
         {
@@ -1970,6 +2030,8 @@ namespace EtgMultiplayer
                 window = new DropReceiptWindow();
                 dropReceiptWindows.Add(connection.participantId, window);
             }
+            int sourceTag = state.flags == 0 && state.extra.Count > 0 && state.extra[0] is int ? (int)state.extra[0] : 0;
+            if (sourceTag == NpcPersonalKeyDrop && BitConverter.ToUInt16(packet, 5) != hostFloorCounter) return;
             int netId;
             bool old = operation <= window.highest - DropReceiptWindowSize;
             bool recorded = window.TryGet(operation, out netId);
@@ -1985,9 +2047,9 @@ namespace EtgMultiplayer
             }
             if (!CanCreateEnemyDummies() && hostCheckpointBarrier == null) return;
             PickupObject template = PickupObjectDatabase.GetById(state.pickupId);
-            int sourceTag = state.flags == 0 && state.extra.Count > 0 && state.extra[0] is int ? (int)state.extra[0] : 0;
             bool clearDrop = state.extra.Count == 1 && (sourceTag == CompanionClearDrop || sourceTag == PassiveClearDrop);
-            bool generated = sourceTag == ShovelDrop || sourceTag == BottleReturn || sourceTag == DispenserReturn;
+            bool generated = sourceTag == ShovelDrop || sourceTag == BottleReturn || sourceTag == DispenserReturn
+                || sourceTag == NpcPersonalKeyDrop;
             bool valid = template != null && EquipmentKind(template) == state.kind
                 && (heartDrop ? template is HealthPickup : clearDrop || generated
                     || ((state.flags & 1) != 0 && (state.kind != 4 || state.extra.Count == 0)))
@@ -2009,7 +2071,14 @@ namespace EtgMultiplayer
                 valid = state != null;
             }
             NetPickup created = null;
-            if (valid && HasHostPickupCapacity())
+            if (valid && sourceTag == NpcPersonalKeyDrop)
+            {
+                // The original is private to the sender. Its drop receipt is the removal ACK.
+                netId = pickupGrantAndIdentity.TakePickupNetId();
+                if (!CreditSharedKeyPickup(netId, (KeyBulletPickup)template)) return;
+                if (commitGenerated != null) commitGenerated();
+            }
+            else if (valid && HasHostPickupCapacity())
             {
                 if (heartDrop)
                 {
@@ -2075,7 +2144,9 @@ namespace EtgMultiplayer
             for (int index = 0; index < pendingRoomClearDrops.Count; index++)
             {
                 if (pendingRoomClearDrops[index].operation != operation) continue;
+                PickupObject key = pendingRoomClearDrops[index].personalKey;
                 pendingRoomClearDrops.RemoveAt(index);
+                if (key != null && BitConverter.ToInt32(packet, 12) > 0) CompleteNpcPersonalKey(key);
                 return;
             }
             PendingDrop pending;

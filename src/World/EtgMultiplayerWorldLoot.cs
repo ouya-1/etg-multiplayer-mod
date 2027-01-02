@@ -486,6 +486,8 @@ namespace EtgMultiplayer
                 postfix: new HarmonyMethod(hooks, "OwnerDigPostfix"));
             harmony.Patch(AccessTools.Method(typeof(EmptyBottleItem), "ThrowContainedItem"),
                 prefix: new HarmonyMethod(hooks, "BottleThrowPrefix"), finalizer: new HarmonyMethod(hooks, "BottleThrowFinalizer"));
+            InstallPatch(harmony, "PuzzleBoxItem.Open", typeof(PuzzleBoxItem), "Open",
+                null, "PuzzleBoxRewardPostfix");
         }
 
         public static bool KeyBulletUpdatePrefix(KeyBulletPickup __instance)
@@ -538,6 +540,7 @@ namespace EtgMultiplayer
         private const int ShovelDrop = -1678004;
         private const int BottleReturn = -1678005;
         private const int DispenserReturn = -1678006;
+        private const int NpcPersonalKeyDrop = -1678007;
 
         private Gun diggingGun;
         private EmptyBottleItem throwingBottle;
@@ -646,7 +649,23 @@ namespace EtgMultiplayer
             if (request.kind != 4 || reward is CurrencyPickup || reward is NPCCellKeyItem
                 || request.extra.Count < 2 || !(request.extra[1] is int)) return true;
             int value = (int)request.extra[1];
-            if (source == ShovelDrop)
+            if (source == NpcPersonalKeyDrop)
+            {
+                if ((position - holder).sqrMagnitude > 9f) return false;
+                if (request.extra.Count != 2 || !IsOrdinarySharedKey(reward)
+                    || request.clip != ((KeyBulletPickup)reward).numberKeyBullets
+                    || value != NetworkRoomKey(room.area.basePosition)) return true;
+                if (room.IsWinchesterArcadeRoom)
+                {
+                    // A new operation cannot redeem the same player's arcade prize again.
+                    Dictionary<int, int> claimed = dropReceiptWindows[owner].winchesterKeyFloors;
+                    int floor;
+                    if (claimed.TryGetValue(value, out floor) && floor == hostFloorCounter) return true;
+                    commit = delegate { claimed[value] = hostFloorCounter; };
+                }
+                else if (!HasNpcPersonalKeySource(room, vitals.equipText)) return false;
+            }
+            else if (source == ShovelDrop)
             {
                 Peer remote;
                 RemoteGunVfxLease lease;
@@ -714,6 +733,7 @@ namespace EtgMultiplayer
         private sealed class OwnerRoomClearDrop
         {
             public int operation;
+            public PickupObject personalKey;
             public byte[] packet;
             public PickupWait retry;
         }
@@ -805,9 +825,10 @@ namespace EtgMultiplayer
             finally { incomingRoomClear = null; }
         }
 
-        private void QueueOwnerLootDrop(PickupState request, Vector2 position, NetworkRoom clear = null)
+        private void QueueOwnerLootDrop(PickupState request, Vector2 position, NetworkRoom clear = null,
+            KeyBulletPickup personalKey = null, int keyOperation = 0)
         {
-            int operation = nextDropId;
+            int operation = personalKey != null ? keyOperation : nextDropId;
             byte[] packet;
             if (clear == null)
             {
@@ -836,8 +857,8 @@ namespace EtgMultiplayer
                 PickupWireBytes.Write(packet, 32, (ushort)clear.origin.x);
                 PickupWireBytes.Write(packet, 34, (ushort)clear.origin.y);
             }
-            pickupGrantAndIdentity.CommitPreparedDrop();
-            OwnerRoomClearDrop drop = new OwnerRoomClearDrop { operation = operation, packet = packet };
+            if (personalKey == null) pickupGrantAndIdentity.CommitPreparedDrop();
+            OwnerRoomClearDrop drop = new OwnerRoomClearDrop { operation = operation, packet = packet, personalKey = personalKey };
             float now = Time.unscaledTime;
             drop.retry.until = now + PickupWaitTtl;
             drop.retry.Retry(now, PickupSpawnRetryLimit);
@@ -1273,6 +1294,28 @@ namespace EtgMultiplayer
         {
             if (deathRewardDepth > 0) deathRewardDepth--;
             return __exception;
+        }
+
+        // Open returns the exact native roll. Gun.DropGun has already registered its shell,
+        // but DoEffect will append the curse only after Open returns.
+        private static void PuzzleBoxRewardPostfix(PlayerController __0, PickupObject __result)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || __result == null
+                || __0 != GameManager.Instance.PrimaryPlayer) return;
+
+            int instanceId = __result.GetInstanceID();
+            LocalDrop drop;
+            if (plugin.pendingLocalDrops.TryGetValue(instanceId, out drop))
+                drop.puzzleBoxReward = true;
+            if (plugin.IsClient)
+            {
+                __result.IgnoredByRat = true;
+                __result.ClearIgnoredByRatFlagOnPickup = true;
+            }
+            plugin.LogBoth("PuzzleBox reward item=" + __result.PickupObjectId + " instance=" + instanceId
+                + " client=" + plugin.IsClient + " pending=" + (drop != null)
+                + " floor=" + (plugin.IsClient ? plugin.myFloor : plugin.hostFloorCounter));
         }
 
         // 通用 loot 入口（`LootEngine.SpawnItem`）产出的币：这条路径不走 `SpawnCurrency`，

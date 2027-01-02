@@ -224,7 +224,7 @@ namespace EtgMultiplayer
             public Color SlotColor(int slot) { return Color.white; }
             public void PrepareIcons() { }
             public void Portrait(TeamSettlementRenderer.IRow value, Rect area) { }
-            public void ItemIcon(int pickupId, Rect area, float scale, Color previous) { }
+            public void ItemIcon(int slot, int pickupId, Rect area, float scale, Color previous) { }
             public void CardDrawn() { }
             public void Report(int count) { Check(count == 1, "one participant"); }
             public void Leave() { throw new InvalidOperationException(); }

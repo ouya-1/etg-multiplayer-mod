@@ -21,8 +21,11 @@ $requests = $environment+'Requests'
 $views = $environment+'ReplayViews'
 $state = $environment+'State'
 $constants = Project 'Networking/EtgMultiplayerProtocol' 'Magic Revision' WireProtocol
-$writer = Project 'Networking/EtgMultiplayerProjectileWire' 'WriteUInt32' ProjectileWire
+$writer = Project 'Networking/EtgMultiplayerProjectileWire' 'FloatBits WriteUInt16 WriteUInt32 WriteSingle' ProjectileWire
 $ledger = Project $state (@(
+    'tableRevisions tableDirections tableFlipPositions tablePendingPushRevisions flipDue tableFlipSentAt tablePushAuthors'
+    'pendingTableFlips pendingTableFlipAttempts pendingTableFlipFirstAt pendingTableFlipRetryAt environmentIndex environmentIndexMissingUntil'
+    'environmentTableIdByInstance environmentFrozenIdByInstance tableList environmentSceneObjects'
     'environmentStates pendingEnvironmentStates environmentKindWarm replayQueue pendingEnvironmentReplayAttempts pendingEnvironmentReplayFirstAt'
     'environmentReplaysGaveUp environmentReplaysGiveUpLogged environmentReplaysDeferred pendingEnvironmentReplays pendingEnvironmentReplayAt'
     'pendingEnvironmentReplayEpoch pendingEnvironmentReplayFloor pendingEnvironmentReplayDeferredAt environmentReplaysStale environmentReplaysPendingMax'
@@ -33,11 +36,16 @@ $members = @(
     Project $environment 'EnvironmentMinor EnvironmentMajor EnvironmentObject EnvironmentTableSpawn EnvironmentChest EnvironmentTrap EnvironmentAlive EnvironmentBroken EnvironmentSpawned EnvironmentOpened EnvironmentTriggered EnvironmentColumn EnvironmentPedestal EnvironmentColumnCracked'
     Project $environment 'EnvironmentSourceState EnvironmentIndexCapacity EnvironmentReplayMaxAttempts EnvironmentTerminalReplayRetrySeconds EnvironmentSnapshotReplayMaxBackoffSeconds EnvironmentReplayAttemptWindowSeconds EnvironmentReplayGiveUpLogCap EnvironmentReplayRetrySeconds'
     Project $requests 'EnvironmentChestFuseLit EnvironmentChestFuseKilled EnvironmentChestFuseExploded EnvironmentChestMimicTransformed IsChestFuseStatus ClientRecoveryEnvironmentHeld DeferEnvironmentReplay ClearPendingEnvironmentReplay EnvironmentReplayEpisodeClear EnvironmentReplayEpisodeExhausted DrainEnvironmentReplays IsReceiptTerminal ConfirmEnvironmentApplied'
+    Project $environment 'FrozenEnvironmentId MsgTableFlip TableFlipPacketSize'
+    Project ($environment+'IdentityIndex') 'IndexEnvironmentObject TableId'
+    Project $views 'BrokenFoldingTable TrySpawnFoldingTable ReadFoldingTableSource PublishFoldingTable SpawnFoldingTableAuthoritative AvailableFoldingId BindFoldingTable'
+    Project $views 'BuildEnvironmentStatePacket PublishEnvironmentState PublishTableFlip HandleTableFlip EnvironmentTableFlipEpisodeClear EnvironmentTableFlipEpisodeStart'
     Project $views 'HandleEnvironmentState TryReplayMajorHitPoints TryReplayBrokenMajor'
     Project 'World/EtgMultiplayerChestCarrySource' 'EnvironmentChestCarried'
     Project 'World/EtgMultiplayerEnvironmentColumns' 'IsColumnTerminalStatus'
 )
 $ports = Project '../etg-test-lab/offline/World/EnvironmentTerminalReplayTests' (@(
+    'RadialSlowInterfaceTrapAction ReceiveRadialSlowVisualTrap'
     'RatTrapdoorWire RatMazeWire RatBossRoomWire CompatCustomChestWire CompatChestReconnectWire NpcBlocknerWire BossRewardChestPacketSize EnvironmentCursePot MaxPeers'
     'HandleRatTrapdoorState HandleRatMazeState HandleRatBossRoomPacket HandleCustomChestVisualState HandleCompatChestReconnectSnapshot HandleNpcBlocknerState HandleSellPitState HandleCursePotState'
     'HandlePressureDoorState HandleFireplaceState HandleKickableState HandleCrestDoorState TryReplayDragunBridge TryReplayChestFuse IsFinite EnvironmentLogThrottled LogBoth ProfileSeconds PerfDeferredWork'
@@ -48,11 +56,13 @@ $fixture = @"
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 namespace EtgMultiplayer {
 class WireProtocol { $($constants -join "`n") }
-class ProjectileWire { $writer }
+class ProjectileWire { $($writer -join "`n") }
 class EnvironmentReplayQueueCore { $($queue -join "`n") }
-class EtgMultiplayerEnvironmentState { $($ledger -join "`n") }
+class EtgMultiplayerEnvironmentState { public uint terminalAudience; $($ledger -join "`n") }
 class Time { public static float unscaledTime; }
 class BraveTime { public static float ScaledTimeSinceStartup; }
 class Mathf { public static float Min(float left,float right) { return Math.Min(left,right); } public static float Clamp(float value,float min,float max) { return Math.Min(max,Math.Max(min,value)); } }
@@ -64,24 +74,31 @@ class TorchWire { public const byte EnvironmentKind=14; public static object Rea
 class DemonFaceWaterWire { public const byte EnvironmentKind=15; public static object Read(byte[] packet) { throw new Exception(); } }
 struct Vector2 {
     public float x,y; public static Vector2 zero;
+    public float sqrMagnitude { get { return x*x+y*y; } }
+    public Vector2 ToIntVector2(VectorConversions conversion) { return this; }
     public Vector2(float left,float top) { x=left; y=top; }
     public static Vector2 operator -(Vector2 left,Vector2 right) { return new Vector2(left.x-right.x,left.y-right.y); }
 }
-class FlippableCover {} class DraGunRoomPlaceable {} class Chest {}
+class DraGunRoomPlaceable {} class Chest {}
 class ShrineChestResult { public byte prefab,lootKind,chestType,identifier; public ushort flags; public float x,y,z; }
-class Component {}
+class Component {
+    static int next;
+    int instance = ++next;
+    public int GetInstanceID() { return instance; }
+    public Vector2 position;
+    public Component transform { get { return this; } }
+}
 class MinorBreakable:Component { public bool goopsOnBreak,canSpawnFairy,IsBroken; public void Break() { throw new Exception(); } }
 class BreakableObject:Component { public void Break() { throw new Exception(); } }
 class MajorBreakable:Component {
-    public bool IsDestroyed; public int damages,breaks; public float HitPoints=100; public Vector2 position;
-    public MajorBreakable transform { get { return this; } }
+    public bool IsDestroyed; public int damages,breaks; public float HitPoints=100;
     public T GetComponent<T>() where T:class { return null; }
     public void ApplyDamage(float delta,Vector2 position,bool explosion,bool ignore,bool source) { damages++; HitPoints-=delta; }
     public void Break(Vector2 direction) { breaks++; IsDestroyed=true; }
 }
-public class EtgMultiplayerPlugin {
+public partial class EtgMultiplayerPlugin {
     const byte ProtocolRevision=WireProtocol.Revision, EnvironmentDragunBridge=7, EnvironmentTruthChestUnsealed=8, EnvironmentSellPit=16;
-    const uint Magic=WireProtocol.Magic; const byte mySlot=1;
+    const uint Magic=WireProtocol.Magic; byte mySlot=1;
     bool IsClient=true, clientRecoveryRequired=true, clientHostResumeRequired, gunSoulWorldRecovering, gunSoulWorldRecoveryReady;
     bool verboseLogs, replayingCoopChestBreak, HasManualPeer=true; int manualPeer=1,myFloor=2; uint sessionEpoch=3;
     Stopwatch profileClock=Stopwatch.StartNew();
@@ -93,8 +110,6 @@ public class EtgMultiplayerPlugin {
     bool TryReplayBossRewardChestBirth(int id) { throw new Exception(); }
     bool TryReplayChestOpen(int id,Vector2 position) { throw new Exception(); }
     bool ReplayRetiredChestCarry(int id,Vector2 position) { throw new Exception(); }
-    bool TrySpawnFoldingTable(EnvironmentState state) { throw new Exception(); }
-    bool ReadFoldingTableSource(EnvironmentState state,int source) { throw new Exception(); }
     bool BossRewardChestSpawning(Chest chest) { return false; }
     ChestEnd CurrentChestEnd(Chest chest,int id) { throw new Exception(); }
     bool TrackChestEnd(Chest chest,ChestEnd end,object source,bool applied) { throw new Exception(); }
@@ -110,7 +125,11 @@ public class EtgMultiplayerPlugin {
         var position=new Vector2(BitConverter.ToSingle(packet,16),BitConverter.ToSingle(packet,20));
         $major
     MajorBreakable major; int finds; List<byte[]> receipts=new List<byte[]>();
-    Component FindEnvironmentObject(int id,byte kind,Vector2 position,byte source,bool indexedOnly=false) { finds++; return major; }
+    Component FindEnvironmentObject(int id,byte kind,Vector2 position,byte source,bool indexedOnly=false) {
+        finds++;
+        Component target;
+        return environmentState.environmentIndex.TryGetValue(id,out target) ? target : major;
+    }
     void SendWorldPacket(byte[] packet,int peer) { receipts.Add(packet); }
     static int failures;
     static void Check(bool ok,string reason) { if (!ok) { Console.WriteLine("FAIL "+reason); failures++; } }
@@ -198,7 +217,8 @@ public class EtgMultiplayerPlugin {
         Receive(1,EnvironmentBroken); Receive(2,EnvironmentBroken);
         Check(receipts.Count==2 && major.breaks==1 && Empty(),"repeat receipt without repeating native");
     }
-    public static void Run() {
+    public static void Run(R1FaultPlan weak) {
+        FoldingTableReplay(weak);
         new EtgMultiplayerPlugin().Held(); new EtgMultiplayerPlugin().Capacity();
         new EtgMultiplayerPlugin().Cross(false); new EtgMultiplayerPlugin().Cross(true); new EtgMultiplayerPlugin().Terminal();
         if (failures>0) throw new Exception("replay failures="+failures);
@@ -207,8 +227,11 @@ public class EtgMultiplayerPlugin {
 }
 }
 "@
-$units = foreach ($file in 'Networking/EnvironmentWire','World/EtgMultiplayerEnvironmentRefactorRules','World/EtgMultiplayerTrapAndFuseRules') {
+$units = foreach ($file in 'Networking/EnvironmentWire','World/EtgMultiplayerEnvironmentRefactorRules','World/EtgMultiplayerTrapAndFuseRules','World/EtgMultiplayerEnvironmentTableReplayCore') {
     [IO.File]::ReadAllText((Join-Path $src "$file.cs")) -replace '(?m)^using System;',''
 }
+$units += [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'FoldingTableReplayTests.cs'))
+$units += [IO.File]::ReadAllText((Join-Path $PSScriptRoot '../Networking/R1FaultEngine.cs')) -replace '(?m)^using .*;', ''
 Add-Type -TypeDefinition ((@($fixture) + $units) -join "`n") -CompilerOptions '/langversion:5','/nowarn:0649,0414'
-[EtgMultiplayer.EtgMultiplayerPlugin]::Run()
+. (Join-Path $PSScriptRoot '../Networking/ProbeNetworkFaults.ps1')
+[EtgMultiplayer.EtgMultiplayerPlugin]::Run((Get-ProbeNetworkFaultPlan -Profile Weak80))

@@ -820,6 +820,9 @@ namespace EtgMultiplayer
             public bool anyDamageObserved;
             public Action<byte[]> confirmSharkImpact;
             internal KillSynergyCollision killSynergy;
+            internal bool bossHit;
+            internal int heldGun, scopedGun;
+            internal byte hitFlags;
 
             public PendingEnemyHit(int index)
             {
@@ -1078,6 +1081,7 @@ namespace EtgMultiplayer
             public Guid participantId;
             public EnemyState enemy;
             public float healthBefore;
+            public float requestedDamage;
             public bool wasDead;
             public bool devolverErasure;
             // R11（计划 14.1/14.2）：这一笔伤害来自**显式因果**（权威端替某个参与者跑的效果），
@@ -1424,6 +1428,7 @@ namespace EtgMultiplayer
                 }
                 state.source = source;
                 state.healthBefore = health.GetCurrentHealth();
+                state.requestedDamage = damage;
                 state.wasDead = health.IsDead;
                 state.devolverErasure = source == "Erasure" && health == devolvingHealth;
                 state.explicitCause = explicitCause;
@@ -1535,6 +1540,18 @@ namespace EtgMultiplayer
                 pending.slot = mySlot;
                 pending.epoch = sessionEpoch;
                 pending.floor = myFloor;
+                // Capture at request time. A weapon switch can precede the final ACK.
+                pending.bossHit = enemy.actor != null && enemy.actor.healthHaver != null && enemy.actor.healthHaver.IsBoss;
+                if (pending.bossHit)
+                {
+                    PlayerController player = GameManager.Instance.PrimaryPlayer;
+                    Gun heldGun = player != null ? player.CurrentGun : null;
+                    pending.heldGun = heldGun != null ? heldGun.PickupObjectId : -1;
+                    Projectile scoped = devolverScope != null ? devolverScope.projectile : null;
+                    Gun scopedGun = scoped != null ? scoped.PossibleSourceGun : null;
+                    pending.scopedGun = scopedGun != null ? scopedGun.PickupObjectId : -1;
+                    pending.hitFlags = packet[6];
+                }
                 pending.retryInterval = 0.15f;
                 pending.nextSend = Time.unscaledTime + 0.15f;
                 pending.expires = Time.unscaledTime + 4f;
@@ -2287,6 +2304,10 @@ namespace EtgMultiplayer
             if (combatHitScope.Ack.sequence != 0)
             {
                 PendingEnemyHit owner = combatHitScope.Ack.owner;
+                if (owner != null && owner.bossHit && BitConverter.ToSingle(data, 12) > 0f && BitConverter.ToSingle(data, 16) <= 0f)
+                    LogBoth("BOSS-HIT-ACK floor=" + owner.floor + " slot=" + owner.slot + " origin=" + owner.origin
+                        + " seq=" + owner.sequence + " enemy=" + BitConverter.ToUInt16(data, 20)
+                        + " flags=" + owner.hitFlags + " heldGun=" + owner.heldGun + " scopedGun=" + owner.scopedGun);
                 if (owner != null && owner.confirmSharkImpact != null) owner.confirmSharkImpact(data);
                 RetireIfCurrent(combatHitScope.Ack);
                 return;
@@ -2583,7 +2604,11 @@ namespace EtgMultiplayer
             if (verboseLogs || killer == null || health.IsBoss)
                 LogBoth("STATS-DEATH floor=" + enemy.floor + " native=" + health.GetInstanceID()
                     + " participant=" + enemy.deathParticipant.ToString("N")
-                    + " totalCredited=" + (killer != null) + " room=" + RoomLedgerKey(health) + " source=" + observation.source);
+                    + " totalCredited=" + (killer != null) + " room=" + RoomLedgerKey(health) + " source=" + observation.source
+                    + (health.IsBoss ? " enemy=" + id + " guid=" + enemy.guid + " slot=" + observation.slot
+                        + " origin=" + observation.hitOrigin + " seq=" + observation.hitSequence
+                        + " requested=" + observation.requestedDamage + " hpBefore=" + observation.healthBefore
+                        + " hpAfter=" + health.GetCurrentHealth() + " max=" + health.GetMaxHealth() : ""));
             // The native body may disappear before the next host sweep.
             RecordEnemyRoomDeath(enemy, health, health.IsBoss);
         }

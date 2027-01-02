@@ -126,6 +126,7 @@ namespace EtgMultiplayer
         {
             if (!pendingRemoteLeave.Pending || leavingSession) return false;
             if (!pendingRemoteLeave.IsCurrent(IsClient, wireSessionId, sessionEpoch, manualPeer, peers)) return false;
+            if (pendingRemoteLeave.RemovalMessage != null && GameManager.HasInstance && GameManager.Instance.IsLoadingLevel) return false;
             if (Time.unscaledTime < pendingRemoteLeave.RetryAt) return false;
             if (!FlushRecoveryWrites(true, true))
             {
@@ -139,16 +140,19 @@ namespace EtgMultiplayer
 
         private bool TickRemoteLeave()
         {
-            if (!TryConsumeRemoteLeave()) return false;
+            string removal = pendingRemoteLeave.RemovalMessage;
+            // 已确认移出后等待恢复日志落盘，期间不能走超时重连。
+            if (!TryConsumeRemoteLeave()) return pendingRemoteLeave.RemovalMessage != null;
             LogBoth("Host requested cooperative leave.");
             if (Foyer.DoMainMenu && networkMenu != null)
             {
-                CloseTeamRoom(MenuText("The host disbanded the team.", "房主已解散队伍。"), false);
+                CloseTeamRoom(removal ?? MenuText("The host disbanded the team.", "房主已解散队伍。"), false);
                 return true;
             }
-            bool clearRunMidGameSave = ShouldClearRunMidGameSave();
+            bool clearRunMidGameSave = removal == null && ShouldClearRunMidGameSave();
             DumpFrameSeries();
             RetireSessionForMainMenu(clearRunMidGameSave, hostInitiated: true);
+            if (removal != null) connectionState.SetLinkError(removal);
             if (GameManager.HasInstance && GameManager.Instance.IsPaused) GameManager.Instance.ForceUnpause();
             // Land on the multiplayer choose view like a self-initiated leave.
             if (GameManager.HasInstance)
@@ -644,6 +648,16 @@ namespace EtgMultiplayer
             if (type == MsgHello)
             {
                 HandleSessionHello(data, from);
+                // A newly admitted UDP participant can own a retired endpoint before its old ACK arrives.
+                if (pendingLobbyRemovals.Count != 0 && peers.ContainsKey(from))
+                {
+                    foreach (KeyValuePair<Guid, PendingLobbyRemoval> pending in pendingLobbyRemovals)
+                    {
+                        if (!pending.Value.handle.Equals(from)) continue;
+                        pendingLobbyRemovals.Remove(pending.Key);
+                        break;
+                    }
+                }
                 if (pendingInboundHandshakeAt.Count != 0
                     && (peers.ContainsKey(from) || HasPendingLobbyRemovalForHandle(from)))
                 {

@@ -643,6 +643,21 @@ namespace EtgMultiplayer
             internal bool IsSteamPeer(PeerHandle handle) { return owner.IsSteamPeerHandle(handle); }
             internal string PeerSteamId(PeerHandle handle) { return owner.SteamIdOfPeer(handle); }
             internal void Send(byte[] packet, PeerHandle handle) { owner.SendTo(packet, handle); }
+            internal void CloseRemovedPeer(PeerHandle handle)
+            {
+                if (!owner.peers.ContainsKey(handle)) owner.CloseHostPeer(handle, "left");
+            }
+            internal bool ExitAfterRemoval(string message)
+            {
+                if (Foyer.DoMainMenu && owner.networkMenu != null)
+                {
+                    owner.CloseTeamRoom(message, false);
+                    return true;
+                }
+                if (!owner.sessionStarted) return false;
+                owner.pendingRemoteLeave.Capture(owner.wireSessionId, owner.sessionEpoch, owner.manualPeer, owner.peers, message);
+                return true;
+            }
             internal void Forget(string id) { owner.ForgetSteamPeerRecord(id); }
             internal Guid ReadId(byte[] packet, int offset) { return ReadParticipantId(packet, offset); }
             internal bool CompletePacket(byte[] packet, int offset, int length) { return IsCompletePacket(packet, offset, length); }

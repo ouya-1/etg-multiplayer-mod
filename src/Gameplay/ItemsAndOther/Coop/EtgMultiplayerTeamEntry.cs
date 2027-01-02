@@ -18,7 +18,7 @@ namespace EtgMultiplayer
             string name = room.NameAt(slot);
             if (string.IsNullOrEmpty(name)) name = Room.Text("LAN Player ", "局域网队员 ") + (slot + 1);
             return new LobbyBoardEntry {
-                Present = true, Name = name, Self = self, Reconnecting = (room.Holds & (1 << slot)) != 0,
+                Present = true, LanSlot = slot, Name = name, Self = self, Reconnecting = (room.Holds & (1 << slot)) != 0,
                 Origin = PeerTransportOrigin.Lan,
             };
         }
@@ -74,7 +74,7 @@ namespace EtgMultiplayer
                 if (string.IsNullOrEmpty(name))
                     name = i == ownSlot ? room.LocalName : i == 0 ? Room.Text("Host", "房主") : Room.Text("Player ", "队员 ") + (i + 1);
                 lan[i] = new LobbyBoardEntry {
-                    Present = (members & (1 << i)) != 0 || i == ownSlot, Name = name,
+                    LanSlot = i, Present = (members & (1 << i)) != 0 || i == ownSlot, Name = name,
                     Self = i == ownSlot, Host = i == 0, Reconnecting = (room.Holds & (1 << i)) != 0
                         || (i == 0 && HostDisconnected(room)),
                     Origin = (room.SteamMask & (1 << i)) != 0 ? PeerTransportOrigin.Steam : PeerTransportOrigin.Lan,

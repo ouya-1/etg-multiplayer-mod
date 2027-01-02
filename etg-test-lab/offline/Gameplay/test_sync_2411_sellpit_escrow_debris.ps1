@@ -30,7 +30,8 @@ using System;
 using System.Collections.Generic;
 using EtgMultiplayer;
 public class SellPit2411 {
-    class OwnerRoomClearDrop { public int operation = 0; }
+    class OwnerRoomClearDrop { public int operation = 0; public PickupObject personalKey = null; }
+    void CompleteNpcPersonalKey(PickupObject key) { throw new Exception("unexpected personal key receipt"); }
     readonly List<OwnerRoomClearDrop> pendingRoomClearDrops = new List<OwnerRoomClearDrop>();
     class Transform {
         public Transform parent;

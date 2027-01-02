@@ -2870,9 +2870,16 @@ namespace EtgMultiplayer
         const string lastRoomHook=@"PatchGenAuth(harmony, AccessTools.Method(stats, ""QueryRoomEncountered"", new Type[] { typeof(PrototypeDungeonRoom) }), self, ""GenAuthOverrideRoomProto"");";
         string chestHooks=ReplaceOnce("using System.Reflection.Emit;"+referenceRoots[generation].ToFullString(), lastRoomHook, lastRoomHook+@"
             harmony.Patch(AccessTools.Method(typeof(RewardManager), ""GenerationSpawnRewardChestAt""),
-                transpiler: new HarmonyMethod(self, ""GenerationChestTranspiler""));", generation+".chest");
+                transpiler: new HarmonyMethod(self, ""GenerationChestTranspiler""));
+            harmony.Patch(AccessTools.Method(typeof(Dungeonator.DungeonPlaceable), ""InstantiateObject"", new Type[] {
+                typeof(Dungeonator.RoomHandler), typeof(IntVector2), typeof(int).MakeByRefType(), typeof(int), typeof(bool), typeof(bool) }),
+                transpiler: new HarmonyMethod(self, ""GenerationChestVariantTranspiler""));
+            harmony.Patch(AccessTools.Method(typeof(FloorChestPlacer), ""ConfigureOnPlacement""),
+                transpiler: new HarmonyMethod(self, ""GenerationChestLockTranspiler""));", generation+".chest");
         referenceRoots[generation]=Parse(generation,ReplaceOnce(chestHooks,"private void InstallGenerationAuthorityHooks(Harmony harmony)",
             @"private static IEnumerable<CodeInstruction> GenerationChestTranspiler(IEnumerable<CodeInstruction> instructions) { return instructions; }
+        private static IEnumerable<CodeInstruction> GenerationChestVariantTranspiler(IEnumerable<CodeInstruction> instructions) { return instructions; }
+        private static IEnumerable<CodeInstruction> GenerationChestLockTranspiler(IEnumerable<CodeInstruction> instructions) { return instructions; }
         private void InstallGenerationAuthorityHooks(Harmony harmony)", generation+".chest-signature"));
         // v0.419.3: reviewed hooks for JK-47 shadow reload fear and floor shrine differentiator sync.
         const string shadowFile="Presentation/EtgMultiplayerShadowPlayer.cs";
@@ -3036,6 +3043,26 @@ namespace EtgMultiplayer
             "public static bool ClientRoomMutationGuard()",
             "public static bool ClientRoomMutationGuard(RoomHandler __instance, MethodBase __originalMethod)",
             roomsSealGuardFile+".clientRoomMutationGuardSignature"));
+        // #3892: Open returns the native pickup before DoEffect applies its bonus curse.
+        const string bottleEnd=@"finalizer: new HarmonyMethod(hooks, ""BottleThrowFinalizer""));";
+        string boxHooks=ReplaceOnce(referenceRoots[worldLoot].ToFullString(),bottleEnd,bottleEnd+@"
+            InstallPatch(harmony, ""PuzzleBoxItem.Open"", typeof(PuzzleBoxItem), ""Open"",
+                null, ""PuzzleBoxRewardPostfix"");",worldLoot+".box-reward");
+        const string spawnHook="public static void WorldLootSpawnPostfix(";
+        referenceRoots[worldLoot]=Parse(worldLoot,ReplaceOnce(boxHooks,spawnHook,
+            @"private static void PuzzleBoxRewardPostfix(PlayerController __0, PickupObject __result) {}
+        "+spawnHook,worldLoot+".box-reward-signature"));
+        // #3894: only the placement-time CurrentRoom comparison needs a downed host reference.
+        const string bossPlacement="Gameplay/Combat/EtgMultiplayerBossSilentIntro.cs";
+        const string triggerStart="MethodInfo triggerSeq = AccessTools.Method(typeof(GenericIntroDoer),";
+        string placementHooks=ReplaceOnce(referenceRoots[bossPlacement].ToFullString(),triggerStart,
+            @"harmony.Patch(AccessTools.Method(typeof(AIActor), ""ConfigureOnPlacement"", new Type[] { typeof(RoomHandler) }),
+                transpiler: new HarmonyMethod(hooks, ""BossPlacementTranspiler""));
+            "+triggerStart,bossPlacement+".placement");
+        const string hostInRoom="private bool IsHostPhysicallyInRoom(";
+        referenceRoots[bossPlacement]=Parse(bossPlacement,ReplaceOnce(placementHooks,hostInRoom,
+            @"private static IEnumerable<CodeInstruction> BossPlacementTranspiler(IEnumerable<CodeInstruction> instructions) { return instructions; }
+        "+hostInRoom,bossPlacement+".placement-signature"));
         ReviewedRoleFiveControls();
         var expected=new Wiring(referenceRoots,Gates);
         SwapProductionFinders(referenceRoots,expected);
@@ -3061,7 +3088,7 @@ namespace EtgMultiplayer
         bool audit=AuditPair(ReviewedReflection,ReviewedUncalled,expected.ReflectionRecords,expected.UncalledRecords,actual.ReflectionRecords,actual.UncalledRecords,true) && FourRoles(actual.Rows);
         foreach(string row in actual.Errors)Console.WriteLine("WIRING-DIAGNOSTIC "+row);
         foreach(string row in actual.HardErrors)Console.WriteLine("WIRING-ERROR "+row);
-        Console.WriteLine("PINNED {0} + reviewed #3281/#3285/#3296-#3309/#3340/#3342/#3459/#3470/#3472/#3479/#3483/#3484/#3487/#3502/#3513/#3526/#3546/#3661 rows={1} anomalies={2}; candidate rows={3}; missing={4} extra={5} orderedMultisetEqual={6}",
+        Console.WriteLine("PINNED {0} + reviewed #3281/#3285/#3296-#3309/#3340/#3342/#3459/#3470/#3472/#3479/#3483/#3484/#3487/#3502/#3513/#3526/#3546/#3661/#3892 rows={1} anomalies={2}; candidate rows={3}; missing={4} extra={5} orderedMultisetEqual={6}",
             commit,expected.Rows.Count,expected.Errors.Count,actual.Rows.Count,missing.Length,extra.Length,same);
         Console.WriteLine("SOURCE INVENTORY reached={0}, expandedPatchCalls={1}, roleRows={2} [prefix/postfix/transpiler/finalizer/ilmanipulator={3}]; unresolvedPhysicalSites={4}, distinctDiagnostics={5}, externalNameOnlySelectors={6}, negativesRejected={7}",
             actual.Reach,actual.Instances,actual.Rows.Count,string.Join("/",actual.RoleCounts.Skip(1)),actual.OpenSites,actual.Errors.Count,actual.ExternalNameOnly,negatives);

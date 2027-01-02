@@ -184,6 +184,7 @@ $members
             public void SetActive(bool active) {}
         }
         class DebrisObject {
+            public bool PreventAbsorption, PreventFallingInPits, ForceUpdateIfDisabled, enabled;
             public PickupObject pickup;
             public bool Static=true; public Action OnGrounded; public GameObject gameObject = new GameObject();
             public T GetComponentInChildren<T>() where T:class { return pickup as T; }
@@ -197,6 +198,8 @@ $members
                 return items.ConvertAll(i => new DebrisObject { pickup=i.pickup });
             }
         }
+        bool SharedKeysActive = true;
+        void ClaimNpcPersonalKey(KeyBulletPickup key,NpcPersonalRewardSource source) { throw new Exception("unexpected personal key"); }
         class NpcPersonalRewardSource { public PlayerController player; public Guid owner; }
         static PlayerController npcPersonalSpawnPlayer;
         static NpcPersonalRewardSource NpcPersonalSource(Chest c) { return null; }

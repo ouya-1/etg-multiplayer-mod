@@ -168,8 +168,6 @@ namespace EtgMultiplayer
                 new System.Collections.Generic.Dictionary<string, RoomLedgerEntry>(StringComparer.Ordinal);
             internal readonly System.Collections.Generic.List<string> remoteRoomOrder = new System.Collections.Generic.List<string>();
             internal long remoteRoomLedgerRevision = -1;
-            internal readonly System.Collections.Generic.HashSet<int> settlementIconMissing = new System.Collections.Generic.HashSet<int>();
-            internal readonly System.Collections.Generic.HashSet<int> settlementIconDiagLogged = new System.Collections.Generic.HashSet<int>();
             internal GameObject settlementIconStage;
             internal Camera settlementIconCamera;
             internal Material settlementIconDisplayMaterial;
@@ -1212,8 +1210,6 @@ namespace EtgMultiplayer
             if (settlementPending || settlementFinalized)
             {
                 SettlementEnsureView();
-                // 在 Update 阶段预热 tk2d 离屏图标，避免 Camera.Render 发生在 OnGUI 的 IMGUI
-                // 批处理中；卡片绘制阶段只读取已经完成的 RenderTexture。
                 PrepareSettlementItemIcons();
             }
             // The native result book owns movement and input once it is open.
@@ -2012,11 +2008,7 @@ namespace EtgMultiplayer
         private long settlementCardsDrawn;
         private string settlementCardReport = "never";
 
-        // 真实道具图标：`PickupObjectDatabase.GetById` 拿到的模板对象上带着原生 sprite
-        // （`sprite.Collection`/`spriteId`），用 `SpriteCollection` 的材质与 UV 画一格。
-        // 取不到就画一个空框——不拿别的东西冒充图标。
-        // 一格图标要画的是**原生 sprite 的那一块**：图集整张画出来是别的东西，所以 UV 从
-        // `tk2dSpriteDefinition.uvs` 里取（0..3 是四角），再用 `DrawTextureWithTexCoords` 裁。
+        // U 面板与结算借用图集。地面和地图悬浮卡的独立离屏纹理由各自的宿主释放。
         private sealed class SettlementIcon
         {
             public Texture texture;
@@ -2027,7 +2019,7 @@ namespace EtgMultiplayer
         }
 
         private readonly System.Collections.Generic.Dictionary<int, SettlementIcon> settlementIcons = new System.Collections.Generic.Dictionary<int, SettlementIcon>();
-        private readonly System.Collections.Generic.Dictionary<int, SettlementIcon> settlementRuntimeWeaponIcons =
+        private readonly System.Collections.Generic.Dictionary<int, SettlementIcon> localWeaponIcons =
             new System.Collections.Generic.Dictionary<int, SettlementIcon>();
 
         private static void DestroySettlementTexture(SettlementIcon icon)
@@ -2040,12 +2032,7 @@ namespace EtgMultiplayer
         private void ClearSettlementIconCache()
         {
             ClearDropInfoIcon();
-            foreach (SettlementIcon icon in settlementIcons.Values) DestroySettlementTexture(icon);
-            foreach (SettlementIcon icon in settlementRuntimeWeaponIcons.Values)
-                if (!settlementIcons.ContainsValue(icon)) DestroySettlementTexture(icon);
-            settlementIcons.Clear();
-            settlementRuntimeWeaponIcons.Clear();
-            scoreboardState.settlementIconMissing.Clear();
+            ClearMinimapTeamEquipmentCache();
             if (scoreboardState.settlementIconStage != null) UnityEngine.Object.Destroy(scoreboardState.settlementIconStage);
             if (scoreboardState.settlementIconCamera != null) UnityEngine.Object.Destroy(scoreboardState.settlementIconCamera.gameObject);
             if (scoreboardState.settlementIconDisplayMaterial != null)
@@ -2053,20 +2040,6 @@ namespace EtgMultiplayer
             scoreboardState.settlementIconStage = null;
             scoreboardState.settlementIconCamera = null;
             scoreboardState.settlementIconDisplayMaterial = null;
-        }
-
-        private SettlementIcon ResolveRuntimeGunIcon(Gun gun)
-        {
-            if (gun == null) return null;
-            try
-            {
-                tk2dBaseSprite sprite = gun.GetSprite();
-                if (sprite == null || sprite.Collection == null) return null;
-                int spriteId = gun.DefaultSpriteID;
-                if (spriteId < 0 || spriteId >= sprite.Collection.spriteDefinitions.Length) return null;
-                return ResolveCollectionIcon(sprite.Collection, spriteId);
-            }
-            catch (Exception) { return null; }
         }
 
         private bool EnsureSettlementIconRenderer()
@@ -2234,193 +2207,128 @@ namespace EtgMultiplayer
             }
         }
 
-        private SettlementIcon ResolveCollectionIconFallback(tk2dSpriteCollectionData collection, int spriteId)
+        private static SettlementIcon EquipmentAtlasIcon(tk2dSpriteCollectionData collection, int spriteId)
         {
             if (collection == null || collection.spriteDefinitions == null || spriteId < 0
                 || spriteId >= collection.spriteDefinitions.Length) return null;
             tk2dSpriteDefinition definition = collection.spriteDefinitions[spriteId];
             if (definition == null || definition.uvs == null || definition.uvs.Length < 4) return null;
-            if (definition.flipped != tk2dSpriteDefinition.FlipMode.None) return null;
             Material material = definition.materialInst != null ? definition.materialInst : definition.material;
-            if (material == null || material.mainTexture == null) return null;
-            SettlementIcon icon = new SettlementIcon();
-            icon.texture = material.mainTexture;
-            Vector3 extents = definition.untrimmedBoundsDataExtents;
-            if (Mathf.Abs(extents.y) > 0.0001f)
-                icon.aspect = Mathf.Abs(extents.x / extents.y);
-            float uMin = 1f, uMax = 0f, vMin = 1f, vMax = 0f;
-            for (int i = 0; i < 4; i++)
+            Texture texture = material != null ? material.mainTexture : null;
+            if (texture == null) return null;
+
+            // tk2d 的四角依次为左下、右下、左上、右上。交换 UV 轴时先反向取 U，
+            // 再把绘制矩形顺时针转回，保留 Tk2d 和 TPackerCW 各自的轴向。
+            Vector2 origin = definition.uvs[0];
+            Vector2 opposite = definition.uvs[3];
+            float du = opposite.x - origin.x;
+            float dv = opposite.y - origin.y;
+            if (du == 0f || dv == 0f) return null;
+            bool swapped = definition.flipped != tk2dSpriteDefinition.FlipMode.None;
+            float aspect = Mathf.Abs(du * texture.width / (dv * texture.height));
+            return new SettlementIcon {
+                texture = texture,
+                uv = swapped ? new Rect(opposite.x, origin.y, -du, dv) : new Rect(origin.x, origin.y, du, dv),
+                rotateClockwise = swapped,
+                aspect = swapped ? 1f / aspect : aspect
+            };
+        }
+
+        private static void DrawEquipmentIcon(Rect cell, SettlementIcon icon)
+        {
+            Rect fit = FitDropInfoIcon(cell, icon);
+            if (!icon.rotateClockwise)
             {
-                uMin = Mathf.Min(uMin, definition.uvs[i].x);
-                uMax = Mathf.Max(uMax, definition.uvs[i].x);
-                vMin = Mathf.Min(vMin, definition.uvs[i].y);
-                vMax = Mathf.Max(vMax, definition.uvs[i].y);
+                GUI.DrawTextureWithTexCoords(fit, icon.texture, icon.uv, true);
+                return;
             }
-            icon.uv = new Rect(uMin, vMin, Mathf.Max(0.0001f, uMax - uMin),
-                Mathf.Max(0.0001f, vMax - vMin));
-            icon.rotateClockwise = false;
-            return icon;
+            Vector2 center = fit.center;
+            Rect rotated = new Rect(center.x - fit.height * 0.5f, center.y - fit.width * 0.5f, fit.height, fit.width);
+            Matrix4x4 previous = GUI.matrix;
+            try
+            {
+                GUIUtility.RotateAroundPivot(90f, center);
+                GUI.DrawTextureWithTexCoords(rotated, icon.texture, icon.uv, true);
+            }
+            finally { GUI.matrix = previous; }
         }
 
         private SettlementIcon ResolveCollectionIcon(tk2dSpriteCollectionData collection, int spriteId)
         {
             SettlementIcon native = RenderNativeSettlementIcon(collection, spriteId);
-            return native != null ? native : ResolveCollectionIconFallback(collection, spriteId);
+            if (native != null) return native;
+            SettlementIcon fallback = EquipmentAtlasIcon(collection, spriteId);
+            return fallback != null && !fallback.rotateClockwise ? fallback : null;
         }
 
+        private static SettlementIcon ResolvePickupIcon(PickupObject source)
+        {
+            Gun gun = source as Gun;
+            tk2dBaseSprite sprite = gun != null ? gun.GetSprite() : source.sprite;
+            if (gun == null) return sprite != null ? EquipmentAtlasIcon(sprite.Collection, sprite.spriteId) : null;
+
+            // Gun.InitializeDefaultFrame 从数据库预制体的精灵初始化实例。模板自身的
+            // DefaultSpriteID 常是尚未初始化的 0，不能用它索引共享图集。
+            SettlementIcon icon = null;
+            if (sprite != null && sprite.spriteId > 0)
+                icon = EquipmentAtlasIcon(sprite.Collection, sprite.spriteId);
+            if (icon == null && !string.IsNullOrEmpty(gun.idleAnimation) && gun.spriteAnimator != null)
+            {
+                string idle = gun.usesDirectionalIdleAnimations ? gun.idleAnimation + "_E" : gun.idleAnimation;
+                tk2dSpriteAnimationClip clip = gun.spriteAnimator.GetClipByName(idle);
+                if (clip != null && clip.frames != null && clip.frames.Length > 0)
+                {
+                    tk2dSpriteAnimationFrame frame = clip.frames[0];
+                    if (frame != null) icon = EquipmentAtlasIcon(frame.spriteCollection, frame.spriteId);
+                }
+            }
+            if (icon == null && sprite != null && gun.DefaultSpriteID > 0)
+                icon = EquipmentAtlasIcon(sprite.Collection, gun.DefaultSpriteID);
+            if (icon != null) return icon;
+
+            EncounterTrackable trackable = gun.encounterTrackable;
+            if (trackable == null || trackable.journalData == null || !AmmonomiconController.HasInstance) return null;
+            string name = trackable.journalData.AmmonomiconSprite;
+            tk2dSpriteCollectionData atlas = AmmonomiconController.Instance.EncounterIconCollection;
+            return atlas != null && !string.IsNullOrEmpty(name)
+                ? EquipmentAtlasIcon(atlas, atlas.GetSpriteIdByName(name, -1)) : null;
+        }
+
+        private SettlementIcon CachedPickupIcon(int id, PickupObject prefab)
+        {
+            SettlementIcon icon;
+            if (!settlementIcons.TryGetValue(id, out icon) || (icon != null && icon.texture == null))
+            {
+                if (prefab == null) prefab = SafeGetPickupPrefab(id);
+                icon = prefab != null ? ResolvePickupIcon(prefab) : null;
+                settlementIcons[id] = icon;
+            }
+            return icon;
+        }
+
+        // 只给本人的格子覆盖实例形态。远端装备串按 pickup id 展示，不能借用别人的
+        // 同号枪，也不能把武器 footer 或 descriptor 采样时的射击、换弹帧当成默认图。
         private void CaptureRuntimeWeaponIcons()
         {
-            ClearSettlementIconCache();
-            try
+            localWeaponIcons.Clear();
+            PlayerController player = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
+            if (player == null || player.inventory == null || player.inventory.AllGuns == null) return;
+            var guns = player.inventory.AllGuns;
+            for (int i = 0; i < guns.Count; i++)
             {
-                GameManager gm = GameManager.Instance;
-                if (gm == null || gm.AllPlayers == null) return;
-                for (int i = 0; i < gm.AllPlayers.Length; i++)
+                Gun gun = guns[i];
+                if (gun == null || gun.PickupObjectId <= 0) continue;
+                int formId = EffectiveGunPickupId(gun);
+                SettlementIcon icon = null;
+                if (formId != gun.PickupObjectId)
+                    icon = CachedPickupIcon(formId, null);
+                if (icon == null && gun.DefaultSpriteID > 0)
                 {
-                    PlayerController player = gm.AllPlayers[i];
-                    if (player == null || player.inventory == null) continue;
-                    for (int j = 0; j < player.inventory.AllGuns.Count; j++)
-                    {
-                        Gun gun = player.inventory.AllGuns[j];
-                        if (gun == null || gun.PickupObjectId <= 0) continue;
-                        SettlementIcon icon = ResolveRuntimeGunIcon(gun);
-                        if (icon != null)
-                        {
-                            SettlementIcon previous;
-                            if (settlementRuntimeWeaponIcons.TryGetValue(gun.PickupObjectId, out previous))
-                                DestroySettlementTexture(previous);
-                            settlementRuntimeWeaponIcons[gun.PickupObjectId] = icon;
-                        }
-                    }
+                    tk2dBaseSprite sprite = gun.GetSprite();
+                    if (sprite != null) icon = EquipmentAtlasIcon(sprite.Collection, gun.DefaultSpriteID);
                 }
-                // 远端没有 PlayerController，但其 weapon footer/descriptor 已经携带了实际图集和
-                // 当前 sprite id。复用远端渲染器使用的同一条资源解析路径，缓存四个槽位的枪图。
-                for (int slot = 0; slot <= MaxPeers; slot++)
-                {
-                    Peer peer = PeerForSlot(slot);
-                    if (peer == null || peer.remoteGunId == NoRemoteGun) continue;
-                    GunVisualResource resource = ResolveGunVisual(peer.remoteGunId);
-                    RemoteWeaponDescriptor descriptor = DescriptorFor(slot);
-                    if (resource == null || resource.collection == null || descriptor == null
-                        || descriptor.collectionHash != CollectionHash(resource.collection))
-                    {
-                        if (descriptor != null)
-                            resource = ResolveGunVisualByHash(descriptor.collectionHash, descriptor.baseSpriteId);
-                    }
-                    if (resource == null || resource.collection == null) continue;
-                    int remoteSpriteId = peer.remoteGunSprite;
-                    if (remoteSpriteId < 0 || remoteSpriteId >= resource.collection.spriteDefinitions.Length)
-                        remoteSpriteId = descriptor != null ? descriptor.baseSpriteId : resource.spriteId;
-                    SettlementIcon icon = ResolveCollectionIcon(resource.collection, remoteSpriteId);
-                    if (icon != null)
-                    {
-                        SettlementIcon previous;
-                        if (settlementRuntimeWeaponIcons.TryGetValue(peer.remoteGunId, out previous))
-                            DestroySettlementTexture(previous);
-                        settlementRuntimeWeaponIcons[peer.remoteGunId] = icon;
-                    }
-                }
-                LogBoth("Settlement runtime weapon icons captured: "
-                    + settlementRuntimeWeaponIcons.Count);
+                if (icon != null) localWeaponIcons[gun.PickupObjectId] = icon;
             }
-            catch (Exception e)
-            {
-                LogBoth("Settlement runtime weapon capture failed: " + e.GetType().Name + " " + e.Message);
-            }
-        }
-
-        private SettlementIcon ResolveLiveGunIcon(int pickupId)
-        {
-            try
-            {
-                GameManager gm = GameManager.Instance;
-                if (gm != null && gm.AllPlayers != null)
-                {
-                    for (int i = 0; i < gm.AllPlayers.Length; i++)
-                    {
-                        PlayerController player = gm.AllPlayers[i];
-                        if (player == null || player.inventory == null) continue;
-                        for (int j = 0; j < player.inventory.AllGuns.Count; j++)
-                        {
-                            Gun gun = player.inventory.AllGuns[j];
-                            if (gun != null && gun.PickupObjectId == pickupId)
-                            {
-                                SettlementIcon live = ResolveRuntimeGunIcon(gun);
-                                if (live != null) return live;
-                            }
-                        }
-                    }
-                }
-                for (int slot = 0; slot <= MaxPeers; slot++)
-                {
-                    Peer peer = PeerForSlot(slot);
-                    if (peer == null || peer.remoteGunId != pickupId) continue;
-                    RemoteWeaponDescriptor descriptor = DescriptorFor(slot);
-                    GunVisualResource resource = ResolveGunVisual((ushort)pickupId);
-                    if (descriptor != null && (resource == null || resource.collection == null
-                        || descriptor.collectionHash != CollectionHash(resource.collection)))
-                        resource = ResolveGunVisualByHash(descriptor.collectionHash, descriptor.baseSpriteId);
-                    if (resource == null || resource.collection == null) continue;
-                    int spriteId = peer.remoteGunSprite;
-                    if (spriteId < 0 || spriteId >= resource.collection.spriteDefinitions.Length)
-                        spriteId = descriptor != null ? descriptor.baseSpriteId : resource.spriteId;
-                    SettlementIcon remote = ResolveCollectionIcon(resource.collection, spriteId);
-                    if (remote != null) return remote;
-                }
-            }
-            catch (Exception) { }
-            return null;
-        }
-
-        private SettlementIcon ResolvePickupIcon(int pickupId)
-        {
-            PickupObject source = PickupObjectDatabase.GetById(pickupId);
-            if (source == null) return null;
-            Gun sourceGun = source as Gun;
-            if (sourceGun != null)
-            {
-                // 卡片里的枪只有 pickup id 时，优先从仍在场的真实 Gun 或远端 descriptor
-                // 找 collection + 当前 sprite；数据库模板只作为最后的静态回退。
-                SettlementIcon live = ResolveLiveGunIcon(pickupId);
-                if (live != null) return live;
-            }
-            tk2dBaseSprite sprite = source.sprite;
-            int spriteId = sprite == null ? -1 : sprite.spriteId;
-            Gun gun = source as Gun;
-            if (gun != null)
-            {
-                // 这与 AmmonomiconPageRenderer.InitializeDeathPageRight 的来源一致；真正的
-                // 网格/UV 由 ResolveCollectionIcon 中的 tk2dClippedSprite 生成。
-                sprite = gun.GetSprite();
-                spriteId = gun.DefaultSpriteID;
-            }
-            if (sprite == null || sprite.Collection == null
-                || sprite.Collection.spriteDefinitions == null || spriteId < 0
-                || spriteId >= sprite.Collection.spriteDefinitions.Length) return null;
-            tk2dSpriteDefinition definition = sprite.Collection.spriteDefinitions[spriteId];
-            if (definition == null || definition.uvs == null || definition.uvs.Length < 4) return null;
-            Material material = definition.materialInst != null ? definition.materialInst : definition.material;
-            if (material == null || material.mainTexture == null) return null;
-            if (!scoreboardState.settlementIconDiagLogged.Contains(pickupId))
-            {
-                scoreboardState.settlementIconDiagLogged.Add(pickupId);
-                System.Text.StringBuilder uvText = new System.Text.StringBuilder();
-                for (int i = 0; i < 4; i++)
-                {
-                    if (i > 0) uvText.Append(";");
-                    uvText.Append(definition.uvs[i].x.ToString("0.0000", System.Globalization.CultureInfo.InvariantCulture))
-                        .Append(",").Append(definition.uvs[i].y.ToString("0.0000", System.Globalization.CultureInfo.InvariantCulture));
-                }
-                LogBoth("Settlement pickup sprite id=" + pickupId + " name=" + source.name
-                    + " gun=" + (gun != null ? 1 : 0) + " spriteId=" + spriteId
-                    + " def=" + definition.name + " flip=" + definition.flipped
-                    + " extract=" + (definition.extractRegion ? 1 : 0)
-                    + " region=" + definition.regionX + "," + definition.regionY + ","
-                    + definition.regionW + "x" + definition.regionH
-                    + " tex=" + material.mainTexture.width + "x" + material.mainTexture.height
-                    + " uvs=" + uvText.ToString());
-            }
-            return ResolveCollectionIcon(sprite.Collection, spriteId);
         }
 
         private void PrepareSettlementItemIcons()
@@ -2430,13 +2338,7 @@ namespace EtgMultiplayer
 
         private void PrepareSettlementItemIcon(int pickupId)
         {
-            SettlementIcon icon;
-            if (settlementRuntimeWeaponIcons.TryGetValue(pickupId, out icon)
-                && icon != null && icon.texture != null) return;
-            if (settlementIcons.ContainsKey(pickupId) || scoreboardState.settlementIconMissing.Contains(pickupId)) return;
-            icon = ResolvePickupIcon(pickupId);
-            settlementIcons[pickupId] = icon;
-            if (icon == null) scoreboardState.settlementIconMissing.Add(pickupId);
+            CachedPickupIcon(pickupId, null);
         }
 
         private float SettlementPanelScale()
@@ -2532,7 +2434,7 @@ namespace EtgMultiplayer
             public Color SlotColor(int slot) { return EtgMultiplayerPlugin.SlotColor(slot); }
             public void PrepareIcons() { game.PrepareSettlementItemIcons(); }
             public void Portrait(TeamSettlementRenderer.IRow row, Rect area) { game.DrawCardPortrait((SettlementViewRow)row, area); }
-            public void ItemIcon(int pickupId, Rect cellRect, float s, Color before) { game.DrawTeamItemIcon(pickupId, cellRect, s, before); }
+            public void ItemIcon(int slot, int pickupId, Rect cellRect, float s, Color before) { game.DrawTeamItemIcon(slot, pickupId, cellRect, s, before); }
             public void CardDrawn() { game.settlementCardsDrawn++; }
             public void Report(int displayIndex)
             {
@@ -2547,33 +2449,17 @@ namespace EtgMultiplayer
             if (view != null) settlementDisplay.DrawTeam(scoreboardState.teamRenderer, new TeamPage(this, view));
         }
 
-        private void DrawTeamItemIcon(int pickupId, Rect cellRect, float s, Color before)
+        private void DrawTeamItemIcon(int slot, int pickupId, Rect cellRect, float s, Color before)
         {
             SettlementIcon icon;
-            if (!settlementRuntimeWeaponIcons.TryGetValue(pickupId, out icon) || icon == null || icon.texture == null)
+            if (slot != LocalTeamEquipmentSlot() || !localWeaponIcons.TryGetValue(pickupId, out icon))
                 settlementIcons.TryGetValue(pickupId, out icon);
-            if (icon != null && icon.texture != null)
-            {
-                Rect innerRect = new Rect(cellRect.x + 2f * s, cellRect.y + 2f * s,
-                    cellRect.width - 4f * s, cellRect.height - 4f * s);
-                float aspect = icon.aspect > 0.01f ? icon.aspect : 1f;
-                if (aspect > 1f)
-                {
-                    float nh = innerRect.height / aspect;
-                    innerRect.y += (innerRect.height - nh) * 0.5f;
-                    innerRect.height = nh;
-                }
-                else if (aspect < 1f)
-                {
-                    float nw = innerRect.width * aspect;
-                    innerRect.x += (innerRect.width - nw) * 0.5f;
-                    innerRect.width = nw;
-                }
-                GUI.color = Color.white;
-                try { GUI.DrawTextureWithTexCoords(innerRect, icon.texture, icon.uv, true); }
-                catch (System.Exception) { }
-                GUI.color = before;
-            }
+            if (icon == null || icon.texture == null) return;
+            Rect innerRect = new Rect(cellRect.x + 2f * s, cellRect.y + 2f * s,
+                cellRect.width - 4f * s, cellRect.height - 4f * s);
+            GUI.color = Color.white;
+            try { DrawEquipmentIcon(innerRect, icon); }
+            finally { GUI.color = before; }
         }
 
         private PlayerRunStats RowStatsOf(SettlementViewRow row)

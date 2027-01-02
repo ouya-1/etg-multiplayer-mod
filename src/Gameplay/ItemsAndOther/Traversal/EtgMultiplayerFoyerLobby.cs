@@ -347,26 +347,62 @@ namespace EtgMultiplayer
             foreach (int slot in lobbyHolds.Keys) lobbyHoldMask |= (byte)(1 << slot);
         }
 
-        private void RemoveLobbyMember(int slot, Guid expectedIdentity)
+        internal struct KickTarget
         {
-            if (!hosting || IsClient || sessionStarted || lobbyStage != 0
-                || slot < 1 || slot > MaxPeers || expectedIdentity == Guid.Empty
-                || !LocalFoyerReady()) return;
-            PeerHandle handle = default(PeerHandle);
-            Peer member = null;
+            internal int Slot;
+            internal Guid Identity, Attempt;
+            internal PeerHandle Handle;
+            internal string Name;
+
+            internal bool Matches(KickTarget other)
+            {
+                return Slot > 0 && Slot == other.Slot && Identity == other.Identity
+                    && Attempt == other.Attempt && Handle.Equals(other.Handle);
+            }
+        }
+
+        // Steam 按平台名单排列，双栈 LAN 卡片追加在末尾。显示行号不是席位。
+        private KickTarget FindKickTarget(int slot, string steamId = null)
+        {
+            if (!hosting || IsClient || leavingSession || (!sessionStarted && (lobbyStage != 0 || lobbyReturning)))
+                return default(KickTarget);
             foreach (KeyValuePair<PeerHandle, Peer> entry in peers)
-                if (entry.Value.assignedSlot == slot) { handle = entry.Key; member = entry.Value; break; }
-            if (member == null || member.participantId != expectedIdentity) return;
+            {
+                Peer peer = entry.Value;
+                if (peer.assignedSlot < 1 || peer.assignedSlot > MaxPeers || !peer.contentVerified
+                    || peer.participantId == Guid.Empty || peer.participantId == participantId
+                    || peer.admissionAttempt == Guid.Empty || peer.lastRx >= EffectivePeerTimeout(peer)) continue;
+                if (steamId == null ? peer.assignedSlot != slot
+                    : steamId.Length == 0 || !IsSteamPeerHandle(entry.Key) || SteamIdOfPeer(entry.Key) != steamId) continue;
+                string name;
+                if (sessionStarted || !lobbyNames.TryGetValue(peer.assignedSlot, out name) || string.IsNullOrEmpty(name))
+                    name = DisplayName(peer.assignedSlot);
+                return new KickTarget { Slot = peer.assignedSlot, Identity = peer.participantId,
+                    Attempt = peer.admissionAttempt, Handle = entry.Key, Name = name };
+            }
+            return default(KickTarget);
+        }
+
+        private void RemoveLobbyMember(KickTarget target)
+        {
+            if (!target.Matches(FindKickTarget(target.Slot))) return;
+            PeerHandle handle = target.Handle;
+            Peer member = peers[handle];
             string steamId = IsSteamPeerHandle(handle) ? SteamIdOfPeer(handle) : "";
-            lobbyRemovedIdentities.Add(member.participantId);
+            lobbyRemovedIdentities.Add(target.Identity);
             if (steamId.Length > 0) lobbyRemovedSteamIds.Add(steamId);
-            NoteLobbyEvent(MenuText("Removed ", "已移出 ") + "P" + (slot + 1));
-            QueueLobbyRemoval(member.participantId, member.admissionAttempt, handle, slot, false);
+            QueueLobbyRemoval(target.Identity, target.Attempt, handle, target.Slot, false);
             RemovePeerAndRetire(handle);
             DropConnection(handle, member, "removed");
-            ReleaseDepartedSeat(member, "lobby-removed");
+            ReleaseDepartedSeat(member, "host-kick");
+            if (reconnectWait.Slot == target.Slot) reconnectWait.Clear(this);
+            rosterAnnouncements.AnnounceOnNextTick();
+            if (sessionStarted) return;
+
+            NoteLobbyEvent(MenuText("Removed ", "已移出 ") + target.Name);
             lobbyMembership.ReconcileMembers(ConnectedLobbyMembers());
             lobbyReadiness.RetainMembers(lobbyMembers);
+            if (SteamHasLobby) SetSteamRoomJoinable(true, "lobby");
             SendLobbyState();
         }
 

@@ -146,6 +146,8 @@ namespace EtgMultiplayer
             new Dictionary<RoomHandler, DrillTransitionContext>();
         private readonly Dictionary<int, DrillTransitionContext> drillClientRooms =
             new Dictionary<int, DrillTransitionContext>();
+        // The dungeon keeps the target even after the coroutine removes it from drillHostRooms.
+        private readonly HashSet<RoomHandler> drillCombatRooms = new HashSet<RoomHandler>();
         private RoomHandler pendingDrillTarget;
         private readonly List<DrillTransitionContext> pendingDrillChests = new List<DrillTransitionContext>();
         private float nextDrillChestRetry;
@@ -224,19 +226,21 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.sessionStarted || __result == null || __result.area == null) return;
+            DrillTransitionContext context = plugin.activeDrillTransition;
             if (plugin.IsClient)
             {
                 if (!plugin.drillReplayCreation.HasValue) return;
                 DrillRoomEvent creation = plugin.drillReplayCreation.Value;
-                if ((creation.Operation == DrillRoomOperation.Duplicate || creation.Operation == DrillRoomOperation.Fallback)
-                    && __result.area.basePosition.x == creation.TargetX && __result.area.basePosition.y == creation.TargetY)
-                    OnDrillRuntimeRoomCreated(__result);
-                return;
+                if (creation.Operation != DrillRoomOperation.Duplicate && creation.Operation != DrillRoomOperation.Fallback)
+                    return;
+                if (__result.area.basePosition.x != creation.TargetX || __result.area.basePosition.y != creation.TargetY)
+                    return;
             }
+            else if (context == null || context.Target != null) return;
 
-            DrillTransitionContext context = plugin.activeDrillTransition;
-            if (context == null || context.Target != null) return;
+            plugin.drillCombatRooms.Add(__result);
             OnDrillRuntimeRoomCreated(__result);
+            if (plugin.IsClient) return;
             context.Target = __result;
             plugin.drillHostRooms[__result] = context;
             plugin.drillRoomStates.Add(context);
@@ -751,6 +755,7 @@ namespace EtgMultiplayer
             pendingDrillRoomEvents.Clear();
             drillHostRooms.Clear();
             drillClientRooms.Clear();
+            drillCombatRooms.Clear();
             pendingDrillTarget = null;
             pendingDrillChests.Clear();
             nextDrillChestRetry = 0f;

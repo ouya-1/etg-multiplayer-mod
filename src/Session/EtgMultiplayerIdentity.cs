@@ -526,7 +526,7 @@ namespace EtgMultiplayer
             if (port.lobbyRemovedIdentities.Contains(identity) || (port.IsSteamPeerHandle(endpoint)
                 && port.lobbyRemovedSteamIds.Contains(port.SteamIdOfPeer(endpoint))))
             {
-                port.QueueLobbyRemoval(identity, attempt, endpoint, 0, true);
+                if (!port.peers.ContainsKey(endpoint)) port.QueueLobbyRemoval(identity, attempt, endpoint, 0, true);
                 return;
             }
             EtgMultiplayerPlugin.Peer connected;

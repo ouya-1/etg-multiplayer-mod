@@ -153,6 +153,7 @@ namespace EtgMultiplayer
             public bool shieldAfterHit;
             public bool IsDead { get { return hp <= 0f; } }
             public float GetCurrentHealth() { return hp; }
+            public float GetMaxHealth() { return 15f; }
             public int GetInstanceID() { return GetHashCode(); }
             partial void ResolveDamage(float damage, bool ignoreInvulnerabilityFrames, bool ignoreDamageCaps, ref bool resolved);
             public void ApplyDamage(float damage, Vector2 direction, string source, CoreDamageTypes types,
@@ -172,11 +173,17 @@ namespace EtgMultiplayer
         class EnemyState
         {
             public AIActor actor;
+            public string guid { get { return actor.EnemyGuid; } }
             public int wireId, floor = Floor;
             public bool deathObserved, roomDeathRecorded;
             public Guid deathParticipant;
         }
-        internal partial class PlayerController { public PlayerStats stats = new PlayerStats(); public List<PassiveItem> passiveItems = new List<PassiveItem>(); }
+        internal partial class PlayerController
+        {
+            public Gun CurrentGun;
+            public PlayerStats stats = new PlayerStats();
+            public List<PassiveItem> passiveItems = new List<PassiveItem>();
+        }
         class GameManager
         {
             public static bool HasInstance = true;

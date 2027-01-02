@@ -47,7 +47,11 @@ namespace EtgMultiplayer
             public string SteamId(PeerHandle handle) { return directory.port.IsSteamPeer(handle) ? directory.port.PeerSteamId(handle) : ""; }
             public byte[] Build(Guid attempt, int slot, bool rejection) { return directory.BuildLobbyRemoval(attempt, slot, rejection); }
             public void Send(byte[] packet, PeerHandle handle) { directory.port.Send(packet, handle); }
-            public void Forget(string id) { directory.port.Forget(id); }
+            public void Forget(string id, PeerHandle handle)
+            {
+                if (id.Length > 0) directory.port.Forget(id);
+                else directory.port.CloseRemovedPeer(handle);
+            }
             public Guid ReadId(byte[] packet, int offset) { return directory.port.ReadId(packet, offset); }
         }
 
@@ -109,10 +113,12 @@ namespace EtgMultiplayer
             ack[4] = port.Kick;
             ack[6] = 1;
             for (int i = 0; i < 3; i++) port.Send(ack, port.ManualPeer);
+            string message = port.Text("You were removed by the room host.", "已被房主移出房间。");
+            if (port.ExitAfterRemoval(message)) return;
             port.ReleaseProtection();
             port.ResetSession();
             port.Teardown("removed-from-lobby");
-            port.LinkError(port.Text("Removed by room host.", "已被房主移出房间。"));
+            port.LinkError(message);
             port.Log("LOBBY_REMOVED terminal; automatic retries stopped.");
             if (GameManager.HasInstance)
             {

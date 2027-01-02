@@ -54,7 +54,7 @@ namespace EtgMultiplayer
             Color SlotColor(int slot);
             void PrepareIcons();
             void Portrait(IRow row, Rect area);
-            void ItemIcon(int pickupId, Rect cellRect, float s, Color before);
+            void ItemIcon(int slot, int pickupId, Rect cellRect, float s, Color before);
             void CardDrawn();
             void Report(int displayIndex);
             void Leave();
@@ -320,7 +320,7 @@ namespace EtgMultiplayer
                 Rect cellRect = SettlementRect(o, s, startX + i * (cellSize + gap), iconY, cellSize, cellSize);
                 UiTheme.Fill(cellRect, UiTheme.Surface);
                 UiTheme.Frame(cellRect, UiTheme.WithAlpha(UiTheme.Border, 0.7f), Mathf.Max(1f, Mathf.Round(s)));
-                view.ItemIcon(pickupId, cellRect, s, before);
+                view.ItemIcon(row.Slot, pickupId, cellRect, s, before);
             }
             if (overflow)
             {
