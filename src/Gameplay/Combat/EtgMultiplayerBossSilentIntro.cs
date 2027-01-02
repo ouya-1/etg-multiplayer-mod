@@ -32,6 +32,8 @@ namespace EtgMultiplayer
         private void InstallBossSilentIntroHooks(Harmony harmony)
         {
             Type hooks = typeof(EtgMultiplayerPlugin);
+            harmony.Patch(AccessTools.Method(typeof(AIActor), "ConfigureOnPlacement", new Type[] { typeof(RoomHandler) }),
+                transpiler: new HarmonyMethod(hooks, "BossPlacementTranspiler"));
             MethodInfo triggerSeq = AccessTools.Method(typeof(GenericIntroDoer), "TriggerSequence",
                 new Type[] { typeof(PlayerController) });
             if (triggerSeq != null)
@@ -95,6 +97,24 @@ namespace EtgMultiplayer
                 }
             }
             return null;
+        }
+
+        private static IEnumerable<CodeInstruction> BossPlacementTranspiler(IEnumerable<CodeInstruction> instructions)
+        {
+            return Transpilers.MethodReplacer(instructions,
+                AccessTools.PropertyGetter(typeof(GameManager), "BestActivePlayer"),
+                AccessTools.Method(typeof(EtgMultiplayerPlugin), "BossPlacementPlayer"));
+        }
+
+        private static PlayerController BossPlacementPlayer(GameManager manager)
+        {
+            // Placement compares CurrentRoom after registering the boss. A null player here
+            // interrupts ConvertToGold before it can destroy the previous Dragun.
+            PlayerController player = manager.BestActivePlayer;
+            EtgMultiplayerPlugin plugin = Instance;
+            if (player == null && plugin != null && plugin.sessionStarted && plugin.hosting && plugin.localDowned)
+                return manager.PrimaryPlayer;
+            return player;
         }
 
         private bool IsHostPhysicallyInRoom(RoomHandler room)
