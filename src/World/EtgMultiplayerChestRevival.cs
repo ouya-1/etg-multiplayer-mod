@@ -113,7 +113,13 @@ namespace EtgMultiplayer
         {
             if (IsNpcPersonalReward(__instance)) return;
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || !plugin.sessionStarted || !plugin.coopChestMode) return;
+            if (plugin == null || !plugin.sessionStarted) return;
+            if (!plugin.IsClient && genDiagOpen && plugin.generationAssemblyOpen && !__instance.IsMirrorChest)
+            {
+                genDiagSeen[GeneratedChestKey(__instance)] = (byte)__instance.ChestIdentifier + ","
+                    + ChestInitializationFlags(__instance) + "," + (HasVisibleLockAnimator(__instance) ? "1" : "0");
+            }
+            if (!plugin.coopChestMode) return;
             AccessTools.Method(typeof(Chest), "BecomeCoopChest").Invoke(__instance, null);
         }
 
