@@ -155,7 +155,7 @@ namespace EtgMultiplayer
                 FieldInfo picked = AccessTools.Field(pickup.GetType(), "m_pickedUp")
                     ?? AccessTools.Field(pickup.GetType(), "m_hasBeenPickedUp");
                 if (picked != null && (bool)picked.GetValue(pickup)) continue;
-                PickupState state = CapturePickupState(pickup);
+                PickupState state = CaptureNpcPersonalGroundState(pickup);
                 if (state != null) saved.ground.Add(new NpcWinchesterChestItem {
                     state = state, position = pickup.transform.position,
                     mimic = pickup.GetComponent<MimicGunMimicModifier>() != null,
@@ -388,6 +388,7 @@ namespace EtgMultiplayer
             }
             debris.PreventFallingInPits = true;
             item.pickup = root.GetComponent<PickupObject>();
+            RestoreNpcPersonalGroundKey(item.pickup, item.state);
             item.pickup.IgnoredByRat = item.ignoredByRat;
             item.pickup.ClearIgnoredByRatFlagOnPickup = item.clearIgnoredByRatOnPickup;
         }

@@ -16,9 +16,11 @@ function Method([string]$source, [string]$name) {
     if ($found.Count -ne 1) { throw "Expected one production method $name, found $($found.Count)" }
     $found[0].Value
 }
-if ([regex]::Matches($pickups, '\bPlaySharedGroundKeyPickupChime\(').Count -ne 2 -or
+$personal = Method $pickups 'CompleteNpcPersonalKey'
+if ([regex]::Matches($personal, '\bPlaySharedGroundKeyPickupChime\(').Count -ne 1 -or
+    [regex]::Matches($pickups.Replace($personal,''), '\bPlaySharedGroundKeyPickupChime\(').Count -ne 2 -or
     [regex]::Matches($keys, '\bPlaySharedGroundKeyPickupChime\(').Count -ne 1) {
-    throw 'Expected one chime helper and only the two ground-pickup call sites.'
+    throw 'Expected one chime on personal confirmation and the two shared ground-pickup sites.'
 }
 $unit = [IO.File]::ReadAllText((Resolve-Source 'EtgMultiplayerPickupOutcomeCapacityGateCore.cs'))
 $identity = [IO.File]::ReadAllText((Resolve-Source 'EtgMultiplayerPickupGrantAndIdentityCore.cs'))
