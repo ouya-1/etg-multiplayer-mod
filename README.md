@@ -4,13 +4,13 @@
 
 ## 最新下载
 
-[v0.421.4 正式发布 · 2027-01-01](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/tag/v0.421.4)。兼容代保持 **`421`**（与 `v0.421.0`～`v0.421.3` 底层互通，建议全员升级；**不与 `v0.420.0` 及更早版本互通**；玩法内包字节 **`255`**；原生网络桥接保持 **ABI 5（`2026120301`）**，与 `0.388.5`～`0.421.3` 相同）。
+[v0.421.5 正式发布 · 2027-01-02](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/tag/v0.421.5)。兼容代保持 **`421`**（与 `v0.421.0`～`v0.421.4` 底层互通，建议全员升级；**不与 `v0.420.0` 及更早版本互通**；玩法内包字节 **`255`**；原生网络桥接保持 **ABI 5（`2026120301`）**，与 `0.388.5`～`0.421.4` 相同）。
 
-- **第一次安装**：下载[整包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.421.4/EtG-Multiplayer-v0.421.4-full-20270101.zip)，退出游戏后解压到含 `EtG.exe` 的目录。整包会覆盖 `doorstop_config.ini`，自定义过请先备份。
-- **已有 BepInEx**：下载[插件升级包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.421.4/EtG-Multiplayer-v0.421.4.zip)。退出游戏，把包里的 `EtgMultiplayerMod.dll` 和整个 `etgm_native/` 目录一并覆盖替换到 `BepInEx/plugins/`（从 `v0.388.4` 或更早版本升级切勿只换 DLL）。
-- **Thunderstore / r2modman**：下载[Thunderstore 标准包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.421.4/ouya_1-EtgMultiplayerMod-0.421.4.zip)（含 `256x256` 正式 Logo 与 `manifest.json`，已优化 `coop` / `co-op` 搜索关键词，支持插件子目录自动加载 Steam 原生桥接，已同步上架 Thunderstore）。
+- **第一次安装**：下载[整包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.421.5/EtG-Multiplayer-v0.421.5-full-20270102.zip)，退出游戏后解压到含 `EtG.exe` 的目录。整包会覆盖 `doorstop_config.ini`，自定义过请先备份。
+- **已有 BepInEx**：下载[插件升级包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.421.5/EtG-Multiplayer-v0.421.5.zip)。退出游戏，把包里的 `EtgMultiplayerMod.dll` 和整个 `etgm_native/` 目录一并覆盖替换到 `BepInEx/plugins/`（从 `v0.388.4` 或更早版本升级切勿只换 DLL）。
+- **Thunderstore / r2modman**：下载[Thunderstore 标准包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.421.5/ouya_1-EtgMultiplayerMod-0.421.5.zip)（含 `256x256` 正式 Logo 与 `manifest.json`，已优化 `coop` / `co-op` 搜索关键词，支持插件子目录自动加载 Steam 原生桥接，已同步上架 Thunderstore）。
 
-[本版大白话说明](docs/current/RELEASE-v0.421.4.md)：修复 2 项联机房间与掉落交互问题——队友公开分享出来的掉落物会补齐当前房间与相邻已开启密室的交互登记恢复正常拾取提示，以及房主替远程队友触发进房事件期间延后并拦截误封门操作。
+[本版大白话说明](docs/current/RELEASE-v0.421.5.md)：合入 10 项实机反馈修复与功能——新增房主在建房页与局内 F9 逐人踢出队友，优化 U 键队友装备面板重绘卡顿并修复远端枪械错图，修复主机倒地后击败黄金枪龙无法清场/传送、队友小地图传入电钻临时战斗房、隐藏房宝箱品质/锁状态不同步、悲伤拼图盒开盒枪械奖励消失、温彻斯特打靶个人箱普通钥匙消失、便携桌子 4 张上限与漏显、客机三叉戟减速圆圈漏画，并补充悲伤拼图盒召怪与 Boss 致死命中追踪日志。
 
 [v0.419.8 大白话说明](docs/current/RELEASE-v0.419.8.md)：精准修复 1 项严重战斗问题——修复队友弹反子弹击中敌人后偶发卡死、不掉血或子弹定在原地的问题（自动把缺失的“本地二号玩家”攻击来源改写为联机队友来源，确保伤害结算、敌人死亡与子弹销毁正常完成）。
 

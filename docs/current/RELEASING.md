@@ -41,6 +41,12 @@
   4. `POST https://thunderstore.io/api/experimental/submission/submit/`：提交 `{"author_name": "ouya_1", "communities": ["enter-the-gungeon"], "community_categories": {"enter-the-gungeon": ["mods", "misc", "ai-generated"]}, "has_nsfw_content": false, "upload_uuid": "<uuid>"}`（注意分类必须写在 `community_categories` 字典内，不要用全局旧字段 `categories`）。
 - **上传后复核**：查询 `GET https://thunderstore.io/api/experimental/package/ouya_1/EtgMultiplayerMod/<Version>/`，确认 `is_active == true` 且主页 `https://thunderstore.io/c/enter-the-gungeon/p/ouya_1/EtgMultiplayerMod/` 正常。
 
+## 2027-01-02 v0.421.5正式发行
+
+- 集中合入 #3888 调查下的 10 项实机反馈功能与修复（PR #3899、#3901–#3909），兼容代保持 **421 / wire255**：新增房主在建房页与局内 F9 逐人踢出队友，优化 U 键队友装备面板图集缓存与远端枪械默认图解析，修复主机倒地后击败黄金枪龙无法清场/传送、队友小地图传入电钻临时战斗房、隐藏房宝箱预制体与锁状态不同步、悲伤拼图盒开盒枪械奖励消失、温彻斯特打靶个人箱普通钥匙消失、便携桌子客机 4 张上限与破坏回放、客机三叉戟减速圆圈首包误丢，并补充悲伤拼图盒召怪与 Boss 致死命中追踪日志。与 `v0.421.0`～`v0.421.4` 底层互通，**不与 `v0.420.0` 及更早版本互通**，tag `v0.421.5` 固定 `df632a3c43a7d051e5e6b1ac0b734ecbf824ca24`。[发布说明（大白话版）](RELEASE-v0.421.5.md)。
+
+- Gitea Release `id=134`、GitHub Release `id=507357121`（脱敏提交 `3c0e839dd`）、Thunderstore `ouya_1-EtgMultiplayerMod-0.421.5`（`is_active=true`；Thunderstore 包内 `CHANGELOG.md` 为 74,218 字符）三平台同步完成。
+
 ## 2027-01-01 v0.421.4正式发行
 
 - 精准修复 2 项联机房间与掉落交互问题（提交 `f7f8a563f`），兼容代保持 **421 / wire255**：在 `EtgMultiplayerCurrencyClaims.ShowPublishedPickup` 补齐 `unassignedInteractableObjects` 与所在房间/相邻已开启密室的交互登记恢复共享掉落物拾取提示；在 `EtgMultiplayerRooms` 中以 `EnterRemoteEntry` / `LeaveRemoteEntry` 包裹 `TickRemoteRoomEvents` 并在 `ClientRoomMutationGuard` 对房主侧 `SealRoom` 委托 `RemoteEntrySealGuard` 延后/拦截非本机进房引发的误封门。与 `v0.421.0`～`v0.421.3` 底层互通，**不与 `v0.420.0` 及更早版本互通**，tag `v0.421.4` 固定 `b24cf6e30c48a0db79b2594fba8feb7b2d168125`。[发布说明（大白话版）](RELEASE-v0.421.4.md)。
