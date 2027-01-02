@@ -4,13 +4,13 @@
 
 ## 最新下载
 
-[v0.421.6 正式发布 · 2027-01-02](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/tag/v0.421.6)。兼容代保持 **`421`**（与 `v0.421.0`～`v0.421.5` 底层互通，建议全员升级；**不与 `v0.420.0` 及更早版本互通**；玩法内包字节 **`255`**；原生网络桥接保持 **ABI 5（`2026120301`）**，与 `0.388.5`～`0.421.5` 相同）。
+[v0.421.7 正式发布 · 2027-01-02](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/tag/v0.421.7)。兼容代保持 **`421`**（与 `v0.421.0`～`v0.421.6` 底层互通，建议全员升级；**不与 `v0.420.0` 及更早版本互通**；玩法内包字节 **`255`**；原生网络桥接保持 **ABI 5（`2026120301`）**，与 `0.388.5`～`0.421.6` 相同）。
 
-- **第一次安装**：下载[整包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.421.6/EtG-Multiplayer-v0.421.6-full-20270102.zip)，退出游戏后解压到含 `EtG.exe` 的目录。整包会覆盖 `doorstop_config.ini`，自定义过请先备份。
-- **已有 BepInEx**：下载[插件升级包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.421.6/EtG-Multiplayer-v0.421.6.zip)。退出游戏，把包里的 `EtgMultiplayerMod.dll` 和整个 `etgm_native/` 目录一并覆盖替换到 `BepInEx/plugins/`（从 `v0.388.4` 或更早版本升级切勿只换 DLL）。
-- **Thunderstore / r2modman**：下载[Thunderstore 标准包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.421.6/ouya_1-EtgMultiplayerMod-0.421.6.zip)（含 `256x256` 正式 Logo 与 `manifest.json`，已优化 `coop` / `co-op` 搜索关键词，支持插件子目录自动加载 Steam 原生桥接，已同步上架 Thunderstore）。
+- **第一次安装**：下载[整包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.421.7/EtG-Multiplayer-v0.421.7-full-20270102.zip)，退出游戏后解压到含 `EtG.exe` 的目录。整包会覆盖 `doorstop_config.ini`，自定义过请先备份。
+- **已有 BepInEx**：下载[插件升级包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.421.7/EtG-Multiplayer-v0.421.7.zip)。退出游戏，把包里的 `EtgMultiplayerMod.dll` 和整个 `etgm_native/` 目录一并覆盖替换到 `BepInEx/plugins/`（从 `v0.388.4` 或更早版本升级切勿只换 DLL）。
+- **Thunderstore / r2modman**：下载[Thunderstore 标准包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.421.7/ouya_1-EtgMultiplayerMod-0.421.7.zip)（含 `256x256` 正式 Logo 与 `manifest.json`，已优化 `coop` / `co-op` 搜索关键词，支持插件子目录自动加载 Steam 原生桥接，已同步上架 Thunderstore）。
 
-[本版大白话说明](docs/current/RELEASE-v0.421.6.md)：联机大厅首页与导航体验改版——打开多人联机默认进入「联机首页」，左侧一步直达「局域网加入 / 房间号」、「快速建房」和「自定义建房」，右侧常驻「继续上一局」专属卡片按当前存档槽自动启用房主继续与队员重连，公开/好友列表改为按需查询，并修正地址加入与建房表单的返回路径与操作提示。
+[本版大白话说明](docs/current/RELEASE-v0.421.7.md)：修复联机加载时「矛盾」随机起始被动偶发漏领——客机在首层切层加载收包短暂停顿超过 2 秒时，联机拾取拦截不再误拦原版唯一一次随机起始被动发放，同时不影响正常地面拾取、其他角色及重连/枪魂/检查点恢复。
 
 [v0.419.8 大白话说明](docs/current/RELEASE-v0.419.8.md)：精准修复 1 项严重战斗问题——修复队友弹反子弹击中敌人后偶发卡死、不掉血或子弹定在原地的问题（自动把缺失的“本地二号玩家”攻击来源改写为联机队友来源，确保伤害结算、敌人死亡与子弹销毁正常完成）。
 

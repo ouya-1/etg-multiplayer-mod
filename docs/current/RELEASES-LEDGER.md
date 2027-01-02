@@ -1,5 +1,11 @@
 # 发布台账（RELEASES）
 
+## 2027-01-02 v0.421.7 正式发行
+
+- 合入 #3912 / PR #3913（`ef61af545` / `7e8c6e16b`），修复联机加载时矛盾随机起始被动漏领：在 `src/Gameplay/ItemsAndOther/Loot/EtgMultiplayerPickups.cs` 对 `PlayerController.AcquirePassiveItemPrefabDirectly` 挂载 `StartingPassiveTranspiler` 改写至 `PickupStartingPassive`，仅在原版发放本机矛盾（`PlayableCharacters.Eevee`）起始被动的调用作用域内以 `paradoxStartingPassive` 放行 `EquipmentPickupPrefix`，避免客机加载收包间隔超过 2 秒时被通用拾取检查拦截吞掉唯一一次发放；正常地面拾取、其他角色以及重连/枪魂/检查点库存恢复路径保持不变。产品 `0.421.7` / `compat=421` / `wire=255`（与 `v0.421.0`～`v0.421.6` 底层互通，建议全员升级；**不与 `v0.420.0` 及更早版本互通**）；tag `v0.421.7` 固定 `4435c524f94ff0a0283bc1aa4531f63fb7eab35f`，[大白话发布说明](RELEASE-v0.421.7.md)。
+- 沿用 ABI 5 / `buildId=2026120301`。全量编译 `.\tools\build_and_run.ps1 -BuildOnly` 0 错误（`EtgMultiplayerMod.dll` = `9,116,160` B，SHA256 `5ECB943058590318EF4D078BA82596820DEB93195AD5F599C610646D1C59E2FF`）；Harmony 静态校验（1,630 补丁点 / 2,728 补丁对 / 19,577 成员引用，0 错 0 警告）；Core 离线门禁 11/11 全通；`Build` 470 项、本地 `Verify` 462 项、上传回读下载 `Verify` 462 项均通过（仅离线验证，实机未验）。
+- Release `id=136` 上传 `EtG-Multiplayer-v0.421.7.zip`（`3,976,034` B，SHA256 `305C3722E72408CCDCCFC5B0879E4570140A8AB79A5B645EC6811BC77E72C411`）、`EtG-Multiplayer-v0.421.7-full-20270102.zip`（`4,571,808` B，SHA256 `8A58AEF9577750C88D3F0CFA4DA9AC9922FBE5CA1027B2FBD91CA64D96100F05`）与 `ouya_1-EtgMultiplayerMod-0.421.7.zip`（`4,022,830` B，SHA256 `70F5C11CE0DB200277247D6430C4CEFCE38C0B14B8E1FCAEAB745B2D7DD0BD97`），下载回读复验三包 SHA256 逐字节一致且双包 `Verify` 462/462 通过，`draft=false`、`prerelease=false`；同步已发布 GitHub Release（`id=507671724`，脱敏提交 `82205cc67`，三包资产 `989953794` / `989953793` / `989953796`，增量同步 Issue #3912 → GitHub #3323）并通过 Thunderstore API 自动上架 `ouya_1-EtgMultiplayerMod-0.421.7`（`is_active=true`）。
+
 ## 2027-01-02 v0.421.6 正式发行
 
 - 合入 #3910 / PR #3911（`b722033d4` / `698f8ad8e`），改版联机大厅首页与导航：在 `EtgMultiplayerMenu.cs`、`EtgMultiplayerLobbyPresentation.cs` 与 `EtgMultiplayerLifecycle.cs` 将默认入口改为 `NetworkMenuView.Choose`（「联机首页」），顶部页签顺排为「联机首页 / 公开房间 / 好友房间」且仅在进入目录时按需查询；左侧提供「局域网加入 / 房间号」、「快速建房」和「自定义建房」，右侧提供「继续上一局」卡片并按当前存档槽记录动态启用「以房主身份继续」/「以队员身份重新加入」（预读完成自动刷新且不抢焦点）；以 `formOrigin` 修正地址加入与自定义建房返回原入口路径并补齐粘贴/回车提示。产品 `0.421.6` / `compat=421` / `wire=255`（与 `v0.421.0`～`v0.421.5` 底层互通，建议全员升级；**不与 `v0.420.0` 及更早版本互通**）；tag `v0.421.6` 固定 `0f134e00a5f13eb56d4262c8fffc7e3a9dce789d`，[大白话发布说明](RELEASE-v0.421.6.md)。

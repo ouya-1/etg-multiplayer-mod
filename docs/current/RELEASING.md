@@ -41,6 +41,12 @@
   4. `POST https://thunderstore.io/api/experimental/submission/submit/`：提交 `{"author_name": "ouya_1", "communities": ["enter-the-gungeon"], "community_categories": {"enter-the-gungeon": ["mods", "misc", "ai-generated"]}, "has_nsfw_content": false, "upload_uuid": "<uuid>"}`（注意分类必须写在 `community_categories` 字典内，不要用全局旧字段 `categories`）。
 - **上传后复核**：查询 `GET https://thunderstore.io/api/experimental/package/ouya_1/EtgMultiplayerMod/<Version>/`，确认 `is_active == true` 且主页 `https://thunderstore.io/c/enter-the-gungeon/p/ouya_1/EtgMultiplayerMod/` 正常。
 
+## 2027-01-02 v0.421.7正式发行
+
+- 合入 #3912 / PR #3913（修复联机加载时矛盾随机起始被动漏领），兼容代保持 **421 / wire255**：仅在原版 `AcquirePassiveItemPrefabDirectly` 发放本机矛盾起始被动的调用内放行 `EquipmentPickupPrefix`，避免客机加载收包短暂停顿超 2 秒时误拦唯一一次发放，正常拾取、其他角色及重连/枪魂/检查点恢复保持不变。与 `v0.421.0`～`v0.421.6` 底层互通，**不与 `v0.420.0` 及更早版本互通**，tag `v0.421.7` 固定 `4435c524f94ff0a0283bc1aa4531f63fb7eab35f`。[发布说明（大白话版）](RELEASE-v0.421.7.md)。
+
+- Gitea Release `id=136`、GitHub Release `id=507671724`（脱敏提交 `82205cc67`，增量同步 Issue #3912 → GitHub #3323）、Thunderstore `ouya_1-EtgMultiplayerMod-0.421.7`（`is_active=true`；Thunderstore 包内 `CHANGELOG.md` 为 74,858 字符）三平台同步完成。
+
 ## 2027-01-02 v0.421.6正式发行
 
 - 合入 #3910 / PR #3911（联机大厅首页与导航改版），兼容代保持 **421 / wire255**：打开多人联机默认进入「联机首页」，顶部页签顺排为「联机首页 / 公开房间 / 好友房间」且按需查询在线目录；左侧一步直达「局域网加入 / 房间号」、「快速建房」和「自定义建房」，右侧常驻「继续上一局」卡片按当前存档槽自动启用房主继续与队员重连，并修正地址加入与自定义建房的返回路径及粘贴提示。与 `v0.421.0`～`v0.421.5` 底层互通，**不与 `v0.420.0` 及更早版本互通**，tag `v0.421.6` 固定 `0f134e00a5f13eb56d4262c8fffc7e3a9dce789d`。[发布说明（大白话版）](RELEASE-v0.421.6.md)。
