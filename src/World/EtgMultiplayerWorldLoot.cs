@@ -307,8 +307,6 @@ namespace EtgMultiplayer
             InstallTrace("---- install begin pid=" + System.Diagnostics.Process.GetCurrentProcess().Id);
             InstallPatch(harmony, "SpawnItem", typeof(LootEngine), "SpawnItem",
                 null, "WorldLootSpawnPostfix");
-            InstallPatch(harmony, "PuzzleBoxItem.Open", typeof(PuzzleBoxItem), "Open",
-                null, "PuzzleBoxRewardPostfix");
             // Enemy shell drops do NOT go through SpawnItem: they come from
             // LootEngine.SpawnCurrency, whose coins are built by
             // SpawnManager.SpawnDebris and returned as void.  Snapshot-diffing
@@ -488,6 +486,8 @@ namespace EtgMultiplayer
                 postfix: new HarmonyMethod(hooks, "OwnerDigPostfix"));
             harmony.Patch(AccessTools.Method(typeof(EmptyBottleItem), "ThrowContainedItem"),
                 prefix: new HarmonyMethod(hooks, "BottleThrowPrefix"), finalizer: new HarmonyMethod(hooks, "BottleThrowFinalizer"));
+            InstallPatch(harmony, "PuzzleBoxItem.Open", typeof(PuzzleBoxItem), "Open",
+                null, "PuzzleBoxRewardPostfix");
         }
 
         public static bool KeyBulletUpdatePrefix(KeyBulletPickup __instance)
@@ -1277,12 +1277,6 @@ namespace EtgMultiplayer
             return __exception;
         }
 
-        // 通用 loot 入口（`LootEngine.SpawnItem`）产出的币：这条路径不走 `SpawnCurrency`，
-        // 也不带死亡深度，装备过滤还会把 `CurrencyPickup` 当成 kind 4 的消耗品丢掉（
-        // docs/r3-closeout-2026-09-14.md 第 8 行）。所以在这里、在装备过滤之前把币交给
-        // `ObserveCurrencyNow`：权威端登记，客户端走宣告（本端自造的币由主机定价）。
-        // 接收端的复制品走 `SpawnManager.SpawnDebris`（`CreateCoinReplica`），不经过这里，
-        // 所以不会把自己的复制品再宣告一遍。
         // Open returns the exact native roll. Gun.DropGun has already registered its shell,
         // but DoEffect will append the curse only after Open returns.
         private static void PuzzleBoxRewardPostfix(PlayerController __0, PickupObject __result)
@@ -1305,6 +1299,12 @@ namespace EtgMultiplayer
                 + " floor=" + (plugin.IsClient ? plugin.myFloor : plugin.hostFloorCounter));
         }
 
+        // 通用 loot 入口（`LootEngine.SpawnItem`）产出的币：这条路径不走 `SpawnCurrency`，
+        // 也不带死亡深度，装备过滤还会把 `CurrencyPickup` 当成 kind 4 的消耗品丢掉（
+        // docs/r3-closeout-2026-09-14.md 第 8 行）。所以在这里、在装备过滤之前把币交给
+        // `ObserveCurrencyNow`：权威端登记，客户端走宣告（本端自造的币由主机定价）。
+        // 接收端的复制品走 `SpawnManager.SpawnDebris`（`CreateCoinReplica`），不经过这里，
+        // 所以不会把自己的复制品再宣告一遍。
         public static void WorldLootSpawnPostfix(GameObject __0, DebrisObject __result)
         {
             try

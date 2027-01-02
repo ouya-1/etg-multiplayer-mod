@@ -11,11 +11,12 @@ $codec=foreach($member in $owner.Members){
 }
 $wire=Get-Content -Raw -LiteralPath (Join-Path $root 'src/Networking/PickupWire.cs')
 $cases=foreach($path in (Join-Path $loot 'EtgMultiplayerPickups.cs'),(Join-Path $loot 'EtgMultiplayerPedestal.cs'),
-    (Join-Path $root 'src/World/EtgMultiplayerWorldLoot.cs'),(Join-Path $root 'src/World/EtgMultiplayerChestMimicPassives.cs')){
+    (Join-Path $root 'src/World/EtgMultiplayerWorldLoot.cs'),(Join-Path $root 'src/World/EtgMultiplayerChestMimicPassives.cs'),
+    (Join-Path $root 'src/Gameplay/ItemsAndOther/Traversal/EtgMultiplayerMasteryHiddenFloorRules.cs')){
     $tree=[Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText($path)).GetRoot()
     $tree.Members[0].Members[0].Members | Where-Object {
         $_.Identifier.ValueText -in 'ObserveLocalDrop','GroundedLocalDrop','LocalDrop','PuzzleBoxRewardPostfix',
-            'ConvertedPedestalMimicGuard','BossPedestalContentsPostfix','RollPersonalRewardState',
+            'ShouldSendClientPuzzleBoxRitualRequest','ConvertedPedestalMimicGuard','BossPedestalContentsPostfix','RollPersonalRewardState',
             'ResolvePersonalRewardState','CreatePedestalPickup','HandlePickupClaim','HostPedestalMimicFlagPostfix' -or
         $_.Declaration.Variables.Identifier.ValueText -in 'personalRewardRolls','personalSlotSeenPickups','RatKeyPedestal','ratRewardPedestals'
     } | ForEach-Object ToString
@@ -187,7 +188,9 @@ public class EtgMultiplayerPlugin {
     void SendWorldPacket(byte[] packet,PeerHandle source){rejects++;}
     void SendPickupOutcomePacket(byte[] packet,Peer peer){replays++;}
     void CommitHostPickup(NetPickup entry,byte slot){
-        Check(entry==published && slot==255,"trap retires without a winner");
+        if(entry.pedestal!=null)Check(entry==published && slot==255,"trap retires without a winner");
+        else Check(slot==1 && !entry.claimed,"only the owner can claim the personal roll once");
+        entry.claimed=true;
         pickupOutcomes.Add(entry.netId,new PickupOutcome());
     }
     enum GungeonFlags { ITEMSPECIFIC_HAS_BEEN_PEDESTAL_MIMICKED }
@@ -248,10 +251,17 @@ public class EtgMultiplayerPlugin {
     void RegisterOwnedHostPickup(int id,PickupObject item,Guid owner){discarded++;}
     static void CheckPuzzleBoxRewards(){
         var primary=GameManager.Instance.PrimaryPlayer;
+        Check(!ShouldSendClientPuzzleBoxRitualRequest(true,true,true,true,false,false,0f,1f,525),"closed box without ritual");
+        Check(ShouldSendClientPuzzleBoxRitualRequest(true,true,true,true,false,true,0f,1f,525),"ritual without opening");
+        foreach(bool ritual in new[]{false,true}){
+            float roll=ritual ? 0.1f : 0.9f;
+            Check(ShouldSendClientPuzzleBoxRitualRequest(true,true,true,true,true,false,roll,0.5f,525)==ritual,
+                "opening does not depend on ritual success");
+        }
         foreach(bool client in new[]{false,true})
         foreach(bool boss in new[]{false,true})
         for(int kind=1;kind<=3;kind++){
-            var game=Instance=new EtgMultiplayerPlugin { IsClient=client,bossRoom=boss,TransportReady=true,
+            var game=Instance=new EtgMultiplayerPlugin { IsClient=client,TransportReady=true,
                 HasManualPeer=true,mySlot=1,followLoadTimer=-1 };
             game.pickupsLocalState=game.pickupGrantAndIdentity=game;
             var inherent=new StatModifier {amount=2};
@@ -265,6 +275,7 @@ public class EtgMultiplayerPlugin {
             game.ObserveLocalDrop(other,otherDebris);
             PuzzleBoxRewardPostfix(primary,null);
             PuzzleBoxRewardPostfix(new PlayerController(),other);
+            Check(!game.pendingLocalDrops[other.GetInstanceID()].puzzleBoxReward,"no roll or different opener");
             PuzzleBoxRewardPostfix(primary,reward);
             Check(reward.IgnoredByRat && reward.ClearIgnoredByRatFlagOnPickup,"protect the fresh roll");
             // Native DoEffect appends this after Open, before landing.
@@ -272,16 +283,33 @@ public class EtgMultiplayerPlugin {
             if(kind==1)((Gun)reward).passiveStatModifiers=modifiers;
             else if(kind==2)((PassiveItem)reward).passiveStatModifiers=modifiers;
             else ((PlayerItem)reward).passiveStatModifiers=modifiers;
-            game.bossRoom=true; // boss clear may run before the shell lands
+            game.bossRoom=boss; // in a boss room, clear before the shell lands
             if(debris.OnGrounded!=null){debris.OnGrounded();debris.OnGrounded();}
             Check(!game.pendingLocalDrops.ContainsKey(reward.GetInstanceID()) && game.destroyed==null
                 && game.sends==0 && game.discarded==0 && AppendedCurse(reward)==1,"native roll released once");
             if(client)Check(game.personalDrops==0,"client never authors another roll");
             else Check(game.personalDrops==1 && !game.registeredBoss && game.personalState.pickupId==kind
                 && game.personalState.bonusCurse==1,"host personal roll after curse, independent of boss clear");
+            var rewardState=game.personalState;
             otherDebris.OnGrounded();
             if(client)Check(game.destroyed==other,"unrelated fresh gun still retired");
-            else Check(game.personalDrops==2 && game.registeredBoss,"ordinary boss loot still classified");
+            else {
+                Check(game.personalDrops==2 && game.registeredBoss==boss,"ordinary drops follow room state");
+                var owner=new PeerHandle();
+                var stranger=new PeerHandle();
+                game.peers.Add(owner,new Peer());
+                game.peers.Add(stranger,new Peer {assignedSlot=2});
+                game.inReach=true;
+                var copy=new NetPickup {netId=17,owner=game.peers[owner].participantId,state=rewardState};
+                game.netPickupsById.Add(copy.netId,copy);
+                var claim=new byte[12];
+                BitConverter.GetBytes(copy.netId).CopyTo(claim,8);
+                game.HandlePickupClaim(claim,stranger);
+                Check(game.rejects==1 && !copy.claimed,"personal copy rejects the wrong owner");
+                game.HandlePickupClaim(claim,owner);
+                game.HandlePickupClaim(claim,owner);
+                Check(copy.claimed && game.pickupOutcomes.Count==1 && game.replays==1,"retry replays the original claim");
+            }
             if(kind!=1)continue;
             ((Gun)reward).HasBeenPickedUp=true;
             var dropped=new DebrisObject();
