@@ -121,7 +121,7 @@ class EnvironmentTerminalReplayTests
     const int EnvironmentPacketSize = 40, EnvironmentFlipDirectionOffset = 26;
     class EnvironmentState
     {
-        public int id;
+        public int id, tableMajorId;
         public byte kind, lastStatus;
         public uint revision;
         public Vector2 position;
@@ -456,7 +456,7 @@ namespace EtgMultiplayer
     }
     internal sealed partial class EnvironmentState
     {
-        public int id, tableSourceWire, snapshotReplayCycles;
+        public int id, tableSourceWire, tableMajorId, snapshotReplayCycles;
         public byte kind, lastStatus, chestCarrySlot;
         public uint revision, chestCarryToken;
         public Vector2 position;
