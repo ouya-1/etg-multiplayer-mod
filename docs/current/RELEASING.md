@@ -41,6 +41,12 @@
   4. `POST https://thunderstore.io/api/experimental/submission/submit/`：提交 `{"author_name": "ouya_1", "communities": ["enter-the-gungeon"], "community_categories": {"enter-the-gungeon": ["mods", "misc", "ai-generated"]}, "has_nsfw_content": false, "upload_uuid": "<uuid>"}`（注意分类必须写在 `community_categories` 字典内，不要用全局旧字段 `categories`）。
 - **上传后复核**：查询 `GET https://thunderstore.io/api/experimental/package/ouya_1/EtgMultiplayerMod/<Version>/`，确认 `is_active == true` 且主页 `https://thunderstore.io/c/enter-the-gungeon/p/ouya_1/EtgMultiplayerMod/` 正常。
 
+## 2027-01-02 v0.421.6正式发行
+
+- 合入 #3910 / PR #3911（联机大厅首页与导航改版），兼容代保持 **421 / wire255**：打开多人联机默认进入「联机首页」，顶部页签顺排为「联机首页 / 公开房间 / 好友房间」且按需查询在线目录；左侧一步直达「局域网加入 / 房间号」、「快速建房」和「自定义建房」，右侧常驻「继续上一局」卡片按当前存档槽自动启用房主继续与队员重连，并修正地址加入与自定义建房的返回路径及粘贴提示。与 `v0.421.0`～`v0.421.5` 底层互通，**不与 `v0.420.0` 及更早版本互通**，tag `v0.421.6` 固定 `0f134e00a5f13eb56d4262c8fffc7e3a9dce789d`。[发布说明（大白话版）](RELEASE-v0.421.6.md)。
+
+- Gitea Release `id=135`、GitHub Release `id=507446643`（脱敏提交 `1e012ff1a`，增量同步 Issue #3910 → GitHub #3322）、Thunderstore `ouya_1-EtgMultiplayerMod-0.421.6`（`is_active=true`；Thunderstore 包内 `CHANGELOG.md` 为 74,655 字符）三平台同步完成。
+
 ## 2027-01-02 v0.421.5正式发行
 
 - 集中合入 #3888 调查下的 10 项实机反馈功能与修复（PR #3899、#3901–#3909），兼容代保持 **421 / wire255**：新增房主在建房页与局内 F9 逐人踢出队友，优化 U 键队友装备面板图集缓存与远端枪械默认图解析，修复主机倒地后击败黄金枪龙无法清场/传送、队友小地图传入电钻临时战斗房、隐藏房宝箱预制体与锁状态不同步、悲伤拼图盒开盒枪械奖励消失、温彻斯特打靶个人箱普通钥匙消失、便携桌子客机 4 张上限与破坏回放、客机三叉戟减速圆圈首包误丢，并补充悲伤拼图盒召怪与 Boss 致死命中追踪日志。与 `v0.421.0`～`v0.421.4` 底层互通，**不与 `v0.420.0` 及更早版本互通**，tag `v0.421.5` 固定 `df632a3c43a7d051e5e6b1ac0b734ecbf824ca24`。[发布说明（大白话版）](RELEASE-v0.421.5.md)。
