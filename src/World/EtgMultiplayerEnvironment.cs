@@ -176,6 +176,7 @@ namespace EtgMultiplayer
             public float hitPoints;
             public Vector2? majorBreakDirection;
             public int tableSourceWire;
+            public int tableMajorId;
             public FlippableCover tablePrefab;
             public uint moduleShotHash;
             public float? flamePipeEndsAt;
