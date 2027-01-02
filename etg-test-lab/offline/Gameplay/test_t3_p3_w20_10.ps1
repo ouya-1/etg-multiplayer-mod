@@ -23,6 +23,7 @@ function Node([string]$rel, [string]$owner, [string]$name, [string]$parameterTyp
             if ($m -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax]) {
                 if (@($m.Declaration.Variables | ForEach-Object { $_.Identifier.ValueText }) -ccontains $name) { $m }
             } elseif ($m.Identifier.ValueText -ceq $name) {
+                if ($m -is [Microsoft.CodeAnalysis.CSharp.Syntax.PropertyDeclarationSyntax] -and $m.ExplicitInterfaceSpecifier) { continue }
                 if ($parameterTypes) {
                     if ($m -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -or $m.ExplicitInterfaceSpecifier) { continue }
                     $signature = ($m.ParameterList.Parameters | ForEach-Object { $_.Type.ToString() }) -join ','
@@ -207,7 +208,7 @@ namespace EtgMultiplayer {
  }
  $((Tree $envState).DescendantNodes().Where({ $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'EnvironmentReplayQueueCore' })[0].ToString())
  internal sealed class EtgMultiplayerEnvironmentState {
- $(Pick $envState 'resolvingEnvironmentTrap replayQueue pendingHostEnvironmentRequests pendingHostEnvironmentCount pendingHostEnvironmentCursor environmentRequestsDeferred environmentRequestDuplicates environmentAcksSent environmentQueueRejects environmentTerminalAtAdmission environmentRequestsStale' EtgMultiplayerEnvironmentState)
+ $(Pick $envState 'chestIdAliases resolvingEnvironmentTrap replayQueue pendingHostEnvironmentRequests pendingHostEnvironmentCount pendingHostEnvironmentCursor environmentRequestsDeferred environmentRequestDuplicates environmentAcksSent environmentQueueRejects environmentTerminalAtAdmission environmentRequestsStale' EtgMultiplayerEnvironmentState)
  $(Pick $envState 'pendingEnvironmentReplayAttempts pendingEnvironmentReplayFirstAt' EtgMultiplayerEnvironmentState)
  internal void ForgetTerminalPeer(EtgMultiplayerPlugin.Peer peer) {}
  }
