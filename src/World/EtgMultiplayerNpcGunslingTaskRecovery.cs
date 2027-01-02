@@ -277,7 +277,7 @@ namespace EtgMultiplayer
                     rewardSteps = task.rewardSteps };
                 if (task.ground != null && IsNpcPersonalReward(task.ground))
                 {
-                    snapshot.groundState = CapturePickupState(task.ground);
+                    snapshot.groundState = CaptureNpcPersonalGroundState(task.ground);
                     snapshot.groundPosition = task.ground.transform.position;
                 }
                 else if (task.groundDeliveryState == DeferredRewardDeliveryState.Pending)
@@ -591,6 +591,7 @@ namespace EtgMultiplayer
                 if (!restore.completed) restore.created.Add(debris.gameObject);
                 task.ground = debris.GetComponent<PickupObject>();
                 ApplyPickupState(task.ground, task.groundState, false);
+                RestoreNpcPersonalGroundKey(task.ground, task.groundState);
                 task.groundDeliveryState = DeferredRewardDeliveryState.Spawned;
                 DeferredRewardEntry existing = FindNpcGunslingPendingEntry(task);
                 if (existing != null) npcGunslingTaskRecoveryTail.npcGunslingRewardLedger.MarkSpawned(existing);

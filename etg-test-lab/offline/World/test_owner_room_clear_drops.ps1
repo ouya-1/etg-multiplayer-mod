@@ -34,7 +34,11 @@ public class RoomHandler {
     public enum ActiveEnemyType { All }
     internal List<AIActor> enemies = new List<AIActor>();
     internal List<AIActor> GetActiveEnemies(ActiveEnemyType type) { return enemies; }
-    public bool closed;
+    public bool closed, IsWinchesterArcadeRoom;
+    public int distanceFromEntrance;
+    public List<RoomHandler> connectedRooms = new List<RoomHandler>();
+    public PrototypeDungeonRoom.RoomCategory PrototypeRoomCategory;
+    public PrototypeDungeonRoom.RoomBossSubCategory PrototypeRoomBossSubcategory;
     public IntVector2 basePosition;
     public RoomHandler area { get { return this; } }
     internal static List<IPlayerInteractable> unassignedInteractableObjects = new List<IPlayerInteractable>();
@@ -48,7 +52,13 @@ public struct Vector2 {
     public static Vector2 zero { get { return new Vector2(); } }
     internal RoomHandler GetAbsoluteRoom() { return GameManager.Instance.Dungeon.data.RoomAt(x); }
 }
+public class PrototypeDungeonRoom {
+    public enum RoomCategory { NORMAL, BOSS }
+    public enum RoomBossSubCategory { NONE, FLOOR_BOSS }
+}
+class TalkDoerLite { internal string name; internal RoomHandler ParentRoom; }
 class DungeonData {
+    public RoomHandler Entrance { get { return first; } }
     public RoomHandler first = new RoomHandler(), next = new RoomHandler { basePosition = new IntVector2 { x=20 } };
     public RoomHandler RoomAt(float horizontal) { return horizontal < 20 ? first : next; }
     public bool CheckInBoundsAndValid(int horizontal,int vertical) { return horizontal > 0 && vertical > 0; }
@@ -99,6 +109,7 @@ class RewardPedestal {
 class RainbowLootGroup {}
 interface IPlayerInteractable {}
 public class DebrisObject {
+    public bool PreventAbsorption, PreventFallingInPits, ForceUpdateIfDisabled, enabled;
     public bool IsPickupObject=true;
     public Transform transform { get { return gameObject.pickup.transform; } }
     public T GetComponent<T>() where T:class { return gameObject.GetComponent<T>(); }
@@ -235,9 +246,10 @@ $source += Get-T3Members WorldLoot 'WorldLootSpawnPostfix OwnerRoomClear recentO
     CaptureDogRoomClear RunDogRoomClear EnvironmentRoomClearDrop incomingRoomClear HandleRoomClearDrop
     OwnerRoomClearDrop pendingRoomClearDrops SpawnOwnerRoomClearDrop RetryOwnerRoomClearDrops ResolveOwnerRoomClearDrop
     MatchesRoomClearReward IsNetworkGroundPickup WorldConsumableCollisionPrefix'
-$source += Get-T3Members WorldLoot 'ShovelDrop BottleReturn DispenserReturn diggingGun throwingBottle dispenserBottles DigBudget digBudgets
+$source += Get-T3Members WorldLoot 'ShovelDrop BottleReturn DispenserReturn NpcPersonalKeyDrop diggingGun throwingBottle dispenserBottles DigBudget digBudgets
     OwnerDigPostfix ObserveDig BottleThrowPrefix BottleThrowFinalizer RegisterGeneratedLoot ResolveGeneratedLoot QueueOwnerLootDrop'
-$source += Get-T3Members SharedKeys DispenserBottlePostfix
+$source += Get-T3Members NpcPersonalRewards 'CaptureNpcPersonalGroundState RestoreNpcPersonalGroundKey HasNpcPersonalKeySource'
+$source += Get-T3Members SharedKeys 'SharedKeySnapshot DispenserBottlePostfix'
 $source += Get-T3Members Rooms 'NetworkRoom NetworkRoomKey observedPlayerRooms networkRooms remoteEntryDoorRevisions RoomCombatPending TimedWavePending notifyingRoomClear'
 $source += Get-T3Members Environment 'MsgEnvironmentState EnvironmentPacketSize'
 $entry = Get-T3Member EnvironmentRequests HandleEnvironmentRequest
@@ -253,7 +265,7 @@ $source += Get-T3Members Pickups 'MsgPickupDrop MsgPickupDropAck MsgPickupSpawn 
     completedPickupGrants retiredPickupObjects pickupGrantAndIdentity nextDropId spawningSharedPickup applyingPickupGrant
     CanAdmitLocalPickupDrop PickupWireBytes BuildPickupMessage ReadPickupMessage IsCompletePickupStatePacket BuildPickupControl
     HandlePickupDrop SendPickupDropReceipt HandlePickupDropAck HandlePickupSpawn DrainPendingPickupSpawns CreateOwnedSharedPickup
-    TrackPickup EquipmentPickupPrefix FilterEquipmentPickup SendPickupClaim HandlePickupClaim HandlePickupReject CommitHostPickup'
+    TrackPickup EquipmentPickupPrefix FilterEquipmentPickup ClaimNpcPersonalKey CompleteNpcPersonalKey SendPickupClaim HandlePickupClaim HandlePickupReject CommitHostPickup'
 $source += Get-T3Members PickupState 'MaxPickupStateBytes PickupStateMinimum PickupState EquipmentKind WasPlayerEquipment EquipmentModifiers AppendedCurse CapturePickupState
     CapturePickupStateCore PickupStateEncodedSize TryMetronomeLayout TryMetronomeGun EncodePickupStateCore DecodePickupStateCore'
 $source += Get-T3Members SharedKeys 'IsOrdinarySharedKey OrdinarySharedKey CreditSharedKeyPickup NoteSharedKeyCollected'
@@ -302,7 +314,10 @@ $source += @'
     object hostCheckpointBarrier, clientLoadingFloor;
     enum ClientGameplayReadiness { Ready, Waiting }
     ClientGameplayReadiness clientGameplayReadiness;
-    class NpcPersonalRewardSource { public Guid owner; public PlayerController player; }
+    class NpcPersonalRewardSource { public Guid owner; public PlayerController player; public int keyOperation; }
+    static readonly Dictionary<PickupObject,NpcPersonalRewardSource> personalSources = new Dictionary<PickupObject,NpcPersonalRewardSource>();
+    bool recoveryWritable=true;
+    bool PersistClientRecovery() { recoveryWrites++; return recoveryWritable; }
     bool ready=true;
     string held="300";
     int sends, publications, credits, nativePickups;
@@ -341,7 +356,10 @@ $source += @'
     void SendPickupRetract(int net,int operation) { throw new Exception("retract"); }
     int recoveryWrites;
     void MarkClientRecoveryDirty() { recoveryWrites++; }
-    void DestroyGroundPickup(PickupObject item,string reason,DebrisObject debris=null) { item.gameObject.SetActive(false); }
+    void DestroyGroundPickup(PickupObject item,string reason,DebrisObject debris=null) {
+        retiredPickupObjects.Add(item.GetInstanceID());
+        item.gameObject.SetActive(false);
+    }
     void AlignSharedPickup(NetPickup entry) {}
     bool IsSecretRoom(RoomHandler room) { return false; }
     void RecordClientSecretRoomSpawn(Vector2 position,int id) {}
@@ -357,7 +375,11 @@ $source += @'
     NetPickup CreatePedestalPickup(int id,PickupState state,Vector2 position,Guid owner,byte variant,object pedestal) { throw new Exception(); }
     bool ContainsAnnouncedCoin(int id) { return false; }
     static bool IsOpenedSecretRoom(RoomHandler room) { return false; }
-    static NpcPersonalRewardSource NpcPersonalSource(PickupObject item) { return null; }
+    static NpcPersonalRewardSource NpcPersonalSource(PickupObject item) {
+        NpcPersonalRewardSource source;
+        personalSources.TryGetValue(item, out source);
+        return source;
+    }
     bool CanUseLocalNpc(PlayerController player) { return player == GameManager.Instance.PrimaryPlayer && !player.IsDead; }
     void NpcRewardPickupGate(PickupObject item,ref bool blocked) {}
     void FilterAuthorizedNpcPickup(PickupObject item,PlayerController player,ref bool handled) {}
@@ -582,6 +604,7 @@ $source += @'
         TestBottlePickups();
         TestKeyBottles();
         TestGeneratedLoot();
+        TestPersonalKeys();
         TestGrappleKeyShop();
     }
 }

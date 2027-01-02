@@ -8,6 +8,7 @@ namespace EtgMultiplayer
 {
     static class StaticReferenceManager
     {
+        internal static readonly List<TalkDoerLite> AllNpcs = new List<TalkDoerLite>();
         public static List<DebrisObject> AllDebris = new List<DebrisObject>();
     }
 
