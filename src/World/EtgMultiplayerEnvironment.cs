@@ -1237,6 +1237,7 @@ namespace EtgMultiplayer
             environmentState.pendingEnvironmentReplayDeferredAt.Clear();
             environmentState.pendingEnvironmentReplayAttempts.Clear();
             environmentState.pendingEnvironmentReplayFirstAt.Clear();
+            radialSlowVisualEvents = default(CompatProjectileImpactVfxRules.EventWindow);
             environmentState.pendingTableFlipAttempts.Clear();
             environmentState.pendingTableFlipFirstAt.Clear();
             environmentState.pendingTableFlipRetryAt.Clear();

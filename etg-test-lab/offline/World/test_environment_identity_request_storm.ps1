@@ -78,6 +78,7 @@ $members = @(
     )
     Get-Members (Join-Path $world 'EtgMultiplayerChestCarrySource.cs') @('EnvironmentChestCarried', 'FindChestCarrySource')
     Get-Members (Join-Path $PSScriptRoot 'EnvironmentTerminalReplayTests.cs') @(
+        'RadialSlowInterfaceTrapAction', 'ReceiveRadialSlowVisualTrap',
         'RatTrapdoorWire', 'RatMazeWire', 'RatBossRoomWire', 'CompatCustomChestWire', 'CompatChestReconnectWire',
         'NpcBlocknerWire', 'BossRewardChestPacketSize', 'EnvironmentCursePot', 'MaxPeers', 'HandleRatTrapdoorState',
         'HandleRatMazeState', 'HandleRatBossRoomPacket', 'HandleCustomChestVisualState', 'HandleCompatChestReconnectSnapshot',
