@@ -76,6 +76,7 @@ public partial class EtgMultiplayerPlugin {
     static bool IsNpcPersonalReward(Chest c) { return c.npc; }
     class PickupState { public int kind, pickupId, ammo; }
     class PersonalLootTemplate {
+        public int rewardQualityOverride = -1;
         public PickupState state;
         public PickupObject original;
         public string token;
@@ -86,6 +87,8 @@ public partial class EtgMultiplayerPlugin {
         public Dictionary<Guid, float> ratRollRetryAt;
     }
     class NetPickup { public int netId; public RainbowLootGroup rainbowGroup; public Guid owner; public PickupState state; public bool claimed, pendingClaim; }
+    bool SharedKeysActive = true;
+    void ClaimNpcPersonalKey(KeyBulletPickup key,NpcPersonalRewardSource source) { throw new Exception("unexpected personal key"); }
     class NpcPersonalRewardSource { public Guid owner; public PlayerController player; }
     class LocalDrop { public PickupObject pickup; }
     class PendingDrop { public LocalDrop escrow; }

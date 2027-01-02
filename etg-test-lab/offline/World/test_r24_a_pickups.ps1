@@ -244,6 +244,7 @@ $cs += @'
         bool hosting, IsClient, sessionStarted=true;
         int hostFloorCounter=2,myFloor=2,freeSlot=1;
         byte mySlot;
+        long curseRevision;
         uint sessionEpoch=7,currentEnvelopeBinding,localOriginBinding,rosterRevision;
         Guid participantId=Guid.NewGuid();
         const string AuthoredAudioPlaybackLower=AuthoredAudioPlaybackRuntime.AuthoredAudioPlaybackLower;
@@ -322,6 +323,10 @@ $cs += @'
         bool CanCreateEnemyDummies(){return true;} bool HasHostPickupCapacity(){return true;}
         static bool IsFinite(float v){return !float.IsNaN(v)&&!float.IsInfinity(v);}
         static byte EquipmentKind(PickupObject o){return (byte)(o is HealthPickup?4:1);}
+        const int NpcPersonalKeyDrop=-1678007;
+        class KeyBulletPickup : PickupObject {}
+        bool CreditSharedKeyPickup(int netId, KeyBulletPickup key) { throw new Exception("unexpected personal key credit"); }
+        void CompleteNpcPersonalKey(PickupObject key) { throw new Exception("unexpected personal key receipt"); }
         const int ShovelDrop=-1678004,BottleReturn=-1678005,DispenserReturn=-1678006;
         bool ResolveGeneratedLoot(Peer peer,PickupState request,int source,PickupObject reward,Vector2 position,out PickupState state,out Guid owner,out Action commit){
             throw new Exception("ordinary drop entered generated-loot authorization");

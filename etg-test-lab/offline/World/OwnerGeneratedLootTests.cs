@@ -71,6 +71,160 @@ namespace EtgMultiplayer
             BottleThrowFinalizer(bottle);
         }
 
+        private static KeyBulletPickup PersonalKey(PlayerController player, int count = 1)
+        {
+            var key = new KeyBulletPickup { PickupObjectId = 67, numberKeyBullets = count };
+            key.transform.position = origin;
+            personalSources[key] = new NpcPersonalRewardSource { player = player };
+            return key;
+        }
+
+        private static void TestPersonalKeys()
+        {
+            var player = GameManager.Instance.PrimaryPlayer;
+            var other = new PlayerController();
+            var host = new EtgMultiplayerPlugin { hosting = true, holderPosition = origin };
+            var client = new EtgMultiplayerPlugin { IsClient = true };
+            var peer = new Peer { participantId = client.participantId };
+            host.peers[host.manualPeer] = peer;
+            host.sharedKeyLedger.ResetForNewRun(wireSessionId, 0);
+            Instance = host;
+            var local = PersonalKey(player, 2);
+            local.Contact(other, true);
+            host.CheckpointLocalBlocked = true;
+            local.Contact(player, true);
+            host.CheckpointLocalBlocked = false;
+            host.ready = false;
+            local.Contact(player, true);
+            Check(!local.latched && local.gameObject.active && host.credits == 0, "blocked host keeps personal key");
+            host.ready = true;
+            local.Contact(player, true);
+            host.FilterEquipmentPickup(local, player);
+            Check(local.latched && !local.gameObject.active && local.nativeGrants == 0 && host.credits == 1
+                && host.sharedKeyLedger.SharedKeyCount == 2, "host amount and one retirement");
+
+            Instance = client;
+            var key = PersonalKey(player);
+            key.Contact(other, true);
+            client.ClientRecoveryBlocked = true;
+            key.Contact(player, true);
+            client.ClientRecoveryBlocked = false;
+            client.recoveryWritable = false;
+            key.Contact(player, true);
+            Check(!key.latched && client.sends == 0 && key.gameObject.active, "no non-owner or unsaved request");
+            client.recoveryWritable = true;
+            key.Contact(player, true);
+            key.Contact(player, true);
+            var request = client.sent;
+            Check(client.sends == 1 && !key.latched && key.gameObject.active && key.nativeGrants == 0,
+                "collision retries wait for authority without native grant");
+            var room = origin.GetAbsoluteRoom();
+            host.Receive(request);
+            Check(host.sends == 0, "unrelated room cannot grant a personal key");
+            room.IsWinchesterArcadeRoom = true;
+            host.currentEnvelopeBinding = 12;
+            host.Receive(request);
+            host.currentEnvelopeBinding = peer.originBinding;
+            peer.participantId = Guid.NewGuid();
+            host.Receive(request);
+            peer.participantId = client.participantId;
+            var vitals = host.playerVitals[peer.assignedSlot];
+            vitals.flags = 1;
+            host.Receive(request);
+            vitals.flags = 0;
+            vitals.lastPacket = Time.unscaledTime - 4f;
+            host.Receive(request);
+            vitals.lastPacket = Time.unscaledTime;
+            host.holderPosition = new Vector2(10, 7);
+            host.Receive(request);
+            host.holderPosition = origin;
+            peer.recoveryRequired = true;
+            host.Receive(request);
+            peer.recoveryRequired = false;
+            Check(host.credits == 1 && host.sends == 0, "identity, lag and recovery cannot spend the request");
+            host.Receive(request);
+            var firstAck = host.sent;
+            host.Receive(request);
+            Check(host.credits == 2 && host.publications == 0 && host.sharedKeyLedger.SharedKeyCount == 3
+                && BitConverter.ToInt32(host.sent, 12) == BitConverter.ToInt32(firstAck, 12), "duplicate returns original receipt");
+            Instance = client;
+            client.currentEnvelopeBinding = 12;
+            client.HandlePickupDropAck(firstAck);
+            Check(key.gameObject.active && client.pendingRoomClearDrops.Count == 1, "stale binding cannot retire");
+            byte[] saved = EncodePickupState(CaptureNpcPersonalGroundState(key));
+            var restoredState = DecodePickupStateCore(saved, 0, saved.Length, null);
+            var restored = PersonalKey(player);
+            RestoreNpcPersonalGroundKey(restored, restoredState);
+            var resumed = new EtgMultiplayerPlugin { IsClient = true, participantId = client.participantId };
+            resumed.pickupGrantAndIdentity.RestoreDropId(client.nextDropId);
+            Instance = resumed;
+            restored.Contact(player, true);
+            Check(resumed.nextDropId == client.nextDropId && personalSources[restored].keyOperation == personalSources[key].keyOperation,
+                "journal round trip reuses the in-flight operation");
+            host.Receive(resumed.sent);
+            Instance = resumed;
+            resumed.HandlePickupDropAck(host.sent);
+            resumed.HandlePickupDropAck(firstAck);
+            restored.Contact(player, true);
+            Check(!restored.gameObject.active && restored.latched && resumed.sends == 1 && resumed.sharedKeyBalance == 0
+                && host.credits == 2, "reconnect retires once, ACK never changes the mirror");
+            byte[] snapshot = SharedKeyWire.Encode(host.SharedKeySnapshot());
+            resumed.TryHandleSharedKeyPacketFromHost(snapshot, 0, snapshot.Length);
+            resumed.TryHandleSharedKeyPacketFromHost(snapshot, 0, snapshot.Length);
+            Check(resumed.sharedKeyBalance == 3, "authoritative balance converges");
+            var replay = PersonalKey(player);
+            replay.Contact(player, true);
+            host.Receive(resumed.sent);
+            Check(BitConverter.ToInt32(host.sent, 12) == 0 && host.credits == 2, "fresh operation cannot redeem same arcade reward");
+            Instance = resumed;
+            resumed.HandlePickupDropAck(host.sent);
+            Check(!replay.latched && replay.gameObject.active, "negative receipt does not consume key");
+            host.hostFloorCounter = peer.loadedFloor = 2;
+            int replies = host.sends;
+            host.Receive(request);
+            Check(host.credits == 2 && host.sends == replies, "old floor request ignored even with a receipt");
+            room.IsWinchesterArcadeRoom = false;
+            Instance = resumed;
+            resumed.myFloor = 2;
+            var cached = PersonalKey(player, 2);
+            cached.PickupObjectId = 147;
+            Add(new KeyBulletPickup { numberKeyBullets = 2 }, 147);
+            cached.Contact(player, true);
+            host.Receive(resumed.sent);
+            Check(host.sends == replies && host.credits == 2, "entrance alone does not authorize a cached chest");
+            vitals.equipText = "558,573";
+            host.Receive(resumed.sent);
+            Check(host.sharedKeyLedger.SharedKeyCount == 5 && host.credits == 3, "cached chest credits template quantity");
+            Instance = resumed;
+            resumed.HandlePickupDropAck(host.sent);
+            Check(!cached.gameObject.active, "cached iron key retired after receipt");
+            vitals.equipText = "558";
+            StaticReferenceManager.AllNpcs.Add(new TalkDoerLite { name = "NPC_Synergrace(Clone)", ParentRoom = room });
+            var wrongCount = PersonalKey(player, 2);
+            wrongCount.Contact(player, true);
+            host.Receive(resumed.sent);
+            Check(BitConverter.ToInt32(host.sent, 12) == 0 && host.credits == 3, "reject amount differing from template");
+            Instance = resumed;
+            resumed.HandlePickupDropAck(host.sent);
+            Check(wrongCount.gameObject.active && !wrongCount.latched, "rejected amount leaves personal key on ground");
+            var synergy = PersonalKey(player);
+            synergy.Contact(player, true);
+            host.Receive(resumed.sent);
+            host.Receive(resumed.sent);
+            StaticReferenceManager.AllNpcs.Clear();
+            Check(host.sharedKeyLedger.SharedKeyCount == 6 && host.credits == 4, "same-source personal NPC drop");
+            Instance = resumed;
+            foreach (int id in new int[] { 727, 392, 67 })
+            {
+                var special = PersonalKey(player);
+                special.PickupObjectId = id;
+                special.IsRatKey = id == 67;
+                Check(resumed.FilterEquipmentPickup(special, player), "special key retains personal native path");
+            }
+            personalSources.Clear();
+            Console.WriteLine("PASS personal NPC keys: latch, authority, amount, replay, recovery, mirror, floor and special keys");
+        }
+
         private static void TestGeneratedLoot()
         {
             var player = GameManager.Instance.PrimaryPlayer;

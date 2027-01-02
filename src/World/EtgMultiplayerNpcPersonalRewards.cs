@@ -15,6 +15,7 @@ namespace EtgMultiplayer
     {
         public PlayerController player;
         public Guid owner;
+        internal int keyOperation;
         public uint variantRequest;
         public byte variantOutcome;
         public bool variantApplying;
@@ -594,6 +595,44 @@ namespace EtgMultiplayer
         private static bool IsNpcPersonalReward(Component component)
         {
             return NpcPersonalSource(component) != null;
+        }
+
+        private static bool HasNpcPersonalKeySource(RoomHandler room, string equipment)
+        {
+            foreach (TalkDoerLite npc in StaticReferenceManager.AllNpcs)
+            {
+                if (npc == null || npc.ParentRoom != room) continue;
+                string name = npc.name.Replace("(Clone)", "");
+                if (name == "NPC_Synergrace" || name == "NPC_GunslingKing" || name == "NPC_Manservantes"
+                    || name == "NPC_LostAdventurer" || name == "NPC_Monster_Manuel") return true;
+            }
+            // ChestTeleporterItem relaunches cached personal chests at the entrance or boss foyer.
+            if (string.IsNullOrEmpty(equipment) || Array.IndexOf(equipment.Split(','), "573") < 0) return false;
+            if (room == GameManager.Instance.Dungeon.data.Entrance) return true;
+            foreach (RoomHandler adjacent in room.connectedRooms)
+                if (adjacent.area.PrototypeRoomCategory == PrototypeDungeonRoom.RoomCategory.BOSS
+                    && adjacent.area.PrototypeRoomBossSubcategory == PrototypeDungeonRoom.RoomBossSubCategory.FLOOR_BOSS
+                    && room.distanceFromEntrance <= adjacent.distanceFromEntrance) return true;
+            return false;
+        }
+
+        // A client-local reward has no host ground netId. Keep the original drop
+        // operation with the unclaimed item across a lost reply and a journal restore.
+        private static PickupState CaptureNpcPersonalGroundState(PickupObject pickup)
+        {
+            PickupState state = CapturePickupState(pickup);
+            if (state != null && IsOrdinarySharedKey(pickup))
+            {
+                NpcPersonalRewardSource source = NpcPersonalSource(pickup);
+                if (source != null && source.keyOperation > 0) state.extra.Add(source.keyOperation);
+            }
+            return state;
+        }
+
+        private static void RestoreNpcPersonalGroundKey(PickupObject pickup, PickupState state)
+        {
+            if (IsOrdinarySharedKey(pickup) && state.extra.Count == 1 && state.extra[0] is int)
+                NpcPersonalSource(pickup).keyOperation = (int)state.extra[0];
         }
 
         private const byte NpcPersonalVariantKind = 16;
