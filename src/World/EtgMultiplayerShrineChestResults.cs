@@ -72,13 +72,7 @@ namespace EtgMultiplayer
             entry.chestResult = new ShrineChestResult { prefab = shrineChestCapture.PrefabKind,
                 lootKind = chest.lootTable.lootTable == rewards.GunsLootTable ? (byte)1 : (byte)2,
                 chestType = (byte)chest.ChestType, identifier = (byte)chest.ChestIdentifier,
-                flags = (ushort)((chest.IsRainbowChest ? ShrineChestResult.Rainbow : 0)
-                    | (chest.IsGlitched ? ShrineChestResult.Glitch : 0)
-                    | (chest.IsMimic ? ShrineChestResult.Mimic : 0)
-                    | (chest.IsLocked ? ShrineChestResult.Locked : 0)
-                    | (chest.IsLockBroken ? ShrineChestResult.LockBroken : 0)
-                    | (chest.IsSealed ? ShrineChestResult.Sealed : 0)
-                    | (chest.PreventFuse ? ShrineChestResult.PreventFuse : 0)),
+                flags = ChestInitializationFlags(chest),
                 x = position.x, y = position.y, z = position.z, stateFlags = entry.stateFlags };
             return chest;
         }
@@ -104,24 +98,43 @@ namespace EtgMultiplayer
             return chest;
         }
 
+        private static ushort ChestInitializationFlags(Chest chest)
+        {
+            return (ushort)((chest.IsRainbowChest ? ShrineChestResult.Rainbow : 0)
+                | (chest.IsGlitched ? ShrineChestResult.Glitch : 0)
+                | (chest.IsMimic ? ShrineChestResult.Mimic : 0)
+                | (chest.IsLocked ? ShrineChestResult.Locked : 0)
+                | (chest.IsLockBroken ? ShrineChestResult.LockBroken : 0)
+                | (chest.IsSealed ? ShrineChestResult.Sealed : 0)
+                | (chest.PreventFuse ? ShrineChestResult.PreventFuse : 0));
+        }
+
         public static bool ApplyShrineChestInitialization(Chest chest)
         {
             EtgMultiplayerPlugin plugin = Instance;
             ShrineChestResult result = plugin == null ? null : plugin.initializingShrineChest;
-            if (result == null) return false;
-            chest.ChestIdentifier = (Chest.SpecialChestIdentifier)result.identifier;
-            chest.IsRainbowChest = (result.flags & ShrineChestResult.Rainbow) != 0;
-            if (chest.IsRainbowChest) chest.BecomeRainbowChest();
-            if ((result.flags & ShrineChestResult.Glitch) != 0) chest.BecomeGlitchChest();
-            bool mimic = (result.flags & ShrineChestResult.Mimic) != 0;
-            ShrineChestMimicField.SetValue(chest, mimic);
-            if (mimic) chest.StartCoroutine((IEnumerator)ShrineChestMimicIdle.Invoke(chest, null));
-            chest.IsLocked = (result.flags & ShrineChestResult.Locked) != 0;
-            chest.IsLockBroken = (result.flags & ShrineChestResult.LockBroken) != 0;
-            chest.IsSealed = (result.flags & ShrineChestResult.Sealed) != 0;
-            chest.PreventFuse = (result.flags & ShrineChestResult.PreventFuse) != 0;
-            if (chest.LockAnimator != null) chest.LockAnimator.renderer.enabled = chest.IsLocked;
+            if (result == null) return plugin != null && plugin.ApplyGeneratedChestInitialization(chest);
+            ApplyChestInitialization(chest, (Chest.SpecialChestIdentifier)result.identifier, result.flags,
+                (result.flags & ShrineChestResult.Locked) != 0);
             return true;
+        }
+
+        private static void ApplyChestInitialization(Chest chest, Chest.SpecialChestIdentifier identifier,
+            ushort flags, bool visibleLock)
+        {
+            chest.ChestIdentifier = identifier;
+            chest.IsRainbowChest = (flags & ShrineChestResult.Rainbow) != 0;
+            if (chest.IsRainbowChest) chest.BecomeRainbowChest();
+            if ((flags & ShrineChestResult.Glitch) != 0) chest.BecomeGlitchChest();
+            bool mimic = (flags & ShrineChestResult.Mimic) != 0;
+            ShrineChestMimicField.SetValue(chest, mimic);
+            if (mimic && chest.gameObject.activeInHierarchy)
+                chest.StartCoroutine((IEnumerator)ShrineChestMimicIdle.Invoke(chest, null));
+            chest.IsLocked = (flags & ShrineChestResult.Locked) != 0;
+            chest.IsLockBroken = (flags & ShrineChestResult.LockBroken) != 0;
+            chest.IsSealed = (flags & ShrineChestResult.Sealed) != 0;
+            chest.PreventFuse = (flags & ShrineChestResult.PreventFuse) != 0;
+            if (chest.LockAnimator != null) chest.LockAnimator.renderer.enabled = visibleLock;
         }
 
         public static IEnumerable<CodeInstruction> ShrineChestInitializeTranspiler(

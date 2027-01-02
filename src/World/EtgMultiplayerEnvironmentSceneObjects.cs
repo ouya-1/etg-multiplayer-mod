@@ -1222,6 +1222,8 @@ namespace EtgMultiplayer
             uint txn = plugin.ResolveEnvironmentTransaction();
             byte[] pkt = plugin.BuildEnvironmentRequestPacket(id, EnvironmentChest, 1f, position, txn);
             bool hasPaidKey = !phantomLock;
+            if (phantomLock) plugin.LogChestDiagThrottled("phantom", "[chest-diag][client] phantom lock id="
+                + id + " txn=" + txn + " prefab=" + __instance.name);
             pkt[6] = hasPaidKey ? (byte)1 : (byte)0;
             plugin.environmentState.pendingEnvironmentSends.Add(pkt);
             plugin.environmentState.replayQueue.RecordPacedSend();
@@ -1308,6 +1310,8 @@ namespace EtgMultiplayer
                 || plugin.environmentState.pendingEnvironmentSends.Count >= PendingEnvironmentSendsCapacity)
                 return false;
             plugin.environmentState.pendingUnlockedChestOpens[clientOpenId] = Time.unscaledTime + 1.5f;
+            plugin.LogChestDiagThrottled("direct-open", "[chest-diag][client] direct open id=" + clientOpenId
+                + " locked=" + __instance.IsLocked + " prefab=" + __instance.name);
             plugin.SendEnvironmentRequest(__instance, EnvironmentChest, 1f);
             return false;
         }
