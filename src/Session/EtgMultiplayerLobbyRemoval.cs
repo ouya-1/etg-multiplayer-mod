@@ -19,7 +19,7 @@ namespace EtgMultiplayer
             string SteamId(PeerHandle handle);
             byte[] Build(Guid attempt, int slot, bool rejection);
             void Send(byte[] packet, PeerHandle handle);
-            void Forget(string steamId);
+            void Forget(string steamId, PeerHandle handle);
             Guid ReadId(byte[] packet, int offset);
         }
 
@@ -110,7 +110,7 @@ namespace EtgMultiplayer
             PendingLobbyRemoval pending;
             if (!port.Entries.TryGetValue(identity, out pending)) return;
             port.Entries.Remove(identity);
-            if (pending.steamId.Length > 0) port.Forget(pending.steamId);
+            port.Forget(pending.steamId, pending.handle);
         }
 
         internal static void ClearLobbyRemovals<T>(T port) where T : struct, IPort

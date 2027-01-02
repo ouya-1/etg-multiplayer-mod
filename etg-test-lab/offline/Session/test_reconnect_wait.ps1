@@ -301,7 +301,7 @@ $fields = @(
     'HeartbeatDatagramCountSize HeartbeatPingSize HeartbeatPingTableSize PingTableFlag PingUnknown PingReportInterval'
     'heartbeatPingTable heartbeatFallbackPacket GameplayHeartbeatInterval RttStaleMs reconnectWait'
     'pendingRemoteLeave RecoveryPersistSeconds'
-    'FoyerLobbyInput coopPastDuelInputLocked seqPastInputLocked MidRunHydrateInput'
+    'FoyerLobbyInput chatInputLockedPlayer ChatInputSource coopPastDuelInputLocked seqPastInputLocked MidRunHydrateInput'
     'localRecoveryVitals ghostExploredRooms coopLives receivedCoopLifeRevision hasCoopLifeRevision'
     'coopLifeStaleSlots coopReviveRetries coopReviveCameraFeedback connectionState checkpointCodecAndState'
     'sessionAdmission heartbeatIdentity identityAdmission midRunGhostWait terminalReplaySettlement settlementDisplay'

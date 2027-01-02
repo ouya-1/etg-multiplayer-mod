@@ -5,6 +5,7 @@ using UnityEngine;
 
 namespace EtgMultiplayer
 {
+    using KickTarget = EtgMultiplayer.EtgMultiplayerPlugin.KickTarget;
     using LobbyBoardPort = EtgMultiplayer.EtgMultiplayerPlugin.LobbyBoardPort;
     using LobbyFrame = EtgMultiplayer.EtgMultiplayerPlugin.LobbyBoardPort.Frame;
     using LobbyButtonKind = EtgMultiplayer.EtgMultiplayerPlugin.LobbyBoardPort.ButtonKind;
@@ -23,10 +24,37 @@ namespace EtgMultiplayer
         public bool Self;
         public bool Reconnecting;
         public PeerTransportOrigin Origin;
+        internal string SteamId;
+        internal int LanSlot;
     }
 
     internal sealed class LobbyBoardPresentation
     {
+        private sealed class MemberActions
+        {
+            internal dfButton Kick, Confirm, Cancel;
+            internal KickTarget Target;
+        }
+
+        private readonly MemberActions[] memberActions = new MemberActions[SteamLobbySession.Capacity];
+        private KickTarget pendingMemberKick;
+
+        internal void ClearMemberControls()
+        {
+            pendingMemberKick = default(KickTarget);
+            Array.Clear(memberActions, 0, memberActions.Length);
+        }
+
+        internal void AddMemberControls(List<dfControl> controls)
+        {
+            foreach (MemberActions actions in memberActions)
+            {
+                controls.Add(actions.Kick);
+                controls.Add(actions.Confirm);
+                controls.Add(actions.Cancel);
+            }
+        }
+
         private RuleSlider[] ruleSliders;
         private string copiedRoomId; // 复制 LAN 地址时为 null。
         private string copiedClientHostAddress;
@@ -558,6 +586,18 @@ namespace EtgMultiplayer
                 role.WordWrap = false;
                 role.IsVisible = false;
                 boardPort.steamBoardCache.InstallRole(slot, role);
+
+                MemberActions actions = new MemberActions();
+                memberActions[slot] = actions;
+                actions.Kick = boardPort.CreateNetworkMenuButton("EtgmKick" + slot, delegate { pendingMemberKick = actions.Target; });
+                actions.Confirm = boardPort.CreateNetworkMenuButton("EtgmConfirmKick" + slot, delegate
+                {
+                    KickTarget target = pendingMemberKick;
+                    pendingMemberKick = default(KickTarget);
+                    if (target.Matches(actions.Target)) boardPort.KickMember(target);
+                });
+                actions.Cancel = boardPort.CreateNetworkMenuButton("EtgmCancelKick" + slot, delegate { pendingMemberKick = default(KickTarget); });
+                actions.Kick.IsVisible = actions.Confirm.IsVisible = actions.Cancel.IsVisible = false;
             }
         }
 
@@ -613,6 +653,9 @@ namespace EtgMultiplayer
             if (boardPort.lobbyPanelState.steamBoardChipText != null)
                 foreach (dfLabel chip in boardPort.lobbyPanelState.steamBoardChipText)
                     if (chip != null) chip.IsVisible = false;
+            pendingMemberKick = default(KickTarget);
+            foreach (MemberActions actions in memberActions)
+                if (actions != null) actions.Kick.IsVisible = actions.Confirm.IsVisible = actions.Cancel.IsVisible = false;
             boardPort.steamBoardCache.HideSlotLabelsAndIcons();
             if (boardPort.networkSteamMembers != null) boardPort.networkSteamMembers.IsVisible = false;
         }
@@ -770,10 +813,10 @@ namespace EtgMultiplayer
         }
 
         // 右卡四席按卡片宽度伸缩，最下方为邀请 / 网卡操作保留一行。
-        private static string UpdateSteamBoardSlots(LobbyBoardPort boardPort, LobbyLayout page, float s, LobbyBoardEntry[] entries)
+        private string UpdateSteamBoardSlots(LobbyBoardPort boardPort, LobbyLayout page, float s, LobbyBoardEntry[] entries)
         {
             if (boardPort.networkMenu == null || !boardPort.steamBoardCache.HasSlots) return null;
-            string hoveredName = null;
+            string hoveredName = null, confirmation = null;
             boardPort.lobbyPanelState.steamBoardUsingFallback = false;
             if (boardPort.networkSteamMembers != null) boardPort.networkSteamMembers.IsVisible = false;
             float cellW = (page.RightWidth - 2 * LobbyMetrics.LobbyGap) * s;
@@ -824,6 +867,29 @@ namespace EtgMultiplayer
                         chipText.Text = LobbyBoardPort.MenuText("REJOIN", "重连中");
                     }
                 }
+                MemberActions actions = memberActions[slot];
+                actions.Target = entry.Present && !entry.Host && !entry.Self && !entry.Reconnecting && !boardPort.teamEntryCommitted
+                    ? boardPort.KickCandidate(entry) : default(KickTarget);
+                bool confirming = actions.Target.Matches(pendingMemberKick);
+                actions.Kick.IsVisible = actions.Target.Slot != 0 && !confirming;
+                actions.Confirm.IsVisible = actions.Cancel.IsVisible = confirming;
+                if (actions.Kick.IsVisible)
+                {
+                    actions.Kick.Text = LobbyBoardPort.MenuText("Kick", "踢出");
+                    LobbyBoardPort.LobbyPlace(actions.Kick, (x + cellW) / s - 94, y / s + 43, 82, 34, s);
+                    boardPort.LobbyActionStyle(actions.Kick, LobbyButtonKind.Danger);
+                }
+                if (confirming)
+                {
+                    confirmation = LobbyBoardPort.MenuText("Kick ", "踢出 ") + entry.Name + "?";
+                    actions.Confirm.Text = LobbyBoardPort.MenuText("Confirm", "确认踢出");
+                    actions.Cancel.Text = LobbyBoardPort.MenuText("Cancel", "取消");
+                    float half = (cellW / s - 32) / 2;
+                    LobbyBoardPort.LobbyPlace(actions.Confirm, x / s + 12, y / s + 43, half, 34, s);
+                    LobbyBoardPort.LobbyPlace(actions.Cancel, x / s + half + 20, y / s + 43, half, 34, s);
+                    boardPort.LobbyActionStyle(actions.Confirm, LobbyButtonKind.Danger);
+                    boardPort.LobbyActionStyle(actions.Cancel, LobbyButtonKind.Secondary);
+                }
                 if (name != null)
                 {
                     name.IsVisible = true;
@@ -840,7 +906,7 @@ namespace EtgMultiplayer
                         displayName = LobbyBoardPort.FitLobbyLabel(name, LobbyBoardPort.MenuText("SLOT ", "座位 ") + (slot + 1));
                     name.Text = displayName;
                     // 非交互标签不参与 dfGUI 命中。只在当前大厅检查被省略的昵称，屏幕矩形以左上为原点。
-                    if (entry.Present && displayName != name.Tooltip && name.IsVisible && dfGUIManager.GetModalControl() == boardPort.networkMenu)
+                    if (!confirming && entry.Present && displayName != name.Tooltip && name.IsVisible && dfGUIManager.GetModalControl() == boardPort.networkMenu)
                     {
                         Vector3 mouse = Input.mousePosition;
                         if (name.GetScreenRect().Contains(new Vector2(mouse.x, Screen.height - mouse.y)))
@@ -849,9 +915,9 @@ namespace EtgMultiplayer
                     name.Color = !entry.Present || entry.Reconnecting ? LobbyBoardPort.LobbyMuted
                         : entry.Self ? LobbyBoardPort.LobbyGreen : LobbyBoardPort.LobbyInk;
                 }
-                role.IsVisible = true;
+                role.IsVisible = !confirming;
                 role.RelativePosition = new Vector3(x + 42f * s, y + 48f * s, 0f);
-                role.Size = new Vector2(cellW - 54f * s, 24f * s);
+                role.Size = new Vector2(cellW - (actions.Kick.IsVisible ? 140f : 54f) * s, 24f * s);
                 LobbyBoardPort.LobbyLabelStyle(role, 14);
                 role.Color = LobbyBoardPort.LobbyMuted;
                 string originTag = !entry.Present || entry.Host ? ""
@@ -875,7 +941,8 @@ namespace EtgMultiplayer
                     icon.Color = sprite != null ? Color.white : (Color)UiTheme.Brass;
                 }
             }
-            return hoveredName;
+            if (confirmation == null) pendingMemberKick = default(KickTarget);
+            return confirmation ?? hoveredName;
         }
 
         internal string SteamBoardFallbackText(LobbyBoardPort boardPort, LobbyBoardEntry[] entries)

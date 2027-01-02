@@ -1958,6 +1958,7 @@ namespace EtgMultiplayer
                 {
                     Present = true,
                     Name = SteamRoster.CleanName(member.Name),
+                    SteamId = member.SteamId,
                     Host = member.IsHost || member.IsOwner,
                     Self = member.IsSelf,
                     Origin = PeerTransportOrigin.Steam,

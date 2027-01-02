@@ -327,6 +327,8 @@ $code = @(
     'namespace EtgMultiplayer {'
     $protocol
     'internal sealed class NetworkPresentationUi {'
+    Pick $ui 'pendingKick CancelMemberKick'
+    'internal int KickSlot { get { return pendingKick.Slot; } set { pendingKick.Slot = value; } }'
     Pick $ui 'GhostFloorMismatchGraceSeconds GhostDestroyGraceSeconds PeerFloorMismatchSeconds IWindow window SWP_NOSIZE EnsureResolution TryPlace EnforceWindowArrangement TryConsumeNetworkPanelEscape SyncInput ReleaseInput'
     $ui.Members | Where-Object { $_.Identifier.ValueText -cin 'NetworkPresentationUi','TryGetBraveInput' }
     'internal bool BodyAlive(EtgMultiplayerPlugin.NetworkUiHost host, EtgMultiplayerPlugin.Peer p) {'
@@ -369,6 +371,7 @@ $code = @(
     }
     } }
     public partial class EtgMultiplayerPlugin {
+    internal struct KickTarget { internal int Slot; }
 '@
     Pick $plugin 'PluginVersion EnemyOutageHoldSlack EnemyOutageRecoveryGrace ReplicaHeldByOutage RemotePoseFresh peerFloorMismatchSince panelOpen NetworkPanelInputSource panelInputLockedPlayer lobbyPanelInput WindowForceSeconds HWND_BOTTOM'
     Pick (Types (Parse-Unit Session) EtgMultiplayerPlugin) PeerTimeout
@@ -409,6 +412,7 @@ $code = @(
     internal static string trace;
     void Panel() {
         trace=""; coopRecoveryInteraction.OpenNetworkPanel();
+        networkPresentationUi.KickSlot=2;
         var gm=GameManager.Instance;
         gm.PrimaryPlayer=new PlayerController();
         SyncNetworkPanelInputLock(); SyncNetworkPanelInputLock();
@@ -424,8 +428,10 @@ $code = @(
         nativeRebindTarget=-1;
         Input.Pressed=false;
         Check(!TryConsumeNetworkPanelEscape() && panelOpen, "no escape input");
+        Check(networkPresentationUi.KickSlot==2, "open panel retains kick confirmation");
         Input.Pressed=true;
         Check(TryConsumeNetworkPanelEscape() && !panelOpen && panelInputLockedPlayer==null, "escape releases");
+        Check(networkPresentationUi.KickSlot==0, "escape cancels kick confirmation");
         Check(TryConsumeNetworkPanelEscape(), "consume same-frame repeat");
         Time.frameCount++; ReleaseNetworkPanelInputLock();
         Check(!TryConsumeNetworkPanelEscape() && trace=="+0F-0+1-1+0F-0", "no repeated release");

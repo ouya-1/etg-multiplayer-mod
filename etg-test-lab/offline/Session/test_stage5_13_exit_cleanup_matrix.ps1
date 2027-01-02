@@ -474,6 +474,23 @@ public sealed class Stage513 : IHostTransportBinding, FoyerRestartCoordinator.IP
         Check(c.TickRemoteLeave() && !c.TickRemoteLeave() && c.reopenNetworkMenuAfterLeave &&
             c.linkError == "Host left the multiplayer session." && c.pendingRemoteLeave.RetryAt == 0, "retry once");
         c.Expect("remote host left: no reply", Saved + "dump release " + Reset + "delete steam:host-left unpause menu");
+        foreach (bool reconnecting in new[] { false, true })
+        {
+            c = new Stage513(false);
+            if (reconnecting) c.peers.Clear();
+            c.pendingRemoteLeave.Capture(c.wireSessionId, c.sessionEpoch, c.manualPeer, c.peers, "removed");
+            c.HandleRemoteLeave();
+            GameManager.Instance.IsLoadingLevel = true;
+            Check(c.TickRemoteLeave() && c.sessionStarted, "kick while loading waits for scene");
+            GameManager.Instance.IsLoadingLevel = false;
+            c.write = ClientRecoverySaveResult.Failed;
+            Check(c.TickRemoteLeave() && c.pendingRemoteLeave.Pending && c.sessionStarted, "kick blocks reconnect during write failure");
+            c.write = ClientRecoverySaveResult.Durable;
+            Time.unscaledTime = 13f;
+            Check(c.TickRemoteLeave() && !c.TickRemoteLeave() && c.reopenNetworkMenuAfterLeave &&
+                c.linkError == "removed", "kick survives duplicate leave and retires once");
+            c.Expect("kick preserves save", Saved + Saved + "dump release " + Reset + "steam:host-left unpause menu");
+        }
         for (int i = 0; i < 6; i++) {
             c = new Stage513(false);
             c.HandleRemoteLeave(); c.pendingRemoteLeave.DeferUntil(20f);

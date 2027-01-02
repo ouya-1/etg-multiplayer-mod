@@ -77,8 +77,7 @@ foreach ($check in @(
     @($identity, 'peer\.loadedFloor = 0;'),
     @($steam, 'if \(!port\.Removed\(id\)\) return ExpectedSteamLobbyMember\(member, id\);'),
     @($steamPort, 'bool Removed\(string id\)\s*\{\s*return owner\.lobbyRemovedSteamIds\.Contains\(id\);'),
-    @($lobby, 'member\.participantId != expectedIdentity'),
-    @($lobby, 'ReleaseDepartedSeat\(member, "lobby-removed"\)'),
+    # 真实换席、会话身份和释放顺序由 Networking/test_t3_p3_w13_05.ps1 执行。
     @($lobby, 'FoyerLobbyRules\.CanCommit'),
     @($browser, 'SelectBrowserRow'),
     @($browser, 'SelectedBrowserRoom'),

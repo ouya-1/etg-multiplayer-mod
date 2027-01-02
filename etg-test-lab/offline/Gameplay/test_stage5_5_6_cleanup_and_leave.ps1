@@ -31,13 +31,13 @@ $methods = @(
     'TickPeerMaintenance EffectivePeerTimeout RemovePeerAndRetire DiscardConnectionWork DiscardHostHitQueue RetireCatalogTransfer RemoveRemotePlayer'
     'DropConnection CloseHostPeer HandlePeerLeaveRequest ReleaseDepartedSeat ParticipantSlotReserved ParticipantForSlot'
     'CoopSlotConnected NotePlayerCurse AverageCurse LordOfTheJammedMeanCurse'
-    'TryHoldLobbySeat UpdateLobbyHolds ReleaseLobbyHold ClearLobbyHoldAndResend PublishLobbyHoldChange RemoveLobbyMember FindAbsentHostSeat ReleaseAbsentHostSeat'
+    'TryHoldLobbySeat UpdateLobbyHolds ReleaseLobbyHold ClearLobbyHoldAndResend PublishLobbyHoldChange FindKickTarget RemoveLobbyMember FindAbsentHostSeat ReleaseAbsentHostSeat'
     'NoteLobbyEvent ResetLobbyReadiness SendLobbyState SendLobbyStateTo CopyFoyerLobbyWire'
 ) -split ' '
 $product = New-TestProjection -Index $index -MemberIds @(
     foreach ($p in 'localRescueSequence','localDownAnchor','coopProtectedPlayer','coopProtectedPlayerId','victorySettlementRequested','bossRevival','pendingTransportRecovery','lobbyMembers','lobbyEpoch','lobbyRevision','lobbyReady','lobbyFoyerMask','lobbyStage','localMidRunGhostWaiting','localCloneWaiting','clonePreparationPending','teamCloneSlot','localGhostSpeed') { "P:$owner.$p" }
     "M:$owner.WriteFoyerLobbyWire(System.Byte[],System.Int32,System.UInt32)"
-    "T:$owner.LordOfTheJammedState", "T:$owner.PendingLotJPulse"
+    "T:$owner.LordOfTheJammedState", "T:$owner.PendingLotJPulse", "T:$owner.KickTarget"
     foreach ($nested in 'FoyerLobbyWireBits','CoopLife','RescueChannel','HitHistory','DeferredHostHitQueue','PickupOutcome','DropReceiptWindow','SharedKeyChimeClaim','BossRevivalInvocationCore','VictorySettlementRequestGateCore','CloneFloorPreparationCore','TeamCloneWaitSlotCore','CoinAttractSnapshotFrameCore') {
         "T:$owner.$nested"
     }
@@ -56,6 +56,7 @@ $peer = New-TestProjection -Index $index -MemberIds @(foreach ($field in $peerFi
 # Keep unobserved native presentation and transport endpoints explicit and inert.
 $seams = @(
     'void ClearClientDisconnectExtras(string phase) {}'
+    'void CloseCoopChat() {}'
     foreach ($name in ('ResetRatMazeRecoveryBaseline BeginGunSoulWorldRecovery ReleaseDrillRoomsOnDisconnect ClearBossAssemblies ' +
         'ClearPastScene ClearPingSnapshot ClearPlayerShotState ClearCoopPastDuel ClearSuperhotClock ClearNetworkChallengeRooms ' +
         'ClearRoomChallengePlaceables ClearAuthoredAudioPlayback EndPersonalBook HandoffPersonalPause ClearGhosts ResetMapTeleportPending ' +
@@ -148,7 +149,9 @@ public sealed class EtgMultiplayerPlugin
     class SteamSocketSend {}
     IEnumerator RunBossRevival(PlayerController player) { return new Routine(); }
     uint receivedGhostShotSequence { get { return ghostShotReceiveSequence.Current; } }
-    HashSet<int> coopSignals = new HashSet<int>(), ghostExploredRooms = new HashSet<int>();
+    class Signals : HashSet<int> { public void ClearFloor() { Clear(); } }
+    Signals coopSignals = new Signals();
+    HashSet<int> ghostExploredRooms = new HashSet<int>();
     const int AllFloorWork = (1 << 12) - 1;
     sealed class Routine : IEnumerator, IDisposable {
         public Exception stopError, disposeError;
@@ -263,6 +266,7 @@ public sealed class EtgMultiplayerPlugin
     void BroadcastSessionState() {}
     bool LocalFoyerReady() { return true; }
     bool IsSteamPeerHandle(PeerHandle h) { return false; }
+    string DisplayName(int slot) { return "P" + (slot + 1); }
     string SteamIdOfPeer(PeerHandle h) { return ""; }
     string MenuText(string en, string zh) { return en; }
     void QueueLobbyRemoval(Guid id, Guid attempt, PeerHandle h, int slot, bool done) { removalQueued++; }
@@ -578,11 +582,27 @@ public sealed class EtgMultiplayerPlugin
         h.UpdateLobbyHolds();
         Check(h.steamReleases == 1 && h.lobbyBroadcasts.Count == 2 && h.lobbyRevision == 5, "expiry fires only once");
         h = new Stage556(); h.lobbyMembership.BeginHostEpoch(1,0); h.SeedSessionAuthority(started:false); a = h.Seat(1);
-        h.RemoveLobbyMember(1, Guid.NewGuid());
+        a.contentVerified = true; a.admissionAttempt = Guid.NewGuid();
+        h.lobbyMembership.ReconcileMembers(3); h.lobbyReadiness.EnterFoyer(3); h.DirtyLobbyReadiness();
+        var stale = h.FindKickTarget(1);
+        stale.Identity = Guid.NewGuid();
+        h.RemoveLobbyMember(stale);
         Check(h.peers.Count == 1 && h.removalQueued == 0, "identity mismatch");
-        h.RemoveLobbyMember(1, a.participantId);
+        h.RemoveLobbyMember(h.FindKickTarget(1));
         h.Retired(a, a.handle); h.Released(a);
         Check(h.removalQueued == 1 && h.activeTransport.closed == 0 && h.lobbyHolds.Count == 0, "kick retains only acknowledgement route");
+        Check(h.lobbyMembers == 1 && h.lobbyFoyerMask == 1 && (h.lobbyReady & 2) == 0, "removed guest no longer ready or present");
+        h = new Stage556(); a = h.Seat(1); var other = h.Seat(2);
+        a.contentVerified = true; a.admissionAttempt = Guid.NewGuid();
+        h.reconnectWait.Slot = 1;
+        var target = h.FindKickTarget(1);
+        h.RemoveLobbyMember(target);
+        h.Retired(a, a.handle); h.Released(a); h.Retained(other);
+        Check(h.reconnectWait.Slot == 0 && h.lobbyRemovedIdentities.Contains(a.participantId), "kick releases wait and denies rejoin");
+        var next = h.Seat(1);
+        h.RemoveLobbyMember(target);
+        Check(h.ParticipantForSlot(1) == next.participantId && h.peers[other.handle] == other && h.removalQueued == 1,
+            "old confirmation cannot remove the new occupant or remaining guest");
         h = new Stage556(); h.SeedSessionAuthority(started:false); a = h.Seat(1);
         var history = h.hitHistories[a]; a.lastRx = 7.75f; h.TickPeerMaintenance(.25f);
         Check(h.participants.Count == 0 && h.steamReleases == 1 && history.queued.Count == 0
