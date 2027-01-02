@@ -196,6 +196,7 @@ namespace EtgMultiplayer
         private void SyncNetworkPanelInputLock()
         {
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            if (!panelOpen) networkPresentationUi.CancelMemberKick();
             PlayerController want = panelOpen && gm != null && !gm.IsLoadingLevel ? gm.PrimaryPlayer : null;
             EtgMultiplayer.NetworkPresentationUi.SyncInput(want, ref panelInputLockedPlayer, NetworkPanelInputSource);
         }
@@ -366,6 +367,8 @@ namespace EtgMultiplayer
             internal void DestroyShadowPeer(int slot) { owner.DestroyShadowPeer(slot); }
             internal void DetachPlayerCheeseGhost(int slot) { owner.DetachPlayerCheeseGhost(slot); }
             internal void DisposeAllRemoteGunVisuals(string reason) { owner.DisposeAllRemoteGunVisuals(reason); }
+            internal KickTarget KickCandidate(int slot) { return owner.FindKickTarget(slot); }
+            internal void KickMember(KickTarget target) { owner.RemoveLobbyMember(target); }
             internal void DrawDepartedSeatReleaseControls() { owner.DrawDepartedSeatReleaseControls(); }
             internal bool DropInfoEnabled { get { return owner.DropInfoEnabled; } }
             internal global::UnityEngine.KeyCode DropInfoToggleKey { get { return owner.DropInfoToggleKey; } }

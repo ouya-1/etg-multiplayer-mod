@@ -256,6 +256,9 @@ namespace EtgMultiplayer
         {
             private readonly EtgMultiplayer.EtgMultiplayerPlugin owner;
             internal LobbyBoardPort(EtgMultiplayer.EtgMultiplayerPlugin owner) { this.owner = owner; }
+            internal KickTarget KickCandidate(LobbyBoardEntry entry) { return owner.FindKickTarget(entry.LanSlot, entry.SteamId); }
+            internal void KickMember(KickTarget target) { owner.RemoveLobbyMember(target); }
+
             // Keep chrome's private types behind the port, including on branches without a shared chrome core.
             internal struct Frame
             {
@@ -1255,6 +1258,7 @@ namespace EtgMultiplayer
                     if (startIndex >= 0) controls.Insert(startIndex, networkFriendlyGoopButton);
                     else controls.Add(networkFriendlyGoopButton);
                 }
+                lobbyPanelState.Presentation.AddMemberControls(controls);
                 if (networkLanCopyButton != null && networkLanCopyButton.IsVisible)
                     controls.Insert(controls.IndexOf(networkSteamCopyButton) + 1, networkLanCopyButton);
                 if (networkLanSwitchButton != null && networkLanSwitchButton.IsVisible)
@@ -1795,6 +1799,7 @@ namespace EtgMultiplayer
             networkMenuJoinView.ReleaseMainMenu();
             // 大厅控件挂在 networkMenu 下，面板销毁后要重建（懒建标志一并复位）。
             steamBoardCache.ClearForRebuild();
+            lobbyPanelState.Presentation.ClearMemberControls();
             networkMenuJoinView.ReleaseCopyButton();
             networkSteamRoomNameInput = null;
             networkSteamRoomRows = null;

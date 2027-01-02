@@ -1113,6 +1113,48 @@ namespace EtgMultiplayer
             return GUILayout.Toggle(selected, (selected ? "[x] " : "[ ] ") + label);
         }
 
+        private EtgMultiplayerPlugin.KickTarget pendingKick;
+
+        internal void CancelMemberKick() { pendingKick = default(EtgMultiplayerPlugin.KickTarget); }
+
+        private void DrawMemberActions(EtgMultiplayerPlugin.NetworkUiHost host)
+        {
+            bool selected = false;
+            for (int slot = 1; slot <= EtgMultiplayerPlugin.MaxPeers; slot++)
+            {
+                EtgMultiplayerPlugin.KickTarget target = host.KickCandidate(slot);
+                if (target.Slot == 0) continue;
+                bool confirm = target.Matches(pendingKick);
+                GUILayout.BeginHorizontal();
+                string label = "P" + (slot + 1) + "  " + target.Name;
+                if (confirm)
+                {
+                    selected = true;
+                    GUILayout.Label(EtgMultiplayerPlugin.NetworkUiHost.MenuText("Kick ", "踢出 ") + label + "?");
+                    if (GUILayout.Button(EtgMultiplayerPlugin.NetworkUiHost.MenuText("Confirm", "确认踢出"),
+                        UiTheme.PanelDangerButton ?? GUI.skin.button, GUILayout.Width(84), GUILayout.Height(26)))
+                    {
+                        host.KickMember(pendingKick);
+                        pendingKick = default(EtgMultiplayerPlugin.KickTarget);
+                    }
+                    if (GUILayout.Button(EtgMultiplayerPlugin.NetworkUiHost.MenuText("Cancel", "取消"), GUILayout.Width(70), GUILayout.Height(26)))
+                        pendingKick = default(EtgMultiplayerPlugin.KickTarget);
+                }
+                else
+                {
+                    GUILayout.Label(label);
+                    if (GUILayout.Button(EtgMultiplayerPlugin.NetworkUiHost.MenuText("Kick", "踢出"),
+                        UiTheme.PanelDangerButton ?? GUI.skin.button, GUILayout.Width(70), GUILayout.Height(26)))
+                    {
+                        pendingKick = target;
+                        selected = true;
+                    }
+                }
+                GUILayout.EndHorizontal();
+            }
+            if (!selected) pendingKick = default(EtgMultiplayerPlugin.KickTarget);
+        }
+
         internal void DrawPanel(EtgMultiplayerPlugin.NetworkUiHost host, int id)
         {
             GUILayout.BeginVertical();
@@ -1142,7 +1184,7 @@ namespace EtgMultiplayer
             if (host.SteamHasLobby)
             {
                 GUILayout.Label(EtgMultiplayerPlugin.NetworkUiHost.MenuText("Steam Room: ", "Steam 房间: ") + host.SteamRoomSummary());
-                string roster = host.SteamRosterText();
+                string roster = host.hosting ? null : host.SteamRosterText();
                 if (!string.IsNullOrEmpty(roster)) GUILayout.Label(roster);
                 if (GUILayout.Button(EtgMultiplayerPlugin.NetworkUiHost.MenuText("Invite Steam Friends (", "邀请 Steam 好友 (") + host.InviteKey + ")", GUILayout.Height(26)))
                 {
@@ -1183,6 +1225,7 @@ namespace EtgMultiplayer
                 }
                 else
                 {
+                    DrawMemberActions(host);
                     if (GUILayout.Button(EtgMultiplayerPlugin.NetworkUiHost.MenuText("Stop Host (Disconnect All)", "停止主机 (踢出所有玩家)"),
                             UiTheme.PanelDangerButton ?? GUI.skin.button, GUILayout.Height(30)))
                     {

@@ -245,6 +245,8 @@ if ($NegativeControl -eq 'prepare-before-leave') {
 # The retired fixture deliberately substitutes game/transport/filesystem endpoints.
 # All admission/leave/rebind methods and all business assertions above remain product.
 $fixtureEndpoints = @"
+private long curseRevision;
+private void CloseCoopChat() { }
 private readonly List<int> stateCoalescer = new List<int>(), personalGunSelectSources = new List<int>(), peerFloorMismatchSince = new List<int>(), hostCommittedRecoveryJournals = new List<int>();
 private Guid runId;
 internal Guid GameplayRunId() { return runId; }

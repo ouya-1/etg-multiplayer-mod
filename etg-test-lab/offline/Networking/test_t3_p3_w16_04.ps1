@@ -30,7 +30,7 @@ function TypeNode($unit,[string]$name) {
 }
 function Member($type,[string]$name) {
     $hits = @($type.Members | Where-Object {
-        $_.Identifier.ValueText -ceq $name -or $name -cin @($_.Declaration.Variables.Identifier.ValueText)
+        ($_.Identifier.ValueText -ceq $name -and !$_.ExplicitInterfaceSpecifier) -or $name -cin @($_.Declaration.Variables.Identifier.ValueText)
     })
     if ($hits.Count -ne 1) { throw "Expected one $($type.Identifier).$name, found $($hits.Count)" }
     $hits[0]
@@ -183,6 +183,7 @@ namespace EtgMultiplayer {
         private void ReceiveGrant(byte[] data){ /*RX_NODES*/ }
         private void PollClientSelection(){ /*MENU_NODES*/ }
         private bool IsSteamPeerHandle(PeerHandle k){return steamHandles.Contains(k.Id);}
+        private bool IsFoyerLobbyChatActive(){return false;}
         private LobbyBoardEntry[] SteamLobbyBoardEntries(){return steamBoard;}
         private bool SteamIsHostSide(){return steamHost;}
         private void UpdateLobbyHolds(){log.Add("holds");}
@@ -282,7 +283,7 @@ namespace EtgMultiplayer {
             h.steamBoard[1]=new LobbyBoardEntry{Present=true,Name="Steam B"};
             LobbyBoardEntry[] entries=h.TeamRoomEntries();
             Check(object.ReferenceEquals(entries,h.steamBoard) && entries[0].Host && entries[1].Name=="Steam B","keep Steam prefix");
-            Check(entries[2].Name=="LAN-A" && !entries[2].Self && !entries[2].Reconnecting && entries[2].Origin==PeerTransportOrigin.Lan,"append live LAN seat");
+            Check(entries[2].LanSlot==1 && entries[2].Name=="LAN-A" && !entries[2].Self && !entries[2].Reconnecting && entries[2].Origin==PeerTransportOrigin.Lan,"append live LAN seat");
             Check(entries[3].Name=="LAN Player 4" && entries[3].Reconnecting,"append only unrepresented hold");
             Time.unscaledTime=5;h.lobbyBroadcastAt=5;h.TickTeamRoom();
             Check(h.lobbyEpoch!=0 && h.lobbyMembers==15 && h.lastPublishedLobbyHoldMask==8,"host epoch/membership");
