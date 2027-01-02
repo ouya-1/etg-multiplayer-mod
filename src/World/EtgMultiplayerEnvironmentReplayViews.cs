@@ -951,6 +951,12 @@ namespace EtgMultiplayer
             Vector2 position = new Vector2(BitConverter.ToSingle(packet, 16), BitConverter.ToSingle(packet, 20));
             float hitPoints = BitConverter.ToSingle(packet, 28);
             if (!IsFinite(position.x) || !IsFinite(position.y) || float.IsNaN(hitPoints) || float.IsInfinity(hitPoints)) return;
+            if (kind == EnvironmentTrap && status == EnvironmentTriggered
+                && packet[EnvironmentFlipDirectionOffset] == RadialSlowInterfaceTrapAction)
+            {
+                ReceiveRadialSlowVisualTrap(packet, revision);
+                return;
+            }
             EnvironmentState old;
             environmentState.environmentStates.TryGetValue(id, out old);
             // Keep the stronger terminal, including while recovery is holding

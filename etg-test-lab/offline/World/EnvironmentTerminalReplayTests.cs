@@ -103,6 +103,8 @@ class EnvironmentTerminalReplayTests
     { throw new NotSupportedException("Blockner state is outside the terminal replay fixture."); }
     const byte EnvironmentCursePot = 13;
     void HandleCursePotState(byte[] packet) { throw new NotSupportedException("Curse pot replay is outside this fixture"); }
+    const byte RadialSlowInterfaceTrapAction = 0xDB;
+    void ReceiveRadialSlowVisualTrap(byte[] packet, uint revision) { throw new NotSupportedException(); }
     void HandleTorchState(TorchEvent value) { throw new NotSupportedException("Torch replay is outside this fixture"); }
     void HandleDemonFaceWaterState(DemonFaceWaterEvent value) { throw new NotSupportedException("Water replay is outside this fixture"); }
     const int EnvironmentIndexCapacity = 4096;
@@ -507,6 +509,8 @@ namespace EtgMultiplayer
         private void HandleKickableState(byte[] p) { throw new NotSupportedException(); }
         private void HandleFireplaceState(byte[] p) { throw new NotSupportedException(); }
         private void HandlePressureDoorState(byte[] p) { throw new NotSupportedException(); }
+        private const byte RadialSlowInterfaceTrapAction = 0xDB;
+        private void ReceiveRadialSlowVisualTrap(byte[] packet, uint revision) { throw new NotSupportedException(); }
         private void HandleTorchState(TorchEvent ev) { throw new NotSupportedException(); }
         private void TryReplayDragunBridge(EnvironmentState state) { throw new NotSupportedException(); }
         private bool TrySpawnFoldingTable(EnvironmentState state) { throw new NotSupportedException(); }
