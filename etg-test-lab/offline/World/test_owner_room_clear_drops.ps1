@@ -78,7 +78,10 @@ class GameManager {
 static class Time { public static float unscaledTime; }
 static class Mathf { public static int FloorToInt(float value) { return (int)Math.Floor(value); } public static float Max(float left,float right) { return Math.Max(left,right); } }
 static class ArkController { public static bool IsResettingPlayers; }
+enum PlayableCharacters { Pilot, Eevee }
 public class PlayerController {
+    internal PlayableCharacters characterIdentity;
+    internal List<int> startingPassiveItemIds = new List<int>();
     public bool IsCapableOfStealing;
     public Vector2 CenterPosition;
     public RoomHandler CurrentRoom=new RoomHandler();
@@ -256,7 +259,9 @@ $entry = Get-T3Member EnvironmentRequests HandleEnvironmentRequest
 $source += 'void ReceiveEnvironment(byte[] packet, Peer connection) {'
 $source += Get-T3Statements $entry 'if:packet == null || packet.Length < EnvironmentPacketSize || packet[7] != ProtocolRevision || packet.Length != EnvironmentPacketSize && packet[25] != RatTrapdoorWire.EnvironmentKind' 'if:packet[25] == EnvironmentRoomClearDrop'
 $source += 'throw new Exception("wrong environment kind"); } static class RatTrapdoorWire { public const byte EnvironmentKind=19; }'
-$source += Get-T3Members Pickups 'MsgPickupDrop MsgPickupDropAck MsgPickupSpawn MsgPickupRemove MsgPickupClaim MsgPickupReject
+$source += Get-T3Member Reconnect ClientRecoveryBlocked
+$source += Get-T3Members Pickups 'paradoxStartingPassive PickupStartingPassive
+    MsgPickupDrop MsgPickupDropAck MsgPickupSpawn MsgPickupRemove MsgPickupClaim MsgPickupReject
     PickupHeaderSize PickupSpawnLength PickupRetryInterval PickupWaitTtl PickupSpawnRetryLimit PickupSpawnCapacity
     PickupDropJournalCapacity DropReceiptWindowSize DropReceiptPeerCapacity PickupRetractResendInterval
     SharedKeyChimeClaim RememberSharedKeyChimeClaim NetPickup LocalDrop PendingDrop PickupOutcome DropReceiptWindow PickupWait
@@ -306,7 +311,9 @@ $source += @'
     static readonly Guid wireSessionId = Guid.NewGuid();
     Guid participantId = Guid.NewGuid();
     uint sessionEpoch=8, localOriginBinding=11, currentEnvelopeBinding=11;
-    bool sessionStarted=true, hosting, IsClient, ClientRecoveryBlocked, CheckpointLocalBlocked, verboseLogs,
+    bool clientRecoveryRequired, clientHostResumeRequired, gunSoulWorldRecovering, recoveryRuntimeEnabled=true;
+    float sinceLastRx;
+    bool sessionStarted=true, hosting, IsClient, CheckpointLocalBlocked, verboseLogs,
         pendingStartSeen, localDowned, settlementPending, settlementFinalized;
     byte mySlot=1;
     int myFloor=1,hostFloorCounter=1,pickupOutcomeScene,directPrefabGrantDepth,dropAckKeptLocal;
@@ -606,6 +613,7 @@ $source += @'
         TestGeneratedLoot();
         TestPersonalKeys();
         TestGrappleKeyShop();
+        TestParadoxStartingPassive();
     }
 }
 }

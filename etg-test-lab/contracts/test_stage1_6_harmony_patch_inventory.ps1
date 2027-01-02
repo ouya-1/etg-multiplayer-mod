@@ -2118,11 +2118,18 @@ public static partial class Stage16PatchInventory
         private static IEnumerable<CodeInstruction> CoinRoomOccupancyTranspiler(IEnumerable<CodeInstruction> instructions) { return instructions; }",currency+".handler");
         reference[currency]=Parse(currency,curText);
 
-        reference[pickups]=Parse(pickups,ReplaceOnce(reference[pickups].ToFullString(),
+        // #3912: distinguish the native starting passive clone at its Pickup call.
+        string pickupHooks=ReplaceOnce(reference[pickups].ToFullString(),
             "LogBoth(\"Reliable shared-equipment hooks applied: \" + count + \" concrete pickup methods.\");",
             @"harmony.Patch(AccessTools.DeclaredMethod(typeof(CurrencyPickup), ""Update""),
                 transpiler: new HarmonyMethod(hooks, ""CoinRoomOccupancyTranspiler""));
-            LogBoth(""Reliable shared-equipment hooks applied: "" + count + "" concrete pickup methods."");",pickups+".coin"));
+            harmony.Patch(AccessTools.Method(typeof(PlayerController), ""AcquirePassiveItemPrefabDirectly""),
+                transpiler: new HarmonyMethod(hooks, ""StartingPassiveTranspiler""));
+            LogBoth(""Reliable shared-equipment hooks applied: "" + count + "" concrete pickup methods."");",pickups+".coin");
+        const string pickupPrefix="public static bool EquipmentPickupPrefix(";
+        reference[pickups]=Parse(pickups,ReplaceOnce(pickupHooks,pickupPrefix,
+            @"private static IEnumerable<CodeInstruction> StartingPassiveTranspiler(IEnumerable<CodeInstruction> instructions) { return instructions; }
+        "+pickupPrefix,pickups+".starter"));
 
         string chalText=ReplaceOnce(reference[challenge].ToFullString(),"using System.Reflection;",
             "using System.Reflection;\nusing System.Reflection.Emit;",challenge+".using");

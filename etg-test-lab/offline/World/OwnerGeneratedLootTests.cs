@@ -106,9 +106,9 @@ namespace EtgMultiplayer
             Instance = client;
             var key = PersonalKey(player);
             key.Contact(other, true);
-            client.ClientRecoveryBlocked = true;
+            client.clientRecoveryRequired = true;
             key.Contact(player, true);
-            client.ClientRecoveryBlocked = false;
+            client.clientRecoveryRequired = false;
             client.recoveryWritable = false;
             key.Contact(player, true);
             Check(!key.latched && client.sends == 0 && key.gameObject.active, "no non-owner or unsaved request");
@@ -223,6 +223,53 @@ namespace EtgMultiplayer
             }
             personalSources.Clear();
             Console.WriteLine("PASS personal NPC keys: latch, authority, amount, replay, recovery, mirror, floor and special keys");
+        }
+
+        private sealed class StartingPassive : PassiveItem
+        {
+            internal Action DuringPickup;
+
+            public override void Pickup(PlayerController player)
+            {
+                if (!EquipmentPickupPrefix(this, player)) return;
+                if (DuringPickup != null) DuringPickup();
+                if (EquipmentPickupPrefix(this, player)) player.passiveItems.Add(this);
+            }
+        }
+
+        private static void TestParadoxStartingPassive()
+        {
+            var client = new EtgMultiplayerPlugin { IsClient = true, sinceLastRx = 2.1f };
+            Instance = client;
+            var player = GameManager.Instance.PrimaryPlayer = new PlayerController { characterIdentity = PlayableCharacters.Eevee };
+            player.startingPassiveItemIds.Add(450);
+            var ground = new StartingPassive { PickupObjectId = 450 };
+            var starter = new StartingPassive { PickupObjectId = 450, DuringPickup = () => ground.Pickup(player) };
+            PickupStartingPassive(starter, player);
+            Check(player.passiveItems.Count == 1 && player.passiveItems[0] == starter,
+                "downlink silence lost Paradox starter or admitted same-ID ground item");
+            Check(client.sends == 0 && client.claim == null && client.netPickupsByObject.Count == 0,
+                "starting passive entered world arbitration");
+            starter.DuringPickup = null;
+            starter.Pickup(player);
+            ground.Pickup(player);
+            PickupStartingPassive(new StartingPassive { PickupObjectId = 301 }, player);
+            player.characterIdentity = PlayableCharacters.Pilot;
+            PickupStartingPassive(ground, player);
+            player.characterIdentity = PlayableCharacters.Eevee;
+            client.sinceLastRx = 0;
+            client.clientRecoveryRequired = true;
+            PickupStartingPassive(ground, player);
+            client.clientRecoveryRequired = false;
+            client.CheckpointLocalBlocked = true;
+            PickupStartingPassive(ground, player);
+            Check(player.passiveItems.Count == 1, "non-starter or restored inventory bypassed pickup rules");
+
+            Instance = new EtgMultiplayerPlugin { hosting = true };
+            player.passiveItems.Clear();
+            PickupStartingPassive(ground, player);
+            Check(player.passiveItems.Count == 1 && player.passiveItems[0] == ground, "host starter");
+            Console.WriteLine("PASS Paradox native starting passive, ground isolation and restore");
         }
 
         private static void TestGeneratedLoot()
